@@ -481,6 +481,9 @@ func jobToSummary(queue, state string, job *mkq.Job[framedPayload], st *mkq.JobS
 		return nil
 	}
 	body := job.Data.payload()
+	if job.Data.readErr != nil {
+		body = unreadableJobData(len(job.Data.Body))
+	}
 	taskType := job.Data.Type
 	if taskType == "" {
 		// Fallback for foreign jobs lacking the framing — surface the
@@ -556,4 +559,15 @@ func (i *Inspector) GetTaskLogs(qname, taskID string, start, end int64) ([]strin
 		return nil, 0, fmt.Errorf("mkqdriver: get job logs %q: %w", taskID, err)
 	}
 	return got.Logs, got.Count, nil
+}
+
+// unreadableJobData is what the inspector shows instead of job data
+// framedPayload.UnmarshalJobData could not read.
+//
+// **中身は出さない** (#4274)。管理画面の伏せる処理は
+// payload の一番上の欄しか見ないので、読めない data (framing を含む) をそのまま
+// 出すと、中の task の payload の秘密の欄 (webhook の overrideSecret など) が
+// 伏せられずに出る。大きさだけを出す。
+func unreadableJobData(n int) []byte {
+	return []byte(fmt.Sprintf("unreadable job data (%d bytes)", n))
 }

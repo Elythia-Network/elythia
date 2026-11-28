@@ -1387,6 +1387,14 @@ var ErrHandlerAbandoned = errors.New("mkqdriver: handler did not return before i
 // their existing %w-wrap idiom unchanged.
 func newDispatchHandler(handlers map[string]driver.HandlerFunc, qname string, obs driver.Observer, deadline time.Duration, ab abandonSink) mkq.Handler[framedPayload] {
 	return func(ctx context.Context, job *mkq.Job[framedPayload]) (any, error) {
+		if err := job.Data.readErr; err != nil {
+			// 読めない data (framedPayload.UnmarshalJobData) は handler に渡さない。
+			// mkq v1.5.3 の buildJob の失敗と同じく、ErrUnrecoverable を付けない
+			// 普通のエラーにするので、attempts を使い切るまで再試行する (何度読んでも
+			// 読めないが、#4274 では挙動を変えない)。failedReason の接頭辞だけが
+			// `mkq:` から `mkqdriver:` に変わる。
+			return nil, fmt.Errorf("mkqdriver: rebuild job %s: unmarshal data: %w", job.ID, err)
+		}
 		taskType := job.Data.Type
 		h := handlers[taskType]
 		if h == nil {

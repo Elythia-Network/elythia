@@ -67,8 +67,10 @@ type activityBodyField struct {
 // **埋め込む値は json.Marshal に通さず、自分で検査して継ぎ足す**
 // (appendActivityBody)。json.RawMessage を json.Marshal に通すと、文字列を
 // 1 文字ずつ書き直す (Go 1.27 の encoding/json)。日本語の多い本文では
-// json.Valid の約 3.6 倍かかった (73KB で 755µs 対 208µs、#3614 の測定)。job の
-// data は mkq がもう一度 json.Marshal するので、書き直しはそちらの 1 回だけにする。
+// json.Valid の約 3.6 倍かかった (73KB で 755µs 対 208µs、#3614 の測定)。
+// **ここの json.Valid が、配送の本文の唯一の検査になる** (#4274)。mkq は印の付いた
+// payload を検査し直さずに積み (mkqdriver の MarshalJobData)、worker も本文を
+// 読み直さない (splitTrailingActivityBody)。
 func encodeActivityBody(b []byte) activityBodyField {
 	// オブジェクトに限る。JSON の文字列をそのまま埋め込むと、読む側で以前の
 	// 形 (base64 の文字列) と区別できない。
@@ -218,6 +220,31 @@ func (w activityBodyWire) decode() ([]byte, error) {
 	return []byte(w.Body), nil
 }
 
+// splitTrailingActivityBody splits a payload whose activity is embedded as an
+// object in the last field (appendActivityBody) into the other fields and the
+// activity, without validating the activity (driver.SplitTrailingField).
+//
+// **本文は読み直さない** (#4274)。配送は本文をそのまま相手に送り、受信は
+// NormalizeActivity が本文を読むので、ここで encoding/json に全体を検査させても
+// 結果に使われない (日本語の 16KB の本文で約 55µs)。本文以外の欄は head として
+// encoding/json で読む。head が読めなければ payload 全体も読めないので、呼び出し側は
+// json.Unmarshal に戻り、同じ失敗を返す。文字列の形 (bodyText) と base64 の形は
+// 中身を読まないと戻せないので、今までどおり json.Unmarshal で読む。
+func splitTrailingActivityBody(b []byte) (head []byte, key string, value []byte, ok bool) {
+	return driver.SplitTrailingField(b, "body", "bodyEscaped")
+}
+
+// setTrailingActivityBody stores the trailing activity field split off by
+// splitTrailingActivityBody into the wire fields read from the head. The
+// trailing field wins over a field of the same key in the head, as with
+// json.Unmarshal.
+func setTrailingActivityBody(key string, value, body, bodyEscaped json.RawMessage) (json.RawMessage, json.RawMessage) {
+	if key == "bodyEscaped" {
+		return body, value
+	}
+	return value, bodyEscaped
+}
+
 // deliverPayloadPlain is DeliverPayload without its JSON methods.
 type deliverPayloadPlain DeliverPayload
 
@@ -284,7 +311,9 @@ func (p DeliverPayload) MarshalCompactJSON() ([]byte, error) {
 // base64 one written before #3614.
 func (p *DeliverPayload) UnmarshalJSON(b []byte) error {
 	w := deliverPayloadWireIn{deliverPayloadPlain: (*deliverPayloadPlain)(p)}
-	if err := json.Unmarshal(b, &w); err != nil {
+	if head, key, value, ok := splitTrailingActivityBody(b); ok && json.Unmarshal(head, &w) == nil {
+		w.Body, w.BodyEscaped = setTrailingActivityBody(key, value, w.Body, w.BodyEscaped)
+	} else if err := json.Unmarshal(b, &w); err != nil {
 		return err
 	}
 	body, err := activityBodyWire{Body: w.Body, BodyEscaped: w.BodyEscaped, BodyText: w.BodyText}.decode()
@@ -324,7 +353,9 @@ func (p InboxPayload) MarshalCompactJSON() ([]byte, error) {
 // base64 one written before #3614.
 func (p *InboxPayload) UnmarshalJSON(b []byte) error {
 	w := inboxPayloadWireIn{inboxPayloadPlain: (*inboxPayloadPlain)(p)}
-	if err := json.Unmarshal(b, &w); err != nil {
+	if head, key, value, ok := splitTrailingActivityBody(b); ok && json.Unmarshal(head, &w) == nil {
+		w.Body, w.BodyEscaped = setTrailingActivityBody(key, value, w.Body, w.BodyEscaped)
+	} else if err := json.Unmarshal(b, &w); err != nil {
 		return err
 	}
 	body, err := activityBodyWire{Body: w.Body, BodyEscaped: w.BodyEscaped, BodyText: w.BodyText}.decode()
