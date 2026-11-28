@@ -839,6 +839,13 @@ func (h *Handler) show(ctx context.Context, viewer *model.User, noteID string) (
 	if err != nil {
 		return entity.NoteEntity{}, showNoSuchNote
 	}
+	// 退会したローカルの利用者のノートは、モデレーター以外には無いものとして
+	// 扱う (#3207 で行もノートも残る)。凍結した利用者のノートは本家と同じく
+	// ID を知っていれば返すので、凍結の判定ではなく退会の判定で見る。
+	viewerIsMod := h.viewerIsModerator(viewer)
+	if !viewerIsMod && notesfilter.IsDeletedLocalAuthor(n.User) {
+		return entity.NoteEntity{}, showNoSuchNote
+	}
 
 	// 未ログイン閲覧の制限 (upstream notes/show.ts:69-79, #1538)。
 	//   1. 著者が requireSigninToViewContents=true → CONTENT_RESTRICTED_BY_USER
@@ -876,7 +883,31 @@ func (h *Handler) show(ctx context.Context, viewer *model.User, noteID string) (
 	if viewer == nil && n.UserHost == nil && h.noteDelivery.HiddenFromVisitors(ctx, []string{n.ID})[n.ID] {
 		entity.HideNoteEntity(&s[0])
 	}
+	if !viewerIsMod {
+		hideDeletedLocalEmbeds(n, &s[0])
+	}
 	return s[0], showOK
+}
+
+// viewerIsModerator reports whether viewer may read notes of local users who
+// deleted their account. Anonymous viewers and an unwired checker are not.
+func (h *Handler) viewerIsModerator(viewer *model.User) bool {
+	return viewer != nil && h.moderatorChecker != nil && h.moderatorChecker.IsModerator(viewer.ID)
+}
+
+// hideDeletedLocalEmbeds blanks the reply and renote embeds of packed whose
+// author is a local user who deleted their account. n is the note packed was
+// built from.
+//
+// 埋め込み先のノートを残したまま本文だけ伏せる。退会していない人の引用や返信まで
+// 無いものとして扱うと、その人のノートが見えなくなる。
+func hideDeletedLocalEmbeds(n *model.Note, packed *entity.NoteEntity) {
+	if n.Reply != nil && packed.Reply != nil && notesfilter.IsDeletedLocalAuthor(n.Reply.User) {
+		entity.HideNoteEntity(packed.Reply)
+	}
+	if n.Renote != nil && packed.Renote != nil && notesfilter.IsDeletedLocalAuthor(n.Renote.User) {
+		entity.HideNoteEntity(packed.Renote)
+	}
 }
 
 func (h *Handler) isCurrentlyPinned(n *model.Note) bool {
@@ -1065,12 +1096,17 @@ func (h *Handler) newMuteBlockFilter(viewer *model.User) func([]*model.Note) ([]
 func (h *Handler) newMuteBlockFilterWith(viewer *model.User, rel *requestRelations) func([]*model.Note) ([]*model.Note, error) {
 	var (
 		loaded  bool
+		isMod   bool
 		sets    notesfilter.MuteBlockSets
 		blocked []string
 		passed  = make(map[string]struct{})
 	)
 	return func(notes []*model.Note) ([]*model.Note, error) {
 		if !loaded {
+			// 退会したローカルの利用者のノート (#3207 で行ごと残る) は、モデレーター
+			// 以外には出さない。凍結の印も立っているので通常は ApplySuspended で
+			// 落ちるが、凍結を見ない経路と判定を揃えるため明示的にも落とす。
+			isMod = h.viewerIsModerator(viewer)
 			// muted-user / blocked-user / muted-channel / muted-instances は viewer 視点
 			// なので anonymous では対象外。
 			if viewer != nil && h.blockingRepo != nil {
@@ -1109,7 +1145,11 @@ func (h *Handler) newMuteBlockFilterWith(viewer *model.User, rel *requestRelatio
 		// 同じく viewer 不問で常に除外する (#1783。children/replies/renotes/mentions/
 		// search-by-tag/featured の post-fetch 経路で漏れていた)。blockedHosts が
 		// 空 (metaRepo 未配線) なら ApplyBlockedHosts は no-op。
-		for _, n := range notesfilter.ApplyBlockedHosts(notesfilter.ApplySuspended(kept), blocked) {
+		kept = notesfilter.ApplyBlockedHosts(notesfilter.ApplySuspended(kept), blocked)
+		if !isMod {
+			kept = notesfilter.ApplyDeletedLocalAuthors(kept)
+		}
+		for _, n := range kept {
 			passed[n.ID] = struct{}{}
 		}
 		return keepPassed(notes, passed), nil
@@ -1413,8 +1453,10 @@ func (h *Handler) Conversation(c *echo.Context) error {
 	// 非可視 note を hideNote stub する (upstream packMany(_, me) の hideNote 挙動、
 	// #1948-17)。note ID で突合する。
 	hidden := make(map[string]struct{})
+	viewerIsMod := h.viewerIsModerator(viewer)
 	for _, n := range notes {
-		if !h.queryService.CanSee(viewer, n) {
+		// 祖先は会話の形を保つため落とさず、退会した利用者のものは本文を伏せる。
+		if !h.queryService.CanSee(viewer, n) || (!viewerIsMod && notesfilter.IsDeletedLocalAuthor(n.User)) {
 			hidden[n.ID] = struct{}{}
 		}
 	}
@@ -1469,6 +1511,9 @@ func (h *Handler) BulkShow(c *echo.Context) error {
 			return c.JSON(http.StatusOK, []any{})
 		}
 		notes = h.queryService.FilterVisible(viewer, notes)
+		if !h.viewerIsModerator(viewer) {
+			notes = notesfilter.ApplyDeletedLocalAuthors(notes)
+		}
 		// mk-go 独自の noteIds 経路にも、一覧側と同じ ugcVisibilityForVisitor の
 		// 方針を掛ける (upstream には該当する経路が無い)。
 		notes = h.filterVisitorUGC(viewer, notes)

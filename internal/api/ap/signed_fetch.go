@@ -4,6 +4,7 @@ import (
 	"log/slog"
 	"net/http"
 
+	"github.com/elythia-network/elythia/internal/core/notesfilter"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/labstack/echo/v5"
 )
@@ -39,10 +40,15 @@ func (h *Handler) SetFetchSigner(a FetchSignerAuthenticator, delivery DeliveryGa
 // request must be signed by a remote user who may see the note (noteForSigner).
 func (h *Handler) showNoteForFetch(c *echo.Context, noteID string) *model.Note {
 	n, err := h.queryService.Show(nil, noteID)
-	if err == nil {
-		return n
+	if err != nil {
+		n = h.noteForSigner(c, noteID)
 	}
-	return h.noteForSigner(c, noteID)
+	// 退会したローカルの利用者のノート (#3207 で行もノートも残る) は連合にも
+	// 出さない。Delete(actor) を配った後なので、無いのと同じ 404 にする。
+	if n != nil && notesfilter.IsDeletedLocalAuthor(n.User) {
+		return nil
+	}
+	return n
 }
 
 // noteForSigner returns a local note that is not visible anonymously when the

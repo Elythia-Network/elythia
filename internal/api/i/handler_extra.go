@@ -13,6 +13,7 @@ import (
 	"github.com/elythia-network/elythia/internal/api/apierr"
 	"github.com/elythia-network/elythia/internal/api/jsnum"
 	"github.com/elythia-network/elythia/internal/api/pagination"
+	"github.com/elythia-network/elythia/internal/core/notesfilter"
 	"github.com/elythia-network/elythia/internal/core/notification"
 	"github.com/elythia-network/elythia/internal/core/role"
 	"github.com/elythia-network/elythia/internal/entity"
@@ -379,6 +380,16 @@ func (h *Handler) Favorites(c *echo.Context) error {
 	// PackNotes 経由で renote / reply の embed まで含めて Instance / emoji
 	// 解決を一括適用する。favorite を NoteEntity と対応づけるために note ID
 	// → index の map を作り、後段の favorite イテレートで参照する (#416)。
+	// 退会したローカルの利用者のノート (#3207 で行もノートも残る) のお気に入りは
+	// 出さない。物理削除なら note_favorite ごと消えていた行なので、項目ごと落とす。
+	kept := favs[:0:0]
+	for _, f := range favs {
+		if f.Note != nil && notesfilter.HasDeletedLocalAuthor(f.Note) {
+			continue
+		}
+		kept = append(kept, f)
+	}
+	favs = kept
 	notes := make([]*model.Note, 0, len(favs))
 	for _, f := range favs {
 		if f.Note != nil {

@@ -20,6 +20,7 @@ import (
 	corelocalfederation "github.com/elythia-network/elythia/internal/core/localfederation"
 	corenote "github.com/elythia-network/elythia/internal/core/note"
 	"github.com/elythia-network/elythia/internal/core/notedelivery"
+	"github.com/elythia-network/elythia/internal/core/notesfilter"
 	coreuser "github.com/elythia-network/elythia/internal/core/user"
 	"github.com/elythia-network/elythia/internal/core/userpack"
 	"github.com/elythia-network/elythia/internal/entity"
@@ -861,6 +862,12 @@ func (h *Handler) APIShow(c *echo.Context) error {
 	if noteID := h.localObjectID(uri, "notes"); noteID != "" {
 		n, err := h.queryService.Show(nil, noteID)
 		if err == nil && n.UserHost == nil {
+			// 退会したローカルの利用者のノートは、users/show と同じくモデレーター
+			// 以外には見つからない扱いにする (#3207 で行もノートも残る)。
+			viewer := middleware.GetUser(c)
+			if notesfilter.IsDeletedLocalAuthor(n.User) && !h.viewerIsModerator(viewer) {
+				return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_OBJECT", "No such object.", "dc94d745-1262-4e63-a17d-fecaa57efc82"))
+			}
 			return c.JSON(http.StatusOK, map[string]any{
 				"type":   "Note",
 				"object": h.packNoteForAPI(middleware.GetUser(c), n),

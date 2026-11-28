@@ -1,0 +1,68 @@
+package notesfilter
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+
+	"github.com/elythia-network/elythia/internal/model"
+)
+
+func TestIsDeletedLocalAuthor(t *testing.T) {
+	remote := "remote.example"
+	empty := ""
+	for _, tt := range []struct {
+		name string
+		user *model.User
+		want bool
+	}{
+		{"nil user", nil, false},
+		{"active local user", &model.User{ID: "u"}, false},
+		{"suspended local user", &model.User{ID: "u", IsSuspended: true}, false},
+		{"deleted local user", &model.User{ID: "u", IsDeleted: true}, true},
+		{"deleted local user with empty host", &model.User{ID: "u", IsDeleted: true, Host: &empty}, true},
+		{"deleted remote user", &model.User{ID: "u", IsDeleted: true, Host: &remote}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, IsDeletedLocalAuthor(tt.user))
+		})
+	}
+}
+
+func TestHasDeletedLocalAuthor(t *testing.T) {
+	deleted := &model.User{ID: "gone", IsDeleted: true}
+	active := &model.User{ID: "alive"}
+	for _, tt := range []struct {
+		name string
+		note *model.Note
+		want bool
+	}{
+		{"nil note", nil, false},
+		{"active author", &model.Note{User: active}, false},
+		{"author not loaded", &model.Note{}, false},
+		{"deleted author", &model.Note{User: deleted}, true},
+		{"reply to deleted author", &model.Note{User: active, Reply: &model.Note{User: deleted}}, true},
+		{"renote of deleted author", &model.Note{User: active, Renote: &model.Note{User: deleted}}, true},
+		{"reply and renote of active authors", &model.Note{User: active, Reply: &model.Note{User: active}, Renote: &model.Note{User: active}}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, HasDeletedLocalAuthor(tt.note))
+		})
+	}
+}
+
+func TestApplyDeletedLocalAuthors(t *testing.T) {
+	deleted := &model.User{ID: "gone", IsDeleted: true}
+	active := &model.User{ID: "alive"}
+	keep1 := &model.Note{ID: "keep1", User: active}
+	drop1 := &model.Note{ID: "drop1", User: deleted}
+	drop2 := &model.Note{ID: "drop2", User: active, Renote: &model.Note{User: deleted}}
+	keep2 := &model.Note{ID: "keep2", User: active}
+	in := []*model.Note{keep1, drop1, drop2, keep2}
+
+	out := ApplyDeletedLocalAuthors(in)
+
+	assert.Equal(t, []*model.Note{keep1, keep2}, out)
+	assert.Equal(t, []*model.Note{keep1, drop1, drop2, keep2}, in, "the input slice must not be overwritten")
+	assert.Empty(t, ApplyDeletedLocalAuthors(nil))
+}

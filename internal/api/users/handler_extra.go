@@ -331,7 +331,9 @@ func (h *Handler) Reactions(c *echo.Context) error {
 			// **DB 障害を not-found に丸めない** (#2792)。
 			return c.JSON(http.StatusInternalServerError, apierr.InternalError())
 		}
-		if err != nil || target == nil {
+		// 退会したローカルの利用者 (#3207 で行もリアクションも残る) は、
+		// users/show と同じく居ないものとして扱う。
+		if err != nil || target == nil || notesfilter.IsDeletedLocalAuthor(target) {
 			return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_USER", "No such user.", "27e494ba-2ac2-48e8-893b-10d4d8c2387b"))
 		}
 		// remote user は upstream でも display を制限している。

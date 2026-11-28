@@ -10,6 +10,7 @@ import (
 	"github.com/elythia-network/elythia/internal/api/meta"
 	"github.com/elythia-network/elythia/internal/config"
 	"github.com/elythia-network/elythia/internal/core/notedelivery"
+	"github.com/elythia-network/elythia/internal/core/notesfilter"
 	"github.com/elythia-network/elythia/internal/frontendutil"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
@@ -106,6 +107,11 @@ func (h *embedHandlers) Note(c *echo.Context) error {
 	// FindByID だと author が空のまま pack され、埋め込みに投稿者名が出ない。
 	note, err := h.deps.NoteRepo.FindByIDWithRelations(c.Param("note"))
 	if err != nil || note == nil || !embedNoteIsPublic(note) {
+		return h.render(c, nil)
+	}
+	// 退会したローカルの利用者のノート (#3207 で行もノートも残る) は、無いノートと
+	// 同じシェルにする。埋め込みは匿名の閲覧なので、モデレーターの例外は無い。
+	if notesfilter.HasDeletedLocalAuthor(note) {
 		return h.render(c, nil)
 	}
 	// 埋め込みは認証を伴わないので、ログインしていない閲覧者として判定する。
