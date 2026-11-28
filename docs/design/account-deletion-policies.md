@@ -48,21 +48,26 @@ backup code である。2FA・パスキー・passwordless login の有効フラ�
 失敗や未配線時にはジョブを再試行し、コンテンツの cleanup に進まない。
 再試行は冪等で、他ユーザーの資格情報や remote soft delete は変更しない。
 
-続いて従来どおり、次の cleanup をすべて実行する。
+続いて、follow/follower 行を削除する。配送を止めるためで、保持するかどうかに
+よらない。
 
-1. ノート
+次の3種類は、`soft=false` かつ `preserveAccount=true` のときは**削除しない**。
+`canPurgeAccount=false` は DB から物理削除せずに論理削除で残すための指定なので、
+アカウントの行と同じく残す。それ以外 (物理削除する場合と、リモートの利用者) は
+従来どおり削除する。
+
+1. ノート (削除する場合は、プラグインが配送先の条件として書いた値も片付ける)
 2. ページ（`PageRepository.Delete` を通し、参照ノートの `pageCount` を減らす
    #3293 の処理を維持）
 3. ドライブファイル
-4. follow/follower 行
 
 その後、`soft=false` かつ `preserveAccount=false` の場合だけ `user` 行を物理削除
 する。`preserveAccount=true` では `user` と `user_profile` を保持する。
 
 この保持は匿名化ではない。username、プロフィール、その他 `user` /
 `user_profile` に残る識別情報はそのまま保持される。さらに、最後の `user` 削除に
-伴う FK cascade が起きないため、上記4種類以外の user 子行も保持される。現行 schema
-での主な例は次のとおり。
+伴う FK cascade が起きないため、ノート・ページ・ドライブファイル以外の user 子行も
+保持される。現行 schema での主な例は次のとおり。
 
 - security / audit: `user_keypair*`、`user_publickey*`、`signin` の履歴
 - integration: user 所有の `app`
@@ -70,7 +75,41 @@ backup code である。2FA・パスキー・passwordless login の有効フラ�
   chat room/message/membership/invitation、reversi/bubble-game record、`registry_item`、
   `user_list`、role assignment、block/mute など
 
-上記の保持対象は匿名化・削除しない。保持した local user は
+上記の保持対象は匿名化・削除しない。
+
+### 保持したノートの見え方
+
+保持したノートは、モデレーター以外には見せない。退会の処理は `isDeleted` と一緒に
+`isSuspended` も立てるので、凍結した利用者のノートを除く経路 (タイムライン、
+チャンネル、ハッシュタグ、検索、注目のノート、返信・子のノート、通知、ストリーミング)
+では、もとから出ない。凍結した利用者のノートを本家と同じく返す経路には、退会の判定
+(`notesfilter.IsDeletedLocalAuthor`: `isDeleted` かつローカル) を別に掛ける。
+
+| 経路 | モデレーター以外 | モデレーター |
+|---|---|---|
+| `notes/show` とノートのページの HTML | `NO_SUCH_NOTE` | 返す |
+| `notes/show` で、返信先・引用元が退会した利用者のノート | 埋め込みの本文を伏せる (`isHidden`) | 返す |
+| `notes` (`noteIds` 指定) / `notes/show-partial-bulk` | 除く | 返す |
+| `notes/conversation` の祖先 | 本文を伏せる (`isHidden`) | 返す |
+| `notes/translate` | `CANNOT_TRANSLATE_INVISIBLE_NOTE` | 翻訳する |
+| `notes/reactions` (誰がリアクションしたか) | 退会した利用者のリアクションを除く | 返す |
+| `notes/renotes` / `notes/replies` / `notes/children` / `notes/mentions` ほか、ミュートとブロックを後から掛ける一覧 | 除く | 返す |
+| `users/notes` | 空配列 | 返す |
+| `users/reactions` | `NO_SUCH_USER` | 返す |
+| `ap/show` の自ホストの `/notes/<id>` | `NO_SUCH_OBJECT` | 返す |
+| `clips/notes` / `i/favorites` | 閲覧者を問わず除く | 除く |
+| `/notes/:id` / `/notes/:id/activity` (ActivityPub) | 404 | 404 |
+| `/embed/notes/:note` | 文脈なしのシェル | 文脈なしのシェル |
+
+クリップとお気に入りは、物理削除なら `clip_note` / `note_favorite` ごと消えていた
+行なので、モデレーターにも出さない。連合には `Delete(actor)` を配った後なので出さない。
+
+ドライブファイルは今の URL のまま残る。URL を知っていれば、オブジェクトストレージ
+からそのまま読める。オブジェクトの移動 (URL の再発行や、別のバケットへの移動) は
+別の作業にする。ノートに付いたリアクションの数・リノートの数は、退会した利用者の
+分を含んだまま変えない。
+
+保持した local user は
 admin unsuspend で復活できないが、moderator は管理目的の `users/show` で参照できる。
 非 moderator の `users/show` と ActivityPub actor / WebFinger では local user を隠す一方、
 remote user の表示と ActivityPub redirect は upstream 互換の挙動を維持する。gallery / flash /
@@ -81,7 +120,7 @@ push 登録を消したときは、Web Push の配送が読む購読キャッシ
 `userSwSubscriptions:{userId}` と、削除を実行したプロセスのメモリ上の層) も破棄
 する。物理削除で `sw_subscription` が FK cascade で消える場合も同じく破棄する。
 他のプロセスのメモリ上の層は、TTL (3 分) が切れるまで残りうる。
-cleanup 済みコンテンツを復元できる機能でもない。また、物理削除する場合も再登録防止用の
+保持したノートやドライブファイルを、利用者が取り戻せる機能でもない。また、物理削除する場合も再登録防止用の
 `used_username` は削除しない。
 
 ## queue 互換性と rollout
