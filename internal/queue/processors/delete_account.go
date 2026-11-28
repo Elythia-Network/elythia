@@ -17,6 +17,10 @@ import (
 // flags. For a non-soft (local) deletion it then physically removes the user
 // row so the account fully disappears; for a soft (remote) deletion the row is
 // kept as a tombstone to prevent resurrection on re-federation (#2230).
+//
+// A local deletion that preserves the account (canPurgeAccount=false, #3207)
+// keeps the user's notes, pages and drive files as well as the user row, and
+// only revokes credentials and removes the follow graph.
 type DeleteAccountProcessor struct {
 	noteRepo      repository.NoteRepository
 	driveFileRepo repository.DriveFileRepository
@@ -256,37 +260,14 @@ func (p *DeleteAccountProcessor) Handle(ctx context.Context, t driver.Task) erro
 		p.invalidateWebhooks()
 	}
 
-	if err := p.deleteNotes(ctx, payload.UserID); err != nil {
-		return err
-	}
-	// Soft はリモートの利用者で、配送先の条件を持つノートが無い。
-	if !payload.Soft && p.noteDelivery != nil {
-		p.noteDelivery.ForgetUser(ctx, payload.UserID)
-	}
-
-	if err := p.deletePages(ctx, payload.UserID); err != nil {
-		return err
-	}
-
-	if p.driveFileRepo != nil {
-		if err := ctx.Err(); err != nil {
+	// **アカウントを残す退会では、ノート・ページ・ドライブを消さない** (#3207)。
+	// canPurgeAccount=false は DB から物理削除せずに残すための指定で、残した
+	// ノートはモデレーター以外には見せない (core/notesfilter.IsDeletedLocalAuthor)。
+	// フォロー関係は配送を止めるために消す。ドライブのファイルは今の URL のまま
+	// 残る (オブジェクトの移動は別の作業)。
+	if payload.Soft || !payload.PreserveAccount {
+		if err := p.deleteContent(ctx, payload); err != nil {
 			return err
-		}
-		deleted, err := p.deleteDriveFiles(ctx, payload.UserID)
-		if err != nil {
-			// 中断はノートの削除と同じく Warn にする (再試行で続きから消す)。
-			if ctx.Err() != nil {
-				slog.Warn("delete-account: drive purge interrupted",
-					"userId", payload.UserID, "deleted", deleted, "err", err)
-				return err
-			}
-			slog.Error("delete-account: drive purge failed",
-				"userId", payload.UserID, "err", err)
-			return err
-		}
-		if deleted > 0 {
-			slog.Info("delete-account: drive files deleted",
-				"userId", payload.UserID, "count", deleted)
 		}
 	}
 
@@ -323,6 +304,45 @@ func (p *DeleteAccountProcessor) Handle(ctx context.Context, t driver.Task) erro
 		p.invalidatePushSubscriptions(ctx, payload.UserID)
 		p.invalidateWebhooks()
 		slog.Info("delete-account: user row deleted", "userId", payload.UserID)
+	}
+	return nil
+}
+
+// deleteContent deletes the user's notes, pages and drive files, and tells the
+// NoteDelivery plugins to forget the user's notes once the notes are gone.
+func (p *DeleteAccountProcessor) deleteContent(ctx context.Context, payload queue.DeleteAccountPayload) error {
+	if err := p.deleteNotes(ctx, payload.UserID); err != nil {
+		return err
+	}
+	// Soft はリモートの利用者で、配送先の条件を持つノートが無い。
+	if !payload.Soft && p.noteDelivery != nil {
+		p.noteDelivery.ForgetUser(ctx, payload.UserID)
+	}
+
+	if err := p.deletePages(ctx, payload.UserID); err != nil {
+		return err
+	}
+
+	if p.driveFileRepo != nil {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		deleted, err := p.deleteDriveFiles(ctx, payload.UserID)
+		if err != nil {
+			// 中断はノートの削除と同じく Warn にする (再試行で続きから消す)。
+			if ctx.Err() != nil {
+				slog.Warn("delete-account: drive purge interrupted",
+					"userId", payload.UserID, "deleted", deleted, "err", err)
+				return err
+			}
+			slog.Error("delete-account: drive purge failed",
+				"userId", payload.UserID, "err", err)
+			return err
+		}
+		if deleted > 0 {
+			slog.Info("delete-account: drive files deleted",
+				"userId", payload.UserID, "count", deleted)
+		}
 	}
 	return nil
 }
