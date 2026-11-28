@@ -847,6 +847,11 @@ func (h *Handler) translateHiddenByAuthorPrefs(viewer *model.User, n *model.Note
 		}
 		author = u
 	}
+	// 退会したローカルの利用者のノートは、モデレーター以外には翻訳させない
+	// (#3207 で行もノートも残る。notes/show が無いものとして扱うのと揃える)。
+	if notesfilter.IsDeletedLocalAuthor(author) && !h.viewerIsModerator(viewer) {
+		return true, nil
+	}
 
 	f := corenote.EmbedFacts{
 		AuthorID:       n.UserID,
@@ -926,6 +931,9 @@ func (h *Handler) ShowPartialBulk(c *echo.Context) error {
 		return c.JSON(http.StatusOK, []any{})
 	}
 	notes = h.queryService.FilterVisible(viewer, notes)
+	if !h.viewerIsModerator(viewer) {
+		notes = notesfilter.ApplyDeletedLocalAuthors(notes)
+	}
 	// 本家 show-partial-bulk は fetchDiffs で {id, reactions, reactionEmojis} の
 	// 軽量 diff のみ返す (reaction polling 用途、本文/可視性詳細は返さない)。
 	// packMany が reactions (buffered merge 込み) と reactionEmojis を解決済みなので

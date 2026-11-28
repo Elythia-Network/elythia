@@ -7,6 +7,7 @@ import (
 	"github.com/elythia-network/elythia/internal/api/apierr"
 	"github.com/elythia-network/elythia/internal/api/jsnum"
 	"github.com/elythia-network/elythia/internal/api/pagination"
+	"github.com/elythia-network/elythia/internal/core/notesfilter"
 	"github.com/elythia-network/elythia/internal/core/reaction"
 	"github.com/elythia-network/elythia/internal/entity"
 	"github.com/elythia-network/elythia/internal/misc/id"
@@ -128,6 +129,17 @@ func (h *Handler) Reactions(c *echo.Context) error {
 			return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_NOTE", "No such note.", "263fff3d-d0e1-4af4-bea7-8408059b451a"))
 		}
 		return apierr.JSONInternalError(c)
+	}
+	// 退会したローカルの利用者のリアクションは、モデレーター以外には出さない
+	// (#3207 で行もリアクションも残る)。
+	if !h.viewerIsModerator(viewer) {
+		kept := rows[:0:0]
+		for _, r := range rows {
+			if !notesfilter.IsDeletedLocalAuthor(r.User) {
+				kept = append(kept, r)
+			}
+		}
+		rows = kept
 	}
 
 	// 本家 NoteReactionEntityService.packMany は利用者を packMany (UserLite) で組む

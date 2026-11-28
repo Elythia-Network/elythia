@@ -554,6 +554,9 @@ func (h *Handler) Notes(c *echo.Context) error {
 		return apierr.JSONInternalError(c)
 	}
 	notes = notesfilter.ApplyBlockedHosts(notes, blockedHosts)
+	// 退会したローカルの利用者のノート (#3207 で行もノートも残る) は出さない。
+	// 物理削除なら clip_note ごと消えていた行なので、閲覧者を問わず落とす。
+	notes = notesfilter.ApplyDeletedLocalAuthors(notes)
 	notes = notesfilter.ApplyHardMute(h.userRepo, user, notes, h.idGen)
 	entities := h.entityPacker.PackNotes(c.Request().Context(), notes, h.idGen, h.instanceLookup(), h.emojiLookup(), h.reactionReader())
 	h.fieldRes.Apply(entities, user)

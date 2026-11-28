@@ -861,6 +861,13 @@ func (h *Handler) Notes(c *echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusOK, []any{})
 	}
+	viewer := middleware.GetUser(c)
+	// 退会したローカルの利用者のノート (#3207 で行もノートも残る) は、モデレーター
+	// 以外には居ない利用者と同じく空配列にする。凍結した利用者は本家と同じく
+	// ノートを返すので、凍結ではなく退会で見る。
+	if notesfilter.IsDeletedLocalAuthor(target.User) && !(viewer != nil && h.moderatorChecker != nil && h.moderatorChecker.IsModerator(viewer.ID)) {
+		return c.JSON(http.StatusOK, []any{})
+	}
 
 	// upstream paramDef のデフォルトに合わせる (= withFiles=false /
 	// withReplies=false / withRenotes=true / withChannelNotes=false)。
@@ -894,7 +901,6 @@ func (h *Handler) Notes(c *echo.Context) error {
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}
-	viewer := middleware.GetUser(c)
 	viewerID := ""
 	if viewer != nil {
 		viewerID = viewer.ID
