@@ -13,13 +13,15 @@ import (
 	"github.com/elythia-network/elythia/internal/queue/driver"
 )
 
-// roundTrip writes f the way mkq stores the job data and reads it back.
+// roundTrip writes f the way mkq stores the job data (MarshalJobData) and
+// reads it back (UnmarshalJobData).
 func roundTrip(t *testing.T, f framedPayload) (string, framedPayload) {
 	t.Helper()
-	data, err := json.Marshal(f)
+	data, err := f.MarshalJobData()
 	require.NoError(t, err)
 	var back framedPayload
-	require.NoError(t, json.Unmarshal(data, &back))
+	require.NoError(t, back.UnmarshalJobData(data))
+	require.NoError(t, back.readErr, "%s", data)
 	return string(data), back
 }
 
@@ -112,10 +114,10 @@ func TestFramedPayload_WritesTheShapeSelectedByCompactJobPayloads(t *testing.T) 
 // *json.MarshalerError で失敗する)、以前の形で積み直すこと。それ以外の失敗は
 // そのまま返し、積み直さない。
 func TestAddFramed_FallsBackOnInvalidEmbeddedJSON(t *testing.T) {
-	// mkq と同じく data を json.Marshal し、失敗は包んで返す。
+	// mkq と同じく data を MarshalJobData で書き、失敗は包んで返す。
 	var added []string
 	add := func(f framedPayload) error {
-		data, err := json.Marshal(f)
+		data, err := f.MarshalJobData()
 		if err != nil {
 			return fmt.Errorf("mkq: marshal payload: %w", err)
 		}
@@ -179,21 +181,4 @@ func TestTrustedFramedPayload_SkipsTheByteCheckForObjects(t *testing.T) {
 	for _, payload := range [][]byte{[]byte("hello"), []byte(`[1]`), []byte(`"s"`), {}, nil} {
 		assert.Equal(t, compactFramedPayload("t", payload), trustedFramedPayload("t", payload))
 	}
-}
-
-// 印が誤っていて JSON として読めない payload でも、mkq の Marshal の失敗で
-// 以前の形に積み直し、job を落とさない (#3614)。
-func TestAddFramed_FallsBackForAMarkedPayloadThatIsNotJSON(t *testing.T) {
-	var added []string
-	add := func(f framedPayload) error {
-		data, err := json.Marshal(f)
-		if err != nil {
-			return fmt.Errorf("mkq: marshal payload: %w", err)
-		}
-		added = append(added, string(data))
-		return nil
-	}
-	bad := []byte(`{"a":}`)
-	require.NoError(t, addFramed(trustedFramedPayload("t", bad), "t", bad, add))
-	assert.Equal(t, []string{`{"type":"t","body":"eyJhIjp9"}`}, added)
 }

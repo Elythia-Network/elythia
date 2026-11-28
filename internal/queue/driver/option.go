@@ -83,9 +83,10 @@ type EnqueueOptions struct {
 	// (CompactJobPayloads) may then skip its own check. Set it with
 	// WithVerbatimJSONPayload.
 	//
-	// 検査を飛ばすだけで、埋め込みに失敗したときの以前の形への切り替えは残る。
-	// 約束が破れていても job は落ちないが、本文が json.Marshal に書き直されて
-	// バイト列が変わりうるので、約束できる payload にだけ付ける。
+	// **mkq も検査し直さない** (#4274)。mkq は data を mkqdriver の
+	// MarshalJobData で書き、印の付いた payload はそのまま継ぎ足す。約束が破れて
+	// いれば壊れた data が Redis に載るので、約束できる payload にだけ付ける
+	// (今は配送と受信。FuzzActivityBodyRoundTrip が確かめる)。
 	VerbatimJSONPayload bool
 }
 

@@ -14,8 +14,19 @@ package mkqdriver
 
 import (
 	"encoding/json"
+	"slices"
+
+	"github.com/elythia-network/mkq"
 
 	"github.com/elythia-network/elythia/internal/queue/driver"
+)
+
+// mkq は data の読み書きにこの 2 つのメソッドを使い、json.Marshal /
+// json.Unmarshal を通さない (#4274)。名前が変わって黙って使われなくなるのを
+// ここで止める。
+var (
+	_ mkq.JobDataMarshaler   = framedPayload{}
+	_ mkq.JobDataUnmarshaler = (*framedPayload)(nil)
 )
 
 // framedPayload wraps the driver-level (taskType, []byte) tuple into
@@ -45,13 +56,81 @@ import (
 // 別の key なら古い版は知らない key として無視し、本文の無い job として扱う
 // (どうなるかは docs/divergence/config.md)。
 //
-// **JSON のメソッド (MarshalJSON / UnmarshalJSON) を持たせない。** mkq は data を
-// json.Marshal / json.Unmarshal で読み書きするので、メソッドを挟むとその出力を
-// encoding/json がもう一度走査する。field のままなら本文の走査は 1 回で済む。
+// **JSON のメソッド (MarshalJSON / UnmarshalJSON) を持たせない。** json.Marshal は
+// メソッドの出力をもう一度走査する。mkq が data を読み書きする口は、mkq の
+// JobDataMarshaler / JobDataUnmarshaler (MarshalJobData / UnmarshalJobData) で
+// 受ける (#4274)。
 type framedPayload struct {
 	Type     string          `json:"type"`
 	Body     []byte          `json:"body,omitempty"`
 	BodyJSON json.RawMessage `json:"bodyJson,omitempty"`
+
+	// trusted marks a BodyJSON the caller promised to be valid JSON written
+	// the way encoding/json writes it (driver.WithVerbatimJSONPayload), so
+	// MarshalJobData embeds it without the check json.Marshal makes.
+	trusted bool
+
+	// readErr is the error json.Unmarshal returned for job data that
+	// UnmarshalJobData could not read. The worker fails the job with it
+	// (newDispatchHandler); the inspector lists the job without its data
+	// (unreadableJobData).
+	readErr error
+}
+
+// MarshalJobData implements mkq.JobDataMarshaler. It writes the same bytes as
+// json.Marshal(f).
+//
+// **約束された payload だけ、検査せずに継ぎ足す** (#4274)。配送と受信の payload は
+// MarshalCompactJSON が encoding/json と同じ書き方で組み立て、本文は投稿ごとに
+// 1 度 json.Valid を通している。json.Marshal に渡すと、宛先の数だけ全体を
+// 検査し直す (日本語の 16KB の本文で 1 件あたり約 60µs)。約束の無い payload は
+// 今までどおり json.Marshal に任せ、失敗したら addFramed が以前の形に戻す。
+func (f framedPayload) MarshalJobData() ([]byte, error) {
+	if !f.trusted || !f.embedded() || len(f.Body) > 0 {
+		return json.Marshal(f)
+	}
+	typ, err := json.Marshal(f.Type)
+	if err != nil {
+		return nil, err
+	}
+	out := append([]byte(`{"type":`), typ...)
+	out = append(out, `,"bodyJson":`...)
+	// 容量を足し算で求めると CodeQL が overflow を指摘する
+	// (go/allocation-size-overflow、queue の appendActivityBody と同じ)。
+	out = slices.Grow(out, len(f.BodyJSON))
+	out = append(out, f.BodyJSON...)
+	return append(out, '}'), nil
+}
+
+// UnmarshalJobData implements mkq.JobDataUnmarshaler. Data json.Unmarshal
+// reads gives the same result; the bodyJson value is not validated, so data
+// json.Unmarshal rejects only inside bodyJson is read as well. Data that
+// cannot be read at all is kept as is in Body, with the error in readErr, and
+// UnmarshalJobData returns nil.
+//
+// MarshalJobData と json.Marshal は bodyJson を最後の欄に書くので、その中身は
+// 検査せずに切り出す (driver.SplitTrailingField)。それ以外の形 (以前の base64 の
+// 形、BullMQ など他の書き手のジョブ) と、途中で切れた data は json.Unmarshal で
+// 読む。中身は task の payload で、配送と受信は自分の UnmarshalJSON で読む。
+//
+// **読めない data でもエラーを返さない** (#4274)。mkq の
+// ListJobs は 1 件の失敗で全体を返さないので、返すと管理画面の一覧のその
+// ページが丸ごと読めなくなる。一覧には、その 1 件を中身を出さずに載せる
+// (unreadableJobData。task type は Job.name に落ちる)。worker は readErr で job を
+// 失敗にするので、処理の扱いは以前 (mkq の buildJob の失敗) と同じ。
+func (f *framedPayload) UnmarshalJobData(data []byte) error {
+	if head, _, value, ok := driver.SplitTrailingField(data, "bodyJson"); ok {
+		// head が読めなければ data 全体も読めないので、下の json.Unmarshal に
+		// 任せる。
+		if json.Unmarshal(head, f) == nil {
+			f.BodyJSON = value
+			return nil
+		}
+	}
+	if err := json.Unmarshal(data, f); err != nil {
+		*f = framedPayload{Body: data, readErr: err}
+	}
+	return nil
 }
 
 // newFramedPayload frames payload for writing: the #3614 shape when
@@ -79,10 +158,13 @@ func framePayload(taskType string, payload []byte, verbatim bool) framedPayload 
 // check, for a payload the caller marked with driver.WithVerbatimJSONPayload.
 //
 // 検査は飛ばすが、オブジェクトの形かどうかだけは見る (1 バイト目で足りる)。
-// 約束が破れていて mkq の Marshal が失敗したときは、addFramed が以前の形に戻す。
+// **mkq も検査し直さない** (MarshalJobData、#4274)。約束が破れていれば、壊れた
+// data がそのまま Redis に載る。印を付けるのは、どの枝でも encoding/json が書くか
+// json.Valid を通した値を継ぎ足す配送と受信の payload (MarshalJSON) だけで、
+// FuzzActivityBodyRoundTrip がそれを確かめる。
 func trustedFramedPayload(taskType string, payload []byte) framedPayload {
 	if len(payload) > 0 && payload[0] == '{' {
-		return framedPayload{Type: taskType, BodyJSON: json.RawMessage(payload)}
+		return framedPayload{Type: taskType, BodyJSON: json.RawMessage(payload), trusted: true}
 	}
 	return compactFramedPayload(taskType, payload)
 }
@@ -105,9 +187,10 @@ func compactFramedPayload(taskType string, payload []byte) framedPayload {
 // addFramed hands framed to add, and retries with the legacy shape when add
 // fails because the embedded payload turned out not to be valid JSON.
 //
-// 文法の検査は mkq の json.Marshal に任せている (driver.ClassifyJSONEmbedding)
-// ので、埋め込みの候補が JSON として読めなければ、ここで以前の形に戻す。Marshal は
-// Redis に触る前に失敗するので、二重に積むことは無い。
+// 印の無い payload の文法の検査は、MarshalJobData の json.Marshal に任せている
+// (driver.ClassifyJSONEmbedding) ので、埋め込みの候補が JSON として読めなければ、
+// ここで以前の形に戻す。Marshal は Redis に触る前に失敗するので、二重に積むことは
+// 無い。
 func addFramed(framed framedPayload, taskType string, payload []byte, add func(framedPayload) error) error {
 	err := add(framed)
 	if err != nil && framed.embedded() && driver.IsInvalidRawJSON(err) {
