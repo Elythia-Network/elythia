@@ -72,9 +72,10 @@ func publishSync[T any](bus Bus, topic, sender string, inv T) {
 // already dropped its own entries. A message that cannot be decoded calls
 // malformed, which must drop the whole cache.
 //
-// When bus can report that its receive queue dropped messages of topic
-// (event.PubSubService), malformed is also called then: the dropped messages
-// cannot be named, so the whole cache goes, as on the sending side.
+// When bus can report that its receive queue dropped messages of topic, or
+// that messages may have been missed while its subscription connection was
+// replaced (event.PubSubService), malformed is also called then: the lost
+// messages cannot be named, so the whole cache goes, as on the sending side.
 func subscribe[T any](bus Bus, topic, sender string, apply func(T), malformed func()) func() {
 	handler := func(raw []byte) {
 		var msg Message[T]
@@ -90,8 +91,9 @@ func subscribe[T any](bus Bus, topic, sender string, apply func(T), malformed fu
 		apply(msg.Inv)
 	}
 	if ob, ok := bus.(overflowBus); ok {
-		// 受け側の待ち行列が溢れて捨てた通知も、送る側の溢れと同じく全体を
-		// 捨てて埋める (黙って捨てると、その分は TTL まで古いまま)。
+		// 受け側の待ち行列が溢れて捨てた通知と、購読の接続を繋ぎ直す間に届かな
+		// かった通知も、送る側の溢れと同じく全体を捨てて埋める (黙って捨てると、
+		// その分は TTL まで古いまま。#4295)。
 		return ob.SubscribeWithOverflow(context.Background(), topic, handler, malformed)
 	}
 	return bus.Subscribe(context.Background(), topic, handler)

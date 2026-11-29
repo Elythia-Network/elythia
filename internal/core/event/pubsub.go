@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -95,6 +96,24 @@ type PubSubService struct {
 	// テストで縮める。
 	confirmTimeout time.Duration
 
+	// lost は、購読の接続を作り直したときに購読していたトピック。新しい接続で
+	// SUBSCRIBE が効いた応答が届いたら、溢れの関数を呼ぶ (作り直すまでの間の
+	// 通知を取りこぼしているため)。
+	lost map[string]*topicSubscription
+	// recreations は購読の接続を作り直した回数 (テストと診断のため)。
+	recreations uint64
+	// receivers は動いている receive の goroutine の数 (テストが、古い接続の
+	// goroutine が残らないことを見る)。
+	receivers atomic.Int32
+	// lastReceived は、Redis から最後に何か (メッセージか購読の応答) を受け取った
+	// 時刻を、created からの経過 (ナノ秒) で持つ。壁時計で持つと、NTP で時計が
+	// 戻ったときに待機中の確認が遅れる (created の差は monotonic な時計で測る)。
+	lastReceived atomic.Int64
+	created      time.Time
+	// probeInterval は、待機中に接続を確かめる間隔 (0 なら defaultProbeInterval)。
+	// テストで縮める。
+	probeInterval time.Duration
+
 	// overflowMinInterval は、溢れの関数を続けて呼ぶときの最小の間隔
 	// (0 なら defaultOverflowMinInterval)。テストで縮める。
 	overflowMinInterval time.Duration
@@ -115,11 +134,11 @@ type topicSubscription struct {
 	pending  [][]byte
 	draining bool
 	dropped  uint64
-	// overflow は待ち行列が溢れて捨てたときに呼ぶもの (SubscribeWithOverflow、
-	// ハンドラの id ごと)。呼び出しはトピックごとに高々 1 つの goroutine
-	// (runOverflow) が順に行う。overflowRunning はその goroutine が居る印、
-	// overflowDirty は「最後に関数を呼び始めた後に捨てた」印で、立っていれば
-	// 呼び終えた後にもう一周する。
+	// overflow は待ち行列が溢れて捨てたとき、または繋ぎ直しで取りこぼしたかも
+	// しれないときに呼ぶもの (SubscribeWithOverflow、ハンドラの id ごと)。
+	// 呼び出しはトピックごとに高々 1 つの goroutine (runOverflow) が順に行う。
+	// overflowRunning はその goroutine が居る印、overflowDirty は「最後に関数を
+	// 呼び始めた後に捨てた」印で、立っていれば呼び終えた後にもう一周する。
 	overflow        map[uint64]func()
 	overflowRunning bool
 	overflowDirty   bool
@@ -141,6 +160,8 @@ func NewPubSubService(client *redis.Client, prefix string) *PubSubService {
 		barriers:   make(map[string]chan struct{}),
 
 		unconfirmed: make(map[string]unconfirmedChannel),
+		lost:        make(map[string]*topicSubscription),
+		created:     time.Now(),
 	}
 }
 
@@ -232,7 +253,9 @@ func (p *PubSubService) PublishMany(ctx context.Context, channels []string, payl
 // まとめて SUBSCRIBE し直す (PubSub.resubscribe)。ただし覚えるのは送った後なので、
 // 送った呼び出しの中で繋ぎ直すと、そのチャネルだけは張り直されない。syncLoop が
 // Redis の応答で確かめて送り直す。繋ぎ直しの間に PUBLISH されたものが届かないのは、
-// PSUBSCRIBE で受けていたときと同じ。
+// PSUBSCRIBE で受けていたときと同じで、溢れの関数を持つ購読者にはそれを知らせる
+// (onSubscription、#4295)。書き込みは通るのに応答が返らない接続は go-redis が
+// 繋ぎ直さないので、syncLoop が気付いて PubSub ごと作り直す (recreate)。
 func (p *PubSubService) start() {
 	p.startOnce.Do(func() {
 		ps := p.client.Subscribe(context.Background())
@@ -246,7 +269,7 @@ func (p *PubSubService) start() {
 		}
 		p.ps = ps
 		p.mu.Unlock()
-		go p.receive(msgs)
+		p.startReceive(ps, msgs)
 		go p.syncLoop(ps)
 	})
 }
@@ -262,7 +285,10 @@ func (p *PubSubService) Subscribe(ctx context.Context, channel string, handler f
 }
 
 // SubscribeWithOverflow is Subscribe with a function called when messages of
-// the channel were dropped because its queue was full. onOverflow runs on its
+// the channel were dropped because its queue was full, or may have been missed
+// because the subscription connection was replaced (go-redis reconnected, or
+// the service replaced a connection Redis stopped answering on; called once the
+// channel is subscribed again). onOverflow runs on its
 // own goroutine, possibly concurrently with handler, and never concurrently
 // with itself: per topic one goroutine calls the functions, and drops that
 // happen while it is calling them make it call them once more afterwards, at
@@ -447,14 +473,30 @@ func resubscribeDelay(misses int) time.Duration {
 // 送ろうとしたチャネルはまだ覚えていないので張り直されない。後に送る印の応答は
 // 新しい接続で正常に返るので、印だけでは取り違える。印の応答までに subscribe の
 // 応答が来なかったチャネルは送り直す (go-redis は覚え済みなので重ねても同じ)。
+//
+// **待機中も、probeInterval ごとに同じ印を送って接続を確かめる (#4295)。** go-redis の
+// health check は PING の書き込みが失敗したときだけ繋ぎ直すので、書き込みは通るのに
+// 応答が返らない接続 (半開き) では、購読が黙って止まったままになる。印の応答が
+// 続けて unansweredBeforeRecreate 回返らず、購読ではない通常の接続では Redis が
+// PING に応答し、その後に送った印も返らないなら、PubSub を作り直す (recreate)。通常の接続でも応答しないのは
+// Redis 自体が詰まっているときで、作り直しても配信は戻らない。
 func (p *PubSubService) syncLoop(ps *redis.PubSub) {
 	retry := time.NewTimer(time.Hour)
 	retry.Stop()
 	defer retry.Stop()
+	probe := time.NewTimer(p.probeEvery())
+	defer probe.Stop()
+	// unanswered は、書き込みは通ったのに印の応答が返らなかった回数 (続けて)。
+	// streak は、確かめられないまま作り直した回数 (作り直しの間隔を広げる)。
+	var unanswered, streak int
+	var nextRecreate time.Time
 	for {
+		probing := false
 		select {
 		case <-p.wake:
 		case <-retry.C:
+		case <-probe.C:
+			probing = true
 		case <-p.done:
 			return
 		}
@@ -509,6 +551,25 @@ func (p *PubSubService) syncLoop(ps *redis.PubSub) {
 			}
 			p.acks = acks
 		}
+		// 確かめる周でなければ、待機中の確認が要るかを見る。何も購読していない
+		// (取りこぼすものが無い) か、最近 Redis から何かを受け取っている (接続は
+		// 読めている) 間は送らない。応答が返らなかった直後は、すぐもう 1 回送る。
+		//
+		// **既知の限界**: 印を送り始めた後は、メッセージが届き続けていても印の応答で
+		// 判断する。購読の接続だけに 2 秒を超える遅れ (Redis 側の出力の詰まり) が続くと、
+		// 接続は生きていても作り直す。詰まりが続けば Redis が出力バッファの上限で
+		// 接続を切るので、結果はほぼ同じになる。
+		if acks == nil && probing && unanswered == 0 {
+			idle := time.Since(p.created) - time.Duration(p.lastReceived.Load())
+			switch {
+			case len(p.subscribed) == 0:
+				probing = false
+				probe.Reset(p.probeEvery())
+			case idle < p.probeEvery():
+				probing = false
+				probe.Reset(p.probeEvery() - idle)
+			}
+		}
 		p.mu.Unlock()
 
 		if p.beforeSync != nil {
@@ -528,65 +589,150 @@ func (p *PubSubService) syncLoop(ps *redis.PubSub) {
 		// 拒まれ続けるチャネルと同じコマンドに入れたチャネルまで張られなくなる。
 		// 新しいチャネルの中に拒まれるものがあっても、一緒に抜けた分は次の周で
 		// 1 つずつ送り直されて効く。
+		//
+		// **送れなかったら、残りは送らない。** 送信の失敗は Redis が拒んだのではなく
+		// 接続が無いということで、go-redis は 1 つ送るたびに接続を張り直そうとする
+		// (繋がらない間は 1 つごとに dial の上限まで待つ)。作り直した直後は全チャネルが
+		// ここに来るので、数百のチャネルを 1 つずつ試すと周が長く止まり、Redis へ接続の
+		// 試みを積む (#4295 の敵対的レビュー 1 周目)。失敗した Subscribe も go-redis は
+		// 覚えるので、繋がれば張り直される。残りは確かめられないまま、次の周で送り直す。
 		for _, ch := range resend {
-			_ = ps.Subscribe(ctx, ch)
+			if err := ps.Subscribe(ctx, ch); err != nil {
+				break
+			}
 		}
-		if acks == nil {
+		if acks == nil && !probing {
 			continue
 		}
 
-		confirmed := p.confirmSubscribed(ps)
-		p.mu.Lock()
-		p.acks = nil
-		var warn []string
-		for ch, ok := range acks {
-			if ok {
-				continue
-			}
-			// 回数は Redis が応答したのに抜けていたときだけ増やす。応答しなかった
-			// 周で増やすと、障害の後の送り直しが無駄に遅れる。
-			n := max(misses[ch], 1)
-			if confirmed && misses[ch] > 0 {
-				n = misses[ch] + 1
-			}
-			d := resubscribeDelay(n)
-			if !confirmed {
-				d = max(d, resubscribeAfterTimeout)
-			}
-			p.unconfirmed[ch] = unconfirmedChannel{misses: n, next: time.Now().Add(d)}
-			if confirmed && n == resubscribeWarnAt {
-				warn = append(warn, ch)
-			}
+		result := p.confirmSubscribed(ps)
+		confirmed := result == confirmAnswered
+		if acks == nil {
+			p.recordConfirmation(confirmed)
+		} else {
+			p.settleConfirmation(acks, misses, waiting, confirmed, retry)
 		}
-		var release []*topicSubscription
-		for _, w := range waiting {
-			// Redis が応答しているのに購読が抜けたトピックは、送り直して確かめる
-			// まで待たせる (戻った直後の PUBLISH を取りこぼさない)。
-			if confirmed && !p.closed && p.subs[w.channel] == w.ts {
-				if _, lost := p.unconfirmed[w.channel]; lost {
-					p.waiting = append(p.waiting, w)
+
+		switch result {
+		case confirmAnswered:
+			unanswered, streak = 0, 0
+			nextRecreate = time.Time{}
+			probe.Reset(p.probeEvery())
+		case confirmNotSent:
+			// 書き込みが失敗したなら、go-redis が自分で繋ぎ直す (半開きではない)。
+			// Redis が止まっているときもここに来るので、作り直さない。
+			unanswered = 0
+			probe.Reset(p.probeEvery())
+		case confirmUnanswered:
+			unanswered++
+			wait := time.Until(nextRecreate)
+			switch {
+			case unanswered < unansweredBeforeRecreate:
+				probe.Reset(0)
+			case wait > 0:
+				// 作り直しても応答しなかった後は、間隔を空けてから確かめ直す
+				// (Redis 自体が応答しないときに、接続を張り直し続けない)。
+				probe.Reset(wait)
+			case !p.redisAnswers():
+				// 通常の接続でも応答しないなら、詰まっているのは Redis 自体 (CLIENT
+				// PAUSE、重い処理、瞬断)。作り直すと、TCP が生きていれば失わずに済んだ
+				// 配信を失い、溢れの関数で全プロセスが同時にキャッシュを捨てるので、
+				// 間隔を置いて確かめ直す。
+				//
+				// **既知の限界**: 通常の接続のプールに、黙って捨てられる古い接続が
+				// 残っていると、PING はその接続で期限切れになり、作り直しがこの間隔
+				// (30 秒) ずつ遅れうる。go-redis は期限切れの接続を捨てるので、次は
+				// 新しい接続で確かめられる。
+				probe.Reset(p.probeEvery())
+			default:
+				// 通常の接続が応答した後に、もう一度印を送る。詰まりが PING の待ちの
+				// 途中で解けたなら、購読の接続も応答する (作り直さない)。応答しない
+				// ときだけ、購読の接続だけが止まっている。
+				//
+				// **既知の限界**: PING が返った直後に Redis 全体の詰まり (CLIENT PAUSE
+				// など) が始まると、この印も上限 (2 秒) まで返らず、購読の接続は生きて
+				// いるのに作り直す。窓は印を待つ間の最大約 2 秒。
+				switch p.confirmSubscribed(ps) {
+				case confirmAnswered:
+					p.recordConfirmation(true)
+					unanswered, streak = 0, 0
+					nextRecreate = time.Time{}
+					probe.Reset(p.probeEvery())
+					continue
+				case confirmNotSent:
+					// 書き込めなかったなら go-redis が自分で繋ぎ直すので、作り直すと
+					// 溢れの関数とログが 1 回ずつ余分に増えるだけになる。
+					unanswered = 0
+					probe.Reset(p.probeEvery())
 					continue
 				}
+				ps = p.recreate(ps)
+				if ps == nil {
+					return
+				}
+				unanswered = 0
+				streak++
+				nextRecreate = time.Now().Add(p.recreateDelay(streak))
+				probe.Reset(p.probeEvery())
 			}
-			release = append(release, w.ts)
 		}
-		var next time.Time
-		for _, u := range p.unconfirmed {
-			if next.IsZero() || u.next.Before(next) {
-				next = u.next
+	}
+}
+
+// settleConfirmation records the outcome of a round that sent SUBSCRIBEs:
+// which channels Redis did not confirm (sent again later), which waiting
+// topics are released, and whether Redis confirmed at all.
+func (p *PubSubService) settleConfirmation(acks map[string]bool, misses map[string]int, waiting []waiter, confirmed bool, retry *time.Timer) {
+	p.mu.Lock()
+	p.acks = nil
+	var warn []string
+	for ch, ok := range acks {
+		if ok {
+			continue
+		}
+		// 回数は Redis が応答したのに抜けていたときだけ増やす。応答しなかった
+		// 周で増やすと、障害の後の送り直しが無駄に遅れる。
+		n := max(misses[ch], 1)
+		if confirmed && misses[ch] > 0 {
+			n = misses[ch] + 1
+		}
+		d := resubscribeDelay(n)
+		if !confirmed {
+			d = max(d, resubscribeAfterTimeout)
+		}
+		p.unconfirmed[ch] = unconfirmedChannel{misses: n, next: time.Now().Add(d)}
+		if confirmed && n == resubscribeWarnAt {
+			warn = append(warn, ch)
+		}
+	}
+	var release []*topicSubscription
+	for _, w := range waiting {
+		// Redis が応答しているのに購読が抜けたトピックは、送り直して確かめる
+		// まで待たせる (戻った直後の PUBLISH を取りこぼさない)。
+		if confirmed && !p.closed && p.subs[w.channel] == w.ts {
+			if _, lost := p.unconfirmed[w.channel]; lost {
+				p.waiting = append(p.waiting, w)
+				continue
 			}
 		}
-		p.mu.Unlock()
-		for _, ts := range release {
-			close(ts.ready)
+		release = append(release, w.ts)
+	}
+	var next time.Time
+	for _, u := range p.unconfirmed {
+		if next.IsZero() || u.next.Before(next) {
+			next = u.next
 		}
-		for _, ch := range warn {
-			slog.Warn("pubsub: Redis keeps not subscribing a channel (refused by an ACL?); sending it again less often", "channel", ch)
-		}
-		p.recordConfirmation(confirmed)
-		if !next.IsZero() {
-			retry.Reset(max(time.Until(next), 0))
-		}
+	}
+	p.mu.Unlock()
+	for _, ts := range release {
+		close(ts.ready)
+	}
+	for _, ch := range warn {
+		slog.Warn("pubsub: Redis keeps not subscribing a channel (refused by an ACL?); sending it again less often", "channel", ch)
+	}
+	p.recordConfirmation(confirmed)
+	if !next.IsZero() {
+		retry.Reset(max(time.Until(next), 0))
 	}
 }
 
@@ -598,6 +744,20 @@ func (p *PubSubService) isClosed() bool {
 	return p.closed
 }
 
+// confirmResult is the outcome of confirmSubscribed.
+type confirmResult int
+
+const (
+	// confirmAnswered: Redis answered the barrier within confirmWait.
+	confirmAnswered confirmResult = iota
+	// confirmNotSent: the barrier could not be written (go-redis replaces the
+	// connection itself), or the service is closed.
+	confirmNotSent
+	// confirmUnanswered: the barrier was written but no answer came within
+	// confirmWait.
+	confirmUnanswered
+)
+
 // confirmSubscribed waits until Redis has applied every command sent before it
 // on ps and reports whether it did within confirmWait.
 //
@@ -608,11 +768,11 @@ func (p *PubSubService) isClosed() bool {
 // 応答と区別できない。購読していないチャネルの UNSUBSCRIBE は、何も変えずに
 // 応答だけ返す。印を送る前に繋ぎ直しが起きても、go-redis は新しい接続で先に
 // SUBSCRIBE し直してから印を送るので、印の応答は購読が効いたことを表す。
-func (p *PubSubService) confirmSubscribed(ps *redis.PubSub) bool {
+func (p *PubSubService) confirmSubscribed(ps *redis.PubSub) confirmResult {
 	p.mu.Lock()
 	if p.closed {
 		p.mu.Unlock()
-		return false
+		return confirmNotSent
 	}
 	p.barrierSeq++
 	// NUL を含む名前は、トピックの名前 (購読される実在のチャネル) と重ならない。
@@ -630,14 +790,117 @@ func (p *PubSubService) confirmSubscribed(ps *redis.PubSub) bool {
 	ctx, cancel := context.WithTimeout(context.Background(), p.confirmWait())
 	defer cancel()
 	if err := ps.Unsubscribe(ctx, token); err != nil {
-		return false
+		return confirmNotSent
 	}
 	select {
 	case <-ack:
-		return !p.isClosed()
+		if p.isClosed() {
+			return confirmNotSent
+		}
+		return confirmAnswered
 	case <-ctx.Done():
-		return false
+		return confirmUnanswered
 	}
+}
+
+// Detecting a subscription connection that takes writes but never answers
+// (#4295). While idle, syncLoop sends its barrier once per probe interval (not
+// when Redis sent anything within it); after unansweredBeforeRecreate
+// unanswered barriers in a row it replaces the PubSub, provided Redis answers a
+// PING on a regular connection and one more barrier sent after it goes
+// unanswered too. When the new connection
+// does not answer either, the next replacement waits recreateDelay.
+//
+// 30 秒は、半開きに気付くまでの上限 (約 30 + 2 × 3 秒と PING の 1 往復) と、待機中に足すコマンドの
+// 数 (1 サービスあたり毎分 2 回。go-redis の health check の PING は毎分 20 回) の
+// 釣り合いで決めた。印の応答も go-redis の health check には「受け取った」と数えられ、
+// その分の PING が減るので、待機中のコマンドの総数はほぼ変わらない (#4295 で実測)。
+// 気付くまでの間に取りこぼしたキャッシュの無効化 (cachebus) は、作り直した後に溢れの
+// 関数で埋まるので、ここを縮めて得られるのは主に stream: の配信が戻るまでの時間。
+// 2 回にするのは、1 回だけ遅れた応答 (Redis の一時的な詰まり) で、張っている購読を
+// 捨てないため。
+const (
+	defaultProbeInterval     = 30 * time.Second
+	unansweredBeforeRecreate = 2
+	maxRecreateInterval      = 5 * time.Minute
+)
+
+func (p *PubSubService) probeEvery() time.Duration {
+	if p.probeInterval > 0 {
+		return p.probeInterval
+	}
+	return defaultProbeInterval
+}
+
+// redisAnswers reports whether Redis answers a PING on a regular (not
+// subscribed) connection within confirmWait.
+func (p *PubSubService) redisAnswers() bool {
+	ctx, cancel := context.WithTimeout(context.Background(), p.confirmWait())
+	defer cancel()
+	return p.client.Ping(ctx).Err() == nil
+}
+
+// recreateDelay returns how long to wait before replacing the connection again
+// after streak replacements in a row that Redis did not answer on.
+func (p *PubSubService) recreateDelay(streak int) time.Duration {
+	d := p.probeEvery()
+	for i := 1; i < streak && d < maxRecreateInterval; i++ {
+		d *= 2
+	}
+	return min(d, maxRecreateInterval)
+}
+
+// recreate replaces the subscription connection old with a new PubSub and
+// makes syncLoop subscribe every topic on it again. It returns the new PubSub,
+// or nil when the service was closed.
+//
+// **go-redis に繋ぎ直させる口は無いので、PubSub ごと作り直す。** 古い PubSub を
+// Close すると、読み取りで止まっている受信も接続を閉じられて抜け、その receive の
+// goroutine も終わる。購読の状態 (subscribed) は空に戻し、購読者のいるトピックを
+// 全部 dirty にして、いつもの周で SUBSCRIBE を送って確かめさせる。作り直すまでの間に
+// 届かなかった通知は取り戻せないので、新しい接続で SUBSCRIBE が効いたトピックから
+// 溢れの関数を呼ぶ (onSubscription、lost)。効く前に呼ぶと、捨てた後に読み直した
+// キャッシュへ、まだ届かない通知の分が古いまま残りうる。
+//
+// **既知の限界**: 作り直した後は全チャネルを 1 つの SUBSCRIBE で送るので、ACL で
+// 拒まれるチャネルが 1 つでもあると、コマンドごと拒まれて全チャネルが抜け、1 つずつ
+// 送り直して効くまでの約 50ms は何も届かない。作り直すたびに ACL の警告も出る。
+// go-redis の繋ぎ直し (resubscribe) も同じ形で、ACL はチャネルを接頭辞の単位で許す
+// 前提にしている (start のコメント)。
+func (p *PubSubService) recreate(old *redis.PubSub) *redis.PubSub {
+	// ChannelWithSubscriptions の受信は、すぐ接続を張りにいく。Close と重なったら、
+	// 捨てるだけの PubSub に dial させない (下でもう一度見るのは、その間に閉じたとき)。
+	if p.isClosed() {
+		return nil
+	}
+	ps := p.client.Subscribe(context.Background())
+	msgs := ps.ChannelWithSubscriptions()
+	p.mu.Lock()
+	if p.closed {
+		p.mu.Unlock()
+		_ = ps.Close()
+		return nil
+	}
+	p.ps = ps
+	p.recreations++
+	n := len(p.subs)
+	clear(p.lost)
+	for ch := range p.subscribed {
+		p.dirty[ch] = struct{}{}
+		if ts, ok := p.subs[ch]; ok {
+			p.lost[ch] = ts
+		}
+	}
+	clear(p.subscribed)
+	clear(p.unconfirmed)
+	p.wakeSync()
+	p.mu.Unlock()
+	p.startReceive(ps, msgs)
+	if err := old.Close(); err != nil {
+		slog.Debug("pubsub: closing the replaced subscription failed", "prefix", p.prefix, "error", err)
+	}
+	slog.Warn("pubsub: Redis did not answer on the subscription connection; opened a new one and subscribing again", "prefix", p.prefix, "topics", n)
+	return ps
 }
 
 // receive routes every message of the subscription to its topic.
@@ -645,16 +908,24 @@ func (p *PubSubService) confirmSubscribed(ps *redis.PubSub) bool {
 // **ここでハンドラを呼ばない。** 受信は全トピックで 1 本なので、ハンドラを
 // 待つと遅いトピック 1 つで全体の配信が止まる。トピックの待ち行列へ積んで、
 // 配るのはトピックごとの drain に任せる。
-func (p *PubSubService) receive(msgs <-chan any) {
+func (p *PubSubService) receive(ps *redis.PubSub, msgs <-chan any) {
+	defer p.receivers.Add(-1)
 	for m := range msgs {
+		p.lastReceived.Store(int64(time.Since(p.created)))
 		switch m := m.(type) {
 		case *redis.Message:
 			p.enqueue(m.Channel, []byte(m.Payload))
 		case *redis.Subscription:
-			p.onSubscription(m)
+			p.onSubscription(ps, m)
 		}
 	}
 	slog.Debug("pubsub subscription closed", "prefix", p.prefix)
+}
+
+// startReceive starts the receive goroutine of ps.
+func (p *PubSubService) startReceive(ps *redis.PubSub, msgs <-chan any) {
+	p.receivers.Add(1)
+	go p.receive(ps, msgs)
 }
 
 // onSubscription records a reply of Redis to SUBSCRIBE / UNSUBSCRIBE: the
@@ -670,9 +941,25 @@ func (p *PubSubService) receive(msgs <-chan any) {
 // 確認の間に届くと、新しい接続では張られていないチャネルを「購読した」と数えうる。
 // 印のタイムアウトと繋ぎ直しが同時に起きたときだけの狭い経路で、次に繋ぎ直せば
 // go-redis が張り直す。
-func (p *PubSubService) onSubscription(m *redis.Subscription) {
+//
+// **subscribe の応答で、繋ぎ直しによる取りこぼしにも気付く (#4295)。** go-redis は
+// 接続が切れると (Redis の再起動、CLIENT KILL)、新しい接続で覚えているチャネルを
+// まとめて SUBSCRIBE し直す。その応答は syncLoop が送っていないチャネルへの
+// subscribe として届くので、そのトピックの溢れの関数を呼ぶ (切れていた間の通知は
+// 届かない)。応答が届くのは購読が効いた後なので、呼ぶのが早すぎることはない。
+// 確かめる途中のチャネル (acks) は、新しいトピックか抜けて送り直しているもので、
+// まだ購読者へ配れていなかったので数えない。印の待ちがタイムアウトした後に遅れて
+// 届いた応答も数えるが、余分にキャッシュを捨てるだけで済む。
+func (p *PubSubService) onSubscription(ps *redis.PubSub, m *redis.Subscription) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
+	// 作り直した後に古い接続から届いた応答は、新しい接続の状態ではない。
+	if p.ps != ps {
+		return
+	}
+	if m.Kind == "subscribe" {
+		p.noteResubscribedLocked(m.Channel)
+	}
 	if _, ok := p.acks[m.Channel]; ok {
 		p.acks[m.Channel] = m.Kind == "subscribe"
 		return
@@ -686,6 +973,51 @@ func (p *PubSubService) onSubscription(m *redis.Subscription) {
 	}
 }
 
+// noteResubscribedLocked calls the overflow functions of the topic of prefixed
+// when Redis subscribed it again after a reconnection (see onSubscription).
+// Callers hold p.mu.
+func (p *PubSubService) noteResubscribedLocked(prefixed string) {
+	ts, ok := p.subs[prefixed]
+	if !ok {
+		return
+	}
+	if lt, lost := p.lost[prefixed]; lost {
+		delete(p.lost, prefixed)
+		if lt == ts {
+			p.notifyLostLocked(prefixed, ts)
+			return
+		}
+		// 作り直した後に張り直されたトピックは、作り直す前のトピックとは別物なので、
+		// 普通の応答として扱う。今の経路では来ない (解除すると removeHandler が
+		// lost から消し、張り直すには先に解除が要る) が、取りこぼしを見逃す側に
+		// 倒さないための防御として残す。
+	}
+	if _, confirming := p.acks[prefixed]; confirming {
+		return
+	}
+	if _, have := p.subscribed[prefixed]; !have {
+		return
+	}
+	p.notifyLostLocked(prefixed, ts)
+}
+
+// notifyLostLocked makes runOverflow call the overflow functions of ts because
+// messages of the topic were lost. Callers hold p.mu.
+//
+// 呼んでいる最中なら印を立てるだけ (終わった後にもう一周する)。捨てるたびに
+// goroutine を起こすと、詰まっている間は捨てた件数だけ全体を捨てる呼び出しが
+// 並行に走る (#3664 のレビュー 2 周目)。
+func (p *PubSubService) notifyLostLocked(prefixed string, ts *topicSubscription) {
+	if len(ts.overflow) == 0 {
+		return
+	}
+	ts.overflowDirty = true
+	if !ts.overflowRunning {
+		ts.overflowRunning = true
+		go p.runOverflow(prefixed, ts)
+	}
+}
+
 func (p *PubSubService) enqueue(prefixed string, payload []byte) {
 	p.mu.Lock()
 	ts, ok := p.subs[prefixed]
@@ -696,16 +1028,7 @@ func (p *PubSubService) enqueue(prefixed string, payload []byte) {
 	if len(ts.pending) >= topicQueueLimit {
 		ts.dropped++
 		n := ts.dropped
-		if len(ts.overflow) > 0 {
-			// 呼んでいる最中なら印を立てるだけ (終わった後にもう一周する)。
-			// 捨てるたびに goroutine を起こすと、詰まっている間は捨てた件数だけ
-			// 全体を捨てる呼び出しが並行に走る (#3664 のレビュー 2 周目)。
-			ts.overflowDirty = true
-			if !ts.overflowRunning {
-				ts.overflowRunning = true
-				go p.runOverflow(prefixed, ts)
-			}
-		}
+		p.notifyLostLocked(prefixed, ts)
 		p.mu.Unlock()
 		// 詰まっている間は毎回出さない (ログを埋めない)。
 		if n == 1 || n%1000 == 0 {
@@ -823,6 +1146,7 @@ func (p *PubSubService) removeHandler(prefixed string, id uint64) {
 	delete(ts.overflow, id)
 	if len(ts.handlers) == 0 {
 		delete(p.subs, prefixed)
+		delete(p.lost, prefixed)
 		// 配り待ちは捨てる。drain は `cur == ts` で外れたことに気づく。
 		ts.pending = nil
 		if !p.closed {
