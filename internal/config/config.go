@@ -235,6 +235,7 @@ type Source struct {
 	Maintenance               *MaintenanceSource     `mapstructure:"maintenance"`
 	SetupPassword             string                 `mapstructure:"setupPassword"`
 	Proxy                     string                 `mapstructure:"proxy"`
+	Proxies                   []string               `mapstructure:"proxies"`
 	ProxySMTP                 string                 `mapstructure:"proxySmtp"`
 	ProxyBypassHosts          []string               `mapstructure:"proxyBypassHosts"`
 	AllowedPrivateNetworks    []string               `mapstructure:"allowedPrivateNetworks"`
@@ -485,7 +486,10 @@ type Config struct {
 
 	ID string
 
-	Proxy                  string
+	Proxy string
+	// Proxies is the Elythia-only list of forward proxies for outbound HTTP
+	// (#4291). Use OutboundProxies to read the effective list.
+	Proxies                []string
 	ProxySMTP              string
 	ProxyBypassHosts       []string
 	AllowedPrivateNetworks []string
@@ -876,6 +880,9 @@ func resolve(src *Source) (*Config, error) {
 	if err := validateProxyURL("proxy", src.Proxy, httpProxySchemes); err != nil {
 		return nil, err
 	}
+	if err := validateProxyList(src.Proxies); err != nil {
+		return nil, err
+	}
 	if err := validateProxyURL("proxySmtp", src.ProxySMTP, smtpProxySchemes); err != nil {
 		return nil, err
 	}
@@ -927,6 +934,7 @@ func resolve(src *Source) (*Config, error) {
 		ID: src.ID,
 
 		Proxy:                  src.Proxy,
+		Proxies:                src.Proxies,
 		ProxySMTP:              src.ProxySMTP,
 		ProxyBypassHosts:       src.ProxyBypassHosts,
 		AllowedPrivateNetworks: src.AllowedPrivateNetworks,
@@ -1018,6 +1026,13 @@ func resolve(src *Source) (*Config, error) {
 		// を確実にカバー)。
 		slog.Warn("config: DisableEndpointRateLimits is enabled; per-endpoint rate limits will not enforce. DO NOT enable this in production.",
 			"url", cfg.URL)
+	}
+
+	if len(cfg.Proxies) > 0 && cfg.Proxy != "" {
+		// 片方だけが効くことを知らせる。proxy を残したまま proxies を足す移行の
+		// 途中はよくあるので、起動は止めない。値は認証情報を含みうるので出さない。
+		slog.Warn("config: both proxies and proxy are set; outbound HTTP uses proxies and ignores proxy (proxySmtp is not affected)",
+			"proxies", len(cfg.Proxies))
 	}
 
 	// HTTP socket と TCP port は両立しない。両方設定されていた場合は
@@ -1176,6 +1191,37 @@ func validateProxyURL(key, raw string, schemes []string) error {
 	}
 	if !slices.Contains(schemes, strings.ToLower(u.Scheme)) {
 		return fmt.Errorf("invalid %s: unsupported scheme %q (supported: %s)", key, u.Scheme, strings.Join(schemes, ", "))
+	}
+	return nil
+}
+
+// validateProxyList applies validateProxyURL to every entry of `proxies`.
+//
+// **空の要素は起動エラーにする。** 読み飛ばすと、YAML の `- ` だけの行や
+// `MK_PROXIES` の末尾のカンマで、書いたつもりのプロキシが減ったことに
+// 気付けない。validateProxyURL は空文字を「未設定」として通すので、先に見る。
+func validateProxyList(proxies []string) error {
+	for i, p := range proxies {
+		key := fmt.Sprintf("proxies[%d]", i)
+		if p == "" {
+			return fmt.Errorf("invalid %s: empty entry (remove it, or write a proxy URL such as http://proxy.example:3128)", key)
+		}
+		if err := validateProxyURL(key, p, httpProxySchemes); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// OutboundProxies returns the forward proxies for outbound HTTP in the order
+// they are tried: `proxies` when it has entries, otherwise `proxy` alone, or
+// nil when neither is set. `proxySmtp` is separate and not included.
+func (c *Config) OutboundProxies() []string {
+	if len(c.Proxies) > 0 {
+		return c.Proxies
+	}
+	if c.Proxy != "" {
+		return []string{c.Proxy}
 	}
 	return nil
 }

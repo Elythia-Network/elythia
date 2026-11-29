@@ -76,6 +76,19 @@ func redactURLUserinfo(raw string) string {
 	return u.Scheme + "://<マスク>@" + u.Host + u.Path
 }
 
+// redactURLList renders the proxies list with redactURLUserinfo applied to
+// each entry, in the order they are tried.
+func redactURLList(raw []string) string {
+	if len(raw) == 0 {
+		return unsetPlaceholder
+	}
+	out := make([]string, len(raw))
+	for i, r := range raw {
+		out[i] = redactURLUserinfo(r)
+	}
+	return strings.Join(out, ", ")
+}
+
 // BuildConfigDump assembles the dump for cfg.
 //
 // **算出は本番と同じ関数を使う。** 実効値のために別実装を起こすと、表示と実際が
@@ -112,7 +125,12 @@ func BuildConfigDump(cfg *config.Config, role config.ProcessRole) ConfigDump {
 		"未設定なら DB の instance_secret から導出する")
 	add(&d.Settings, "pluginSecretKey", secretValue(string(cfg.PluginSecretKey)),
 		"未設定ならプラグインの秘密の値を保存できない (#3470)")
-	add(&d.Settings, "proxy", redactURLUserinfo(cfg.Proxy), "")
+	proxyNote := ""
+	if len(cfg.Proxies) > 0 && cfg.Proxy != "" {
+		proxyNote = "proxies があるので外向きの HTTP には使わない"
+	}
+	add(&d.Settings, "proxy", redactURLUserinfo(cfg.Proxy), proxyNote)
+	add(&d.Settings, "proxies", redactURLList(cfg.Proxies), "")
 	add(&d.Settings, "proxySmtp", redactURLUserinfo(cfg.ProxySMTP), "")
 	add(&d.Settings, "frontendContentSecurityPolicy", orUnset(cfg.FrontendContentSecurityPolicy), "")
 	add(&d.Settings, "enableMetrics", fmt.Sprintf("%t", cfg.EnableMetrics), "")

@@ -252,6 +252,20 @@ func (s *restoreSetup) close() {
 	}
 }
 
+// webhookTransport builds the transport for the failure notifications, with
+// the same outbound policy (SSRF guard, proxies, outgoing address) as the
+// server.
+//
+// プロキシへの接続で失敗した通知を、次のプロキシで送り直す (#4291)。プロキシが
+// 1 つ以下なら送り直しは何もしないので、常に重ねる。
+func webhookTransport(cfg *config.Config) http.RoundTripper {
+	return safehttp.ProxyFailover(safehttp.NewSSRFSafeTransport(cfg.AllowedPrivateNetworks,
+		safehttp.WithProxies(cfg.OutboundProxies(), cfg.ProxyBypassHosts),
+		safehttp.WithOutgoingAddress(cfg.OutgoingAddress),
+		safehttp.WithAddressFamily(cfg.OutgoingAddressFamily),
+	))
+}
+
 // buildDaemon validates the config and assembles the daemon.
 func buildDaemon(e daemonEnv, cfg *config.Config, logger *slog.Logger) (*daemon.Daemon, error) {
 	if cfg.Backup == nil {
@@ -267,12 +281,7 @@ func buildDaemon(e daemonEnv, cfg *config.Config, logger *slog.Logger) (*daemon.
 	}
 	var notifier daemon.Notifier
 	if b.Notify.WebhookURL != "" {
-		transport := safehttp.NewSSRFSafeTransport(cfg.AllowedPrivateNetworks,
-			safehttp.WithProxy(cfg.Proxy, cfg.ProxyBypassHosts),
-			safehttp.WithOutgoingAddress(cfg.OutgoingAddress),
-			safehttp.WithAddressFamily(cfg.OutgoingAddressFamily),
-		)
-		wh, err := daemon.NewWebhook(b.Notify.WebhookURL, b.Notify.Format, daemon.NewWebhookClient(transport))
+		wh, err := daemon.NewWebhook(b.Notify.WebhookURL, b.Notify.Format, daemon.NewWebhookClient(webhookTransport(cfg)))
 		if err != nil {
 			return nil, err
 		}

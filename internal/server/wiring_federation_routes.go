@@ -333,7 +333,7 @@ func (s *Server) wireFederationRoutes(d federationRoutesDeps) (*ssrMetaHandler, 
 		oauth.NewRedisStore(s.redis.Default),
 		&http.Client{
 			Timeout:   10 * time.Second,
-			Transport: oauthDiscoveryTransport(s.config.AllowedPrivateNetworks, s.config.TestMode, s.outboundOpts()...),
+			Transport: s.withProxyFailover(oauthDiscoveryTransport(s.config.AllowedPrivateNetworks, s.config.TestMode, s.outboundOpts()...)),
 		},
 		userRepo,
 		accessTokenRepo,

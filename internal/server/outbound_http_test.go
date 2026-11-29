@@ -114,3 +114,66 @@ func TestSetupPlugins_PluginHTTPClientDoesNotShareTheOutboundTransport(t *testin
 	assert.NotSame(t, s.outboundTransport(), tr)
 	assert.Equal(t, pluginHTTPTimeout, got.Timeout)
 }
+
+// closedAddr returns a loopback address nothing listens on.
+func closedAddr(t *testing.T) string {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	addr := l.Addr().String()
+	require.NoError(t, l.Close())
+	return addr
+}
+
+// プロキシが複数あれば、外向きの client はプロキシへの接続で失敗した要求を次の
+// プロキシで送り直す (#4291)。共有の client も、プラグインと診断の client も
+// 同じ。proxy と proxies の両方があれば proxies を使う。
+func TestOutboundClients_FailOverAcrossProxies(t *testing.T) {
+	var hits atomic.Int32
+	live := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits.Add(1)
+		assert.Equal(t, "93.184.215.14", r.URL.Hostname(), "absolute-form で宛先を受ける")
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(live.Close)
+
+	s := &Server{config: &config.Config{
+		Proxy:   "http://" + closedAddr(t),
+		Proxies: []string{"http://" + closedAddr(t), live.URL},
+	}}
+	t.Cleanup(func() { s.outboundTransport().CloseIdleConnections() })
+
+	clients := map[string]*http.Client{
+		"shared":     s.outboundClient(5 * time.Second),
+		"isolated":   s.isolatedOutboundClient(5 * time.Second),
+		"diagnostic": s.diagnosticOutboundClient(5 * time.Second),
+	}
+	for name, c := range clients {
+		resp, err := c.Get("http://93.184.215.14/")
+		require.NoError(t, err, name)
+		_ = resp.Body.Close()
+	}
+	assert.Equal(t, int32(len(clients)), hits.Load())
+
+	a, b := s.outboundClient(time.Second), s.outboundClient(2*time.Second)
+	assert.Same(t, a.Transport, b.Transport, "送り直しを重ねても 1 つの接続のプールを共有する")
+	assert.Same(t, s.outboundRoundTripper(), a.Transport)
+	_, isTransport := a.Transport.(*http.Transport)
+	assert.False(t, isTransport)
+}
+
+// プロキシが 1 つ以下なら送り直しを重ねない。`proxy` だけの設定では Transport
+// が今と同じ *http.Transport のまま。
+func TestWithProxyFailover_OnlyWithSeveralProxies(t *testing.T) {
+	tr := &http.Transport{}
+	for _, cfg := range []*config.Config{
+		{},
+		{Proxy: "http://proxy.example:3128"},
+		{Proxies: []string{"http://proxy.example:3128"}},
+	} {
+		s := &Server{config: cfg}
+		assert.Same(t, tr, s.withProxyFailover(tr))
+	}
+	s := &Server{config: &config.Config{Proxies: []string{"http://a.example:3128", "http://b.example:3128"}}}
+	assert.NotSame(t, tr, s.withProxyFailover(tr))
+}

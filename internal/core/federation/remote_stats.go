@@ -124,7 +124,9 @@ type cachedAccountCreatedAt struct {
 // asks every host (tests only). 無くても統計は取れてしまい、外れても利用者からは
 // 見えないので、構築子の必須の引数で受ける (#3823)。
 func NewRemoteStatsFetcher(allowedPrivateNetworks []string, userAgent string, hostAllowed func(host string) bool, opts ...safehttp.Option) *RemoteStatsFetcher {
-	transport := safehttp.NewSSRFSafeTransport(allowedPrivateNetworks, opts...)
+	// プロキシへの接続で失敗した要求を次のプロキシで送り直す (#4291)。プロキシが
+	// 1 つ以下なら何もしないので、常に重ねる。
+	transport := safehttp.ProxyFailover(safehttp.NewSSRFSafeTransport(allowedPrivateNetworks, opts...))
 	f := newFetcherWithClient(&http.Client{
 		Transport: transport,
 		Timeout:   remoteStatsTimeout,
