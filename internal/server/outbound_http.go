@@ -12,11 +12,11 @@ import (
 // proxy, URL preview, webhook delivery, Web Push, captcha siteverify, etc.).
 //
 // 新規 outbound HTTP client はすべてこの helper を経由させ、operator が
-// config.proxy / outgoingAddress / outgoingAddressFamily を設定したときに
-// origin IP 漏洩経路が無くなるようにする (#638)。
+// config.proxy (proxies) / outgoingAddress / outgoingAddressFamily を設定
+// したときに origin IP 漏洩経路が無くなるようにする (#638)。
 func (s *Server) outboundOpts() []safehttp.Option {
 	return []safehttp.Option{
-		safehttp.WithProxy(s.config.Proxy, s.config.ProxyBypassHosts),
+		safehttp.WithProxies(s.config.OutboundProxies(), s.config.ProxyBypassHosts),
 		safehttp.WithOutgoingAddress(s.config.OutgoingAddress),
 		safehttp.WithAddressFamily(s.config.OutgoingAddressFamily),
 		// nil なら既定の resolver のまま (本番)。
@@ -65,12 +65,36 @@ func (s *Server) outboundTransport() *http.Transport {
 // transport (see outboundTransport).
 const outboundMaxIdleConns = 512
 
+// withProxyFailover returns rt wrapped with safehttp.ProxyFailover when two or
+// more forward proxies are configured, and rt itself otherwise.
+//
+// プロキシへの接続で失敗した要求を、次のプロキシで送り直す (#4291)。プロキシが
+// 1 つ以下なら送り直す先が無く、重ねても動きは変わらないので重ねない。`proxy`
+// だけの設定では client の Transport が今と同じ *http.Transport のままになる
+// (型で Transport を見るコードがあっても変わらない)。
+func (s *Server) withProxyFailover(rt http.RoundTripper) http.RoundTripper {
+	if len(s.config.OutboundProxies()) < 2 {
+		return rt
+	}
+	return safehttp.ProxyFailover(rt)
+}
+
+// outboundRoundTripper returns the shared outbound transport as the clients
+// use it (with proxy failover when configured). Hand this, not
+// outboundTransport, to code that only needs an http.RoundTripper.
+func (s *Server) outboundRoundTripper() http.RoundTripper {
+	s.outboundRTOnce.Do(func() {
+		s.outboundRT = s.withProxyFailover(s.outboundTransport())
+	})
+	return s.outboundRT
+}
+
 // outboundClient builds an SSRF-safe http.Client with the requested timeout
 // on top of the shared outbound transport.
 func (s *Server) outboundClient(timeout time.Duration) *http.Client {
 	return &http.Client{
 		Timeout:   timeout,
-		Transport: s.outboundTransport(),
+		Transport: s.outboundRoundTripper(),
 	}
 }
 
@@ -83,7 +107,7 @@ func (s *Server) outboundClient(timeout time.Duration) *http.Client {
 func (s *Server) isolatedOutboundClient(timeout time.Duration) *http.Client {
 	return &http.Client{
 		Timeout:   timeout,
-		Transport: s.newOutboundTransport(),
+		Transport: s.withProxyFailover(s.newOutboundTransport()),
 	}
 }
 
@@ -99,6 +123,6 @@ func (s *Server) diagnosticOutboundClient(timeout time.Duration) *http.Client {
 	tr.DisableKeepAlives = true
 	return &http.Client{
 		Timeout:   timeout,
-		Transport: tr,
+		Transport: s.withProxyFailover(tr),
 	}
 }

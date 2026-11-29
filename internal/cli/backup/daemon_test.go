@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -645,4 +646,27 @@ func (stubRestoreDB) KeptDatabases(context.Context, string, string) ([]backupkit
 func (stubRestoreDB) MarkOperation(context.Context, string, string, string, string) error { return nil }
 func (stubRestoreDB) OperationMark(context.Context, string, string) (string, string, bool, error) {
 	return "", "", false, nil
+}
+
+// 失敗の通知も、プロキシが複数あれば止まったプロキシを越えて送る (#4291)。
+// 巻き戻せる body (通知の JSON) は次のプロキシへそのまま届く。
+func TestWebhookTransport_FailsOverAcrossProxies(t *testing.T) {
+	var got atomic.Value
+	live := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		got.Store(r.URL.Host + " " + string(b))
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(live.Close)
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	dead := l.Addr().String()
+	require.NoError(t, l.Close())
+
+	c := daemon.NewWebhookClient(webhookTransport(&config.Config{Proxies: []string{"http://" + dead, live.URL}}))
+	resp, err := c.Post("http://93.184.215.14/hook", "application/json", strings.NewReader(`{"ok":true}`))
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, http.StatusNoContent, resp.StatusCode)
+	assert.Equal(t, `93.184.215.14 {"ok":true}`, got.Load())
 }

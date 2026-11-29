@@ -68,7 +68,9 @@ type Fetcher struct {
 func NewFetcher(allowedPrivateNetworks []string, userAgent string, opts ...safehttp.Option) *Fetcher {
 	return &Fetcher{
 		client: &http.Client{
-			Transport: safehttp.NewSSRFSafeTransport(allowedPrivateNetworks, opts...),
+			// プロキシへの接続で失敗した要求を次のプロキシで送り直す (#4291)。
+			// プロキシが 1 つ以下なら何もしないので、常に重ねる。
+			Transport: safehttp.ProxyFailover(safehttp.NewSSRFSafeTransport(allowedPrivateNetworks, opts...)),
 			Timeout:   fetchTimeout,
 		},
 		userAgent: userAgent,

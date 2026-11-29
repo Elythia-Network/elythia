@@ -465,7 +465,7 @@ backup:
 
 #### 通知先への通信
 
-通知は、本体の外向きの通信と同じ`internal/safehttp`の経路で送る。`proxy` / `proxyBypassHosts` / `outgoingAddress` / `outgoingAddressFamily`が効き、**プライベートなアドレスへは送らない**。同じLANの通知先(自前のntfyなど)へ送るときは、本体と同じく`allowedPrivateNetworks`にそのアドレスを書いて許す。
+通知は、本体の外向きの通信と同じ`internal/safehttp`の経路で送る。`proxy` (`proxies`) / `proxyBypassHosts` / `outgoingAddress` / `outgoingAddressFamily`が効き、**プライベートなアドレスへは送らない**。同じLANの通知先(自前のntfyなど)へ送るときは、本体と同じく`allowedPrivateNetworks`にそのアドレスを書いて許す。
 
 ### 制御API
 

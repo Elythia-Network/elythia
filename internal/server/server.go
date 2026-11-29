@@ -209,6 +209,10 @@ type Server struct {
 	// (outboundTransport)。初めて使うときに 1 度だけ作る (#3591)。
 	outboundTrOnce sync.Once
 	outboundTr     *http.Transport
+	// outboundRT は outboundTr に、プロキシが複数あれば送り直しを重ねたもの
+	// (outboundRoundTripper、#4291)。
+	outboundRTOnce sync.Once
+	outboundRT     http.RoundTripper
 
 	// reactionFlushWorkerは全部の役割で回すリアクションのtickのloop。tickごとに
 	// metaから設定を読み直し、flushを積むのはqueue roleだけ(#3663)。field化は

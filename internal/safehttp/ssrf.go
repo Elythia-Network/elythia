@@ -92,15 +92,21 @@ var ErrSSRFBlocked = fmt.Errorf("safehttp: connection to private IP blocked")
 
 // transportOptions accumulates state from functional Option values.
 type transportOptions struct {
-	proxyURL      string
+	proxyURLs     []string
 	bypassHosts   []string
 	localAddr     string
 	addressFamily string
 	// lookup はテストで DNS 解決を差し替えるための hook。nil なら
 	// net.DefaultResolver.LookupIPAddr を使う。
 	lookup lookupFunc
-	// now はテストで proxy 宛て検査のキャッシュの時刻を進めるための hook。
+	// now はテストで proxy 宛て検査のキャッシュと、止まった proxy を試し直す
+	// 時刻を進めるための hook。
 	now func() time.Time
+	// dial はテストで接続を差し替えるための hook。nil なら net.Dialer で張る。
+	dial func(ctx context.Context, network, addr string) (net.Conn, error)
+	// logger はテストで proxy の状態のログを受けるための hook。nil なら
+	// slog.Default()。
+	logger *slog.Logger
 }
 
 // lookupFunc resolves host to its IP addresses (signature of
@@ -122,6 +128,17 @@ func withClock(fn func() time.Time) Option {
 	return func(o *transportOptions) { o.now = fn }
 }
 
+// withDial overrides how connections are dialed (proxies and direct
+// destinations alike), after the SSRF check. Test-only.
+func withDial(fn func(ctx context.Context, network, addr string) (net.Conn, error)) Option {
+	return func(o *transportOptions) { o.dial = fn }
+}
+
+// withLogger overrides the logger for proxy health lines. Test-only.
+func withLogger(l *slog.Logger) Option {
+	return func(o *transportOptions) { o.logger = l }
+}
+
 // Option configures NewSSRFSafeTransport. Use WithProxy to enable forward
 // proxy support; pass no options for the default SSRF-safe direct transport.
 type Option func(*transportOptions)
@@ -133,8 +150,28 @@ type Option func(*transportOptions)
 // request's normalized hostname (lowercase, IDN converted to punycode), which
 // mirrors upstream Misskey's `proxyBypassHosts.includes(new URL(url).hostname)`.
 func WithProxy(proxyURL string, bypassHosts []string) Option {
+	return WithProxies([]string{proxyURL}, bypassHosts)
+}
+
+// WithProxies wires several forward proxies, tried in order (#4291). Every
+// request goes to the first proxy that is not considered down; a proxy is
+// considered down for 30 seconds after a TCP connection to it failed, and is
+// tried again after that. A failed TLS handshake with an https proxy does not
+// count: such a proxy keeps being tried first, and each request waits for the
+// handshake to fail before ProxyFailover resends it through the next proxy.
+// When every proxy is down and none is due to be retried yet, the request
+// still goes to one of them (the one due to be retried first, and only that
+// one even through ProxyFailover) and fails as it would with a single proxy;
+// proxies that are due to be retried are tried in order. It never falls back
+// to a direct connection. Empty entries are ignored, so WithProxies(nil, ...)
+// or WithProxies([]string{""}, ...) is a no-op. bypassHosts applies to every proxy (see WithProxy).
+//
+// The transport alone switches proxies between requests. To also resend a
+// request whose connection to the chosen proxy failed, wrap the transport
+// with ProxyFailover.
+func WithProxies(proxyURLs []string, bypassHosts []string) Option {
 	return func(o *transportOptions) {
-		o.proxyURL = proxyURL
+		o.proxyURLs = proxyURLs
 		o.bypassHosts = bypassHosts
 	}
 }
@@ -159,7 +196,7 @@ func WithAddressFamily(family string) Option {
 // NewSSRFSafeTransport returns an *http.Transport with a custom DialContext
 // that resolves DNS first and rejects connections to private/reserved IPs.
 // allowedCIDRs は config.AllowedPrivateNetworks に対応し、明示的に許可する CIDR リスト。
-// Functional opts (現状 WithProxy のみ) で外向き forward proxy 経由を有効化できる。
+// Functional opts (WithProxy / WithProxies など) で外向き forward proxy 経由を有効化できる。
 func NewSSRFSafeTransport(allowedCIDRs []string, opts ...Option) *http.Transport {
 	o := transportOptions{}
 	for _, fn := range opts {
@@ -175,29 +212,11 @@ func NewSSRFSafeTransport(allowedCIDRs []string, opts ...Option) *http.Transport
 		allowedNets = append(allowedNets, ipNet)
 	}
 
-	// proxy 設定があれば事前に URL を一度だけ parse する。失敗したものは
-	// 無視 (proxy 不使用) して direct fallback。起動時に config 経由で
-	// 渡るので毎リクエスト parse する必要は無い。
-	var proxyURL *url.URL
-	var proxyAddr string // host:port 形式 (DialContext での比較用)
-	if o.proxyURL != "" {
-		if u, err := url.Parse(o.proxyURL); err == nil && u.Host != "" {
-			proxyURL = u
-			proxyAddr = u.Host
-			// URL に明示ポートが無い場合は scheme 既定を補う。後段の
-			// addr 比較で `host:80` のような正規化形と一致させるため。
-			// IPv6 host は u.Host が "[::1]" のように bracket 付きで
-			// 返るため net.JoinHostPort には bracket を剥がした
-			// u.Hostname() を渡す (二重 bracket を避ける)。
-			if _, _, splitErr := net.SplitHostPort(proxyAddr); splitErr != nil {
-				if u.Scheme == "https" {
-					proxyAddr = net.JoinHostPort(u.Hostname(), "443")
-				} else {
-					proxyAddr = net.JoinHostPort(u.Hostname(), "80")
-				}
-			}
-		}
-	}
+	// proxy 設定があれば事前に URL を一度だけ parse する。parse できないものは
+	// 飛ばし、1 つも残らなければ proxy 不使用 (direct)。起動時に config が
+	// 不正な値を拒否する (internal/config の validateProxyURL) ので、本番で
+	// ここに来るのは parse できるものだけ。
+	pool := newProxyPool(o.proxyURLs, o.now, o.logger)
 	bypass := make(map[string]struct{}, len(o.bypassHosts))
 	for _, h := range o.bypassHosts {
 		if h == "" {
@@ -235,6 +254,11 @@ func NewSSRFSafeTransport(allowedCIDRs []string, opts ...Option) *http.Transport
 		lookup = net.DefaultResolver.LookupIPAddr
 	}
 
+	dial := dialer.DialContext
+	if o.dial != nil {
+		dial = o.dial
+	}
+
 	tr := &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			// proxy 経由のリクエストでは Transport.Proxy callback の結果に
@@ -244,8 +268,9 @@ func NewSSRFSafeTransport(allowedCIDRs []string, opts ...Option) *http.Transport
 			// その代わり宛先ホストの検査は tr.Proxy の callback が proxy へ
 			// 渡す前に行う (ここに来る時点で宛先は検証済み)。bypass 経路や
 			// proxy 未指定の direct dial には従来通りここで SSRF を適用する。
-			if proxyAddr != "" && addr == proxyAddr {
-				return dialer.DialContext(ctx, network, addr)
+			// proxy への接続の成否は、どの proxy を使うかの判断に使う (#4291)。
+			if pool != nil && pool.isProxyAddr(addr) {
+				return pool.dial(ctx, dial, network, addr)
 			}
 
 			host, port, err := net.SplitHostPort(addr)
@@ -291,7 +316,7 @@ func NewSSRFSafeTransport(allowedCIDRs []string, opts ...Option) *http.Transport
 			// 検証済みIPで接続（最初に成功したものを使う）
 			for _, ipAddr := range ips {
 				target := net.JoinHostPort(ipAddr.IP.String(), port)
-				conn, dialErr := dialer.DialContext(ctx, network, target)
+				conn, dialErr := dial(ctx, network, target)
 				if dialErr == nil {
 					return conn, nil
 				}
@@ -371,10 +396,10 @@ func NewSSRFSafeTransport(allowedCIDRs []string, opts ...Option) *http.Transport
 			PingTimeout:     10 * time.Second,
 		},
 	}
-	if proxyURL != nil {
+	if pool != nil {
 		// upstream Misskey の HttpRequestService.getAgentByUrl と同じく
 		// proxyBypassHosts に含まれる hostname (exact match) は proxy を
-		// 経由せず direct で出す。それ以外は proxyURL に CONNECT/forward。
+		// 経由せず direct で出す。それ以外は proxy に CONNECT/forward。
 		//
 		// proxy へ渡すリクエストは mk-go 側で dial しないので DialContext の
 		// SSRF check が宛先に効かない。放置すると drive/files/upload-from-url
@@ -391,6 +416,11 @@ func NewSSRFSafeTransport(allowedCIDRs []string, opts ...Option) *http.Transport
 		// Unicode の IDN をそのまま pure-Go resolver に渡すと必ず解決に失敗し、
 		// proxy 設定時は IDN の URL が常に取得できなくなる。bypass の照合も
 		// 同じ正規化の後に行う (upstream も `new URL().hostname` で照合する)。
+		//
+		// **宛先の検査は proxy を選ぶ前に行う (#4291)。** どの proxy を選んでも、
+		// 送り直しで次の proxy を選んでも、同じ検査を通った宛先だけが渡る。
+		// bypass 以外で nil を返すと direct になるので、proxy を選べないときも
+		// エラーにする (proxyFor)。
 		cache := newProxyCheckCache(o.now)
 		tr.Proxy = func(req *http.Request) (*url.URL, error) {
 			host, err := proxyDestHost(req.URL.Hostname())
@@ -400,14 +430,13 @@ func NewSSRFSafeTransport(allowedCIDRs []string, opts ...Option) *http.Transport
 			if _, ok := bypass[host]; ok {
 				return nil, nil
 			}
-			if cache.fresh(host) {
-				return proxyURL, nil
+			if !cache.fresh(host) {
+				if err := checkProxiedHost(req.Context(), lookup, host, allowedNets); err != nil {
+					return nil, err
+				}
+				cache.store(host)
 			}
-			if err := checkProxiedHost(req.Context(), lookup, host, allowedNets); err != nil {
-				return nil, err
-			}
-			cache.store(host)
-			return proxyURL, nil
+			return pool.proxyFor(req)
 		}
 	}
 	return tr

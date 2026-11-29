@@ -213,7 +213,22 @@ id: 'aidx'
 # are refused, since the proxy may read them as 127.0.0.1.
 #proxy: http://127.0.0.1:3128
 
-# Hosts that bypass `proxy` (exact hostname match).
+# Several proxies for HTTP/HTTPS (Elythia only, not in upstream Misskey).
+# When set, this list is used instead of `proxy` (a warning is logged at
+# startup if both are set). Requests go to the first proxy that is up; when a
+# connection to a proxy fails, it is skipped for 30 seconds and the next one
+# is used, then it is tried again. A request whose connection to the proxy
+# failed is resent through the next proxy (only when the request has not
+# reached the proxy yet). When every proxy is down, requests fail as with a
+# single proxy: they are never sent directly. The destination check above
+# applies whichever proxy is used. Every entry must be a valid proxy URL; an
+# empty entry stops the startup. Status changes are logged (a warning when a
+# proxy is considered down, an info line when it answers again).
+#proxies:
+#  - http://proxy-a.example:3128
+#  - http://proxy-b.example:3128
+
+# Hosts that bypass `proxy` / `proxies` (exact hostname match).
 proxyBypassHosts:
   - api.deepl.com
   - api-free.deepl.com
