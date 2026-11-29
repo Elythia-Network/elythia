@@ -402,6 +402,8 @@ func TestPubSubService_UnconfirmedRedisDoesNotStallSubscribe(t *testing.T) {
 	}
 	assert.Eventually(t, func() bool { return got.Load() == 10 }, 2*time.Second, 10*time.Millisecond)
 	assert.Equal(t, int32(1), warns.Load(), "障害の間のログは 1 回だけ")
+	// Redis 全体が詰まっていただけなので、購読の接続は作り直さない (#4295)。
+	assert.Zero(t, recreations(svc), "Redis 全体が詰まっている間に購読の接続を作り直した")
 }
 
 // subscribeRejectedCalls returns rejected_calls of SUBSCRIBE from INFO.

@@ -197,3 +197,32 @@ func TestSubscribe_RealPubSubReportsOverflow(t *testing.T) {
 	_, ok := bus.(overflowBus)
 	assert.True(t, ok)
 }
+
+// TestSubscribe_RealPubSubReconnectDropsEverything pins that when the
+// subscription connection of event.PubSubService is dropped and go-redis
+// reconnects, the cache is dropped as a whole (#4295): invalidations other
+// processes sent while it was gone never arrive.
+func TestSubscribe_RealPubSubReconnectDropsEverything(t *testing.T) {
+	a, b := twoBuses(t, "cbreconnect4295:")
+	var applied, dropped atomic.Int32
+	stop := subscribe(b, "t", "b", func(struct{}) { applied.Add(1) }, func() { dropped.Add(1) })
+	t.Cleanup(stop)
+	publishSync(a, "t", "a", struct{}{})
+	require.Eventually(t, func() bool { return applied.Load() == 1 }, 5*time.Second, 10*time.Millisecond,
+		"前提: 他のプロセスの通知が届く")
+	require.Equal(t, int32(0), dropped.Load())
+
+	ctx := context.Background()
+	killed, err := testRedis.Client.Do(ctx, "CLIENT", "KILL", "TYPE", "pubsub").Int()
+	require.NoError(t, err)
+	require.Positive(t, killed, "前提: 購読の接続を切った")
+
+	assert.Eventually(t, func() bool { return dropped.Load() == 1 }, 10*time.Second, 20*time.Millisecond,
+		"繋ぎ直した後にキャッシュを捨てない")
+	// 繋ぎ直した後の通知は、いつもどおり 1 件ずつ当てる。
+	require.Eventually(t, func() bool {
+		publishSync(a, "t", "a", struct{}{})
+		return applied.Load() >= 2
+	}, 5*time.Second, 50*time.Millisecond, "繋ぎ直した後に通知が届かない")
+	assert.Equal(t, int32(1), dropped.Load())
+}
