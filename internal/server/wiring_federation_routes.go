@@ -23,6 +23,7 @@ import (
 	"github.com/elythia-network/elythia/internal/misc/vary"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
+	"github.com/elythia-network/elythia/internal/safehttp"
 	"github.com/elythia-network/elythia/internal/server/middleware"
 	"github.com/elythia-network/elythia/internal/stream"
 	"github.com/labstack/echo/v5"
@@ -333,7 +334,7 @@ func (s *Server) wireFederationRoutes(d federationRoutesDeps) (*ssrMetaHandler, 
 		oauth.NewRedisStore(s.redis.Default),
 		&http.Client{
 			Timeout:   10 * time.Second,
-			Transport: s.withProxyFailover(oauthDiscoveryTransport(s.config.AllowedPrivateNetworks, s.config.TestMode, s.outboundOpts()...)),
+			Transport: s.countAs(safehttp.PurposeOther, s.withProxyFailover(oauthDiscoveryTransport(s.config.AllowedPrivateNetworks, s.config.TestMode, s.outboundOpts()...))),
 		},
 		userRepo,
 		accessTokenRepo,

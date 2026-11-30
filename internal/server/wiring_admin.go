@@ -53,6 +53,7 @@ import (
 	miscsmtp "github.com/elythia-network/elythia/internal/misc/smtp"
 	"github.com/elythia-network/elythia/internal/queue/processors"
 	"github.com/elythia-network/elythia/internal/repository"
+	"github.com/elythia-network/elythia/internal/safehttp"
 	"github.com/elythia-network/elythia/internal/stream"
 )
 
@@ -243,7 +244,7 @@ func (s *Server) wireAdmin(d adminDeps) (*apiadmin.Handler, *emojiapplication.Se
 		// admin/emoji/copy で remote 画像を local drive に保存するための fetcher
 		// (#670)。outboundClient 経由なので SSRF / proxy / outgoing address が他の
 		// outbound 経路と同じ設定で適用される。
-		apiadmin.NewEmojiImageFetcher(s.outboundClient(10*time.Second), driveService, s.config.UserAgent),
+		apiadmin.NewEmojiImageFetcher(s.outboundClient(safehttp.PurposeMedia, 10*time.Second), driveService, s.config.UserAgent),
 	)
 	adminHandler.SetSelfPacker(selfPacker) // #3784: show-users・roles/users・update-proxy-account で自分を MeDetailed に
 	adminHandler.SetPasswordHasher(s.passwordHasher)
@@ -385,7 +386,10 @@ func (s *Server) wireAdmin(d adminDeps) (*apiadmin.Handler, *emojiapplication.Se
 	// 絵文字の host = 相手が決める値**なので、SSRF ガード付きの transport を組む。
 	// **outbound の共通設定を渡す (#3037)。** 渡し忘れるとこの経路だけが
 	// `config.proxy` を通らず、サーバーの素の IP でリモートへ出る (#638)。
-	adminHandler.SetRemoteEmojiMetaFetcher(emojimeta.NewFetcher(s.config.AllowedPrivateNetworks, s.config.UserAgent, s.outboundOpts()...))
+	remoteEmojiMetaFetcher := emojimeta.NewFetcher(s.config.AllowedPrivateNetworks, s.config.UserAgent, s.outboundOpts()...)
+	// 共有の Transport で送り、要求を数える (#3591、#4303)。
+	remoteEmojiMetaFetcher.SetTransport(s.outboundRoundTripperFor(safehttp.PurposeFetch))
+	adminHandler.SetRemoteEmojiMetaFetcher(remoteEmojiMetaFetcher)
 	adminHandler.SetRelayService(relaySvc)
 	adminHandler.SetSystemWebhookRepo(systemWebhookRepo)
 	// admin/system-webhook/test は webhookService.DispatchSystemTest で real

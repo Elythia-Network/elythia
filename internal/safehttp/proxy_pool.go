@@ -377,6 +377,9 @@ type proxyFailover struct {
 	next http.RoundTripper
 }
 
+// Unwrap returns the wrapped RoundTripper.
+func (f *proxyFailover) Unwrap() http.RoundTripper { return f.next }
+
 func (f *proxyFailover) RoundTrip(req *http.Request) (*http.Response, error) {
 	att := newProxyAttempt()
 	ctx := context.WithValue(req.Context(), proxyAttemptKey{}, att)

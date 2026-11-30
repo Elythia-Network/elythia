@@ -386,7 +386,7 @@ func NewSSRFSafeTransport(allowedCIDRs []string, opts ...Option) *http.Transport
 		// 3 秒 (添付の確認の context) から 60 秒まであり、短い経路では ping より
 		// 先に個々の要求が切れる。ping が守るのは「その後の要求が同じ死んだ接続
 		// に載り続けること」で、一番効くのは client にタイムアウトの無い経路
-		// (router の NewOfficialDetector は outboundClient(0) で、時間は要求ごと
+		// (router の NewOfficialDetector は outboundClient(safehttp.PurposeOther, 0) で、時間は要求ごと
 		// の context でしか掛けない)。idle の h2 接続には IdleConnTimeout (90 秒)
 		// まで 15 秒ごとに ping が出るが、frame 1 つなので費用は無視できる。
 		// HTTP/1.1 の接続には効かない (要求ごとに応答を待つので、黙って切れた

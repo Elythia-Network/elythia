@@ -47,7 +47,7 @@ func TestPluginPeerRateLimiterIsWired(t *testing.T) {
 
 // pluginPeerDepsWiring is how setupRoutes builds the peer channel's
 // dependencies (#3827).
-const pluginPeerDepsWiring = "s.peerDeps = newPluginPeerDeps(s.config.Host, s.outboundClient(peerTimeout), " +
+const pluginPeerDepsWiring = "s.peerDeps = newPluginPeerDeps(s.config.Host, s.outboundClient(safehttp.PurposeFetch, peerTimeout), " +
 	"federationResolver, activitypub.NewPublicKeyCache(256), instanceService, instanceSigner, pluginPeers, " +
 	"idGen, newPeerRateLimiter(), s.queueClient)"
 

@@ -36,7 +36,7 @@ func (s *Server) queueOnlyMux() *http.ServeMux {
 		})
 	})
 	if s.config.EnableMetrics {
-		handler, err := buildMetricsHandler(s.queueMetrics)
+		handler, err := buildMetricsHandler(s.queueMetrics, newOutboundRequestCollector(s.outboundRequestCounter()))
 		if err != nil {
 			// server ノード側と同じく、metrics が出せなくても起動は続ける。
 			slog.Error("server: failed to register queue metrics", "err", err)

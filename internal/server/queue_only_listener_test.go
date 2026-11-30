@@ -67,4 +67,6 @@ func TestQueueOnlyMux_ServesMetricsWhenEnabled(t *testing.T) {
 	body, err := io.ReadAll(rec.Body)
 	require.NoError(t, err)
 	assert.NotEmpty(t, body)
+	// queue role も外へ送る (配送) ので、外向きの要求の数も出す (#4303)。
+	assert.Contains(t, string(body), `mk_outbound_requests_total{purpose="deliver",result="response"} 0`)
 }

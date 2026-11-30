@@ -82,6 +82,7 @@ import (
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/queue/processors"
 	"github.com/elythia-network/elythia/internal/repository"
+	"github.com/elythia-network/elythia/internal/safehttp"
 	"github.com/elythia-network/elythia/internal/server/middleware"
 	"github.com/elythia-network/elythia/internal/stream"
 	"github.com/elythia-network/elythia/plugin"
@@ -777,7 +778,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// Web Push delivery: webpush-go の HTTPClient field に SSRF-safe client
 	// を注入して FCM / Mozilla / Apple endpoint への配送も outbound 政策
 	// (forward proxy / outgoingAddress 等) に従わせる (#638)。
-	webPushSender := processors.LibraryWebPushSender{HTTPClient: s.outboundClient(30 * time.Second)}
+	webPushSender := processors.LibraryWebPushSender{HTTPClient: s.outboundClient(safehttp.PurposeOther, 30*time.Second)}
 	webPushProcessor := processors.NewWebPushProcessor(
 		webPushCache, swSubRepo, metaRepo, webPushSender, s.config.URL,
 	)
@@ -796,7 +797,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// Webhook delivery: SSRF-safe transport + forward proxy 経由で user-supplied
 	// URL に POST する (#638)。Timeout は processors 側の DefaultWebhookTimeout
 	// に揃える。
-	webhookProcessor := processors.NewWebhookProcessor(webhookRepo, systemWebhookRepo, s.outboundClient(processors.DefaultWebhookTimeout), s.config.Host)
+	webhookProcessor := processors.NewWebhookProcessor(webhookRepo, systemWebhookRepo, s.outboundClient(safehttp.PurposeOther, processors.DefaultWebhookTimeout), s.config.Host)
 
 	// Blocking & Muting
 	blockingService.SetRelationReloadPublisher(relationReloadPublisher)
@@ -884,7 +885,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 			if timeout <= 0 {
 				timeout = coredrive.DefaultHTTPDetectorTimeout
 			}
-			nsfwDetector = coredrive.NewHTTPDetectorWithOptions(url, s.outboundClient(timeout), coredrive.HTTPDetectorOptions{
+			nsfwDetector = coredrive.NewHTTPDetectorWithOptions(url, s.outboundClient(safehttp.PurposeOther, timeout), coredrive.HTTPDetectorOptions{
 				AuthHeader: s.config.NSFWDetectorAuthHeader,
 				Timeout:    timeout,
 			})
@@ -895,7 +896,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 		// 駆動 (コントロールパネルから変更可) なので live provider で渡す。
 		// timeout は per-request に meta 値を context で適用するため、client
 		// 自体の Timeout は掛けない (0 = transport 側 SSRF guard のみ)。
-		driveService.SetOfficialSensitiveDetector(coredrive.NewOfficialDetector(s.outboundClient(0)))
+		driveService.SetOfficialSensitiveDetector(coredrive.NewOfficialDetector(s.outboundClient(safehttp.PurposeOther, 0)))
 		driveService.SetSensitiveSettingsProvider(func() coredrive.SensitiveSettings {
 			m, err := metaRepo.Fetch()
 			if err != nil || m == nil {
@@ -945,7 +946,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 		// SSRF-safe client で download して zip 化する (#1217)。画像取得は最大
 		// 60s/個、cap 8 MiB。
 		EmojiRepo:         emojiRepo,
-		EmojiImageFetcher: coretransfer.NewHTTPEmojiImageFetcher(s.outboundClient(60*time.Second), s.config.UserAgent, 0),
+		EmojiImageFetcher: coretransfer.NewHTTPEmojiImageFetcher(s.outboundClient(safehttp.PurposeOther, 60*time.Second), s.config.UserAgent, 0),
 	})
 	// storedInternal=true な行 (object storage 有効化より前に保存されたファイル)
 	// はローカル FS にあるので、import がそちらも読めるようにする (#2315)。
@@ -1047,8 +1048,8 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// AP outbound client: SSRF-safe transport を適用 (#323)。
 	// config.AllowedPrivateNetworks で開発時の self-loop を許可できる。
 	// config.Proxy / ProxyBypassHosts も #485 で wire 済み。
-	apHTTPClient := s.outboundClient(30 * time.Second)
-	apClient := activitypub.NewClient(apHTTPClient, s.config.UserAgent)
+	// 配送は取得と別の client で送る (#4303、apClients)。
+	apClient, deliverAPClient := s.apClients()
 	// meta.allowExternalApRedirect は外向きの取得には使わない。upstream と同じく、
 	// 自分が返す外部への 3xx を止める設定 (apHandler.SetExternalRedirectPolicy)。
 	// instance actor の秘密鍵は世代に 1 つだけ持ち、AP の取得とプラグインの peer の両方へ
@@ -1058,9 +1059,9 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	apFetcher := corefederation.NewAPFetcher(apClient)
 	// AP attachment の先頭取得 (#461 / #3243) 用 outbound HTTP client。
 	// SSRF-safe transport で内部 IP / cloud metadata エンドポイントへの
-	// アクセスを拒否する。timeout は先頭だけの単発 fetch なので apHTTPClient
+	// アクセスを拒否する。timeout は先頭だけの単発 fetch なので AP の client
 	// (30s) より短めの 10s にする。
-	attachmentProbeClient := s.outboundClient(10 * time.Second)
+	attachmentProbeClient := s.outboundClient(safehttp.PurposeMedia, 10*time.Second)
 	// 構築子で渡す依存 (#3833):
 	//   - ホワイトリスト連合 (federation: specified) / blockedHosts に対する gate を
 	//     resolver の入口 (fetchActor / resolveNoteOnce / IngestNoteWithCreated) に
@@ -1128,7 +1129,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// を引いてから federationResolver.ResolveActor で User row を upsert する。
 	// redirect 追跡必須のため apClient とは *http.Client を分離する。Timeout は
 	// user-facing API 経由で呼ばれるので応答性優先で 10s に設定する。
-	webfingerClient := activitypub.NewWebFingerClient(s.outboundClient(10*time.Second), s.config.UserAgent)
+	webfingerClient := activitypub.NewWebFingerClient(s.outboundClient(safehttp.PurposeFetch, 10*time.Second), s.config.UserAgent)
 	// notes/create の DB に無いリモートの利用者へのメンションも同じ経路で取りに行く
 	// (本家 NoteCreateService.extractMentionedUsers → RemoteUserResolveService、#3330)。
 	// 連合しないホストには WebFinger を投げない (hostBlocker は下の
@@ -1296,7 +1297,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// 空なら配線せず、後から設定しても再起動するまで効かなかった)。
 	// 配送に成功した相手の nodeinfo を取り直す (#3564。第 5・第 6 引数)。本家と同じく
 	// enableStatsForFederatedInstances が有効なときだけ。
-	deliverProcessor := processors.NewDeliverProcessor(apClient,
+	deliverProcessor := processors.NewDeliverProcessor(deliverAPClient,
 		instanceService,
 		processors.NewRepoSigningKeySource(keypairRepo, keypairExtraRepo),
 		corefederation.NewSuspendedChecker(metaRepo, instanceRepo),
@@ -1389,7 +1390,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// 認証は付かない (Prometheus 慣例) ので、operator は nginx / LB ACL で
 	// access 制限する想定。詳細は docs/design/auto-scale-job-workers.md §6.1。
 	if s.config.EnableMetrics {
-		if err := wireMetricsEndpoint(s.echo, s.queueMetrics); err != nil {
+		if err := wireMetricsEndpoint(s.echo, s.queueMetrics, newOutboundRequestCollector(s.outboundRequestCounter())); err != nil {
 			slog.Error("server: failed to register queue metrics", "err", err)
 		}
 	}
@@ -1548,7 +1549,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// update-meta で無効化される。
 	urlPreviewFetcher := coreurlpreview.NewFetcher(coreurlpreview.Config{}, s.config.AllowedPrivateNetworks, s.outboundOpts()...)
 	// 同じ相手への接続を他の外向きの経路と使い回す (#3591)。
-	urlPreviewFetcher.SetTransport(s.outboundRoundTripper())
+	urlPreviewFetcher.SetTransport(s.outboundRoundTripperFor(safehttp.PurposeOther))
 	urlPreviewFetcher.SetConfigProvider(func() (coreurlpreview.Config, error) {
 		m, err := metaRepo.Fetch()
 		if err != nil {
@@ -1601,7 +1602,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 			"err", captchaMetaErr)
 		captchaMeta = &model.Meta{}
 	}
-	captchaSvc := corecaptcha.NewServiceWithClient(captchaMeta, s.outboundClient(10*time.Second))
+	captchaSvc := corecaptcha.NewServiceWithClient(captchaMeta, s.outboundClient(safehttp.PurposeOther, 10*time.Second))
 
 	// Signup (public)
 	signupService.SetUserPendingRepo(userPendingRepo)
@@ -1620,7 +1621,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	}
 	// verifymail / truemail SaaS API への outbound を SSRF-safe transport +
 	// forward proxy 経由にする (#638)。
-	signupHandler.SetEmailValidationClient(s.outboundClient(10 * time.Second))
+	signupHandler.SetEmailValidationClient(s.outboundClient(safehttp.PurposeOther, 10*time.Second))
 	// signupTicketRepo は repository.RegistrationTicketRepository で、
 	// apisignup.TicketStore (FindByCode + MarkUsed) を superset として満たす。
 	// 旧 gormTicketStore wrapper を直接 repo に置き換え (#610 item 1)。
@@ -1826,7 +1827,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 			return "", false, nil
 		}
 		return *m.DeeplAuthKey, m.DeeplIsPro, nil
-	}, s.outboundClient(10*time.Second)))
+	}, s.outboundClient(safehttp.PurposeOther, 10*time.Second)))
 	// Notes extra endpoints (Phase 6)
 	notesHandler.SetFavoriteRepo(noteFavoriteRepo)
 	notesHandler.SetAchievementGranter(achievementService)
@@ -2092,7 +2093,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// drive へ保存後 urlUploadFinished を main stream に流す (#1217)。download は
 	// 大きめになりうるので 60s timeout、cap は cfg.MaxFileSize に揃える。
 	driveURLUploader := drive.NewURLUploader(
-		s.outboundClient(60*time.Second), driveService, mainStreamPublisher,
+		s.outboundClient(safehttp.PurposeMedia, 60*time.Second), driveService, mainStreamPublisher,
 		idGen, s.config.UserAgent, s.config.MaxFileSize,
 		entityPacker, // #3796: urlUploadFinished のファイルを包む
 	)
@@ -2128,7 +2129,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// (GOMAXPROCS / 2、最低 1)。**配線しないと設定キーが黙って効かない。**
 	proxyService.SetCPUConcurrency(s.config.MediaProxyConcurrency)
 	// 同じ相手への接続を他の外向きの経路と使い回す (#3591)。
-	proxyService.SetTransport(s.outboundRoundTripper())
+	proxyService.SetTransport(s.outboundRoundTripperFor(safehttp.PurposeMedia))
 	// Local drive file の thumbnail / webpublic 変種を proxy 側で再 encode
 	// せず直接返せるようにする (#637 M1)。
 	proxyService.SetDriveLookup(driveFileLookupAdapter{repo: driveFileRepo})
@@ -2615,7 +2616,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// (既存の webfingerClient と同じ設定を流用)。
 	reversiHandler.SetFederationChecker(corereversi.NewFederationChecker(
 		s.redis.Default,
-		s.outboundClient(10*time.Second),
+		s.outboundClient(safehttp.PurposeFetch, 10*time.Second),
 	))
 	// #417 P3: /match の acct 引数で未キャッシュのリモートユーザーを
 	// WebFinger 経由で取り込めるようにする。users/show / notes/create と同じ
@@ -2677,12 +2678,12 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// fetch-external-resources — external JSON resource を hash 検証付きで取得
 	// (#1222)。外部 theme/plugin 等を integrity-check して返す。SSRF-safe client
 	// 経由、upstream requireCredential 相当で RequireAuth を要求する。
-	fetchExternalHandler := apifetchexternal.New(s.outboundClient(apifetchexternal.FetchTimeout), s.config.UserAgent)
+	fetchExternalHandler := apifetchexternal.New(s.outboundClient(safehttp.PurposeOther, apifetchexternal.FetchTimeout), s.config.UserAgent)
 
 	// fetch-rss — RSS / Atom feed プロキシ。frontend RSS / RSSTicker ウィジェット
 	// が GET で叩く実装になっているため Misskey TS と同じく allowGet 相当で
 	// GET / POST の両方を受け付ける。
-	fetchRSSHandler := apifetchrss.New(s.outboundClient(apifetchrss.FetchTimeout), s.config.UserAgent)
+	fetchRSSHandler := apifetchrss.New(s.outboundClient(safehttp.PurposeOther, apifetchrss.FetchTimeout), s.config.UserAgent)
 
 	// /api のルートを登録する (#3697)。登録は領域ごとの routes_<領域>.go の関数にあり、
 	// 引数には setupRoutes の同じ名前の変数をそのまま渡す (docs/architecture.md 4.2)。
@@ -2738,12 +2739,12 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// プラグイン同士の通信 (#2537)。**署名・解決・ブロック判定は本体のものを
 	// そのまま使う** — inbox と同じ厳しさにするため、専用の実装を作らない。
 	// 相手のプラグイン一覧はキャッシュの一覧に登録するので (#3776)、変数に取り出す。
-	pluginPeers := newNodeInfoPeerLister(s.outboundClient(peerLookupTimeout), peered)
+	pluginPeers := newNodeInfoPeerLister(s.outboundClient(safehttp.PurposeFetch, peerLookupTimeout), peered)
 	// 依存は構築子の必須の引数で渡す (#3827)。instanceService はブロックリストと連合の
 	// ポリシーの判定。
 	s.peerDeps = newPluginPeerDeps(
 		s.config.Host,
-		s.outboundClient(peerTimeout),
+		s.outboundClient(safehttp.PurposeFetch, peerTimeout),
 		federationResolver,
 		activitypub.NewPublicKeyCache(256),
 		instanceService,

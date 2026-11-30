@@ -33,8 +33,8 @@ func newQueueMetrics(d driver.Driver) *queuemetrics.Metrics {
 // registration bug). Caller is responsible for the EnableMetrics gate
 // so this helper can be reused from contexts that always want the
 // endpoint (e.g. tests).
-func wireMetricsEndpoint(e *echo.Echo, metrics *queuemetrics.Metrics) error {
-	handler, err := buildMetricsHandler(metrics)
+func wireMetricsEndpoint(e *echo.Echo, metrics *queuemetrics.Metrics, extra ...prometheus.Collector) error {
+	handler, err := buildMetricsHandler(metrics, extra...)
 	if err != nil {
 		return err
 	}
@@ -42,14 +42,19 @@ func wireMetricsEndpoint(e *echo.Echo, metrics *queuemetrics.Metrics) error {
 	return nil
 }
 
-// buildMetricsHandler registers `metrics` against a fresh registry and
-// wraps the result in promhttp.HandlerFor. Exposed separately from
+// buildMetricsHandler registers `metrics` and the extra collectors against
+// a fresh registry and wraps the result in promhttp.HandlerFor. Exposed separately from
 // wireMetricsEndpoint so tests can drive the handler directly
 // (httptest) without an Echo instance.
-func buildMetricsHandler(metrics *queuemetrics.Metrics) (http.Handler, error) {
+func buildMetricsHandler(metrics *queuemetrics.Metrics, extra ...prometheus.Collector) (http.Handler, error) {
 	registry := prometheus.NewRegistry()
 	if err := metrics.Register(registry); err != nil {
 		return nil, err
+	}
+	for _, c := range extra {
+		if err := registry.Register(c); err != nil {
+			return nil, err
+		}
 	}
 	return promhttp.HandlerFor(registry, promhttp.HandlerOpts{
 		EnableOpenMetrics: true,

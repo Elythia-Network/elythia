@@ -207,8 +207,7 @@ func TestRemoteCheckAdapter_DialsFreshConnections(t *testing.T) {
 	s := &Server{config: &config.Config{}}
 	a := s.newRemoteCheckAdapter(remoteCheckSources{})
 
-	tr, ok := a.deps.Client.Transport.(*http.Transport)
-	require.True(t, ok)
+	tr := innermostTransport(t, a.deps.Client.Transport)
 	assert.True(t, tr.DisableKeepAlives, "every diagnosis request dials, resolves and handshakes again")
 	assert.NotSame(t, s.outboundTransport(), tr, "the diagnosis does not draw from the shared delivery pool")
 	assert.Equal(t, remoteCheckHTTPTimeout, a.deps.Client.Timeout)

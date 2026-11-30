@@ -157,6 +157,11 @@ func (s *Server) wireBackgroundJobs(d backgroundJobsDeps) (*processors.ReactionF
 			return reactionFlushTick(cachedMeta, reactionCountWriter, enqueueReactionFlush)
 		})
 	})
+	// 外向きの要求の件数を、用途ごとに 1 時間に 1 行ログへ出す (#4303)。
+	// どの役割も外へ送るので、全部の役割で回す。
+	s.addWorker("outboundRequestLog", func(ctx context.Context) {
+		newOutboundRequestLog(s.outboundRequestCounter()).run(ctx, outboundRequestLogInterval)
+	})
 
 	// Charts (Phase 4 Step Q / 4.7) — management service. The 12 chart
 	// engines (chartCharts) and the hook adapter (chartHooks) are built

@@ -33,3 +33,17 @@ func TestNewFetcher_FailsOverAcrossProxies(t *testing.T) {
 	require.NotNil(t, m.Category)
 	assert.Equal(t, "c", *m.Category)
 }
+
+// SetTransport は取得の Transport を差し替え、時間の上限は残す (#4303)。
+func TestFetcher_SetTransport(t *testing.T) {
+	var hits int
+	f := NewFetcher(nil, "")
+	f.SetTransport(roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		hits++
+		return nil, context.Canceled
+	}))
+	_, err := f.fetchFrom(context.Background(), "https://remote.example/api/emoji?name=blob", "blob")
+	require.Error(t, err)
+	assert.Equal(t, 1, hits, "the request goes through the given transport")
+	assert.Equal(t, fetchTimeout, f.client.Timeout)
+}

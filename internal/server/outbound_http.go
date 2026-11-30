@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/elythia-network/elythia/internal/activitypub"
 	"github.com/elythia-network/elythia/internal/safehttp"
 )
 
@@ -69,9 +70,13 @@ const outboundMaxIdleConns = 512
 // more forward proxies are configured, and rt itself otherwise.
 //
 // プロキシへの接続で失敗した要求を、次のプロキシで送り直す (#4291)。プロキシが
-// 1 つ以下なら送り直す先が無く、重ねても動きは変わらないので重ねない。`proxy`
-// だけの設定では client の Transport が今と同じ *http.Transport のままになる
-// (型で Transport を見るコードがあっても変わらない)。
+// 1 つ以下なら送り直す先が無く、重ねても動きは変わらないので重ねない。
+//
+// client の Transport は、用途の印と数える層 (countAs、#4303) を重ねるので、
+// どの構成でも *http.Transport ではない。net/http は Transport が *http.Transport
+// でないと、Timeout の付いた要求ごとに時間切れを見張る goroutine と timer を 1 つ
+// ずつ立てる (setRequestCancel)。動きは同じで、増えるのは要求 1 件あたりの
+// goroutine の起動だけなので、相手との往復に比べて小さいとして受け入れた。
 func (s *Server) withProxyFailover(rt http.RoundTripper) http.RoundTripper {
 	if len(s.config.OutboundProxies()) < 2 {
 		return rt
@@ -79,9 +84,10 @@ func (s *Server) withProxyFailover(rt http.RoundTripper) http.RoundTripper {
 	return safehttp.ProxyFailover(rt)
 }
 
-// outboundRoundTripper returns the shared outbound transport as the clients
-// use it (with proxy failover when configured). Hand this, not
-// outboundTransport, to code that only needs an http.RoundTripper.
+// outboundRoundTripper returns the shared outbound transport with proxy
+// failover when configured, below the counting layer. Clients and callers
+// that send requests use outboundRoundTripperFor instead, so that their
+// requests are counted (#4303).
 func (s *Server) outboundRoundTripper() http.RoundTripper {
 	s.outboundRTOnce.Do(func() {
 		s.outboundRT = s.withProxyFailover(s.outboundTransport())
@@ -89,17 +95,57 @@ func (s *Server) outboundRoundTripper() http.RoundTripper {
 	return s.outboundRT
 }
 
-// outboundClient builds an SSRF-safe http.Client with the requested timeout
-// on top of the shared outbound transport.
-func (s *Server) outboundClient(timeout time.Duration) *http.Client {
+// outboundRequestCounter returns the counter of the outbound requests of this
+// generation (#4303).
+func (s *Server) outboundRequestCounter() *safehttp.RequestCounter {
+	s.outboundRequestsOnce.Do(func() {
+		s.outboundRequests = &safehttp.RequestCounter{}
+	})
+	return s.outboundRequests
+}
+
+// countAs returns rt wrapped so that its requests are counted, under purpose
+// unless the request's context already carries one.
+//
+// 印を付ける層を外側に置く。数える層は、内側で印を読む。
+func (s *Server) countAs(purpose safehttp.Purpose, rt http.RoundTripper) http.RoundTripper {
+	return safehttp.TagPurpose(s.outboundRequestCounter().Wrap(rt), purpose)
+}
+
+// outboundRoundTripperFor returns the shared outbound transport as the
+// clients of purpose use it: with proxy failover when configured, counted,
+// and tagged with purpose. Hand this, not outboundTransport, to code that only
+// needs an http.RoundTripper. The same value is returned for the same
+// purpose.
+func (s *Server) outboundRoundTripperFor(purpose safehttp.Purpose) http.RoundTripper {
+	s.outboundByPurposeOnce.Do(func() {
+		rt := s.outboundRoundTripper()
+		s.outboundByPurpose = make(map[safehttp.Purpose]http.RoundTripper, len(safehttp.Purposes))
+		for _, p := range safehttp.Purposes {
+			s.outboundByPurpose[p] = s.countAs(p, rt)
+		}
+	})
+	if rt, ok := s.outboundByPurpose[purpose]; ok {
+		return rt
+	}
+	return s.outboundByPurpose[safehttp.PurposeOther]
+}
+
+// outboundClient builds an SSRF-safe http.Client for requests of purpose with
+// the requested timeout on top of the shared outbound transport.
+//
+// 用途を引数で必ず受ける (#4303)。付け忘れた経路が other に紛れないよう、
+// 既定の値を持たせない。
+func (s *Server) outboundClient(purpose safehttp.Purpose, timeout time.Duration) *http.Client {
 	return &http.Client{
 		Timeout:   timeout,
-		Transport: s.outboundRoundTripper(),
+		Transport: s.outboundRoundTripperFor(purpose),
 	}
 }
 
 // isolatedOutboundClient builds an SSRF-safe http.Client on its own
 // transport, for callers that hand the client to code outside the server.
+// Its requests are counted as PurposeOther.
 //
 // プラグインに渡す client は Transport ごと外へ出る。プラグインは
 // セキュリティ境界ではないが、型アサーションで Transport を書き換えられると
@@ -107,12 +153,13 @@ func (s *Server) outboundClient(timeout time.Duration) *http.Client {
 func (s *Server) isolatedOutboundClient(timeout time.Duration) *http.Client {
 	return &http.Client{
 		Timeout:   timeout,
-		Transport: s.withProxyFailover(s.newOutboundTransport()),
+		Transport: s.countAs(safehttp.PurposeOther, s.withProxyFailover(s.newOutboundTransport())),
 	}
 }
 
 // diagnosticOutboundClient builds an SSRF-safe http.Client that dials a new
-// connection for every request, for connectivity diagnosis.
+// connection for every request, for connectivity diagnosis. Its requests are
+// counted as PurposeOther.
 //
 // 疎通の診断 (#3055) が配送の idle の接続を使い回すと、相手の DNS や証明書が
 // 直前に壊れていても、張ってあった接続で通って「接続できる」と出てしまう
@@ -123,6 +170,21 @@ func (s *Server) diagnosticOutboundClient(timeout time.Duration) *http.Client {
 	tr.DisableKeepAlives = true
 	return &http.Client{
 		Timeout:   timeout,
-		Transport: s.withProxyFailover(tr),
+		Transport: s.countAs(safehttp.PurposeOther, s.withProxyFailover(tr)),
 	}
+}
+
+// apHTTPTimeout is the timeout of the ActivityPub clients (apClients).
+const apHTTPTimeout = 30 * time.Second
+
+// apClients builds the ActivityPub client of the fetches and the one of the
+// deliveries (#4303).
+//
+// AP の client のメソッドは ctx を取らないので、1 つの client では配送と取得を
+// 分けて数えられない。client を分け、配送の client は DeliverProcessor だけに
+// 渡す。Transport は共有のものなので、接続のプールは今と同じく両方で使い回す。
+func (s *Server) apClients() (fetch, deliver *activitypub.Client) {
+	fetch = activitypub.NewClient(s.outboundClient(safehttp.PurposeFetch, apHTTPTimeout), s.config.UserAgent)
+	deliver = activitypub.NewClient(s.outboundClient(safehttp.PurposeDeliver, apHTTPTimeout), s.config.UserAgent)
+	return fetch, deliver
 }
