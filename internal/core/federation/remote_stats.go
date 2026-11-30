@@ -153,6 +153,15 @@ func newRemoteStatsFetcherWithCacheSize(rt http.RoundTripper, cacheSize int) *Re
 	}, cacheSize)
 }
 
+// SetTransport replaces the transport of the fetcher, keeping its timeout.
+// The transport must apply the same SSRF guard (safehttp.NewSSRFSafeTransport).
+//
+// サーバーは外向きの共有の Transport を渡す。同じ相手への接続を他の経路と
+// 使い回し (#3591)、要求を用途ごとに数える (#4303) ため。
+func (f *RemoteStatsFetcher) SetTransport(rt http.RoundTripper) {
+	f.client = &http.Client{Transport: rt, Timeout: f.client.Timeout}
+}
+
 // newFetcherWithClient は cache 構築まで含めた共通 constructor。
 // production の remoteStatsCacheSize は compile-time const (10000 > 0) のため
 // lru.New が error を返す経路には到達しない (lru.New は size <= 0 でのみ

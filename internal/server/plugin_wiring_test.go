@@ -1977,7 +1977,7 @@ func TestPluginContext_HTTPUsesTheSharedOutboundClient(t *testing.T) {
 	// **素の transport ではないこと。** `http.DefaultTransport` のままだと
 	// SSRF ガードも proxy 設定も乗っていない。
 	assert.NotNil(t, client.Transport)
-	assert.NotSame(t, http.DefaultTransport, client.Transport, "素の transport が渡っている")
+	assert.NotSame(t, http.DefaultTransport, innermostTransport(t, client.Transport), "素の transport が渡っている")
 }
 
 // **未配線でも nil を返さない。** nil を返すと `ctx.HTTP().Do(...)` が

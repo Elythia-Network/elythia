@@ -49,7 +49,7 @@ func TestInstanceStatsGateIsWired(t *testing.T) {
 	// 最後の引数。判定を反転させた関数も同じ型で渡せるので、型でも nil の検査でも
 	// 捕まらない。構築子の呼び出しを引数まで照合する。
 	assertWired(t, serverPkg,
-		"deliverProcessor := processors.NewDeliverProcessor(apClient, instanceService, processors.NewRepoSigningKeySource(keypairRepo, keypairExtraRepo), corefederation.NewSuspendedChecker(metaRepo, instanceRepo), metadataRefresher, corefollowing.MetaInstanceStatsGate(metaRepo))",
+		"deliverProcessor := processors.NewDeliverProcessor(deliverAPClient, instanceService, processors.NewRepoSigningKeySource(keypairRepo, keypairExtraRepo), corefederation.NewSuspendedChecker(metaRepo, instanceRepo), metadataRefresher, corefollowing.MetaInstanceStatsGate(metaRepo))",
 		"enableStatsForFederatedInstances を切っても、配送のたびに相手の nodeinfo を\n"+
 			"取り直し続ける (本家は切ると取りに行かない) (#3564)")
 }

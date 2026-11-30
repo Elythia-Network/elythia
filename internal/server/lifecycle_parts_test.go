@@ -156,7 +156,7 @@ func (r *lifecycleRecorder) result() ([]string, []string) {
 //
 // この表は、名前が別の種類の値を持つ取り違え (serverStatsPub に hashtagService を渡すなど) を
 // 落とす。**同じ型の部品どうしの名前の取り違えは落とせない** (deliveryHealth と inboxHealth は
-// どちらも *deliveryhealth.Service、ほかに 4 つの worker はどれも nil)。値を持つ部品は
+// どちらも *deliveryhealth.Service、ほかに 5 つの worker はどれも nil)。値を持つ部品は
 // どれも値から作る登録 (addStartCloser など、#3701、#3717) で足すので、part と停止は同じ値を指す
 // (partsNotFromValue が組ごとに確かめる)。
 var lifecyclePartTypes = map[string]string{
@@ -166,6 +166,7 @@ var lifecyclePartTypes = map[string]string{
 	"instanceTouchBuffer":         "*instance.TouchBuffer",
 	"sigCapBuffer":                "*instance.CapabilityBuffer",
 	"reactionFlushWorker":         "<nil>",
+	"outboundRequestLog":          "<nil>",
 	"instanceCounterBuffer":       "*instance.CounterBuffer",
 	"deliveryHealth":              "*deliveryhealth.Service",
 	"inboxHealth":                 "*deliveryhealth.Service",
@@ -340,7 +341,7 @@ func TestNewServer_ShutdownStopsThePartsInTheirOrder(t *testing.T) {
 			role: config.RoleBoth,
 			want: []string{
 				"pollExpiryWorker", "fedRuleHits", "metadataRefresher", "instanceTouchBuffer",
-				"sigCapBuffer", "reactionFlushWorker", "instanceCounterBuffer", "deliveryHealth",
+				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "instanceCounterBuffer", "deliveryHealth",
 				"inboxHealth", "hashtagService", "retentionAggregateAtStartup",
 				"emojiInvalidationQueue", "userCacheLink", "serverStatsPub", "queueStatsPub",
 			},
@@ -350,7 +351,7 @@ func TestNewServer_ShutdownStopsThePartsInTheirOrder(t *testing.T) {
 			role: config.RoleServer,
 			want: []string{
 				"fedRuleHits", "metadataRefresher", "instanceTouchBuffer",
-				"sigCapBuffer", "reactionFlushWorker", "instanceCounterBuffer",
+				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "instanceCounterBuffer",
 				"hashtagService",
 				"emojiInvalidationQueue", "userCacheLink", "serverStatsPub", "queueStatsPub",
 			},
@@ -360,7 +361,7 @@ func TestNewServer_ShutdownStopsThePartsInTheirOrder(t *testing.T) {
 			role: config.RoleQueue,
 			want: []string{
 				"pollExpiryWorker", "fedRuleHits", "metadataRefresher", "instanceTouchBuffer",
-				"sigCapBuffer", "reactionFlushWorker", "instanceCounterBuffer", "deliveryHealth",
+				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "instanceCounterBuffer", "deliveryHealth",
 				"inboxHealth", "hashtagService", "retentionAggregateAtStartup",
 				"emojiInvalidationQueue", "userCacheLink",
 			},
@@ -371,7 +372,7 @@ func TestNewServer_ShutdownStopsThePartsInTheirOrder(t *testing.T) {
 			noInspector: true,
 			want: []string{
 				"fedRuleHits", "metadataRefresher", "instanceTouchBuffer",
-				"sigCapBuffer", "reactionFlushWorker", "instanceCounterBuffer",
+				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "instanceCounterBuffer",
 				"hashtagService",
 				"emojiInvalidationQueue", "userCacheLink", "serverStatsPub",
 			},
@@ -382,7 +383,7 @@ func TestNewServer_ShutdownStopsThePartsInTheirOrder(t *testing.T) {
 			plugins: []string{"lifecyclea", "lifecycleb"},
 			want: []string{
 				"pollExpiryWorker", "fedRuleHits", "metadataRefresher", "instanceTouchBuffer",
-				"sigCapBuffer", "reactionFlushWorker", "instanceCounterBuffer", "deliveryHealth",
+				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "instanceCounterBuffer", "deliveryHealth",
 				"inboxHealth", "hashtagService", "retentionAggregateAtStartup",
 				"emojiInvalidationQueue", "userCacheLink", "serverStatsPub", "queueStatsPub",
 				"pluginStorage:lifecyclea", "pluginStorage:lifecycleb",
@@ -394,7 +395,7 @@ func TestNewServer_ShutdownStopsThePartsInTheirOrder(t *testing.T) {
 			plugins: []string{"lifecyclea"},
 			want: []string{
 				"pollExpiryWorker", "fedRuleHits", "metadataRefresher", "instanceTouchBuffer",
-				"sigCapBuffer", "reactionFlushWorker", "instanceCounterBuffer", "deliveryHealth",
+				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "instanceCounterBuffer", "deliveryHealth",
 				"inboxHealth", "hashtagService", "retentionAggregateAtStartup",
 				"emojiInvalidationQueue", "userCacheLink", "pluginStorage:lifecyclea",
 			},

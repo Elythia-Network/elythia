@@ -265,7 +265,8 @@ proxyBypassHosts:
 #    enableQueryParamLogging: false
 #    disableQueryTruncation: false
 
-# Expose the Prometheus /metrics endpoint with job-queue metrics.
+# Expose the Prometheus /metrics endpoint with job-queue metrics and the
+# outbound request counts (mk_outbound_requests_total).
 # Unauthenticated; restrict access via nginx / LB ACL if exposed outside
 # the cluster. See docs/design/auto-scale-job-workers.md §6.1.
 #enableMetrics: false

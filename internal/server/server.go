@@ -36,6 +36,7 @@ import (
 	queuemetrics "github.com/elythia-network/elythia/internal/queue/metrics"
 	"github.com/elythia-network/elythia/internal/queue/runtimestats"
 	"github.com/elythia-network/elythia/internal/repository"
+	"github.com/elythia-network/elythia/internal/safehttp"
 	mksentry "github.com/elythia-network/elythia/internal/sentry"
 	"github.com/elythia-network/elythia/internal/server/middleware"
 	"github.com/elythia-network/elythia/internal/stream"
@@ -213,6 +214,14 @@ type Server struct {
 	// (outboundRoundTripper、#4291)。
 	outboundRTOnce sync.Once
 	outboundRT     http.RoundTripper
+	// outboundByPurpose は outboundRT に、数える層と用途の印を重ねたもの
+	// (outboundRoundTripperFor、#4303)。用途ごとに 1 つ作って使い回す。
+	outboundByPurposeOnce sync.Once
+	outboundByPurpose     map[safehttp.Purpose]http.RoundTripper
+	// outboundRequests は外向きの要求の件数 (#4303)。世代ごとに持ち、グローバルに
+	// しない。初めて使うときに作る (outboundRequestCounter)。
+	outboundRequestsOnce sync.Once
+	outboundRequests     *safehttp.RequestCounter
 
 	// reactionFlushWorkerは全部の役割で回すリアクションのtickのloop。tickごとに
 	// metaから設定を読み直し、flushを積むのはqueue roleだけ(#3663)。field化は

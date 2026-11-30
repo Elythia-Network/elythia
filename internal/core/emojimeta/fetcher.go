@@ -77,6 +77,15 @@ func NewFetcher(allowedPrivateNetworks []string, userAgent string, opts ...safeh
 	}
 }
 
+// SetTransport replaces the transport of the fetcher, keeping its timeout.
+// The transport must apply the same SSRF guard (safehttp.NewSSRFSafeTransport).
+//
+// サーバーは外向きの共有の Transport を渡す。同じ相手への接続を他の経路と
+// 使い回し (#3591)、要求を用途ごとに数える (#4303) ため。
+func (f *Fetcher) SetTransport(rt http.RoundTripper) {
+	f.client = &http.Client{Transport: rt, Timeout: f.client.Timeout}
+}
+
 // NewFetcherWithClient is a test-only constructor.
 func NewFetcherWithClient(c *http.Client) *Fetcher { return &Fetcher{client: c} }
 

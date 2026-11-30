@@ -22,7 +22,7 @@ import (
 // どちらもエラーもログも出ない。構築子の呼び出しを引数まで照合する。
 func TestQueueProcessorSoftwareCheckersAreWired(t *testing.T) {
 	assertWired(t, serverPkg,
-		"deliverProcessor := processors.NewDeliverProcessor(apClient, instanceService, "+
+		"deliverProcessor := processors.NewDeliverProcessor(deliverAPClient, instanceService, "+
 			"processors.NewRepoSigningKeySource(keypairRepo, keypairExtraRepo), "+
 			"corefederation.NewSuspendedChecker(metaRepo, instanceRepo), "+
 			"metadataRefresher, corefollowing.MetaInstanceStatsGate(metaRepo))",
