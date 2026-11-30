@@ -1,8 +1,12 @@
 package server
 
 import (
+	"context"
+	"log/slog"
 	"net/http"
 	"time"
+
+	"github.com/redis/go-redis/v9"
 
 	"github.com/elythia-network/elythia/internal/activitypub"
 	"github.com/elythia-network/elythia/internal/safehttp"
@@ -16,13 +20,122 @@ import (
 // config.proxy (proxies) / outgoingAddress / outgoingAddressFamily を設定
 // したときに origin IP 漏洩経路が無くなるようにする (#638)。
 func (s *Server) outboundOpts() []safehttp.Option {
+	proxies := safehttp.WithProxies(s.config.OutboundProxies(), s.config.ProxyBypassHosts)
+	if routes := s.outboundRoutes(); routes != nil {
+		proxies = safehttp.WithRoutes(routes, s.config.ProxyBypassHosts)
+	}
 	return []safehttp.Option{
-		safehttp.WithProxies(s.config.OutboundProxies(), s.config.ProxyBypassHosts),
+		proxies,
 		safehttp.WithOutgoingAddress(s.config.OutgoingAddress),
 		safehttp.WithAddressFamily(s.config.OutgoingAddressFamily),
 		// nil なら既定の resolver のまま (本番)。
 		safehttp.WithLookup(s.outboundLookup),
 	}
+}
+
+// outboundRoutes returns the order of the outbound routes when `proxies`
+// names the relay Worker (#4304), and nil otherwise.
+//
+// 世代ごとに 1 つ作り、外向きの Transport (共有、プラグイン、診断、OAuth) で
+// 共有する。止まったプロキシの記録を Transport ごとに分けると、止まった経路を
+// Transport ごとに踏み直すため。中継 Worker 自体は outboundRelay が作る。
+func (s *Server) outboundRoutes() *safehttp.Routes {
+	s.outboundRoutesOnce.Do(func() {
+		if !s.config.UsesWorkersRelay() {
+			return
+		}
+		routes, err := safehttp.NewRoutes(s.config.OutboundRoutes())
+		if err != nil {
+			// 設定の検査 (internal/config) を通った値では起きない。起きたら
+			// プロキシだけで送る (outboundOpts は WithProxies に戻る)。
+			slog.Error("outbound: cannot use the routes with the relay worker; using the forward proxies only", "error", err)
+			return
+		}
+		s.outboundRoutesV = routes
+	})
+	return s.outboundRoutesV
+}
+
+// outboundRelay returns the relay Worker route (#4304), or nil when it is not
+// used or cannot be built.
+func (s *Server) outboundRelay() *safehttp.WorkersRelay {
+	s.outboundRelayOnce.Do(func() {
+		if s.outboundRoutes() == nil {
+			return
+		}
+		relay, err := s.newWorkersRelay()
+		if err != nil {
+			slog.Error("outbound: cannot use the relay worker; using the forward proxies only", "error", err)
+			return
+		}
+		s.outboundRelayV = relay
+	})
+	return s.outboundRelayV
+}
+
+// newWorkersRelay builds the relay Worker route of the config.
+//
+// Worker への接続には、宛先と同じ外向きの設定 (outgoingAddress など) を使う。
+// viaProxy のときだけプロキシを通す。既定では通さない: プロキシが止まったときの
+// 代わりの経路なので、同じプロキシに頼ると一緒に止まる。通すときは、止まった
+// プロキシの記録を宛先への経路と共有する (outboundOpts の WithRoutes)。
+func (s *Server) newWorkersRelay() (*safehttp.WorkersRelay, error) {
+	relayOpts := s.outboundOpts()
+	if !s.config.WorkersRelay.ViaProxy {
+		relayOpts = append(s.outboundOpts(), safehttp.WithProxies(nil, nil))
+	}
+	var tr http.RoundTripper = safehttp.NewSSRFSafeTransport(s.config.AllowedPrivateNetworks, relayOpts...)
+	if s.config.WorkersRelay.ViaProxy && len(s.config.OutboundProxies()) >= 2 {
+		tr = safehttp.ProxyFailover(tr)
+	}
+	purposes := make([]safehttp.Purpose, len(s.config.WorkersRelay.Purposes))
+	for i, p := range s.config.WorkersRelay.Purposes {
+		purposes[i] = safehttp.Purpose(p)
+	}
+	var counter safehttp.RelayDailyCounter
+	if s.redis != nil && s.redis.Default != nil {
+		counter = &redisRelayCounter{rdb: s.redis.Default, prefix: s.config.Redis.KeyPrefix()}
+	}
+	return safehttp.NewWorkersRelay(safehttp.WorkersRelayConfig{
+		Endpoint:               s.config.WorkersRelay.Endpoint,
+		Secrets:                s.config.WorkersRelay.Secrets,
+		Purposes:               purposes,
+		DailyLimit:             s.config.WorkersRelay.DailyLimit,
+		Counter:                counter,
+		Transport:              tr,
+		AllowedPrivateNetworks: s.config.AllowedPrivateNetworks,
+		BypassHosts:            s.config.ProxyBypassHosts,
+		Lookup:                 s.outboundLookup,
+	})
+}
+
+// redisRelayCountTTL is how long the count of one day is kept.
+const redisRelayCountTTL = 72 * time.Hour
+
+// redisRelayCounter counts the requests sent to the relay Worker per UTC day
+// in Redis, so that every process of the server shares the count.
+type redisRelayCounter struct {
+	rdb    *redis.Client
+	prefix string
+}
+
+func (c *redisRelayCounter) key(day string) string {
+	return c.prefix + "workersRelay:count:" + day
+}
+
+// Incr implements safehttp.RelayDailyCounter.
+func (c *redisRelayCounter) Incr(ctx context.Context, day string) (int64, error) {
+	key := c.key(day)
+	var incr *redis.IntCmd
+	_, err := c.rdb.Pipelined(ctx, func(p redis.Pipeliner) error {
+		incr = p.Incr(ctx, key)
+		p.Expire(ctx, key, redisRelayCountTTL)
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return incr.Val(), nil
 }
 
 // newOutboundTransport builds a fresh SSRF-safe *http.Transport with the
@@ -78,6 +191,11 @@ const outboundMaxIdleConns = 512
 // ずつ立てる (setRequestCancel)。動きは同じで、増えるのは要求 1 件あたりの
 // goroutine の起動だけなので、相手との往復に比べて小さいとして受け入れた。
 func (s *Server) withProxyFailover(rt http.RoundTripper) http.RoundTripper {
+	if routes := s.outboundRoutes(); routes != nil {
+		// 中継 Worker を含む経路の一覧 (#4304)。プロキシが 1 つでも、中継へ
+		// 送り直す先がある。中継を作れなければ ProxyFailover と同じに動く。
+		return safehttp.RouteFailover(rt, routes, s.outboundRelay())
+	}
 	if len(s.config.OutboundProxies()) < 2 {
 		return rt
 	}

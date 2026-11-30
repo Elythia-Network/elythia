@@ -132,6 +132,17 @@ func BuildConfigDump(cfg *config.Config, role config.ProcessRole) ConfigDump {
 	add(&d.Settings, "proxy", redactURLUserinfo(cfg.Proxy), proxyNote)
 	add(&d.Settings, "proxies", redactURLList(cfg.Proxies), "")
 	add(&d.Settings, "proxySmtp", redactURLUserinfo(cfg.ProxySMTP), "")
+	if cfg.UsesWorkersRelay() {
+		add(&d.Settings, "workersRelay.endpoint", redactURLUserinfo(cfg.WorkersRelay.Endpoint), "")
+		secrets := make([]string, len(cfg.WorkersRelay.Secrets))
+		for i, sec := range cfg.WorkersRelay.Secrets {
+			secrets[i] = secretValue(sec)
+		}
+		add(&d.Settings, "workersRelay.secrets", strings.Join(secrets, ", "), "")
+		add(&d.Settings, "workersRelay.purposes", strings.Join(cfg.WorkersRelay.Purposes, ", "), "")
+		add(&d.Settings, "workersRelay.dailyLimit", fmt.Sprintf("%d", cfg.WorkersRelay.DailyLimit), "")
+		add(&d.Settings, "workersRelay.viaProxy", fmt.Sprintf("%t", cfg.WorkersRelay.ViaProxy), "")
+	}
 	add(&d.Settings, "frontendContentSecurityPolicy", orUnset(cfg.FrontendContentSecurityPolicy), "")
 	add(&d.Settings, "enableMetrics", fmt.Sprintf("%t", cfg.EnableMetrics), "")
 	add(&d.Settings, "testMode", fmt.Sprintf("%t", cfg.TestMode), "")

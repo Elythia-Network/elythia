@@ -1,0 +1,16 @@
+# 中継 Worker の設定の例 (#4304)。name は自分のものに変える。
+# シークレットはここに書かず、`npx wrangler secret put RELAY_SECRET` で入れる。
+name = "elythia-relay"
+main = "src/index.ts"
+compatibility_date = "2026-11-01"
+workers_dev = true
+
+[vars]
+# MAX_BODY_BYTES = "4194304"
+# TIMEOUT_MS = "15000"
+
+# Workers Logs (observability) は既定で切ってある。有効にすると要求の
+# ヘッダー (シークレットと署名を含む) が記録されるかもしれない。Worker が出す
+# ログは `npx wrangler tail` で見られる。
+[observability]
+enabled = false

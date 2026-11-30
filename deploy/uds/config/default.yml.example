@@ -270,6 +270,25 @@ id: 'aidx'
 #  - http://proxy-a.example:3128
 #  - http://proxy-b.example:3128
 
+# The relay Worker (Elythia only, #4304): a Cloudflare Worker that sends a
+# request to its destination, used as one more route when `proxies` lists
+# `workers` (the position is the order in which it is tried; list at least
+# one proxy too). See tools/workers-relay/README.md for deploying it. Only
+# https requests of `purposes` (deliver and/or fetch; default: deliver) use
+# it; a request it could not send is resent through the next route. The destination is checked as
+# for a proxy before it is sent. Requests are counted per UTC day in Redis,
+# and the relay is not used after `dailyLimit` until 00:00 UTC.
+#proxies:
+#  - http://proxy-a.example:3128
+#  - workers
+#workersRelay:
+#  endpoint: https://elythia-relay.example.workers.dev
+#  secrets:
+#    - <the RELAY_SECRET of the Worker>
+#  purposes: [deliver]
+#  dailyLimit: 90000
+#  viaProxy: false
+
 # Hosts that bypass `proxy` / `proxies` (exact hostname match).
 proxyBypassHosts:
   - api.deepl.com

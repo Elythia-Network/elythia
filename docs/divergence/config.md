@@ -22,6 +22,7 @@
 | `bcryptCost` | account password のハッシュ強度 (既定 10、範囲 4-31)。upstream は全経路 cost 8 固定で設定不可 |
 | `crossOriginOpenerPolicy` | `Cross-Origin-Opener-Policy` の値 (既定 `off`)。upstream はテスト専用の cross-origin-isolation モードでしか出さない |
 | `proxies` | 外向きHTTPのプロキシを複数書き、止まったものを30秒避けて次を使う (#4291)。upstreamの`proxy`は1つだけで、止まると外向きの通信がすべて止まる。`proxy`はupstreamと同じ意味のまま残し、両方あれば`proxies`を使う。全部止まっても直接はつながない (docs/configuration.md) |
+| `workersRelay` | Cloudflare Workersで動かす中継を、`proxies`の経路の1つにする (#4304)。upstreamに無い。`proxies`に`workers`と書いたときだけ使い、既定では配送だけを、プロキシが止まったときなどに送る。直接はつながない (docs/configuration.md) |
 | `MK_*` 環境変数オーバーライド | upstream に同等機構なし |
 
 逆方向 (upstream にあって Elythia に無い): `threadPoolSize`、`logging.format` / `logging.level` / `logging.domains` / `logging.access` (2026.7.0 のログ基盤刷新分。`logging.sql.*` は Elythia にもある)、`sentryForBackend.disabledIntegrations`。

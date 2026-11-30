@@ -3483,7 +3483,7 @@ CLAUDE.md の Section 1 / 2 にあった表とツリーを、#3248 でここへ�
 │   └── testutil/           # テスト用ヘルパー（testcontainers、モック）
 ├── plugin/                 # プラグインが import する公開パッケージ（docs/plugins/）
 ├── plugins/                # プラグイン本体。gitignore 済で同梱するものだけ例外指定
-├── tools/                  # parity ゲート / コード生成のCLI群（apicompat、shapediff、pluginbuild 等）
+├── tools/                  # parity ゲート / コード生成のCLI群（apicompat、shapediff、pluginbuild 等）と、中継Worker（workers-relay、#4304）
 ├── migration/              # golang-migrate用SQLファイル（`NNNNNN_name.up.sql` / `.down.sql`）
 ├── tests/                  # Go の e2e（`tests/e2e` / `tests/e2e-federation`）と、Go 以外の検証基盤（playwright / diff / dropin / bench / upstream-e2e 等）
 ├── frontend/               # 同梱フロントエンド。fork した Misskey TS を取り込んだ pnpm workspace（#3379）

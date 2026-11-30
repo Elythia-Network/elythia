@@ -136,6 +136,10 @@ frontend-lint: | $(FRONTEND_PLUGINS_GENERATED) ## frontend/ の frontend と fro
 	cd frontend/packages/frontend && npm run --silent eslint
 	cd frontend/packages/frontend-embed && npm run --silent eslint
 
+.PHONY: workers-relay-test
+workers-relay-test: ## 中継 Worker (tools/workers-relay) のテストを実行 (Node 22.18 以上)
+	cd tools/workers-relay && node --test test/index.test.ts
+
 .PHONY: frontend-test
 frontend-test: | $(FRONTEND_PLUGINS_GENERATED) ## frontend/ の frontend の vitest を実行
 	# upstream の `pnpm --filter frontend test` と同じ。CI は frontend workflow で

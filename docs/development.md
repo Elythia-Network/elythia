@@ -143,6 +143,7 @@ cd mk && docker compose up -d
 | `make fuzz` | 画像デコーダ以外の fuzz (`FUZZTIME` / `FUZZ` / `FUZZPARALLEL`、[testing.md](testing.md#fuzz-4116)) |
 | `make fuzz-imagedecode` | 画像デコーダの fuzz (`FUZZTIME` / `FUZZ` / `FUZZPARALLEL`)。デコーダの依存を上げたら回す ([testing.md](testing.md#画像デコーダの-fuzz-3480)) |
 | `make frontend-test` | fork frontend の vitest (#2844) |
+| `make workers-relay-test` | 中継Worker (`tools/workers-relay`、#4304) のテスト。依存を持たず、`node --test` で流す (Node 22.18 以上)。CI では `ci.yml` の `workers-relay` job が呼び、集約 job の `test` が結果を見る |
 | `make plugin-vet` | 同梱プラグインを`go vet` + 既定無効を検査（CIの`build` jobの2 step相当） |
 | `make plugin-test` | 同梱プラグインのテスト (別 module なので `./...` に含まれない) |
 | `make plugin-doc-check` | `docs/plugins/authoring.md` の Go スニペットが実際にコンパイルできるか |
