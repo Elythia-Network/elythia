@@ -214,6 +214,13 @@ type Server struct {
 	// (outboundRoundTripper、#4291)。
 	outboundRTOnce sync.Once
 	outboundRT     http.RoundTripper
+	// outboundRoutesV は proxies に workers があるときの経路の並び
+	// (outboundRoutes、#4304)。外向きの Transport はすべて、これのプロキシの
+	// 状態を共有する。outboundRelayV はその中継 Worker (outboundRelay)。
+	outboundRoutesOnce sync.Once
+	outboundRoutesV    *safehttp.Routes
+	outboundRelayOnce  sync.Once
+	outboundRelayV     *safehttp.WorkersRelay
 	// outboundByPurpose は outboundRT に、数える層と用途の印を重ねたもの
 	// (outboundRoundTripperFor、#4303)。用途ごとに 1 つ作って使い回す。
 	outboundByPurposeOnce sync.Once

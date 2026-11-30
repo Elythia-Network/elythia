@@ -240,7 +240,7 @@ docを直すと、直した先で新しい誤りを作りやすくなります�
 | workflow / job | 発火 | required | 見ているもの |
 |---|---|---|---|
 | `ci.yml` build | push / PR | ○ | `go build ./...`、同梱プラグインの`disabled: true`、同梱プラグインの`go vet`、同梱プラグインを含めた統合バイナリのビルド |
-| `ci.yml` test | push / PR | ○ | 4 shardで`-race -count=1 -shuffle=3`、パッケージごとのカバレッジ閾値 |
+| `ci.yml` test | push / PR | ○ | 4 shardで`-race -count=1 -shuffle=3`、パッケージごとのカバレッジ閾値、中継Worker(`tools/workers-relay`)のテスト |
 | `ci.yml` lint | push / PR | ○ | vet / gofmt / actionlint / golangci-lint / テストfixtureのID重複 |
 | `ci.yml` plugin-tests | push / PR | | 同梱プラグインのテスト、`authoring.md`のスニペットのコンパイル |
 | `frontend` | push / PR | ○ | `frontend/`の検査(10 workspaceのeslint、typecheck、SPDX、Elythiaのファイルのimport、en-USの語の抜け、Elythiaの語が書き換える本家の語の一覧、日本語の直書き、ルートとPlaywrightのspecの対応付け、設定のページの`prefer.model`のキーとPlaywrightの設定の表の対応付け、管理画面の`admin/update-meta`のキーとロールのポリシーのキーとPlaywrightの管理画面の表の対応付け、locale、本番ビルド、vitest)、絵文字の正規表現。frontendに関係しない変更ではlintとtestをskipし、集約jobの`frontend`だけが成功する |
@@ -310,6 +310,7 @@ docを直すと、直した先で新しい誤りを作りやすくなります�
 
 このファイル自体を変えたときだけ、1行で追記します(新しいものを上に)。経緯の本文はリンク先にあります。個別のfixの履歴は`CHANGELOG.md`にあります。
 
+- 2026-11-30: 中継Worker(`tools/workers-relay`)のテストを`ci.yml`の`test`の集約に足したので、Section 8の`test`の行に足した (#4304) → [docs/ci.md](docs/ci.md)
 - 2026-11-23: CherryPickのDBを移せるかを確かめる`cherrypick` workflowを足したので、Section 8の表に1行を足した (#4249) → [docs/testing.md](docs/testing.md#cherrypick-からの移行-4249)
 - 2026-11-21: echoをv5へ上げたので、Section 1の表を直した (#4239) → [docs/architecture.md](docs/architecture.md)
 - 2026-11-14: `vulncheck`をMakefileの`make vulncheck`から呼び、govulncheckの結果を許可の一覧と突き合わせるようにしたので、Section 8の行を直した (#4176) → [docs/ci.md](docs/ci.md)

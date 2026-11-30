@@ -238,6 +238,7 @@ type Source struct {
 	Proxies                   []string               `mapstructure:"proxies"`
 	ProxySMTP                 string                 `mapstructure:"proxySmtp"`
 	ProxyBypassHosts          []string               `mapstructure:"proxyBypassHosts"`
+	WorkersRelay              WorkersRelaySource     `mapstructure:"workersRelay"`
 	AllowedPrivateNetworks    []string               `mapstructure:"allowedPrivateNetworks"`
 	MaxFileSize               *int64                 `mapstructure:"maxFileSize"`
 	ClusterLimit              *int                   `mapstructure:"clusterLimit"`
@@ -489,9 +490,12 @@ type Config struct {
 	Proxy string
 	// Proxies is the Elythia-only list of forward proxies for outbound HTTP
 	// (#4291). Use OutboundProxies to read the effective list.
-	Proxies                []string
-	ProxySMTP              string
-	ProxyBypassHosts       []string
+	Proxies          []string
+	ProxySMTP        string
+	ProxyBypassHosts []string
+	// WorkersRelay is the Elythia-only relay Worker route (#4304). It is used
+	// only when `proxies` names RelayRouteName.
+	WorkersRelay           WorkersRelayOptions
 	AllowedPrivateNetworks []string
 
 	MaxFileSize           int64
@@ -730,6 +734,11 @@ func bindEnvKeys(v *viper.Viper) {
 		"autoScaleCooldownSeconds",
 		"maintenance.maintenanceDb",
 		"maintenance.drainTimeout",
+		// 中継 Worker (#4304)。secrets と purposes は一覧なので、proxies と同じく
+		// 設定ファイルにキーがあるときだけ MK_ で上書きできる。
+		"workersRelay.endpoint",
+		"workersRelay.dailyLimit",
+		"workersRelay.viaProxy",
 	}
 	for _, k := range keys {
 		_ = v.BindEnv(k)
@@ -883,6 +892,10 @@ func resolve(src *Source) (*Config, error) {
 	if err := validateProxyList(src.Proxies); err != nil {
 		return nil, err
 	}
+	workersRelay, err := resolveWorkersRelay(src.WorkersRelay, src.Proxies)
+	if err != nil {
+		return nil, err
+	}
 	if err := validateProxyURL("proxySmtp", src.ProxySMTP, smtpProxySchemes); err != nil {
 		return nil, err
 	}
@@ -935,6 +948,7 @@ func resolve(src *Source) (*Config, error) {
 
 		Proxy:                  src.Proxy,
 		Proxies:                src.Proxies,
+		WorkersRelay:           workersRelay,
 		ProxySMTP:              src.ProxySMTP,
 		ProxyBypassHosts:       src.ProxyBypassHosts,
 		AllowedPrivateNetworks: src.AllowedPrivateNetworks,
@@ -1206,6 +1220,10 @@ func validateProxyList(proxies []string) error {
 		if p == "" {
 			return fmt.Errorf("invalid %s: empty entry (remove it, or write a proxy URL such as http://proxy.example:3128)", key)
 		}
+		if p == RelayRouteName {
+			// 中継 Worker の位置 (#4304)。設定は resolveWorkersRelay が見る。
+			continue
+		}
 		if err := validateProxyURL(key, p, httpProxySchemes); err != nil {
 			return err
 		}
@@ -1218,12 +1236,34 @@ func validateProxyList(proxies []string) error {
 // nil when neither is set. `proxySmtp` is separate and not included.
 func (c *Config) OutboundProxies() []string {
 	if len(c.Proxies) > 0 {
-		return c.Proxies
+		var out []string
+		for _, p := range c.Proxies {
+			if p != RelayRouteName {
+				out = append(out, p)
+			}
+		}
+		return out
 	}
 	if c.Proxy != "" {
 		return []string{c.Proxy}
 	}
 	return nil
+}
+
+// OutboundRoutes returns the outbound routes in the order they are tried: the
+// forward proxies of OutboundProxies, with RelayRouteName at the position of
+// the relay Worker when `proxies` names it (#4304).
+func (c *Config) OutboundRoutes() []string {
+	if len(c.Proxies) > 0 {
+		return c.Proxies
+	}
+	return c.OutboundProxies()
+}
+
+// UsesWorkersRelay reports whether `proxies` places the relay Worker among
+// the outbound routes.
+func (c *Config) UsesWorkersRelay() bool {
+	return slices.Contains(c.Proxies, RelayRouteName)
 }
 
 // resolveJobQueueDriver normalises the jobQueueDriver config value.

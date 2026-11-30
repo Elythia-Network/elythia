@@ -265,11 +265,25 @@ jobs:
       - name: Test benchmark data generator
         run: python3 -m unittest discover -s tests/bench/data -p 'test_*.py' -v
 
-  # ブランチ保護で必要な `test` check を満たす集約 job。全 shard と bench-helpers の
-  # 結果を集約する。依存先の失敗後も実行するため `if: always()` が必要。
+  # 中継 Worker (#4304) のテスト。依存を持たないので、Node の型を剥がす実行
+  # (node --test) だけで回る。版は frontend と同じ Node を使う。
+  workers-relay:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: frontend/.node-version
+
+      - name: Test the relay worker
+        run: make workers-relay-test
+
+  # ブランチ保護で必要な `test` check を満たす集約 job。全 shard と bench-helpers、
+  # workers-relay の結果を集約する。依存先の失敗後も実行するため `if: always()` が必要。
   test:
     runs-on: ubuntu-latest
-    needs: [test-shards, bench-helpers]
+    needs: [test-shards, bench-helpers, workers-relay]
     if: always()
     steps:
       - name: Verify all shards passed
@@ -287,6 +301,14 @@ jobs:
             exit 1
           fi
           echo "Benchmark helper tests passed"
+
+      - name: Verify relay worker tests passed
+        run: |
+          if [ "${{ needs.workers-relay.result }}" != "success" ]; then
+            echo "workers-relay result: ${{ needs.workers-relay.result }}"
+            exit 1
+          fi
+          echo "Relay worker tests passed"
 
   # 同梱プラグインのテストを実行する (#2588)。
   #

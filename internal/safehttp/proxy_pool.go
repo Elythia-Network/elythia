@@ -181,23 +181,43 @@ func (p *proxyPool) reserve(att *proxyAttempt) bool {
 // down, or is due to be tried again (that retry is then claimed), or -1.
 func (p *proxyPool) usableLocked(att *proxyAttempt) int {
 	now := p.now()
-	for i, ep := range p.endpoints {
-		if att.excluded(i) {
-			continue
-		}
-		h := p.health[ep.addr]
-		if h == nil || !h.down {
-			return i
-		}
-		if !now.Before(h.retryAt) {
-			// 試し直しは 1 本の要求に任せる。期限を先に延ばしておかないと、戻ったか
-			// 分かるまでの間 (接続の待ちは最大 10 秒) の要求がまとめてこのプロキシへ
-			// 行き、止まったままなら全部が待たされる。成功すれば markUp が戻す。
-			h.retryAt = now.Add(proxyRetryAfter)
+	for i := range p.endpoints {
+		if p.usableAtLocked(att, i, now) {
 			return i
 		}
 	}
 	return -1
+}
+
+// usableAtLocked reports whether proxy i is not excluded by att and is not
+// down, or is due to be tried again (that retry is then claimed).
+func (p *proxyPool) usableAtLocked(att *proxyAttempt, i int, now time.Time) bool {
+	if att.excluded(i) {
+		return false
+	}
+	h := p.health[p.endpoints[i].addr]
+	if h == nil || !h.down {
+		return true
+	}
+	if !now.Before(h.retryAt) {
+		// 試し直しは 1 本の要求に任せる。期限を先に延ばしておかないと、戻ったか
+		// 分かるまでの間 (接続の待ちは最大 10 秒) の要求がまとめてこのプロキシへ
+		// 行き、止まったままなら全部が待たされる。成功すれば markUp が戻す。
+		h.retryAt = now.Add(proxyRetryAfter)
+		return true
+	}
+	return false
+}
+
+// claimAt pins att to proxy i when it is usable now (see usableAtLocked).
+func (p *proxyPool) claimAt(att *proxyAttempt, i int) bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if !p.usableAtLocked(att, i, p.now()) {
+		return false
+	}
+	att.pin(i)
+	return true
 }
 
 // markDown records that a TCP connection to addr failed.
@@ -295,6 +315,9 @@ type proxyAttempt struct {
 	last int
 	// next は送り直しのために予約したもの (-1 なら予約なし)。
 	next int
+	// relayClaim はこの要求が取った中継 Worker の試し直しの番 (延ばした後の
+	// 期限)。取っていなければ zero。中継へ送らずに終えたときに返すため (#4304)。
+	relayClaim time.Time
 }
 
 func newProxyAttempt() *proxyAttempt { return &proxyAttempt{last: -1, next: -1} }

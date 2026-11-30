@@ -107,6 +107,8 @@ type transportOptions struct {
 	// logger はテストで proxy の状態のログを受けるための hook。nil なら
 	// slog.Default()。
 	logger *slog.Logger
+	// routes は WithRoutes で渡した経路の一覧。proxyURLs より優先する。
+	routes *Routes
 }
 
 // lookupFunc resolves host to its IP addresses (signature of
@@ -173,6 +175,19 @@ func WithProxies(proxyURLs []string, bypassHosts []string) Option {
 	return func(o *transportOptions) {
 		o.proxyURLs = proxyURLs
 		o.bypassHosts = bypassHosts
+		// 後から渡したほうが効く (WithRoutes を上書きする)。
+		o.routes = nil
+	}
+}
+
+// WithRoutes wires the forward proxies of r (#4304) instead of the list of
+// WithProxies, with bypassHosts as in WithProxy. The transport records the health
+// of r's proxies, which RouteFailover reads to choose the route of each
+// request; wrap the transport with RouteFailover(tr, r).
+func WithRoutes(r *Routes, bypassHosts []string) Option {
+	return func(o *transportOptions) {
+		o.routes = r
+		o.bypassHosts = bypassHosts
 	}
 }
 
@@ -217,6 +232,11 @@ func NewSSRFSafeTransport(allowedCIDRs []string, opts ...Option) *http.Transport
 	// 不正な値を拒否する (internal/config の validateProxyURL) ので、本番で
 	// ここに来るのは parse できるものだけ。
 	pool := newProxyPool(o.proxyURLs, o.now, o.logger)
+	if o.routes != nil {
+		// 経路の一覧 (#4304) は、止まったプロキシの記録を RouteFailover と共有
+		// する。どの経路を使うかは RouteFailover が先に決めて要求に留める。
+		pool = o.routes.pool
+	}
 	bypass := make(map[string]struct{}, len(o.bypassHosts))
 	for _, h := range o.bypassHosts {
 		if h == "" {
