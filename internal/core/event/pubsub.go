@@ -121,6 +121,10 @@ type PubSubService struct {
 	// 判断と送信の間に別の購読と解除を割り込ませるのに使う)。最初の Subscribe より
 	// 前に設定する。
 	beforeSync func(subscribe, unsubscribe []string)
+	// afterReleaseは、settleConfirmationが待っているSubscribeを戻した直後に呼ぶ
+	// (テストが、戻した後の処理との間に次のSubscribeを割り込ませるのに使う)。
+	// 最初のSubscribeより前に設定する。
+	afterRelease func()
 }
 
 // topicSubscription is the in-process state of one topic: its handlers and the
@@ -401,6 +405,12 @@ func (p *PubSubService) confirmWait() time.Duration {
 // 状態が変わったときだけ出す。
 func (p *PubSubService) recordConfirmation(confirmed bool) {
 	p.mu.Lock()
+	p.recordConfirmationLocked(confirmed)
+}
+
+// recordConfirmationLocked is recordConfirmation for a caller holding p.mu.
+// It unlocks p.mu.
+func (p *PubSubService) recordConfirmationLocked(confirmed bool) {
 	if confirmed {
 		p.confirmations++
 	}
@@ -723,14 +733,23 @@ func (p *PubSubService) settleConfirmation(acks map[string]bool, misses map[stri
 			next = u.next
 		}
 	}
-	p.mu.Unlock()
+	// **確かめられた回数を数え、degradedを決めてから、待っているSubscribeを戻す。**
+	// 逆にすると、戻った直後のSubscribeが数える前の回数を覚えて待ち始め、上限で諦めた
+	// ときに「待っている間に確かめられた」と見てdegradedを立てない。Redisが応答しなく
+	// なった直後に、2件目以降も上限まで待つことになる(#4310)。確かめられなかった周も、
+	// degradedを立ててから戻すので、戻った直後のSubscribeは待たない。
+	// 回数はp.muを持ったまま増やす。lockを放してから増やすと、その間に始まった
+	// Subscribeが数える前の回数を覚える。
+	p.recordConfirmationLocked(confirmed)
 	for _, ts := range release {
 		close(ts.ready)
+	}
+	if p.afterRelease != nil {
+		p.afterRelease()
 	}
 	for _, ch := range warn {
 		slog.Warn("pubsub: Redis keeps not subscribing a channel (refused by an ACL?); sending it again less often", "channel", ch)
 	}
-	p.recordConfirmation(confirmed)
 	if !next.IsZero() {
 		retry.Reset(max(time.Until(next), 0))
 	}

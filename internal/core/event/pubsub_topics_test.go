@@ -360,13 +360,30 @@ func (h countingHandler) WithGroup(string) slog.Handler      { return h }
 // 待ち続けると、ハッシュタグのように順に何本も購読する接続や起動時の購読が、
 // 本数 × 上限だけ止まる。
 func TestPubSubService_UnconfirmedRedisDoesNotStallSubscribe(t *testing.T) {
+	assertUnconfirmedRedisDoesNotStallSubscribe(t, "stall3991:", nil)
+}
+
+// TestPubSubService_ConfirmationCountedBeforeReleasingSubscribe pins that a
+// confirmed round counts the confirmation before it releases the waiting
+// Subscribe calls, so a Subscribe made right after one returns sees it.
+//
+// 戻してから数えると、その間に始まったSubscribeが数える前の回数で待ち、Redisが
+// 応答しなくなった直後に諦めてもdegradedを立てず、次のSubscribeも上限まで待つ
+// (#4310。CIで時々落ちていた形を、戻した直後に間を空けて毎回起こす)。
+func TestPubSubService_ConfirmationCountedBeforeReleasingSubscribe(t *testing.T) {
+	assertUnconfirmedRedisDoesNotStallSubscribe(t, "stall4310:", func() { time.Sleep(50 * time.Millisecond) })
+}
+
+func assertUnconfirmedRedisDoesNotStallSubscribe(t *testing.T, prefix string, afterRelease func()) {
+	t.Helper()
 	var warns atomic.Int32
 	prev := slog.Default()
 	slog.SetDefault(slog.New(countingHandler{n: &warns}))
 	t.Cleanup(func() { slog.SetDefault(prev) })
 
-	svc := NewPubSubService(testRedis.Client, "stall3991:")
+	svc := NewPubSubService(testRedis.Client, prefix)
 	svc.confirmTimeout = 300 * time.Millisecond
+	svc.afterRelease = afterRelease
 	defer svc.Close()
 	ctx := context.Background()
 	_ = svc.Subscribe(ctx, "warm", func([]byte) {})
