@@ -11,43 +11,63 @@ make workers-relay-test
 ## 置き方
 
 1. `wrangler.toml`の`name`を自分のものに変える
-2. シークレットを入れる。Elythiaの`workersRelay.secrets`と同じ値にする
+2. Cloudflareにログインする。ブラウザの無いサーバーでは`npx wrangler login`がブラウザを開けずに止まるので、ダッシュボードの「My Profile → API Tokens」でテンプレート「Edit Cloudflare Workers」のトークンを作り、環境変数で渡す。アカウントが複数あるときは、同じように`CLOUDFLARE_ACCOUNT_ID`も渡す
+
+   ```bash
+   printf 'token: '; read -rs CLOUDFLARE_API_TOKEN && export CLOUDFLARE_API_TOKEN; echo
+   ```
+
+3. Workerを置いてから、シークレットを入れる。Workerが無いうちに`secret put`を流すと止まる(対話で作るかを尋ねる版もある)。シークレットを入れる前のWorkerは、どの要求も401で断るので、間が空いても危なくない
 
    ```bash
    cd tools/workers-relay
-   npx wrangler secret put RELAY_SECRET
+   mkdir -p node_modules
    npx wrangler deploy
+   S=$(openssl rand -hex 32)
+   printf %s "$S" | npx wrangler secret put RELAY_SECRET
    ```
 
-3. Elythiaの設定に書いて再起動する
+   - `node_modules`を作るのは、wranglerが上の階層の`node_modules`にキャッシュを書こうとするため。リポジトリ直下の`node_modules`が書けない(別のユーザーが作った)と、権限のエラーで止まる。`node_modules/`と`.wrangler/`はgitignore済み
+   - シークレットは手で打たず、作った値を`printf`でそのまま渡す。手で写すと、打ち間違いや余計な文字が入りやすい
+   - `$S`は、Elythiaの設定に書くまで同じシェルに残しておく。Cloudflareからは読み戻せないので、失ったら手順3の`S=`からやり直す
+
+4. Workerが動いているかを確かめる。URLは`wrangler deploy`が出したもの(`https://<name>.<workers.devのサブドメイン>.workers.dev`)を使う。何も出なければ`$S`が空になっている。`{"version":"1"}`と`200`が出れば、シークレットも合っている。`401`ならシークレットが違うか、`secret put`がまだ反映されていない(少し待って流し直す)。シークレットはcurlの引数に載せず、標準入力から渡す
+
+   ```bash
+   URL='https://<name>.<workers.devのサブドメイン>.workers.dev'   # wrangler deployが出したURLに書き換える
+   [ -n "$S" ] && printf 'X-Elythia-Relay-Auth: %s\n' "$S" | curl -sS -H @- -w ' %{http_code}\n' "$URL/health"
+   ```
+
+5. Elythiaの設定に書いて再起動する。`secrets`には`$S`と同じ値を書く(`printf '%s\n' "$S"`で表示して写し、写したら`clear`で画面を消す。tmuxやscreenのスクロールバックには残るので、その中で流すときは履歴も消す)。書き終えたら、`unset S CLOUDFLARE_API_TOKEN`で消す
 
    ```yaml
    proxies:
      - http://proxy-a.example:3128
      - workers
    workersRelay:
-     endpoint: https://elythia-relay.<アカウント>.workers.dev
+     endpoint: https://<name>.<workers.devのサブドメイン>.workers.dev
      secrets:
        - <RELAY_SECRETと同じ値>
-   ```
-
-4. 動いているかを確かめる。版が返れば、シークレットも合っている
-
-   ```bash
-   curl -H 'X-Elythia-Relay-Auth: <シークレット>' https://elythia-relay.<アカウント>.workers.dev/health
    ```
 
 無料プランの上限は1日10万リクエストで、UTCの0時に戻ります。Elythiaは自分で数え、`dailyLimit`(既定は90,000)を超えたら0時まで使いません。上限を超えたWorkerには、Cloudflareが要求を届けません(Error 1027)。Elythiaはこれを見分けて次の経路へ回します。
 
 ### シークレットの入れ替え
 
-止めずに入れ替えるには、次の順で行います。
+止めずに入れ替えるには、次の順で行います。`secret put`は1回ごとに反映されるので、古い値を先に`RELAY_SECRET_PREVIOUS`へ入れておきます。逆の順にすると、2回の`put`の間はWorkerが新しい値しか受け付けず、古い値しか持たないElythiaは断られて中継を30秒止めます。
 
-1. Workerに新しい値を`RELAY_SECRET`として入れ、古い値を`RELAY_SECRET_PREVIOUS`に移す
-2. Elythiaの`workersRelay.secrets`を新しい値にして再起動する
-3. Workerの`RELAY_SECRET_PREVIOUS`を消す
+1. `tools/workers-relay`で、置き方の手順2のとおりログインしてから、Workerの`RELAY_SECRET_PREVIOUS`に今の値(Elythiaの`workersRelay.secrets`にある値)を入れる。Cloudflareからは読み戻せないので、Elythiaの設定から写す
 
-Elythiaの`secrets`に新旧の2つを書いておくと、1と2はどちらを先にしても止まりません。Elythiaは断られたほうと違うシークレットで送り直し、以後はそちらを使います。
+   ```bash
+   printf 'old: '; read -rs OLD; echo
+   printf %s "$OLD" | npx wrangler secret put RELAY_SECRET_PREVIOUS; unset OLD
+   ```
+
+2. Workerの`RELAY_SECRET`に新しい値を入れる。値の作り方と入れ方は、置き方の手順3の`S=`と`printf`の2行と同じ
+3. Elythiaの`workersRelay.secrets`を新しい値にして再起動する。値の写し方と消し方は、置き方の手順5と同じ
+4. Workerの`RELAY_SECRET_PREVIOUS`を消す(`npx wrangler secret delete RELAY_SECRET_PREVIOUS`)
+
+Elythiaの`secrets`に新旧の2つを書いておくと、2と3はどちらを先にしても止まりません。Elythiaは断られたほうと違うシークレットで送り直し、以後はそちらを使います。
 
 ## 取り決め
 
@@ -77,10 +97,13 @@ Elythiaの`secrets`に新旧の2つを書いておくと、1と2はどちらを�
 
 Workerが出すログには、宛先のホスト、ステータス、所要時間、失敗の種類だけを書きます。body、署名、シークレットは書きません。ログは`npx wrangler tail`で見られます。Workers Logs(`wrangler.toml`の`observability`)は既定で切ってあります。有効にすると、要求のヘッダー(シークレットと署名を含む)が記録されるかもしれません。
 
+## 確かめたこと
+
+- この中継を通した配送を、Misskeyの相手が署名の検証で受け付ける。2026-12-01に、中継を先にした`proxies`で投稿を配送し、本家Misskey(3つ)・CherryPick・Cheripiaのサーバーに、そのノートが保存されたことを確かめた(Misskeyは署名の検証が通ってから保存する)。その間、Redisの当日の件数(`workersRelay:count:<日付>`。前に`redis.prefix`が付く)は配送の数だけ増え、中継を止めたという警告は出なかった。プロキシはその間も動いていたが、先に並べた中継で送れた要求はプロキシへ回らない
+
 ## 確かめていないこと
 
-次の3つは、Cloudflareに置いて測るまで分かりません。
+次の2つは、その状況が起きるまで分かりません。
 
 - 宛先へつながらなかったときに、subrequestの応答にも`cf-error-type`が付くか。付かなければ、その失敗は`unreachable`にならず宛先の応答として返り、送り直されない(安全な側に倒れる)
 - 1日の上限を超えたときの応答が、`error_code: 1027`のJSONになるか
-- この中継を通した配送を、Misskeyの相手が署名の検証で受け付けるか
