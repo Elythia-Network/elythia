@@ -265,6 +265,7 @@ type CreateService struct {
 	indexHook           IndexHook
 	chartHook           ChartHook
 	hashtagHook         HashtagHook
+	noteEventPub        NoteEventPublisher
 	webhookHook         WebhookHook
 	mainStreamPublisher MainStreamPublisher
 	userRepo            repository.UserRepository

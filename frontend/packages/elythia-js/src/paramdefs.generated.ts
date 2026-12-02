@@ -207,6 +207,8 @@ export type ParamDefChecks = [
 	Check<Equal<RequiredKeys<Req<'i/flashs/likes'>>, never>>,
 	Check<Equal<Keys<Req<'i/update-federation'>>, 'federationStatus'>>,
 	Check<Equal<RequiredKeys<Req<'i/update-federation'>>, 'federationStatus'>>,
+	Check<Equal<Keys<Req<'notes/update'>>, 'cw' | 'fileIds' | 'noteId' | 'text'>>,
+	Check<Equal<RequiredKeys<Req<'notes/update'>>, 'noteId'>>,
 	Check<Equal<Keys<Req<'reversi/claim-time-is-up'>>, 'gameId'>>,
 	Check<Equal<RequiredKeys<Req<'reversi/claim-time-is-up'>>, 'gameId'>>,
 	Check<Equal<Keys<Req<'reversi/put-stone'>>, 'gameId' | 'id' | 'pos'>>,

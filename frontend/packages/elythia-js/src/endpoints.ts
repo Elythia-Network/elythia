@@ -43,6 +43,7 @@ import type {
 	IPRelatedAccountsResult,
 	JoinedChatRoom,
 	LegacySigninResponse,
+	Note,
 	RelatedEmojiApplication,
 	RemoteCheckReport,
 	RemoteEmojiMeta,
@@ -723,6 +724,21 @@ export type ElythiaEndpoints = {
 		/** The same handler as `flash/my-likes`. */
 		req: Misskey.entities.FlashMyLikesRequest;
 		res: Misskey.entities.FlashMyLikesResponse;
+	};
+	'notes/update': {
+		/**
+		 * Edits the caller's own note (#4319). Requires the `canEditNote` role
+		 * policy. The fields are the whole new content: omitting `text` or `cw`
+		 * (or `null`) removes it, and omitting `fileIds` removes every
+		 * attachment. The visibility, reply, quote and poll do not change.
+		 */
+		req: {
+			noteId: string;
+			text?: string | null;
+			cw?: string | null;
+			fileIds?: string[];
+		};
+		res: { updatedNote: Note };
 	};
 	'reversi/claim-time-is-up': {
 		/**

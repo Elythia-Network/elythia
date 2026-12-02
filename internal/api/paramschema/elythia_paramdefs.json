@@ -1832,6 +1832,42 @@
 			},
 			"meta": {}
 		},
+		"notes/update": {
+			"paramDef": {
+				"type": "object",
+				"properties": {
+					"noteId": {
+						"type": "string",
+						"format": "misskey:id"
+					},
+					"text": {
+						"type": "string",
+						"nullable": true,
+						"minLength": 1,
+						"maxLength": 3000
+					},
+					"cw": {
+						"type": "string",
+						"nullable": true,
+						"minLength": 1,
+						"maxLength": 100
+					},
+					"fileIds": {
+						"type": "array",
+						"uniqueItems": true,
+						"maxItems": 16,
+						"items": {
+							"type": "string",
+							"format": "misskey:id"
+						}
+					}
+				},
+				"required": [
+					"noteId"
+				]
+			},
+			"meta": {}
+		},
 		"reversi/claim-time-is-up": {
 			"paramDef": {
 				"type": "object",
