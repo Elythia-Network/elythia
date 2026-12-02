@@ -76,6 +76,7 @@ overrides:
   # fastify は @misskey-dev/summaly の型の参照から入るだけで、どちらも実行時には使わない。
   # glob は medium の advisory の修正版へ上げる(Dependabot alerts)。@vue/test-utils が使う
   # js-beautify 1.15.4 が CLI の globSync にだけ使い、14 にも同じ名前がある。10 系と 13 系に修正版は無い。
+  # ws も advisory の修正版へ上げる(Dependabot alerts)。happy-dom と @vitest/browser がテストで使うだけ。
   '@xmldom/xmldom@0.9.10': 0.9.12
   axios@<1.20.0: 1.20.0
   brace-expansion@<1.1.20: 1.1.21
@@ -96,6 +97,7 @@ overrides:
   # 0.19.0 が 9.0.1 を使う)。どちらも v4 を buf なしで呼ぶだけで該当しないが、lock から
   # advisory の版を外しておく。9.x には修正版が無いので 11.1.1 へ上げる (v4 の named export は同じ)。
   uuid@<11.1.1: 11.1.1
+  ws@>=8.0.0 <8.23.0: 8.23.0
 engineStrict: true
 saveExact: true
 shellEmulator: true
