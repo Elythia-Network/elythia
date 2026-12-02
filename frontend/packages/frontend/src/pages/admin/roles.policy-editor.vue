@@ -256,6 +256,18 @@ SPDX-License-Identifier: AGPL-3.0-only
 			</template>
 		</XFolder>
 
+		<!-- 自分のノートを編集できるか (#4319)。Elythia 独自。既定 true。 -->
+		<XFolder v-if="matchQuery([i18n.ts._mkgoRolePolicy.canEditNote, 'canEditNote'])" v-model:policyMeta="canEditNoteMeta" :isBaseRole="isBaseRole" :readonly="readonly" data-policy-key="canEditNote">
+			<template #label>{{ i18n.ts._mkgoRolePolicy.canEditNote }}</template>
+			<template #valueText>{{ canEditNote ? i18n.ts.yes : i18n.ts.no }}</template>
+			<template #default="{ disabled }">
+				<MkSwitch v-model="canEditNote" :disabled="disabled">
+					<template #label>{{ i18n.ts.enable }}</template>
+					<template #caption>{{ i18n.ts._mkgoRolePolicy.canEditNote_caption }}</template>
+				</MkSwitch>
+			</template>
+		</XFolder>
+
 		<XFolder v-if="matchQuery([i18n.ts._mkgoRolePolicy.canDeleteAccount, 'canDeleteAccount'])" v-model:policyMeta="canDeleteAccountMeta" :isBaseRole="isBaseRole" :readonly="readonly" data-policy-key="canDeleteAccount">
 			<template #label>{{ i18n.ts._mkgoRolePolicy.canDeleteAccount }}</template>
 			<template #valueText>{{ canDeleteAccount ? i18n.ts.yes : i18n.ts.no }}</template>
@@ -663,6 +675,7 @@ const mkGoPolicyMetaKeys: string[] = [
 	'canRequestCustomEmojis',
 	'canUseEmojiAsAvatarDecoration',
 	'canSearchIpHistory',
+	'canEditNote',
 	'canDeleteAccount',
 	'canPurgeAccount',
 	'canUseChunkedUpload',
@@ -744,6 +757,10 @@ const canUseEmojiAsAvatarDecorationMeta = mkGoPolicyMeta('canUseEmojiAsAvatarDec
 // internal/effectivepolicy/validation.go の default と揃えること。
 const canSearchIpHistory = mkGoPolicyValue('canSearchIpHistory', false);
 const canSearchIpHistoryMeta = mkGoPolicyMeta('canSearchIpHistory');
+// 自分のノートを編集できるか (#4319)。**既定 true**。
+// internal/effectivepolicy/validation.go の default と揃えること。
+const canEditNote = mkGoPolicyValue('canEditNote', true);
+const canEditNoteMeta = mkGoPolicyMeta('canEditNote');
 // Keep these defaults aligned with Elythia-Network/elythia
 // internal/effectivepolicy/validation.go (backend PR #3316).
 const canDeleteAccount = mkGoPolicyValue('canDeleteAccount', accountDeletionPolicyDefaults.canDeleteAccount);

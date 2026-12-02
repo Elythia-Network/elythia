@@ -89,6 +89,10 @@ var defaults = map[string]any{
 	// `admin/get-user-ips` は requireAdmin なので、既定では同じ「管理者のみ」に
 	// なる。モデレーターへ開きたい運営者だけがロールで true にする。
 	"canSearchIpHistory": false,
+	// 自分のノートを編集できるか (#4319、mk-go独自)。既定はtrue。編集した
+	// ノートには編集日時が付いて「編集済み」と出るので、既定で開いても
+	// 読む側に気付かれないまま書き換わることはない。止めたい運営者がroleでfalseにする。
+	"canEditNote": true,
 	// optOutNotificationTypesはmk-go独自 (#2898)。ロール単位で受け取らない通知
 	// タイプを列挙する。型ごとにcanReceiveXxxを増やす形にすると、固有通知を
 	// 足すたびにpolicyが増えるので1キーにまとめている。

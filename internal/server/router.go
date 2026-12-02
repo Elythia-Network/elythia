@@ -997,6 +997,8 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// それを使い、そうでなければ SQL ILIKE フォールバック。
 	searchService := coresearch.NewService(buildSearchProvider(s.config, noteRepo, followingRepo, idGen))
 	noteCreateService.SetIndexHook(coresearch.NewNoteIndexHook(searchService))
+	// ノートの編集 (#4319) を、表示中の利用者の note の stream へ流す。
+	noteCreateService.SetNoteEventPublisher(noteEventPub)
 	noteDeleteService.SetIndexHook(coresearch.NewNoteIndexHook(searchService))
 
 	// ActivityPub。apURLs と apRenderer は buildFederation で作る (#3688)。
@@ -2701,7 +2703,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	registerMetaRoutes(api, metaHandler, statsHandler, endpointsHandler, echoTestHandler)
 	registerAuthRoutes(api, signupHandler, signinHandler, resetHandler, authHandler, appHandler, inviteHandler, roleService)
 	registerEmojisRoutes(api, emojisHandler, emojiApplicationHandler, avatarDecorationsHandler, roleService)
-	registerNotesRoutes(api, notesHandler, promoHandler)
+	registerNotesRoutes(api, notesHandler, promoHandler, roleService)
 	registerUsersRoutes(api, usersHandler, userListHandler, roleService)
 	registerIRoutes(api, iHandler, webhookHandler, notificationsHandler, pagesHandler, flashHandler, announcementHandler, roleService, rateLimiter)
 	registerNotificationsRoutes(api, notificationsHandler, swHandler)

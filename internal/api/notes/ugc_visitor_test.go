@@ -181,6 +181,7 @@ var ugcExemptEndpoints = map[string]string{
 	"Clips":               "upstream notes/clips does not consult ugcVisibilityForVisitor",
 	"Create":              "requires credential",
 	"Delete":              "requires credential",
+	"Update":              "requires credential",
 	"State":               "requires credential",
 	"Timeline":            "requires credential",
 	"HybridTimeline":      "requires credential",

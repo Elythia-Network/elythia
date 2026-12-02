@@ -15120,6 +15120,14 @@ export interface Locale extends ILocale {
          */
         "canSearchIpHistory_caption": string;
         /**
+         * ノートを編集できる
+         */
+        "canEditNote": string;
+        /**
+         * 自分が投稿したノートの本文・CW・添付ファイルを、投稿した後に直せるようにします。編集したノートには編集した日時が付きます。
+         */
+        "canEditNote_caption": string;
+        /**
          * 自分のアカウントを削除できる
          */
         "canDeleteAccount": string;

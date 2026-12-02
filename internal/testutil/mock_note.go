@@ -168,6 +168,18 @@ func (m *MockNoteRepository) Update(note *model.Note, column string, value any) 
 	return nil
 }
 
+// UpdateFieldsIfExists applies fields like UpdateFields and reports whether the
+// note exists.
+func (m *MockNoteRepository) UpdateFieldsIfExists(noteID string, fields map[string]any) (bool, error) {
+	if _, ok := m.Notes[noteID]; !ok {
+		return false, nil
+	}
+	if err := m.UpdateFields(noteID, fields); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // UpdateFieldsUnlessEditedAfter applies fields like UpdateFields only while the
 // stored note's UpdatedAt is nil or not after editedAt.
 func (m *MockNoteRepository) UpdateFieldsUnlessEditedAfter(noteID string, fields map[string]any, editedAt time.Time) (bool, error) {

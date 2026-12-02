@@ -97,6 +97,9 @@ type NoteRepository interface {
 	// UpdateFieldsUnlessEditedAfter applies fields only while the note's stored
 	// edit time is NULL or not after editedAt, and reports whether it wrote.
 	UpdateFieldsUnlessEditedAfter(noteID string, fields map[string]any, editedAt time.Time) (bool, error)
+	// UpdateFieldsIfExists applies fields like UpdateFields and reports whether
+	// the note row still existed.
+	UpdateFieldsIfExists(noteID string, fields map[string]any) (bool, error)
 	IncrementCount(noteID, column string, delta int) error
 	IncrementReaction(noteID, reaction string, delta int) error
 	ListByUserID(userID string, untilID, sinceID string, limit int) ([]*model.Note, error)
@@ -405,6 +408,19 @@ func (r *noteRepository) UpdateFields(noteID string, fields map[string]any) erro
 		return nil
 	}
 	return r.db.Model(&model.Note{}).Where("id = ?", noteID).Updates(fields).Error
+}
+
+// UpdateFieldsIfExists applies fields to the note and reports whether a row
+// was written (#4319). ローカルの編集で、読んだ後に消されたノートを見分けるのに使う。
+func (r *noteRepository) UpdateFieldsIfExists(noteID string, fields map[string]any) (bool, error) {
+	if len(fields) == 0 {
+		return false, nil
+	}
+	res := r.db.Model(&model.Note{}).Where("id = ?", noteID).Updates(fields)
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
 }
 
 // AdvanceNoteEditedAt returns an UpdateFields value for "updatedAt" that moves

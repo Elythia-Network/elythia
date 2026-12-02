@@ -219,6 +219,11 @@ const (
 	// モデレーター未満には開かない。
 	PolicyCanSearchIPHistory = "canSearchIpHistory"
 
+	// PolicyCanEditNote gates whether a user may edit their own notes
+	// (`notes/update`, #4319). mk-go 独自で upstream に対応キーは無い
+	// (本家はノートの編集を持たない)。既定は true。
+	PolicyCanEditNote = "canEditNote"
+
 	// 以下は #1026 で timeline endpoint の gate に使う policy key。匿名アクセス
 	// 可な経路 (local-timeline / global-timeline) と認証必須経路 (hybrid-
 	// timeline) の両方で使う。upstream Misskey TS は handler 内で

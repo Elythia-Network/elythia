@@ -3,15 +3,20 @@ package server
 import (
 	"github.com/elythia-network/elythia/internal/api/notes"
 	"github.com/elythia-network/elythia/internal/api/promo"
+	corerole "github.com/elythia-network/elythia/internal/core/role"
 	"github.com/elythia-network/elythia/internal/server/middleware"
 )
 
 // registerNotesRoutes registers the notes routes (notes/*, the bulk /notes
 // and promo/read) on the /api group.
-func registerNotesRoutes(api apiRoutes, notesHandler *notes.Handler, promoHandler *promo.Handler) {
+func registerNotesRoutes(api apiRoutes, notesHandler *notes.Handler, promoHandler *promo.Handler, roleService *corerole.Service) {
 	api.POST("/notes/create", notesHandler.Create, middleware.RequireAuth(), middleware.RequireNotMoved(), middleware.RequireScope("write:notes"))
 	api.POST("/notes/show", notesHandler.Show)
 	api.POST("/notes/delete", notesHandler.Delete, middleware.RequireAuth(), middleware.RequireScope("write:notes"))
+	// ノートの編集 (#4319、Elythia 独自)。編集できるかはロールのポリシー canEditNote で
+	// 決め、notes/create と同じく移行済みの利用者を断る。ロールを先に見るのは、Elythia
+	// 独自の宣言の検査 (TestElythiaAPIDocMatchesRoutes) が期待する順序に合わせるため。
+	api.POST("/notes/update", notesHandler.Update, middleware.RequireAuth(), middleware.RequireRolePolicy(roleService, corerole.PolicyCanEditNote), middleware.RequireNotMoved(), middleware.RequireScope("write:notes"))
 	api.POST("/notes/renotes", notesHandler.Renotes)
 	api.POST("/notes/replies", notesHandler.Replies)
 	api.POST("/notes/children", notesHandler.Children)

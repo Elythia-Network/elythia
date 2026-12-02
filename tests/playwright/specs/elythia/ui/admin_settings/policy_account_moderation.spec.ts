@@ -110,6 +110,10 @@ const ROWS: PolicyRow[] = [
     effect: async ({ request, user }) => { await expectApiOk(request, 'admin/ip/accounts', { i: user.token, ip: '127.0.0.1' }); },
   },
   {
+    key: 'canEditNote', control: { kind: 'switch', on: false }, value: false,
+    effect: ({ request, user }) => expectApiError(request, 'notes/update', { i: user.token, noteId: '0000000000', text: 'pw' }, 'ROLE_PERMISSION_DENIED'),
+  },
+  {
     key: 'canCreateChannel', control: { kind: 'switch', on: false }, value: false,
     effect: ({ request, user }) => expectApiError(request, 'channels/create', { i: user.token, name: 'pw' }, 'ROLE_PERMISSION_DENIED'),
   },

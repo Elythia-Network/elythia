@@ -1296,6 +1296,29 @@
 				}
 			}
 		},
+		"notes/update": {
+			"meta": {
+				"requireCredential": true,
+				"prohibitMoved": true,
+				"requiredRolePolicy": "canEditNote",
+				"kind": "write:notes"
+			},
+			"doc": {
+				"res": {
+					"type": "object",
+					"optional": false,
+					"nullable": false,
+					"properties": {
+						"updatedNote": {
+							"type": "object",
+							"optional": false,
+							"nullable": false,
+							"ref": "Note"
+						}
+					}
+				}
+			}
+		},
 		"reversi/claim-time-is-up": {
 			"meta": {
 				"requireCredential": true,
