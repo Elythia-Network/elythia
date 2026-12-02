@@ -67,6 +67,10 @@ META_IGNORE = DEFAULT_IGNORE_KEYS | {
     # admin/get-user-ips は requireAdmin で policy を持たないため TS 側にキーが
     # 無い。docs/divergence.md に additive field として記載済み。
     "canSearchIpHistory",
+    # 自分のノートを編集できるか (#4319) も mk-go 独自 policy。今の upstream には
+    # ノートの編集が無いので TS 側にキーが無い。docs/divergence.md に additive
+    # field として記載済み。
+    "canEditNote",
     # 本人退会と user/profile 行の物理削除を制御する (#3207) mk-go 独自
     # policy。upstream には対応キーが無い。docs/divergence.md に additive
     # field として記載済み。
@@ -145,6 +149,10 @@ USER_IGNORE = DEFAULT_IGNORE_KEYS | {
     # admin/get-user-ips は requireAdmin で policy を持たないため TS 側にキーが
     # 無い。docs/divergence.md に additive field として記載済み。
     "canSearchIpHistory",
+    # 自分のノートを編集できるか (#4319) も mk-go 独自 policy。今の upstream には
+    # ノートの編集が無いので TS 側にキーが無い。docs/divergence.md に additive
+    # field として記載済み。
+    "canEditNote",
     # 本人退会と user/profile 行の物理削除を制御する (#3207)。同上。
     "canDeleteAccount", "canPurgeAccount",
 }
