@@ -94,6 +94,9 @@ type NoteRepository interface {
 	Delete(note *model.Note) error
 	Update(note *model.Note, column string, value any) error
 	UpdateFields(noteID string, fields map[string]any) error
+	// UpdateFieldsUnlessEditedAfter applies fields only while the note's stored
+	// edit time is NULL or not after editedAt, and reports whether it wrote.
+	UpdateFieldsUnlessEditedAfter(noteID string, fields map[string]any, editedAt time.Time) (bool, error)
 	IncrementCount(noteID, column string, delta int) error
 	IncrementReaction(noteID, reaction string, delta int) error
 	ListByUserID(userID string, untilID, sinceID string, limit int) ([]*model.Note, error)
@@ -402,6 +405,32 @@ func (r *noteRepository) UpdateFields(noteID string, fields map[string]any) erro
 		return nil
 	}
 	return r.db.Model(&model.Note{}).Where("id = ?", noteID).Updates(fields).Error
+}
+
+// AdvanceNoteEditedAt returns an UpdateFields value for "updatedAt" that moves
+// the stored edit time forward to t but never back (#4318). A NULL becomes t.
+//
+// 送り手の `updated` の無いリモートの編集で、受け取った日時を書くのに使う。
+// 保存済みの編集日時は送り手の `updated` (5 分先まで受ける) のこともあるので、
+// そのまま書くと編集日時が戻る。PostgreSQL の GREATEST は NULL を無視する。
+func AdvanceNoteEditedAt(t time.Time) any {
+	return gorm.Expr(`GREATEST("updatedAt", ?)`, t)
+}
+
+// UpdateFieldsUnlessEditedAfter applies fields only while the stored
+// "updatedAt" is NULL or not after editedAt (#4318).
+//
+// リモートの編集を並行に処理すると、読んだ時点では古い版を捨てる判定を
+// どちらも通るので、書き込みの側でも比べる。後から書く古い版が、先に書いた
+// 新しい版を上書きしないように。
+func (r *noteRepository) UpdateFieldsUnlessEditedAfter(noteID string, fields map[string]any, editedAt time.Time) (bool, error) {
+	res := r.db.Model(&model.Note{}).
+		Where(`id = ? AND ("updatedAt" IS NULL OR "updatedAt" <= ?)`, noteID, editedAt).
+		Updates(fields)
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
 }
 
 // CountLocalNotes returns the total number of notes authored by local users,

@@ -1,0 +1,12 @@
+-- #4318: ノートを最後に編集した日時。編集していないノートは NULL。
+--
+-- 本家 Misskey には無い列 (本家はノートの編集を持たない。2023 年に同じ名前の列を
+-- 足して、すぐに消している)。リモートの Update(Note) を反映したときに書く。
+--
+-- CherryPick から移した DB には、CherryPick の migration (NoteUpdatedAt1704185628000)
+-- が作った同じ名前・同じ型 (timestamp with time zone、NULL 可) の列が既にあるので、
+-- IF NOT EXISTS で重ねない。CherryPick での編集日時は、そのまま編集日時として読む。
+--
+-- 既定値の無い NULL 可の列なので、ADD COLUMN は表を書き直さない (note が大きくても
+-- すぐに終わる)。
+ALTER TABLE "note" ADD COLUMN IF NOT EXISTS "updatedAt" timestamp with time zone;

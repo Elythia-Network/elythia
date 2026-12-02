@@ -920,6 +920,9 @@ func (f *failingNoteRepo) FindByIDWithRelations(_ string) (*model.Note, error) {
 func (f *failingNoteRepo) FindByURI(_ string) (*model.Note, error) {
 	return nil, testutil.ErrNotFound
 }
+func (f *failingNoteRepo) UpdateFieldsUnlessEditedAfter(_ string, _ map[string]any, _ time.Time) (bool, error) {
+	return false, nil
+}
 func (f *failingNoteRepo) Delete(_ *model.Note) error                        { return nil }
 func (f *failingNoteRepo) Update(_ *model.Note, _ string, _ any) error       { return nil }
 func (f *failingNoteRepo) UpdateFields(_ string, _ map[string]any) error     { return nil }

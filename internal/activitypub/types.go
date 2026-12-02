@@ -1034,6 +1034,7 @@ type Note struct {
 	Content      string             `json:"content"`
 	Source       *Source            `json:"source,omitempty"`
 	Published    APLenientTimestamp `json:"published"`
+	Updated      APLenientTimestamp `json:"updated,omitempty"` // 編集した日時 (#4318)。Mastodon などは編集のときだけ付ける
 	To           APIDList           `json:"to"`
 	CC           APIDList           `json:"cc,omitempty"`
 	InReplyTo    APLenientID        `json:"inReplyTo,omitempty"`
