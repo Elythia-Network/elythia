@@ -180,13 +180,13 @@
 |---|---|
 | 取り込む | `package.json`、`pnpm-workspace.yaml`、`.node-version`、`patches/`、`scripts/`、`locales/`、`packages/` (`packages/backend` を除く)、`packages-private/`、`LICENSE`・`COPYING` (D12)、`.gitattributes` (改行を LF に揃える指定。本体には無い)、`.gitignore` (`built/` などの生成物)、`assets/` (`repo-assets/` へ。D3)、`packages/backend/assets/` (`assets/` へ。D3) |
 | 作り直す | `pnpm-lock.yaml` (D4) |
-| 取り込まない | `packages/backend` (アセットを除く)、`.github/`、`.config/`、`Dockerfile`、`Dockerfile.assets` (fork 独自。P4 で置き換える)、`compose*.yml`、`healthcheck.sh`、`Procfile`、`.dockerignore`・`.dockleignore` (本体の Dockerfile が持つ)、`.gitmodules`、文書類 (`CHANGELOG.md`・`CONTRIBUTING.md`・`README.md`・`CODE_OF_CONDUCT.md`・`ROADMAP.md`・`SECURITY.md`・`docs/`。`docs/` は 2026.11.0 で `CONTRIBUTING.md` を分けた先、#4164)、AI エージェント向けの設定 (`.agents/`・`.claude/`・`AGENTS.md`・`CLAUDE.md`)、エディタと bot の設定 (`.vscode/`・`.devcontainer/`・`.editorconfig`・`.vsls.json`・`.coderabbit.yaml`・`codecov.yml`・`crowdin.yml`・`renovate.json5`)、`idea/`。あわせて、Elythia が後から `frontend/` から外したもの (Storybook 一式 #4027、本家の frontend の e2e #4025。一覧は `tools/upstreamsync` の `removedFromFrontend` と [乖離一覧](../divergence/frontend.md)) |
+| 取り込まない | `packages/backend` (アセットを除く)、`.github/`、`.config/`、`Dockerfile`、`Dockerfile.assets` (fork 独自。P4 で置き換える)、`compose*.yml`、`healthcheck.sh`、`Procfile`、`.dockerignore`・`.dockleignore` (本体の Dockerfile が持つ)、`.gitmodules`、文書類 (`CHANGELOG.md`・`CONTRIBUTING.md`・`README.md`・`CODE_OF_CONDUCT.md`・`ROADMAP.md`・`SECURITY.md`・`docs/`。`docs/` は 2026.11.0 で `CONTRIBUTING.md` を分けた先、#4164)、AI エージェント向けの設定 (`.agents/`・`.claude/`・`AGENTS.md`・`CLAUDE.md`)、エディタと bot の設定 (`.vscode/`・`.devcontainer/`・`.editorconfig`・`.vsls.json`・`.coderabbit.yaml`・`codecov.yml`・`crowdin.yml`・`renovate.json5`)、`idea/`。あわせて、Elythia が後から `frontend/` から外したもの (Storybook 一式 #4027、本家の frontend の e2e #4025、ソースの書庫を作る `scripts/tarball.mjs` #4314。一覧は `tools/upstreamsync` の `removedFromFrontend` と [乖離一覧](../divergence/frontend.md)) |
 
 - 取り込んだ `package.json` / `pnpm-workspace.yaml` からは `packages/backend` を外す。直下の `package.json` に残る backend 向けの script (`migrate` など) は動かないが、追従の衝突を減らすため消さずに置く。
 - `packages-private/diagnostics-backend` は `packages/backend` を測る道具なので、取り込んでも動かない。P4 で外すか残すかを決める。
 - **付け替えに伴って直す参照が 2 系統ある。** どちらも独自変更として残り、追従で衝突しうる。
   - vite の alias `'/static-assets/'` が `../backend/assets/` を指している (`packages/frontend/vite.config.ts` と `packages/frontend-embed/vite.config.ts`)。`frontend/assets/` へ向け直す
-  - `scripts/build-assets.mjs` と vite の開発時の設定が `.config/default.yml` を読む。本番のビルドは読めなくても進むが、開発サーバーは本体の設定を読む形に直す
+  - `scripts/build-assets.mjs` と vite の開発時の設定が `.config/default.yml` を読む。本番のビルドは読めなくても進むが、開発サーバーは本体の設定を読む形に直す (`build-assets.mjs` は、書庫の処理を外した #4314 で設定を読まなくなった)
 
 ### D2. 本家の参照 (`.cache/misskey`)
 

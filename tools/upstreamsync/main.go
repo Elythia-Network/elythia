@@ -83,13 +83,14 @@ var (
 	skipDirs = []string{".github/", ".config/", ".agents/", ".claude/", ".vscode/", ".devcontainer/", "idea/", "docs/"}
 	// compose.local-db.yml / compose_example.yml のような直下の compose。
 	skipComposeRe = regexp.MustCompile(`^compose[^/]*\.ya?ml$`)
-	// Elythia が frontend/ から外したもの (docs/divergence/frontend.md の #4025 / #4027)。
+	// Elythia が frontend/ から外したもの (docs/divergence/frontend.md の #4025 / #4027 / #4314)。
 	// 本家がこれらを変えると、当てる先が無いので pass ごと止まる。本家はコンポーネントを
 	// 変えるたびに stories も変えるので、外したままだと追従のたびに止まる。
 	removedDirs  = []string{"packages/frontend/.storybook/", "packages/frontend/test/e2e/"}
 	removedFiles = map[string]bool{
 		"packages/frontend/playwright.config.ts": true,
 		"packages/frontend/src/index.mdx":        true,
+		"scripts/tarball.mjs":                    true,
 	}
 	removedSuffixes = []string{".stories.impl.ts", ".stories.meta.ts"}
 	// removedDirs の中でも残しているもの。diagnostics-frontend が import している。

@@ -45,7 +45,7 @@ func TestClassify(t *testing.T) {
 		// 本体の .gitignore が深さに関係なく外しているので追跡していない。
 		{"packages/frontend/.vscode/settings.json", classSkip},
 		{".vscode/settings.json", classSkip},
-		// Elythia が frontend/ から外したもの (#4025 / #4027)。
+		// Elythia が frontend/ から外したもの (#4025 / #4027 / #4314)。
 		{"packages/frontend/.storybook/main.ts", classSkip},
 		{"packages/frontend/src/components/MkButton.stories.impl.ts", classSkip},
 		{"packages/frontend/src/components/global/MkError.stories.meta.ts", classSkip},
@@ -53,6 +53,7 @@ func TestClassify(t *testing.T) {
 		{"packages/frontend/test/e2e/basic.spec.ts", classSkip},
 		{"packages/frontend/test/e2e/new-upstream.spec.ts", classSkip},
 		{"packages/frontend/playwright.config.ts", classSkip},
+		{"scripts/tarball.mjs", classSkip},
 		// 外したディレクトリの中でも、残しているものは取り込む。
 		{"packages/frontend/test/e2e/shared.ts", classImport},
 		{"packages/frontend/test/unit/foo.test.ts", classImport},
