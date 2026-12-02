@@ -43,3 +43,29 @@ func parseAPPublishedTime(raw string, fallback time.Time) time.Time {
 	}
 	return t
 }
+
+// noteEditedAt reads a Note's `updated` as its last edit time (#4318). ok is
+// false when the value is missing, unreadable, out of the range
+// parseAPPublishedTime accepts, or not after the note's creation time (the
+// time in its ID).
+//
+// 投稿した時刻と同じかそれより前の `updated` は編集として数えない。編集して
+// いなくても `published` と同じ値を `updated` に付ける実装があるため。投稿した
+// 時刻は ID から取る (取り込みで `published` から ID を作っている)。ID の時刻は
+// ミリ秒までしか持たないので、ミリ秒で切ってから比べる (マイクロ秒を持つ
+// `published` をそのまま写した `updated` が、ID の時刻より後に見えないように)。
+// DB の timestamptz はマイクロ秒までなので、保存した値と比べられるようにそこで切る。
+func (r *Resolver) noteEditedAt(raw, noteID string) (time.Time, bool) {
+	t := parseAPPublishedTime(raw, time.Time{})
+	if t.IsZero() {
+		return time.Time{}, false
+	}
+	t = t.UTC().Truncate(time.Microsecond)
+	if r.idGen == nil {
+		return t, true
+	}
+	if created, err := r.idGen.ParseTime(noteID); err == nil && !t.Truncate(time.Millisecond).After(created) {
+		return time.Time{}, false
+	}
+	return t, true
+}

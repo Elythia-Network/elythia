@@ -168,6 +168,25 @@ func (m *MockNoteRepository) Update(note *model.Note, column string, value any) 
 	return nil
 }
 
+// UpdateFieldsUnlessEditedAfter applies fields like UpdateFields only while the
+// stored note's UpdatedAt is nil or not after editedAt.
+func (m *MockNoteRepository) UpdateFieldsUnlessEditedAfter(noteID string, fields map[string]any, editedAt time.Time) (bool, error) {
+	n, ok := m.Notes[noteID]
+	if !ok {
+		return false, nil
+	}
+	if n.UpdatedAt != nil && n.UpdatedAt.After(editedAt) {
+		return false, nil
+	}
+	if err := m.UpdateFields(noteID, fields); err != nil {
+		return false, err
+	}
+	if t, ok := fields["updatedAt"].(time.Time); ok {
+		n.UpdatedAt = &t
+	}
+	return true, nil
+}
+
 // UpdateFields applies field updates to the in-memory note. テストで参照される
 // 列だけを反映する; 拡張時はここに追記する。
 func (m *MockNoteRepository) UpdateFields(noteID string, fields map[string]any) error {

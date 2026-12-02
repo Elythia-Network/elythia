@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"log/slog"
 
@@ -213,6 +214,24 @@ func (r *Resolver) UpdateRemoteNote(body []byte, actorURI string, inboundSourceH
 			return existing, nil
 		}
 	}
+	// 編集日時 (#4318)。`updated` は送り手が付けた編集の日時。投稿した時刻より後で
+	// なければ編集として数えない (編集していなくても `published` と同じ値を
+	// 付ける実装がある)。
+	editedAt, hasEditedAt := r.noteEditedAt(apNote.Updated.String(), existing.ID)
+	// 保存済みの編集日時より古い `updated` の Update は、届く順序が入れ替わった古い版
+	// なので反映しない。古い版で新しい本文を上書きしないため。**書き込みより前に判定
+	// する** (下の `upsertEmojis` などは note の列とは別の行を書く)。並行に処理される
+	// ときは両方がここを通るので、書き込み (`UpdateFieldsUnlessEditedAfter`) でも比べる。
+	//
+	// **同じ日時は捨てない。** 編集済みの投稿は、引用の承認の付け直しなどで送り直されても
+	// `updated` が変わらない (Mastodon)。捨てるとメンション・絵文字・`url` の取り直しや、
+	// 連合のルールと禁止語の判定のやり直しまで飛ぶ。Mastodon の `updated` は秒単位なので、
+	// 1 秒以内に 2 回編集したときの 2 回目も捨ててしまう。`updated` の無い Update は
+	// 順序を比べられないので、これまでどおり反映する。
+	if hasEditedAt && existing.UpdatedAt != nil && editedAt.Before(*existing.UpdatedAt) {
+		return existing, nil
+	}
+	prevText, prevCW, prevFileIDs := existing.Text, existing.CW, slices.Clone(existing.FileIDs)
 	fields := map[string]any{}
 	// IngestNoteと同じ3段フォールバックでtext抽出
 	var newText string
@@ -438,11 +457,46 @@ func (r *Resolver) UpdateRemoteNote(body []byte, actorURI string, inboundSourceH
 			existing.AttachedFileTypes = model.StringArray(types)
 		}
 	}
+	// 編集日時を記録する (#4318)。`updated` があればその日時を書く。無ければ、本文・
+	// CW・添付のどれかが変わったときだけ、受け取った日時まで進める。`updated` の無い
+	// Update は、引用の承認の配り直しのような付随情報の更新でも届く (Elythia 自身も
+	// 送る、#3234) ので、中身が変わっていなければ編集として数えない。
+	//
+	// **`updated` の無い Update は、これまでどおり無条件に書く。** 順序を比べられる
+	// のは送り手の `updated` 同士だけで、受け取った日時と比べると、保存済みの編集日時が
+	// 少し未来 (`updated` は 5 分先まで受ける) のときに本文の変更を捨ててしまう。
+	// 編集日時は戻さない (`GREATEST`) ので、保存済みの値がそれより後なら残る。
+	var receivedAt *time.Time
+	if !hasEditedAt && (!pointerStringsEqual(prevText, existing.Text) ||
+		!pointerStringsEqual(prevCW, existing.CW) ||
+		!slices.Equal([]string(prevFileIDs), []string(existing.FileIDs))) {
+		t := r.clock().UTC().Truncate(time.Microsecond)
+		receivedAt = &t
+		fields["updatedAt"] = repository.AdvanceNoteEditedAt(t)
+	}
+	if hasEditedAt {
+		fields["updatedAt"] = editedAt
+	}
 	if len(fields) == 0 {
 		return existing, nil
 	}
-	if err := r.noteRepo.UpdateFields(existing.ID, fields); err != nil {
-		return nil, err
+	if hasEditedAt {
+		wrote, err := r.noteRepo.UpdateFieldsUnlessEditedAfter(existing.ID, fields, editedAt)
+		if err != nil {
+			return nil, err
+		}
+		if !wrote {
+			// 読んでから書くまでの間に、より新しい編集が書かれた。
+			return existing, nil
+		}
+		existing.UpdatedAt = &editedAt
+	} else {
+		if err := r.noteRepo.UpdateFields(existing.ID, fields); err != nil {
+			return nil, err
+		}
+		if receivedAt != nil && (existing.UpdatedAt == nil || receivedAt.After(*existing.UpdatedAt)) {
+			existing.UpdatedAt = receivedAt
+		}
 	}
 	// hashtag table の更新は「tags が変化したかつ新規 tag がある」場合のみ呼ぶ
 	// (#680)。RecordMention は冪等なので二度叩いても害は無いが、UPDATE を毎回

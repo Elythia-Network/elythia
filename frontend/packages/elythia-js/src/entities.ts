@@ -443,6 +443,21 @@ export type ElythiaUserDetailedFields = {
 export type UserDetailed = Misskey.entities.UserDetailed & ElythiaUserDetailedFields;
 
 /**
+ * Elythia-specific fields that a packed note adds to the upstream response.
+ *
+ * 古い版のサーバーでは欠けるので省略可能にしてある。
+ */
+export type ElythiaNoteFields = {
+	/**
+	 * When the note was last edited (ISO 8601, same format as `createdAt`).
+	 * Present only on notes that have been edited.
+	 */
+	updatedAt?: string;
+};
+
+export type Note = Misskey.entities.Note & ElythiaNoteFields;
+
+/**
  * Who can see a Page (#3479). `private` Pages are visible only to the author.
  *
  * 本家の列は public / followers / specified だが、Elythia は派生版の一つに揃えて

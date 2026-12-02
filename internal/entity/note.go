@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"regexp"
 	"strings"
+	"time"
 
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/misc/reactionlegacy"
@@ -93,6 +94,10 @@ type NoteEntity struct {
 	// と &[](streaming→空配列出力) を区別する。
 	ReactionAndUserPairCache *[]string `json:"reactionAndUserPairCache,omitempty"`
 	IsHidden                 bool      `json:"isHidden,omitempty"`
+	// UpdatedAt は最後に編集した日時 (#4318)。本家の Note に無い Elythia の拡張で、
+	// 編集していないノートでは key ごと省く。省けば、編集を知らない本家のクライアントが
+	// 受け取る形は今までと変わらない。
+	UpdatedAt *string `json:"updatedAt,omitempty"`
 }
 
 // ChannelLite is the minimal channel info embedded in NoteEntity.
@@ -279,6 +284,7 @@ func (pkr *Packer) packNoteAtDepth(n *model.Note, idGen id.Generator, depth int,
 	entity := NoteEntity{
 		ID:                 n.ID,
 		CreatedAt:          createdAt,
+		UpdatedAt:          noteUpdatedAt(n.UpdatedAt),
 		UserID:             n.UserID,
 		Text:               text,
 		CW:                 n.CW,
@@ -639,4 +645,14 @@ func packReactions(raw datatypes.JSON) (datatypes.JSON, int) {
 // (#2058)。reactionAndUserPairCache は raw reaction を保持するため必須。
 func NormalizeReactionWithLegacy(raw string) string {
 	return normalizeReactionWithLegacy(raw)
+}
+
+// noteUpdatedAt formats a note's last edit time like createdAt, or nil when the
+// note has never been edited.
+func noteUpdatedAt(t *time.Time) *string {
+	if t == nil {
+		return nil
+	}
+	s := ISOMillis(*t)
+	return &s
 }

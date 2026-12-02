@@ -139,6 +139,10 @@ func (r *Resolver) ingestNoteWithCreated(body []byte, deliveringActorURI string,
 	if u := remoteNoteURL(noteURI, apNote.URL.String()); u != "" {
 		note.URL = &u
 	}
+	// 取り込む前に編集されていたノートは、編集日時も持つ (#4318)。
+	if t, ok := r.noteEditedAt(apNote.Updated.String(), note.ID); ok {
+		note.UpdatedAt = &t
+	}
 	// #2106 N14: silenced instance (meta.silencedHosts) の remote public note は home に
 	// 降格する (upstream NoteCreateService.ts:491-495 の inSilencedInstance 降格)。public
 	// timeline / 連合 broadcast から外す admin moderation 機能。silencedChecker 未配線時は

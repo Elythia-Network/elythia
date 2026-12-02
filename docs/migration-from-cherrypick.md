@@ -100,7 +100,7 @@ CherryPickは`approved`の列を既定値`false`で足し、それまでの利�
 
 次のデータはDBに残りますが、Elythiaは読みません。`convert`は触りません。`check`は、初めの5つの件数を出します。
 
-- 投稿の編集の履歴(`note_history`)。投稿は編集後の本文で出ます
+- 投稿の編集の履歴(`note_history`)。投稿は編集後の本文で出ます。最後に編集した日時(`note.updatedAt`)は、Elythiaも同じ列を使うので読みます(#4318)
 - イベント(`event`)。投稿は普通の投稿として出ます
 - 利用者ごとの古い投稿の自動削除の設定(`user.autoDeleteNotesAfterDays`)。以後は消えません
 - 下書きに付いた削除の予約(`note_draft.deleteAt`)。投稿された後に消えません

@@ -1,6 +1,8 @@
 package model
 
 import (
+	"time"
+
 	"gorm.io/datatypes"
 )
 
@@ -44,6 +46,11 @@ type Note struct {
 	Tags                     StringArray    `gorm:"column:tags;type:varchar(128)[];default:'{}'" json:"tags"`
 	HasPoll                  bool           `gorm:"column:hasPoll;default:false" json:"hasPoll"`
 	ChannelID                *string        `gorm:"column:channelId;type:varchar(32)" json:"channelId"`
+	// UpdatedAt は最後に編集した日時 (#4318)。編集していなければ nil。本家に無い列。
+	// **GORM の自動の書き込みを止める。** GORM は UpdatedAt という名前のフィールドに、
+	// 作成と更新 (Updates の map も含む) のたびに今の時刻を入れる。止めないと、
+	// どのノートも作った時点で編集済みになり、リノート数の更新などでも日時が動く。
+	UpdatedAt *time.Time `gorm:"column:updatedAt;type:timestamptz;autoUpdateTime:false;autoCreateTime:false" json:"updatedAt"`
 	// Denormalized fields
 	UserHost        *string `gorm:"column:userHost;type:varchar(128)" json:"userHost"`
 	ReplyUserID     *string `gorm:"column:replyUserId;type:varchar(32)" json:"replyUserId"`

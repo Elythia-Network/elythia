@@ -1244,6 +1244,11 @@ func (r *updateFailNoteRepo) UpdateFields(_ string, _ map[string]any) error {
 	return errors.New("update boom")
 }
 
+// 編集日時のある書き込み (#4318) はこちらを通るので、同じく失敗させる。
+func (r *updateFailNoteRepo) UpdateFieldsUnlessEditedAfter(_ string, _ map[string]any, _ time.Time) (bool, error) {
+	return false, errors.New("update boom")
+}
+
 func TestProcess_UpdateNote_RepoErrorPropagates(t *testing.T) {
 	userRepo := testutil.NewMockUserRepository()
 	mock := testutil.NewMockNoteRepository()
