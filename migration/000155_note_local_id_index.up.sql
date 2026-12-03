@@ -1,0 +1,18 @@
+-- #4329:ローカルのノートのidだけを持つ部分indexを張る。
+--
+-- ローカルのタイムラインをDBから組み立てるとき(Redisの記録が無い・遡りきった・
+-- 新しい分だけを取る、hybridのタイムライン)は"userHost" IS NULLで絞ってidの
+-- 新しい順に読む(internal/repository/note.goのListLocalTimelineUnhydrated)。今は
+-- 主キーを新しい順に読み、リモートのノートを捨てながら進むので、連合しているサーバー
+-- (ノートの大半がリモート)では、最後のローカルの投稿より新しいリモートのノートを
+-- 全部読む(直近15万件がリモートだけの試験データで45ms → 0.18ms)。
+--
+-- 述語は問い合わせの"userHost" IS NULLと同じ形にする。"userHost"もidもノートを
+-- 作った後に変わらないので、リアクションなどの更新のHOTは崩れない。入るのは
+-- ローカルのノートだけで、リモートのノートの挿入では書かない。
+--
+-- 本家にこの形のindexは無い(本家の"userHost"のindexは単独で、idの順に読めない)。
+-- Elythiaの名前で足すので二重にならない。noteは大きいのでCONCURRENTLYで
+-- 書き込みを止めずに作る。失敗したときの回復はdocs/deployment.mdの
+-- 「大きな表にindexを足すmigration」にある。
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_note_local_id" ON "note" ("id" DESC) WHERE "userHost" IS NULL;

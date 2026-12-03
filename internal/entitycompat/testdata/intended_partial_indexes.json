@@ -1,3 +1,4 @@
 {
- "IDX_following_followeeId_notify_normal": "000131 (#3590)。ListFollowersToNotify (\"followeeId\" = ? AND notify = 'normal') がローカルの投稿のたびに引く。upstream の IDX_24e0042143a18157b234df186c (\"followeeId\" 全行) では通知を受けない行まで読んで捨てる。TS 製 DB では両方が並ぶ"
+ "IDX_following_followeeId_notify_normal": "000131 (#3590)。ListFollowersToNotify (\"followeeId\" = ? AND notify = 'normal') がローカルの投稿のたびに引く。upstream の IDX_24e0042143a18157b234df186c (\"followeeId\" 全行) では通知を受けない行まで読んで捨てる。TS 製 DB では両方が並ぶ",
+ "IDX_chat_message_toUserId_unread": "000156 (#4329)。/api/i の hasUnreadChatMessages と CountUnread・MarkAllRead (\"toUserId\" = ? AND NOT (\"reads\" @> ARRAY[\"toUserId\"]::varchar[])) が引く。index の述語は \"toUserId\" IS NOT NULL AND NOT (\"reads\" @> ARRAY[\"toUserId\"]::varchar[])。upstream の IDX_25e097b51d7622c249452c6f75 (\"toUserId\" 全行) では既読の DM まで読んで捨てる。TS 製 DB では両方が並ぶ"
 }
