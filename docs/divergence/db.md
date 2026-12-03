@@ -103,11 +103,13 @@ Misskey TS 2026.7.0 が作った DB に Elythia の全 migration を適用した
 | Elythia migration 適用後 | 639 (+197) |
 | `000068_drop_redundant_indexes` 適用後 | **474** (165 本を削除、upstream 由来の削除は 0 本) |
 
-`000068` は「Elythia の migration が作る index のうち、同一テーブルに定義が一致する upstream 由来の index が存在するもの」だけを実行時に落とす。**upstream 由来の index には一切触れない** (TS へ戻したとき本家が再作成できず復路が壊れるため)。Elythia 由来 DB では同一定義の別名 index が無いので何も落ちない。
+`000068` は「Elythia の migration が作る index のうち、同一テーブルに定義が一致する upstream 由来の index が存在するもの」だけを実行時に落とす。**upstream 由来の index には触れない** (当時の理由は、TS へ戻したとき本家が再作成できず復路が壊れるため。復路は今は保証しない、#3191)。Elythia 由来 DB では同一定義の別名 index が無いので何も落ちない。
 
 上表の partial 化 3 件 (`note.uri` / `drive_file(uri)` / `user(usernameLower, host)`) も、upstream の full index が同じ役割を果たすと個別に判断して削除対象に含めている。一方 `note_unread` の partial 2 件と `user.tags` の GIN、`user(usernameLower) WHERE host IS NULL` は **意図的に定義が違う**ので残す。
 
 新規に同型の重複を作らないよう、`TestIndexNaming_NoNewUpstreamDuplicates` が CI で検出する。upstream に同内容の index があるなら **upstream の index 名をそのまま使う** (`000058_channel_muting_expires_at.up.sql` が前例)。
+
+`000157`〜`000179` (#4330) は、Elythia の問い合わせが使わない upstream 由来の index と、複合 index の先頭と重なる単独列の index を落とす。TS 生まれの DB では、投稿や受信のたびの `user` の更新が `"updatedAt"` の index のせいで HOT 更新にならないなど、書き込みのたびに使わない index を更新していた。落とした index については、TS 生まれの DB と Elythia 生まれの DB のどちらにも無い形に揃う (ほかの本家だけの index は残る)。どれも down で同じ定義に作り直せる。一覧と理由は各 migration のコメントと [migration-from-ts.md](../migration-from-ts.md#破壊的なマイグレーション) にある。
 
 #### migration の冪等性
 

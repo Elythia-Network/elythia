@@ -1,0 +1,12 @@
+-- #4330:使わない索引IDX_a7eba67f8b3fa27271e85d2e26(drive_file ("isSensitive"))を落とす。
+--
+-- drive_fileの"isSensitive"で絞る問い合わせが無い。
+--
+-- TS版から移ったDBにだけ残っていた本家の索引。
+-- Elythiaの問い合わせはこれが無くても動くように作られ、
+-- Elythiaで作ったDBで測られてきた。
+-- 書き込みのたびに更新する手間と容量の無駄になっていたので落とす。
+-- 名前で落とすので、この索引が無いDB(Elythiaで作ったDB)では何もしない。
+--
+-- 書き込みを止めないよう、CONCURRENTLYで1ファイル1文にする。
+DROP INDEX CONCURRENTLY IF EXISTS "IDX_a7eba67f8b3fa27271e85d2e26";

@@ -1,0 +1,15 @@
+-- #4330:使わない索引IDX_c8cc87bd0f2f4487d17c651fbf(user ("lastActiveDate"))を落とす。
+--
+-- "lastActiveDate"の範囲の条件(CountOnlineUsersほか)はどれもhost IS NULL付きで、
+-- user(host)の索引(ElythiaはIDX_user_host、TS版はIDX_3252a5df8d5bbd16b281f7799e)で引ける。並べ替えは向きが合わない。
+-- ストリームの接続と5分ごとの更新で書くので、
+-- この索引があるとその更新がHOT更新にならない。
+--
+-- TS版から移ったDBにだけ残っていた本家の索引。
+-- Elythiaの問い合わせはこれが無くても動くように作られ、
+-- Elythiaで作ったDBで測られてきた。
+-- 書き込みのたびに更新する手間と容量の無駄になっていたので落とす。
+-- 名前で落とすので、この索引が無いDB(Elythiaで作ったDB)では何もしない。
+--
+-- 書き込みを止めないよう、CONCURRENTLYで1ファイル1文にする。
+DROP INDEX CONCURRENTLY IF EXISTS "IDX_c8cc87bd0f2f4487d17c651fbf";

@@ -1,0 +1,13 @@
+-- #4330:使わない索引IDX_drive_file_userId(drive_file ("userId"))を落とす。
+--
+-- "userId"で始まる複合索引IDX_55720b33a61a7c806a8215b825("userId", "folderId", "id"。
+-- 000142、両方のDB)が受ける。
+--
+-- Elythiaの名前の索引で、Elythiaで作ったDBにある(TS版から移ったDBでは、
+-- 000068が本家の同じ定義の索引を残してこちらを落としている)。
+-- 同じ列で始まる複合索引と重なり、
+-- 書き込みのたびに更新する手間と容量の無駄になっていたので落とす。
+-- 名前で落とすので、この索引が無いDBでは何もしない。
+--
+-- 書き込みを止めないよう、CONCURRENTLYで1ファイル1文にする。
+DROP INDEX CONCURRENTLY IF EXISTS "IDX_drive_file_userId";

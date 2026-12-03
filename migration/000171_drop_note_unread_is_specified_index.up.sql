@@ -1,0 +1,14 @@
+-- #4330:使わない索引IDX_89a29c9237b8c3b6b3cbb4cb30(note_unread ("isSpecified"))を落とす。
+--
+-- "userId" = ? AND "isSpecified" = trueは、
+-- 部分索引IDX_note_unread_userId_isSpecified(000038)が受ける。
+-- booleanの単独の索引。
+--
+-- TS版から移ったDBにだけ残っていた本家の索引。
+-- Elythiaの問い合わせはこれが無くても動くように作られ、
+-- Elythiaで作ったDBで測られてきた。
+-- 書き込みのたびに更新する手間と容量の無駄になっていたので落とす。
+-- 名前で落とすので、この索引が無いDB(Elythiaで作ったDB)では何もしない。
+--
+-- 書き込みを止めないよう、CONCURRENTLYで1ファイル1文にする。
+DROP INDEX CONCURRENTLY IF EXISTS "IDX_89a29c9237b8c3b6b3cbb4cb30";
