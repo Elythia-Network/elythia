@@ -1063,3 +1063,7 @@ _objectStorageMigration:
 pluginNoteOptionsCannotBeDrafted: "プラグインの指定は、下書きと予約投稿には保存できません。指定を解除してから保存するか、予約せずに投稿してください。"
 pluginNoteOptionsDroppedFromDraft: "書きかけの投稿にあったプラグインの指定のうち、使えなくなったものを外しました。指定を確かめてから投稿してください。"
 pluginNoteOptionsDroppedFromRemembered: "前の投稿から引き継いだプラグインの指定のうち、使えなくなったものを外しました。指定を確かめてから投稿してください。"
+_noteEdit:
+  editing: "ノートを編集しています。変えられるのは本文・CW・添付ファイルだけです。公開範囲・返信先・引用先・投票は変わりません。"
+  editedAt: "{date}に編集"
+  discardConfirm: "編集した内容を保存せずに閉じますか？"

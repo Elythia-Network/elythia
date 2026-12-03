@@ -1070,3 +1070,7 @@ _objectStorageMigration:
 pluginNoteOptionsCannotBeDrafted: "Plugin options cannot be saved to drafts or scheduled posts. Clear the options before saving, or post without scheduling."
 pluginNoteOptionsDroppedFromDraft: "Some plugin options in the unfinished post are no longer available and were removed. Check the options before posting."
 pluginNoteOptionsDroppedFromRemembered: "Some plugin options carried over from your previous post are no longer available and were removed. Check the options before posting."
+_noteEdit:
+  editing: "You are editing a note. Only the text, CW and attached files can be changed. The visibility, reply, quote and poll stay the same."
+  editedAt: "Edited at {date}"
+  discardConfirm: "Close without saving your edits?"

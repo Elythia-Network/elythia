@@ -458,6 +458,22 @@ export type ElythiaNoteFields = {
 export type Note = Misskey.entities.Note & ElythiaNoteFields;
 
 /**
+ * The `noteUpdated` stream event Elythia sends when a note is edited (#4319).
+ * The body carries only the new edit time; read the note again to get its
+ * content.
+ *
+ * 本家の 2023.10.0-beta の `updated` ({cw, text}) と取り違えないよう、型の名前を変えてある。
+ */
+export type NoteEditedEvent = {
+	id: Note['id'];
+	type: 'edited';
+	body: {
+		/** The new value of the note's `updatedAt`. */
+		updatedAt: string;
+	};
+};
+
+/**
  * Who can see a Page (#3479). `private` Pages are visible only to the author.
  *
  * 本家の列は public / followers / specified だが、Elythia は派生版の一つに揃えて

@@ -9,6 +9,7 @@ import { EventEmitter } from 'eventemitter3';
 import { createVisibilityAwareInterval } from '@@/js/interval.js';
 import type { Reactive } from 'vue';
 import type { NoteUpdatedEvent } from 'misskey-js/streaming.types.js';
+import type * as Elythia from 'elythia-js';
 import { useStream } from '@/stream.js';
 import { $i } from '@/i.js';
 import { store } from '@/store.js';
@@ -21,7 +22,32 @@ export const noteEvents = new EventEmitter<{
 	[ev: `reacted:${string}`]: (ctx: { userId: Misskey.entities.User['id']; reaction: string; emoji?: { name: string; url: string; } | null; }) => void;
 	[ev: `unreacted:${string}`]: (ctx: { userId: Misskey.entities.User['id']; reaction: string; emoji?: { name: string; url: string; } | null; }) => void;
 	[ev: `pollVoted:${string}`]: (ctx: { userId: Misskey.entities.User['id']; choice: number; }) => void;
+	// Elythia: ノートの編集 (#4321)。note を持つときはその値を使い、無いときは取り直す
+	[ev: `edited:${string}`]: (ctx: { updatedAt: string; note?: Elythia.Note; }) => void;
 }>();
+
+/**
+ * Tells every displayed copy of a note that it was edited in this tab, so they
+ * show the new content without waiting for the stream.
+ */
+export function emitNoteEdited(note: Elythia.Note): void {
+	if (note.updatedAt == null) return;
+	noteEvents.emit(`edited:${note.id}`, { updatedAt: note.updatedAt, note });
+}
+
+// 同じノートを複数の部品が表示していても、編集を受けたときの取り直しは 1 回にまとめる
+const editedNoteFetches = new Map<string, Promise<Elythia.Note | null>>();
+
+function fetchEditedNote(noteId: string, updatedAt: string): Promise<Elythia.Note | null> {
+	const key = `${noteId}:${updatedAt}`;
+	const pending = editedNoteFetches.get(key);
+	if (pending != null) return pending;
+	const fetching = misskeyApi('notes/show', { noteId })
+		.then((n) => n as Elythia.Note, () => null)
+		.finally(() => editedNoteFetches.delete(key));
+	editedNoteFetches.set(key, fetching);
+	return fetching;
+}
 
 const fetchEvent = new EventEmitter<{
 	[id: string]: Pick<Misskey.entities.Note, 'reactions' | 'reactionEmojis'>;
@@ -151,7 +177,7 @@ function realtimeSubscribe(props: {
 	const note = props.note;
 	const connection = useStream();
 
-	function onStreamNoteUpdated(noteData: NoteUpdatedEvent): void {
+	function onStreamNoteUpdated(noteData: NoteUpdatedEvent | Elythia.NoteEditedEvent): void {
 		const { type, id, body } = noteData;
 
 		if (id !== note.id) return;
@@ -186,6 +212,11 @@ function realtimeSubscribe(props: {
 				globalEvents.emit('noteDeleted', id);
 				break;
 			}
+
+			case 'edited': {
+				noteEvents.emit(`edited:${id}`, { updatedAt: body.updatedAt });
+				break;
+			}
 		}
 	}
 
@@ -218,6 +249,11 @@ export type ReactiveNoteData = {
 	reactionEmojis: Misskey.entities.Note['reactionEmojis'];
 	myReaction: Misskey.entities.Note['myReaction'];
 	pollChoices: NonNullable<Misskey.entities.Note['poll']>['choices'];
+	// Elythia: 編集で変わる値 (#4321)。表示はここから読み、編集を受けたら書き換える
+	text: Misskey.entities.Note['text'];
+	cw: Misskey.entities.Note['cw'];
+	files: Misskey.entities.Note['files'];
+	updatedAt: string | null;
 };
 
 const noReaction = Symbol();
@@ -253,6 +289,10 @@ export function useNoteCapture(props: {
 		reactionEmojis: note.reactionEmojis,
 		myReaction: note.myReaction,
 		pollChoices: note.poll?.choices ?? [],
+		text: note.text,
+		cw: note.cw,
+		files: note.files,
+		updatedAt: (note as Elythia.Note).updatedAt ?? null,
 	});
 	if (kept == null) itemState?.set(stateKey, $note);
 
@@ -263,10 +303,12 @@ export function useNoteCapture(props: {
 		noteEvents.on(`reacted:${note.id}`, onReacted);
 		noteEvents.on(`unreacted:${note.id}`, onUnreacted);
 		noteEvents.on(`pollVoted:${note.id}`, onPollVoted);
+		noteEvents.on(`edited:${note.id}`, onEdited);
 		const offNoteEvents = () => {
 			noteEvents.off(`reacted:${note.id}`, onReacted);
 			noteEvents.off(`unreacted:${note.id}`, onUnreacted);
 			noteEvents.off(`pollVoted:${note.id}`, onPollVoted);
+			noteEvents.off(`edited:${note.id}`, onEdited);
 		};
 		if (itemState != null && itemDispose != null) {
 			itemDispose(offNoteEvents);
@@ -333,6 +375,32 @@ export function useNoteCapture(props: {
 		};
 
 		$note.pollChoices = choices;
+	}
+
+	// 編集日時は createdAt と同じ ISO 8601 の書式 (UTC、ミリ秒まで) なので、文字列のまま比べられる
+	function isNewerEdit(updatedAt: string): boolean {
+		return $note.updatedAt == null || updatedAt > $note.updatedAt;
+	}
+
+	function applyEdited(edited: Elythia.Note): void {
+		if (edited.updatedAt == null || !isNewerEdit(edited.updatedAt)) return;
+		$note.text = edited.text;
+		$note.cw = edited.cw;
+		// 表示中の写しどうしで配列を共有しない (削除して編集などがその場で書き換える)
+		$note.files = edited.files != null ? [...edited.files] : edited.files;
+		$note.updatedAt = edited.updatedAt;
+	}
+
+	function onEdited(ctx: { updatedAt: string; note?: Elythia.Note; }): void {
+		// 自分の編集は、応答で反映した後に stream からも届く。表示中の値より新しくなければ取り直さない
+		if (!isNewerEdit(ctx.updatedAt)) return;
+		if (ctx.note != null) {
+			applyEdited(ctx.note);
+			return;
+		}
+		fetchEditedNote(note.id, ctx.updatedAt).then((edited) => {
+			if (edited != null) applyEdited(edited);
+		});
 	}
 
 	function subscribe() {

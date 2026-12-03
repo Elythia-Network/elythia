@@ -95,6 +95,7 @@ export type {
 	MeDetailed,
 	MetaDetailed,
 	Note,
+	NoteEditedEvent,
 	Page,
 	PageVisibility,
 	PluginSecretInfo,

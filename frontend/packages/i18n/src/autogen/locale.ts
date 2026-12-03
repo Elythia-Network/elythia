@@ -17454,4 +17454,18 @@ export interface Locale extends ILocale {
      * 前の投稿から引き継いだプラグインの指定のうち、使えなくなったものを外しました。指定を確かめてから投稿してください。
      */
     "pluginNoteOptionsDroppedFromRemembered": string;
+    "_noteEdit": {
+        /**
+         * ノートを編集しています。変えられるのは本文・CW・添付ファイルだけです。公開範囲・返信先・引用先・投票は変わりません。
+         */
+        "editing": string;
+        /**
+         * {date}に編集
+         */
+        "editedAt": ParameterizedString<"date">;
+        /**
+         * 編集した内容を保存せずに閉じますか？
+         */
+        "discardConfirm": string;
+    };
 }

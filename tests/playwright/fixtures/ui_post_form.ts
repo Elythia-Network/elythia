@@ -90,20 +90,21 @@ export function waitForApiBody(page: Page, endpoint: string, timeout = 15_000): 
 }
 
 /**
- * Clicks the submit button and returns the body the form sent to
- * `notes/create`, after checking that the server accepted it.
+ * Clicks the submit button and returns the body the form sent to `endpoint`
+ * (`notes/create`, or `notes/update` when editing a note), after checking that
+ * the server accepted it.
  */
-export async function submitPostForm(page: Page): Promise<Record<string, unknown>> {
+export async function submitPostForm(page: Page, endpoint = 'notes/create'): Promise<Record<string, unknown>> {
   await waitForSubmitEnabled(page);
-  const sent = waitForApiBody(page, 'notes/create');
+  const sent = waitForApiBody(page, endpoint);
   const accepted = page.waitForResponse(
-    (r) => new URL(r.url()).pathname === '/api/notes/create',
+    (r) => new URL(r.url()).pathname === `/api/${endpoint}`,
     { timeout: 15_000 },
   );
   await clickByTestId(page, 'post-form-submit');
   const body = await sent;
   const resp = await accepted;
-  expect(resp.status(), `notes/create failed: ${await resp.text()}`).toBe(200);
+  expect(resp.status(), `${endpoint} failed: ${await resp.text()}`).toBe(200);
   return body;
 }
 
