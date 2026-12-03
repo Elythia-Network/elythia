@@ -1237,6 +1237,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 
 	noteDeliveryHook.SetRelayBroadcaster(relaySvc)
 	noteCreateService.SetFederationHook(noteDeliveryHook)
+	noteCreateService.SetEditFederationHook(noteDeliveryHook)
 	followingService.SetFederationHook(followingDeliveryHook)
 	// inbound Follow に対する Accept 返送は processor から直接呼ぶ (original
 	// Follow の id を保持したまま相手に返すため、service 層を経由しない)。

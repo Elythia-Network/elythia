@@ -2,6 +2,7 @@ package note
 
 import (
 	"errors"
+	"log/slog"
 	"slices"
 	"time"
 
@@ -21,6 +22,24 @@ var ErrCannotEditPureRenote = errors.New("cannot edit a pure renote")
 // (core/poll の同名の interface と同じ形)。
 type NoteEventPublisher interface {
 	PublishToNoteStream(noteID string, eventType string, body any)
+}
+
+// EditFederationHook delivers an edited local note to remote servers (#4320).
+// 実装は core/federation (循環 import を避けるため interface で受ける)。
+type EditFederationHook interface {
+	OnNoteEdited(note *model.Note, author *model.User, before EditedFrom)
+}
+
+// EditedFrom is what a note was addressed to before an edit, so the edit also
+// reaches the servers that received the earlier version.
+type EditedFrom struct {
+	Mentions   []string
+	Visibility model.NoteVisibility
+}
+
+// SetEditFederationHook attaches the hook that federates edits (#4320).
+func (s *CreateService) SetEditFederationHook(h EditFederationHook) {
+	s.editFederationHook = h
 }
 
 // SetNoteEventPublisher attaches the publisher used to tell viewers that a
@@ -208,7 +227,8 @@ func (s *CreateService) Edit(in EditInput) (*model.Note, error) {
 		// 編集日時は戻さない形で書く。同じノートの編集が並んだときや、時計が
 		// ずれた複数のプロセスで編集したときに、後から書いた側が古い日時で
 		// 上書きしないように。
-		"updatedAt": repository.AdvanceNoteEditedAt(editedAt),
+		// 連合先へ送る値が前の編集より必ず進むよう、保存済みより 1ms 以上進める (#4320)。
+		"updatedAt": repository.AdvanceLocalNoteEditedAt(editedAt),
 	}
 	// センシティブワードに当たる本文にしたときと、サイレンスされた利用者
 	// (canPublicNote=false) が編集したときは、作成と同じく public を home にする。
@@ -229,8 +249,18 @@ func (s *CreateService) Edit(in EditInput) (*model.Note, error) {
 	if !wrote {
 		return nil, ErrNoteNotFound
 	}
+	// 保存した編集日時は、この編集の時刻ではなく「前の値より 1ms 以上進めた値」の
+	// ことがある (同じミリ秒の中の編集、時計のずれ)。応答と stream には保存した値を
+	// 出し、連合先へ送る `updated` とそろえる。読めなければこの編集の時刻のまま。
+	// DB から読んだ時刻はプロセスのタイムゾーンで返るので UTC にそろえる (stream は
+	// UTC として整形する)。保存した値はこの編集の時刻以上なので、それより後のときだけ
+	// 採る (primary から読めない構成で、書く前の値に戻さないように)。
+	if stored, err := s.findOnPrimary(target.ID); err == nil && stored.UpdatedAt != nil && stored.UpdatedAt.After(editedAt) {
+		editedAt = stored.UpdatedAt.UTC()
+	}
 
 	prevTags := target.Tags
+	before := EditedFrom{Mentions: append([]string(nil), target.Mentions...), Visibility: target.Visibility}
 	target.Text = in.Text
 	target.CW = in.CW
 	target.FileIDs = fileIDs
@@ -247,6 +277,38 @@ func (s *CreateService) Edit(in EditInput) (*model.Note, error) {
 	// 引かない)。タグが変わっていなければ呼ばない。
 	if s.hashtagHook != nil && len(tags) > 0 && !slices.Equal([]string(prevTags), []string(tags)) {
 		s.hashtagHook.OnNoteCreated(target, in.User)
+	}
+	// 連合先へ配る (#4320)。連合を保留中・オフにしている利用者は、作成と同じく配らない
+	// (作成は Create を配らないので、相手は Update の対象を持たない)。配る中身は primary
+	// から読み直した値にする — 編集日時は戻さない形で書くので、時計のずれや並んだ編集で
+	// 保存された値がこの編集の時刻と違いうる。保存済みより古い `updated` を送ると、
+	// Mastodon はその Update を捨てる。
+	//
+	// 連合の状態は、作成 (ロックした行で見る) と同じく DB から引き直して見る。
+	// リクエストの時点の利用者だと、直前に連合をオフにした人の編集が出ていく。
+	if s.editFederationHook != nil && !target.LocalOnly {
+		noteID, author := target.ID, in.User
+		safeGo(s.background, s.hookSlots, func() {
+			if s.userRepo != nil {
+				u, err := s.userRepo.FindByID(author.ID)
+				if err != nil {
+					slog.Warn("note edit: cannot load the author to federate the edit", "noteId", noteID, "err", err)
+					return
+				}
+				author = u
+			}
+			if author.FederationStatus == model.FederationStatusPending || author.FederationStatus == model.FederationStatusOff {
+				return
+			}
+			n, err := s.findOnPrimary(noteID)
+			if err != nil {
+				if !repository.IsNotFound(err) {
+					slog.Warn("note edit: cannot reload the note to federate the edit", "noteId", noteID, "err", err)
+				}
+				return
+			}
+			s.editFederationHook.OnNoteEdited(n, author, before)
+		})
 	}
 	if s.indexHook != nil {
 		noteID, visibility := target.ID, target.Visibility

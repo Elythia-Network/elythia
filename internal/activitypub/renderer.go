@@ -737,6 +737,14 @@ func (r *Renderer) renderNote(n *model.Note, idGen id.Generator, approvalOf func
 		// sensitive=true。file 由来の flip は下の attachment ループで行う。
 		Sensitive: n.CW != nil,
 	}
+	// 編集したノートは、編集日時を `updated` に載せる (#4320)。Mastodon は `updated` の
+	// ある Update だけを編集として扱い、それより古い `updated` の Update を捨てる。
+	// 取得 (GET) にも載せて、取り直した相手が編集済みだと分かるようにする。引用の承認や
+	// 投票数の配り直しの Update にも載るが、日時は保存済みと同じなので、Mastodon は
+	// 編集ではなく付随情報の更新として扱う (同じ日時は「より新しい編集」にならない)。
+	if n.UpdatedAt != nil {
+		out.Updated = APLenientTimestamp(n.UpdatedAt.UTC().Format(publishedLayout))
+	}
 
 	// quote renote の URI を先に解決する (gate と quote-inline span の両方で使う)。
 	var quoteURI string
@@ -1061,8 +1069,10 @@ func (r *Renderer) RenderQuestionUpdate(n *model.Note, idGen id.Generator) (*Upd
 }
 
 // RenderNoteUpdate builds an `Update` wrapping the current rendering of a local
-// note. `updated` を付けないので、Mastodon は編集ではなく付随情報 (引用の承認・
-// 引用してよい範囲・投票数) の更新として扱う (#3234)。
+// note. ノートの編集 (#4320) と、付随情報 (引用の承認・引用してよい範囲・投票数) の
+// 配り直し (#3234) の両方に使う。Note の `updated` は編集したノートにだけ付き、値は
+// 保存済みの編集日時なので、Mastodon は新しい編集日時の Update だけを編集として扱い、
+// 付随情報の配り直しは編集として扱わない。
 //
 // 引用の承認を引けなければ error を返す。承認の抜けた Update を受けた Mastodon は、
 // 承認済みの引用を未承認に戻す (承認 URI が変わったとみなす)。

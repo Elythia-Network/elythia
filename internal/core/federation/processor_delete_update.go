@@ -164,7 +164,11 @@ func (p *Processor) handleUpdate(act genericActivity) error {
 	if strings.EqualFold(objectType, "question") {
 		// inbound Update(Question): リモート poll の vote 数を refresh する
 		// (upstream ApInboxService.update -> apQuestionService.updateQuestion、#1779)。
-		return p.resolver.UpdateRemoteQuestion(act.Object, act.Actor)
+		if err := p.resolver.UpdateRemoteQuestion(act.Object, act.Actor); err != nil {
+			return err
+		}
+		// 投票付きのノートの編集 (#4320) も Update(Question) で届く。
+		return p.resolver.ApplyQuestionEdit(act.Object, act.Actor, inboundActorHost(act.Actor))
 	}
 
 	// object が単なる URI なら fetch、object 内に Person があればそれを使う
