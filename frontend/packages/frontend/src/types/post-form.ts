@@ -25,5 +25,7 @@ export interface PostFormProps {
 	initialLocalOnly?: boolean;
 	initialVisibleUsers?: Misskey.entities.UserLite[];
 	initialNote?: Misskey.entities.Note;
+	// Elythia: 投稿済みのノートを編集するときの対象 (#4321)
+	editNote?: Misskey.entities.Note;
 	instant?: boolean;
 };

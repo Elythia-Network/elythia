@@ -13,14 +13,14 @@ SPDX-License-Identifier: AGPL-3.0-only
 >
 	<header :class="$style.header">
 		<div :class="$style.headerLeft">
-			<button v-if="!fixed" :class="$style.cancel" class="_button" @click="cancel"><i class="ti ti-x"></i></button>
-			<button ref="accountMenuEl" v-click-anime v-tooltip="i18n.ts.account" class="_button" data-testid="post-form-account" @click="openAccountMenu">
+			<button v-if="!fixed" :class="$style.cancel" class="_button" data-testid="post-form-cancel" @click="cancel"><i class="ti ti-x"></i></button>
+			<button ref="accountMenuEl" v-click-anime v-tooltip="i18n.ts.account" class="_button" data-testid="post-form-account" :disabled="editTarget != null" @click="openAccountMenu">
 				<img :class="$style.avatar" :src="(postAccount ?? $i).avatarUrl" style="border-radius: 100%;"/>
 			</button>
 		</div>
 		<div :class="$style.headerRight">
 			<template v-if="!(targetChannel != null && fixed)">
-				<button v-if="targetChannel == null" ref="visibilityButton" v-tooltip="i18n.ts.visibility" :class="['_button', $style.headerRightItem, $style.visibility]" data-testid="post-form-visibility" @click="setVisibility">
+				<button v-if="targetChannel == null" ref="visibilityButton" v-tooltip="i18n.ts.visibility" :class="['_button', $style.headerRightItem, $style.visibility]" data-testid="post-form-visibility" :disabled="editTarget != null" @click="setVisibility">
 					<span v-if="visibility === 'public'"><i class="ti ti-world"></i></span>
 					<span v-if="visibility === 'home'"><i class="ti ti-home"></i></span>
 					<span v-if="visibility === 'followers'"><i class="ti ti-lock"></i></span>
@@ -32,11 +32,11 @@ SPDX-License-Identifier: AGPL-3.0-only
 					<span :class="$style.headerRightButtonText">{{ targetChannel.name }}</span>
 				</button>
 			</template>
-			<button v-if="visibility !== 'specified'" v-tooltip="i18n.ts._visibility.disableFederation" class="_button" :class="[$style.headerRightItem, { [$style.danger]: localOnly }]" :disabled="targetChannel != null || isFederationOff" data-testid="post-form-local-only" @click="toggleLocalOnly">
+			<button v-if="visibility !== 'specified'" v-tooltip="i18n.ts._visibility.disableFederation" class="_button" :class="[$style.headerRightItem, { [$style.danger]: localOnly }]" :disabled="targetChannel != null || isFederationOff || editTarget != null" data-testid="post-form-local-only" @click="toggleLocalOnly">
 				<span v-if="!localOnly"><i class="ti ti-rocket"></i></span>
 				<span v-else><i class="ti ti-rocket-off"></i></span>
 			</button>
-			<button ref="otherSettingsButton" v-tooltip="i18n.ts.other" class="_button" :class="$style.headerRightItem" data-testid="post-form-other-settings" @click="showOtherSettings"><i class="ti ti-dots"></i></button>
+			<button v-if="editTarget == null" ref="otherSettingsButton" v-tooltip="i18n.ts.other" class="_button" :class="$style.headerRightItem" data-testid="post-form-other-settings" @click="showOtherSettings"><i class="ti ti-dots"></i></button>
 			<button ref="submitButtonEl" v-click-anime class="_button" :class="$style.submit" :disabled="!canPost" data-testid="post-form-submit" @click="post">
 				<div :class="$style.submitInner">
 					<template v-if="posted"></template>
@@ -49,10 +49,11 @@ SPDX-License-Identifier: AGPL-3.0-only
 	</header>
 	<MkNoteSimple v-if="replyTargetNote" :class="$style.targetNote" :note="replyTargetNote"/>
 	<MkNoteSimple v-if="renoteTargetNote" :class="$style.targetNote" :note="renoteTargetNote"/>
-	<MkInfo v-if="isFederationOff">{{ i18n.ts._localOnlyAccount.offPostForced }}</MkInfo>
+	<MkInfo v-if="editTarget != null" data-testid="post-form-editing">{{ i18n.ts._noteEdit.editing }}</MkInfo>
+	<MkInfo v-if="isFederationOff && editTarget == null">{{ i18n.ts._localOnlyAccount.offPostForced }}</MkInfo>
 	<MkInfo v-if="isFederationOff && hasRemoteMention" warn>{{ i18n.ts._localOnlyAccount.remoteMentionWarning }}</MkInfo>
 	<div v-if="quoteId" :class="$style.withQuote"><i class="ti ti-quote"></i> {{ i18n.ts.quoteAttached }}<button @click="quoteId = null; renoteTargetNote = null;"><i class="ti ti-x"></i></button></div>
-	<div v-if="visibility === 'specified'" :class="$style.toSpecified">
+	<div v-if="visibility === 'specified' && editTarget == null" :class="$style.toSpecified">
 		<span style="margin-right: 8px;">{{ i18n.ts.recipient }}</span>
 		<div :class="$style.visibleUsers">
 			<span v-for="u in visibleUsers" :key="u.id" :class="$style.visibleUser">
@@ -72,7 +73,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 			</template>
 		</I18n> - <button class="_textButton" @click="cancelSchedule()">{{ i18n.ts.cancel }}</button>
 	</MkInfo>
-	<MkInfo v-if="hasNotSpecifiedMentions" warn :class="$style.hasNotSpecifiedMentions">{{ i18n.ts.notSpecifiedMentionWarning }} - <button class="_textButton" @click="addMissingMention()">{{ i18n.ts.add }}</button></MkInfo>
+	<MkInfo v-if="hasNotSpecifiedMentions && editTarget == null" warn :class="$style.hasNotSpecifiedMentions">{{ i18n.ts.notSpecifiedMentionWarning }} - <button class="_textButton" @click="addMissingMention()">{{ i18n.ts.add }}</button></MkInfo>
 	<div v-show="useCw" :class="$style.cwOuter">
 		<input ref="cwInputEl" v-model="cw" :class="$style.cw" :placeholder="i18n.ts.annotation" data-testid="post-form-cw" @keydown="onKeydown" @keyup="onKeyup" @compositionend="onCompositionEnd">
 		<div v-if="maxCwTextLength - cwTextLength < 20" :class="['_acrylic', $style.cwTextCount, { [$style.cwTextOver]: cwTextLength > maxCwTextLength }]">{{ maxCwTextLength - cwTextLength }}</div>
@@ -82,7 +83,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 		<textarea ref="textareaEl" v-model="text" :class="[$style.text]" :disabled="posting || posted" :readonly="textAreaReadOnly" :placeholder="placeholder" data-testid="post-form-text" @keydown="onKeydown" @keyup="onKeyup" @paste="onPaste" @compositionupdate="onCompositionUpdate" @compositionend="onCompositionEnd"></textarea>
 		<div v-if="maxTextLength - textLength < 100" :class="['_acrylic', $style.textCount, { [$style.textOver]: textLength > maxTextLength }]">{{ maxTextLength - textLength }}</div>
 	</div>
-	<input v-show="withHashtags" ref="hashtagsInputEl" v-model="hashtags" :class="$style.hashtags" :placeholder="i18n.ts.hashtags" list="hashtags">
+	<input v-show="withHashtags && editTarget == null" ref="hashtagsInputEl" v-model="hashtags" :class="$style.hashtags" :placeholder="i18n.ts.hashtags" list="hashtags">
 	<XPostFormAttaches v-model="files" @detach="detachFile" @changeSensitive="updateFileSensitive" @changeName="updateFileName"/>
 	<div v-if="uploader.items.value.length > 0" style="padding: 12px;">
 		<MkTip k="postFormUploader">
@@ -98,13 +99,13 @@ SPDX-License-Identifier: AGPL-3.0-only
 		<div :class="$style.footerLeft">
 			<button v-tooltip="i18n.ts.attachFile + ' (' + i18n.ts.upload + ')'" class="_button" :class="$style.footerButton" data-testid="post-form-attach-file" @click="chooseFileFromPc"><i class="ti ti-photo-plus"></i></button>
 			<button v-tooltip="i18n.ts.attachFile + ' (' + i18n.ts.fromDrive + ')'" class="_button" :class="$style.footerButton" data-testid="post-form-attach-drive" @click="chooseFileFromDrive"><i class="ti ti-cloud-download"></i></button>
-			<button v-tooltip="i18n.ts.poll" class="_button" :class="[$style.footerButton, { [$style.footerButtonActive]: poll }]" data-testid="post-form-poll" @click="togglePoll"><i class="ti ti-chart-arrows"></i></button>
+			<button v-if="editTarget == null" v-tooltip="i18n.ts.poll" class="_button" :class="[$style.footerButton, { [$style.footerButtonActive]: poll }]" data-testid="post-form-poll" @click="togglePoll"><i class="ti ti-chart-arrows"></i></button>
 			<button v-tooltip="i18n.ts.useCw" class="_button" :class="[$style.footerButton, { [$style.footerButtonActive]: useCw }]" data-testid="post-form-cw-toggle" @click="useCw = !useCw"><i class="ti ti-eye-off"></i></button>
-			<button v-tooltip="i18n.ts.hashtags" class="_button" :class="[$style.footerButton, { [$style.footerButtonActive]: withHashtags }]" @click="withHashtags = !withHashtags"><i class="ti ti-hash"></i></button>
+			<button v-if="editTarget == null" v-tooltip="i18n.ts.hashtags" class="_button" :class="[$style.footerButton, { [$style.footerButtonActive]: withHashtags }]" @click="withHashtags = !withHashtags"><i class="ti ti-hash"></i></button>
 			<button v-tooltip="i18n.ts.mention" class="_button" :class="$style.footerButton" @click="insertMention"><i class="ti ti-at"></i></button>
 			<button v-if="showAddMfmFunction" v-tooltip="i18n.ts.addMfmFunction" :class="['_button', $style.footerButton]" @click="insertMfmFunction"><i class="ti ti-palette"></i></button>
 			<button v-if="postFormActions.length > 0" v-tooltip="i18n.ts.plugins" class="_button" :class="$style.footerButton" @click="showActions"><i class="ti ti-plug"></i></button>
-			<button v-for="option in noteOptionEntries" :key="option.plugin" v-tooltip="noteOptionLabel(option)" class="_button" :class="[$style.footerButton, { [$style.footerButtonActive]: pluginOptions[option.plugin] !== undefined }]" :data-testid="`post-form-plugin-option-${option.plugin}`" @click="editNoteOption(option)"><i :class="option.icon"></i></button>
+			<button v-for="option in (editTarget == null ? noteOptionEntries : [])" :key="option.plugin" v-tooltip="noteOptionLabel(option)" class="_button" :class="[$style.footerButton, { [$style.footerButtonActive]: pluginOptions[option.plugin] !== undefined }]" :data-testid="`post-form-plugin-option-${option.plugin}`" @click="editNoteOption(option)"><i :class="option.icon"></i></button>
 		</div>
 		<div :class="$style.footerRight">
 			<button v-tooltip="i18n.ts.emoji" :class="['_button', $style.footerButton]" data-testid="post-form-emoji" @click="insertEmoji"><i class="ti ti-mood-happy"></i></button>
@@ -164,6 +165,7 @@ import { useUploader } from '@/composables/use-uploader.js';
 import { startTour } from '@/utility/tour.js';
 import { closeTip } from '@/tips.js';
 import { resolveLocalOnlyPreference } from '@/utility/account-federation.js';
+import { submitNoteEdit } from '@/utility/note-edit.js';
 
 const $i = ensureSignin();
 
@@ -180,6 +182,10 @@ const props = withDefaults(defineProps<PostFormProps & {
 });
 
 provide(DI.mock, props.mock);
+
+// Elythia: 投稿済みのノートを編集するときの対象 (#4321)。変えられるのは本文・CW・添付だけなので、
+// 公開範囲や投票などの操作は止め、下書きにも残さない
+const editTarget = props.editNote ?? null;
 
 const emit = defineEmits<{
 	(ev: 'posted'): void;
@@ -300,6 +306,7 @@ const placeholder = computed((): string => {
 });
 
 const submitText = computed((): string => {
+	if (editTarget != null) return i18n.ts.save;
 	return scheduledAt.value != null
 		? i18n.ts.schedule
 		: renoteTargetNote.value
@@ -310,7 +317,7 @@ const submitText = computed((): string => {
 });
 
 const submitIcon = computed((): string => {
-	return posted.value ? 'ti ti-check' : scheduledAt.value != null ? 'ti ti-calendar-time' : replyTargetNote.value ? 'ti ti-arrow-back-up' : renoteTargetNote.value ? 'ti ti-quote' : 'ti ti-send';
+	return posted.value ? 'ti ti-check' : editTarget != null ? 'ti ti-pencil' : scheduledAt.value != null ? 'ti ti-calendar-time' : replyTargetNote.value ? 'ti ti-arrow-back-up' : renoteTargetNote.value ? 'ti ti-quote' : 'ti ti-send';
 });
 
 const textLength = computed((): number => {
@@ -335,7 +342,9 @@ const canPost = computed((): boolean => {
 			1 <= uploader.items.value.length ||
 			poll.value != null ||
 			renoteTargetNote.value != null ||
-			quoteId.value != null
+			quoteId.value != null ||
+			// 投票付きのノートは、本文と添付を消しても投票が残る
+			editTarget?.poll != null
 		) &&
 		(textLength.value <= maxTextLength.value) &&
 		(
@@ -826,7 +835,7 @@ async function onPaste(ev: ClipboardEvent) {
 	let quoteAttached = false;
 	let quotePromptPrevented = false;
 
-	if (!renoteTargetNote.value && !quoteId.value && paste.startsWith(url + '/notes/')) {
+	if (editTarget == null && !renoteTargetNote.value && !quoteId.value && paste.startsWith(url + '/notes/')) {
 		ev.preventDefault();
 		quotePromptPrevented = true;
 
@@ -1094,6 +1103,11 @@ async function post(ev?: PointerEvent) {
 		}
 	}
 
+	if (editTarget != null) {
+		await postEdit(editTarget);
+		return;
+	}
+
 	// 予約投稿は下書きとして保存する。保存の側 (saveServerDraft) でも止めるが、
 	// ここで止めないと、保存されないままフォームを空にしてしまう。
 	if (scheduledAt.value != null && refusePluginOptionsInDraft()) return;
@@ -1293,6 +1307,40 @@ async function post(ev?: PointerEvent) {
 			text: err.message + '\n' + (err as any).id,
 		});
 	});
+}
+
+async function postEdit(target: Misskey.entities.Note) {
+	if (props.mock) return;
+
+	if (uploader.items.value.some(x => x.uploaded == null)) {
+		await uploadFiles();
+
+		// アップロード失敗したものがあったら中止
+		if (uploader.items.value.some(x => x.uploaded == null)) {
+			return;
+		}
+	}
+
+	posting.value = true;
+	try {
+		await submitNoteEdit({
+			noteId: target.id,
+			text: text.value === '' ? null : text.value,
+			cw: useCw.value ? cw.value ?? '' : null,
+			fileIds: files.value.map(f => f.id),
+		});
+	} catch (err) {
+		posting.value = false;
+		const e = err as { message?: string; id?: string };
+		os.alert({
+			type: 'error',
+			text: [e.message, e.id].filter(x => x != null).join('\n'),
+		});
+		return;
+	}
+	posting.value = false;
+	posted.value = true;
+	emit('posted');
 }
 
 async function postAsScheduled() {
@@ -1576,7 +1624,7 @@ onMounted(() => {
 
 	nextTick(() => {
 		// 書きかけの投稿を復元
-		if (!props.instant && !props.mention && !props.specified && !props.mock) {
+		if (!props.instant && !props.mention && !props.specified && !props.mock && editTarget == null) {
 			const draft = JSON.parse(miLocalStorage.getItem('drafts') ?? '{}')[draftKey.value] as StoredDrafts[string] | undefined;
 			if (draft != null) {
 				text.value = draft.data.text;
@@ -1629,6 +1677,19 @@ onMounted(() => {
 			reactionAcceptance.value = init.reactionAcceptance;
 		}
 
+		// Elythia: 編集は今の内容から始め、下書きには残さない (#4321)
+		if (editTarget != null) {
+			text.value = editTarget.text ?? '';
+			// 空の CW は保存できない (1 文字以上) ので、CW 無しとして始める
+			useCw.value = editTarget.cw != null && editTarget.cw !== '';
+			cw.value = useCw.value ? editTarget.cw ?? null : null;
+			visibility.value = editTarget.visibility;
+			localOnly.value = editTarget.localOnly ?? false;
+			// 添付は push で足すので、写しを持つ。同じ配列だと、足した分が編集の対象にも入り、変えていないと判定してしまう
+			files.value = [...(editTarget.files ?? [])];
+			return;
+		}
+
 		notifyDroppedRememberedPluginOptions();
 
 		nextTick(() => watchForDraft());
@@ -1665,7 +1726,24 @@ onBeforeUnmount(() => {
 	}
 });
 
+// 編集の内容を変えたか。編集は下書きに残さないので、閉じると変えた分が消える
+function hasUnsavedEdit(target: Misskey.entities.Note): boolean {
+	if (posted.value) return false;
+	const editedCw = useCw.value ? cw.value ?? '' : null;
+	const fileIds = files.value.map(f => f.id).join(',');
+	const targetFileIds = (target.files ?? []).map(f => f.id).join(',');
+	return text.value !== (target.text ?? '') || editedCw !== (target.cw === '' ? null : target.cw) || fileIds !== targetFileIds || uploader.items.value.length > 0;
+}
+
 async function canClose() {
+	if (editTarget != null && hasUnsavedEdit(editTarget)) {
+		const { canceled } = await os.confirm({
+			type: 'warning',
+			text: i18n.ts._noteEdit.discardConfirm,
+		});
+		if (canceled) return false;
+	}
+
 	if (!uploader.allItemsUploaded.value) {
 		const { canceled } = await os.confirm({
 			type: 'question',

@@ -30,21 +30,28 @@ SPDX-License-Identifier: AGPL-3.0-only
 		</span>
 		<span v-if="note.localOnly" style="margin-left: 0.5em;" :title="i18n.ts._visibility['disableFederation']"><i class="ti ti-rocket-off"></i></span>
 		<span v-if="note.channel" style="margin-left: 0.5em;" :title="note.channel.name"><i class="ti ti-device-tv"></i></span>
+		<MkNoteEditedAt :updatedAt="editedAt"/>
 	</div>
 </header>
 </template>
 
 <script lang="ts" setup>
-import { inject } from 'vue';
+import { computed, inject } from 'vue';
 import * as Misskey from 'misskey-js';
+import type * as Elythia from 'elythia-js';
+import MkNoteEditedAt from '@/components/MkNoteEditedAt.vue';
 import { i18n } from '@/i18n.js';
 import { notePage } from '@@/js/note.js';
 import { userPage } from '@@/js/user.js';
 import { DI } from '@/di.js';
 
-defineProps<{
+const props = defineProps<{
 	note: Misskey.entities.Note;
+	// Elythia: 編集を受けて変わる編集日時 (#4321)。渡さなければノートの値を出す
+	updatedAt?: string | null;
 }>();
+
+const editedAt = computed(() => props.updatedAt !== undefined ? props.updatedAt : (props.note as Elythia.Note).updatedAt ?? null);
 
 const mock = inject(DI.mock, false);
 </script>

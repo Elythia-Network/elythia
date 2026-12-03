@@ -3,10 +3,11 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { inject, ref } from 'vue';
+import { computed, inject, ref, watch } from 'vue';
 import type { Ref } from 'vue';
 import * as mfm from '@/utility/mfm.js';
 import * as Misskey from 'misskey-js';
+import type * as Elythia from 'elythia-js';
 import { isLink } from '@@/js/is-link.js';
 import { shouldCollapsed } from '@@/js/collapsed.js';
 import { host } from '@@/js/config.js';
@@ -164,10 +165,38 @@ export function useNote(
 	// 導出値
 	// rawNote / appearNote / $i.id / prefer.s は変化しないので一度だけ計算する
 	const isMyRenote = $i != null && ($i.id === rawNote.userId);
-	const parsed = appearNote.text ? mfm.parse(appearNote.text) : null;
-	const urls = parsed ? extractUrlFromMfm(parsed).filter((url) => appearNote.renote?.url !== url && appearNote.renote?.uri !== url) : null;
-	const isLong = shouldCollapsed(appearNote, urls ?? []);
-	const collapsed = ref(appearNote.cw == null && isLong);
+	// Elythia: 本文・CW・添付は編集で変わるので、$appearNote から導出し直す (#4321)
+	const parsed = computed(() => $appearNote.text ? mfm.parse($appearNote.text) : null);
+	const urls = computed(() => parsed.value ? extractUrlFromMfm(parsed.value).filter((url) => appearNote.renote?.url !== url && appearNote.renote?.uri !== url) : null);
+	const isLong = computed(() => shouldCollapsed({ ...appearNote, text: $appearNote.text, cw: $appearNote.cw, files: $appearNote.files }, urls.value ?? []));
+	// isLong は CW があれば false なので、CW の条件は要らない (一覧から外して戻したときは、預けた編集後の CW で決まる)
+	const collapsed = ref(isLong.value);
+
+	// Elythia: 編集を受けたら、メニュー (コピー・共有・翻訳・削除して編集) が読む appearNote にも
+	// 新しい内容を写し、内容から決めた表示 (訳・畳むか・ミュート) をやり直す (#4321)。一覧から外して
+	// 戻したときは、預けておいた写しの方が新しいことがあるので、組み立てたときにも比べる
+	// 畳むかとミュートは、内容から出した結果が変わったときだけ書き換える。関係の無い直しで、
+	// 利用者が開いた長文やミュートを外したノートが閉じ直さないように
+	const contentMuted = () => $i ? checkNoteWordMute(appearNote, $i, $i.mutedWords) || checkBuiltinSoftMute(appearNote, inTimeline && !tl_withSensitive.value) : false;
+	let lastLong = isLong.value;
+	let lastMuted = !!muted.value;
+	watch(() => $appearNote.updatedAt, (updatedAt) => {
+		const shown = appearNote as Elythia.Note;
+		if (updatedAt == null || updatedAt === shown.updatedAt) return;
+		shown.text = $appearNote.text;
+		shown.cw = $appearNote.cw;
+		shown.files = $appearNote.files;
+		shown.fileIds = ($appearNote.files ?? []).map(f => f.id);
+		shown.updatedAt = updatedAt;
+		translation.value = null;
+		const long = $appearNote.cw == null && isLong.value;
+		if (long !== lastLong) collapsed.value = long;
+		lastLong = long;
+		const nowMuted = contentMuted();
+		// ミュート中は、当たった語が変わることがあるので新しい結果で置き換える
+		if (!!nowMuted !== lastMuted || (nowMuted && muted.value)) muted.value = nowMuted;
+		lastMuted = !!nowMuted;
+	}, { immediate: true });
 	const canRenote = ['public', 'home'].includes(appearNote.visibility) || (appearNote.visibility === 'followers' && appearNote.userId === $i?.id);
 	const showTicker = (prefer.s.instanceTicker === 'always') || (prefer.s.instanceTicker === 'remote' && appearNote.user.instance);
 	const renoteCollapsed = ref(prefer.s.collapseRenotes && isRenote && (($i && ($i.id === rawNote.userId || $i.id === appearNote.userId)) || ($appearNote.myReaction != null)));
