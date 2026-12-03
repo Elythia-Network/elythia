@@ -102,7 +102,7 @@ func TestEdit_ReplacesContentAndRecordsEditTime(t *testing.T) {
 	assert.Equal(t, model.StringArray{"wave"}, f["emojis"])
 	require.NotNil(t, got.UpdatedAt)
 	assert.False(t, got.UpdatedAt.Before(before.Truncate(time.Microsecond)))
-	assert.Equal(t, repository.AdvanceNoteEditedAt(*got.UpdatedAt), f["updatedAt"], "編集日時は戻さない形で書く")
+	assert.Equal(t, repository.AdvanceLocalNoteEditedAt(*got.UpdatedAt), f["updatedAt"], "編集日時は前の値より必ず進める形で書く")
 	assert.NotContains(t, f, "visibility", "公開範囲は変えない")
 }
 
@@ -351,4 +351,114 @@ func TestEdit_ReadsPrimary(t *testing.T) {
 	svc := newEditServiceWithRepo(t, repo)
 	_, err := svc.Edit(note.EditInput{User: alice, NoteID: "n-edit", Text: strp("y")})
 	require.NoError(t, err)
+}
+
+type editFederationRecorder struct {
+	mu     sync.Mutex
+	texts  []string
+	before []note.EditedFrom
+}
+
+func (r *editFederationRecorder) OnNoteEdited(n *model.Note, _ *model.User, before note.EditedFrom) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	text := "<nil>"
+	if n.Text != nil {
+		text = *n.Text
+	}
+	r.texts = append(r.texts, n.ID+":"+text)
+	r.before = append(r.before, before)
+}
+
+// #4320: the edit is federated with the note as the primary holds it, and not
+// for users whose federation is pending or off, nor for local-only notes.
+func TestEdit_FederatesTheStoredNote(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		status    model.FederationStatus
+		localOnly bool
+		want      []string
+	}{
+		{"federating", model.FederationStatusOn, false, []string{"n-edit:written by a later edit"}},
+		{"pending", model.FederationStatusPending, false, nil},
+		{"off", model.FederationStatusOff, false, nil},
+		{"local only", model.FederationStatusOn, true, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := &laterReadRepo{MockNoteRepository: testutil.NewMockNoteRepository(), later: "written by a later edit"}
+			plantNote(t, repo.MockNoteRepository, &model.Note{Text: strp("x"), LocalOnly: tc.localOnly, Mentions: model.StringArray{"bob"}})
+			svc := newEditServiceWithRepo(t, repo)
+			bg := bgwork.New()
+			svc.SetBackgroundForTest(bg)
+			fed := &editFederationRecorder{}
+			svc.SetEditFederationHook(fed)
+			user := *alice
+			user.FederationStatus = tc.status
+			_, err := svc.Edit(note.EditInput{User: &user, NoteID: "n-edit", Text: strp("y")})
+			require.NoError(t, err)
+			waitBackground(t, bg)
+			assert.Equal(t, tc.want, fed.texts)
+			if len(fed.before) > 0 {
+				assert.Equal(t, note.EditedFrom{Mentions: []string{"bob"}, Visibility: model.NoteVisibilityPublic}, fed.before[0], "編集前の宛先を渡す")
+			}
+		})
+	}
+}
+
+// #4320: the federation status is read from the database at delivery time,
+// not from the request, like notes/create reads the locked row.
+func TestEdit_FederationStatusFromDatabase(t *testing.T) {
+	svc, noteRepo, _ := newCreateService(t)
+	users := testutil.NewMockUserRepository()
+	stored := *alice
+	stored.FederationStatus = model.FederationStatusOff
+	users.Users["alice"] = &stored
+	svc.SetUserRepo(users)
+	bg := bgwork.New()
+	svc.SetBackgroundForTest(bg)
+	fed := &editFederationRecorder{}
+	svc.SetEditFederationHook(fed)
+	plantNote(t, noteRepo, &model.Note{Text: strp("x")})
+
+	requestUser := *alice
+	requestUser.FederationStatus = model.FederationStatusOn
+	_, err := svc.Edit(note.EditInput{User: &requestUser, NoteID: "n-edit", Text: strp("y")})
+	require.NoError(t, err)
+	waitBackground(t, bg)
+	assert.Empty(t, fed.texts, "DB で連合をオフにした利用者の編集は配らない")
+}
+
+// #4320: the stream carries the stored edit time in UTC (a time read from the
+// database comes in the session's time zone) and only when it is later than
+// this edit's time, so a stale read does not move it back.
+func TestEdit_StreamEditTimeFromStoredValue(t *testing.T) {
+	jst := time.FixedZone("JST", 9*60*60)
+	for _, tc := range []struct {
+		name   string
+		stored time.Time
+		later  bool
+	}{
+		{"stored later in another zone", time.Now().Add(time.Hour).In(jst).Truncate(time.Millisecond), true},
+		{"stored earlier", time.Now().Add(-time.Hour).UTC().Truncate(time.Millisecond), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			svc, noteRepo, _ := newCreateService(t)
+			events := &recordingNoteEvents{}
+			svc.SetNoteEventPublisher(events)
+			stored := tc.stored
+			plantNote(t, noteRepo, &model.Note{Text: strp("x"), UpdatedAt: &stored})
+			before := time.Now().UTC()
+			_, err := svc.Edit(note.EditInput{User: alice, NoteID: "n-edit", Text: strp("y")})
+			require.NoError(t, err)
+			require.Len(t, events.bodies, 1)
+			got := events.bodies[0].(map[string]any)["updatedAt"].(string)
+			if tc.later {
+				assert.Equal(t, stored.UTC().Format("2006-01-02T15:04:05.000Z"), got, "保存した値を UTC で出す")
+				return
+			}
+			parsed, err := time.Parse("2006-01-02T15:04:05.000Z", got)
+			require.NoError(t, err)
+			assert.False(t, parsed.Before(before.Truncate(time.Millisecond)), "読み直した古い値に戻さない: %s", got)
+		})
+	}
 }

@@ -56,16 +56,33 @@ func TestEdit_WritesColumnsToDB(t *testing.T) {
 	assert.Equal(t, model.NoteVisibilityPublic, got.Visibility)
 
 	// 保存済みの編集日時がこのプロセスの時計より後 (別のプロセスの時計が進んでいた、
-	// 並んだ編集が先に書いた) でも、編集は通り、編集日時は戻さない。
+	// 並んだ編集が先に書いた) でも、編集は通り、編集日時は戻さず 1ms 進める (#4320。
+	// 連合先へ送る `updated` が前の編集より進むように)。
 	future := time.Now().UTC().Add(time.Hour).Truncate(time.Microsecond)
 	require.NoError(t, noteRepo.UpdateFields(created.ID, map[string]any{"updatedAt": future}))
+	events := &recordingNoteEvents{}
+	svc.SetNoteEventPublisher(events)
 	again := "again"
-	_, err = svc.Edit(note.EditInput{User: user, NoteID: created.ID, Text: &again})
+	res, err := svc.Edit(note.EditInput{User: user, NoteID: created.ID, Text: &again})
 	require.NoError(t, err)
+	require.NotNil(t, res.UpdatedAt)
+	assert.True(t, future.Add(time.Millisecond).Equal(*res.UpdatedAt), "返す編集日時は保存した値: %v", res.UpdatedAt)
+	require.Len(t, events.bodies, 1)
+	assert.Equal(t, future.Add(time.Millisecond).UTC().Format("2006-01-02T15:04:05.000Z"),
+		events.bodies[0].(map[string]any)["updatedAt"], "stream の時刻は UTC")
 	got, err = noteRepo.FindByID(created.ID)
 	require.NoError(t, err)
 	require.NotNil(t, got.Text)
 	assert.Equal(t, "again", *got.Text)
 	require.NotNil(t, got.UpdatedAt)
-	assert.True(t, future.Equal(*got.UpdatedAt), "編集日時を戻さない")
+	assert.True(t, future.Add(time.Millisecond).Equal(*got.UpdatedAt), "編集日時を戻さず、前の値より 1ms 進める: %v", got.UpdatedAt)
+
+	// 同じミリ秒の中で続けて編集しても、ミリ秒の単位で前の値より進む。
+	prev := *got.UpdatedAt
+	third := "third"
+	_, err = svc.Edit(note.EditInput{User: user, NoteID: created.ID, Text: &third})
+	require.NoError(t, err)
+	got, err = noteRepo.FindByID(created.ID)
+	require.NoError(t, err)
+	assert.True(t, got.UpdatedAt.Truncate(time.Millisecond).After(prev.Truncate(time.Millisecond)), "ミリ秒で前の値より進む")
 }

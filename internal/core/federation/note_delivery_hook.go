@@ -441,6 +441,56 @@ func (h *NoteDeliveryHook) SendQuoteRequest(note *model.Note, quotedURI string, 
 	return h.deliver.DeliverToUserOnce(note.UserID, quotedAuthor, body)
 }
 
+// OnNoteEdited delivers an `Update` of an edited local note to the recipients
+// of its Create (#4320).
+//
+// 宛先は OnNoteCreated と同じ (フォロワー・specified の宛先・直接の宛先・公開なら
+// relay)。プラグインの配送先の絞り込み (#4199) も同じく掛ける。編集で新しく
+// メンションした相手にも直接の宛先として届くが、Create を受け取っていない相手は
+// 知らないノートの Update として捨てる (Mastodon / Misskey / Elythia とも)。
+// 本文の無いリノートは編集できないので、ここには来ない。
+func (h *NoteDeliveryHook) OnNoteEdited(note *model.Note, author *model.User, before corenote.EditedFrom) {
+	if note == nil || author == nil || !author.IsLocal() || note.LocalOnly || corenote.IsPureRenote(note) {
+		return
+	}
+	// 承認を引けなければ作らない (承認の抜けた Update は、相手側で承認済みの引用を
+	// 未承認に戻す)。編集は配られないまま残るので、警告で残す。
+	update, err := h.renderer.RenderNoteUpdate(note, h.idGen)
+	if err != nil {
+		slog.Warn("note delivery: render edit update failed", "noteId", note.ID, "err", err)
+		return
+	}
+	body, err := json.Marshal(update)
+	if err != nil {
+		return
+	}
+	rule := h.ruleFor(note)
+	var followerInboxes map[string]bool
+	switch note.Visibility {
+	case model.NoteVisibilityPublic, model.NoteVisibilityHome, model.NoteVisibilityFollowers:
+		sent, err := deliverToFollowersByRule(h.deliver, author.ID, body, rule)
+		if err != nil {
+			slog.Warn("note delivery: deliver edit to followers failed", "noteId", note.ID, "err", err)
+		}
+		followerInboxes = sent
+	case model.NoteVisibilitySpecified:
+		h.deliverToSpecified(author, note, body, rule)
+	}
+	// 編集でメンションから外した相手にも届ける。外された相手はフォロワーの宛先に
+	// 入らないことがあり、届けないと Create で受け取った古い本文を持ち続ける
+	// (本文を伏せるための編集が、配った先に残る)。宛先 (to / cc) は編集後のまま。
+	recipients := *note
+	recipients.Mentions = model.StringArray(mergeUnique(note.Mentions, before.Mentions))
+	h.deliverToDirectRecipients(author, &recipients, body, rule, followerInboxes)
+	// relay は編集前の公開範囲でも判定する。public から home に下げた編集は、relay
+	// 経由で Create を受け取ったサーバーにも届けないと、古い版が残る。
+	if (note.Visibility == model.NoteVisibilityPublic || before.Visibility == model.NoteVisibilityPublic) && h.relay != nil && !rule.Restricted() {
+		if err := h.relay.DeliverToAccepted(context.Background(), author.ID, update); err != nil {
+			slog.Warn("note delivery: relay fanout of edit failed", "noteId", note.ID, "err", err)
+		}
+	}
+}
+
 // SendNoteUpdate implements QuoteOutboxDelivery (#3234): it re-delivers the
 // current rendering of note as an Update to the recipients of its Create.
 // 承認を付けたものを、Create を受け取った相手 (フォロワー・直接の宛先・公開なら
@@ -479,4 +529,20 @@ func (h *NoteDeliveryHook) SendNoteUpdate(note *model.Note, author *model.User) 
 		}
 	}
 	return nil
+}
+
+// mergeUnique returns a followed by the elements of b not already in it.
+func mergeUnique(a, b []string) []string {
+	out := append([]string(nil), a...)
+	seen := make(map[string]struct{}, len(a))
+	for _, v := range a {
+		seen[v] = struct{}{}
+	}
+	for _, v := range b {
+		if _, ok := seen[v]; !ok {
+			seen[v] = struct{}{}
+			out = append(out, v)
+		}
+	}
+	return out
 }

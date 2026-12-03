@@ -2,6 +2,7 @@ package federation
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -510,4 +511,45 @@ func (r *Resolver) UpdateRemoteNote(body []byte, actorURI string, inboundSourceH
 		r.hashtagHook.OnNoteCreated(existing, author)
 	}
 	return existing, nil
+}
+
+// ApplyQuestionEdit applies the text, CW and attachments of an inbound
+// Update(Question) when it carries an `updated` newer than the stored edit
+// time (#4320).
+//
+// 投票付きのノートは Question として配られるので、その編集も Update(Question) で
+// 届く。UpdateRemoteQuestion は票数しか書かないので、編集はここで UpdateRemoteNote に
+// 通す。**`updated` が保存済みより新しいときだけ通す** — 票数の Update(Question) は
+// 投票のたびに届き、`updated` が無い (本家 Misskey) か保存済みと同じ (Elythia・
+// Mastodon) なので、毎回本文の取り込み (絵文字・メンションの解決) を走らせない。
+func (r *Resolver) ApplyQuestionEdit(body []byte, actorURI string, inboundSourceHost ...string) error {
+	if r.noteRepo == nil {
+		return nil
+	}
+	var apNote activitypub.Note
+	if err := json.Unmarshal(body, &apNote); err != nil {
+		return nil
+	}
+	apNote.ID = trimWHATWGURL(apNote.ID)
+	if apNote.ID == "" {
+		return nil
+	}
+	existing, err := r.noteRepo.FindByURI(apNote.ID)
+	if err != nil {
+		if repository.IsNotFound(err) {
+			return nil
+		}
+		return fmt.Errorf("apply question edit: lookup note: %w", err)
+	}
+	if existing.UserHost == nil {
+		return nil
+	}
+	editedAt, ok := r.noteEditedAt(apNote.Updated.String(), existing.ID)
+	if !ok || (existing.UpdatedAt != nil && !editedAt.After(*existing.UpdatedAt)) {
+		return nil
+	}
+	if _, err := r.UpdateRemoteNote(body, actorURI, inboundSourceHost...); err != nil && !errors.Is(err, ErrInvalidNote) {
+		return err
+	}
+	return nil
 }

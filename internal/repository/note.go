@@ -433,6 +433,18 @@ func AdvanceNoteEditedAt(t time.Time) any {
 	return gorm.Expr(`GREATEST("updatedAt", ?)`, t)
 }
 
+// AdvanceLocalNoteEditedAt returns an UpdateFields value for "updatedAt" that
+// moves the stored edit time to t, or at least one millisecond past the stored
+// value (#4320).
+//
+// ローカルの編集の日時は連合先へ `updated` (ミリ秒まで) として送る。Mastodon は
+// `updated` が保存済みより新しい Update だけを編集として扱うので、同じミリ秒の中の
+// 2 回の編集や、時計の遅れたプロセスでの編集でも、送る値が必ず前の値より進むように
+// する。
+func AdvanceLocalNoteEditedAt(t time.Time) any {
+	return gorm.Expr(`GREATEST("updatedAt" + interval '1 millisecond', ?)`, t)
+}
+
 // UpdateFieldsUnlessEditedAfter applies fields only while the stored
 // "updatedAt" is NULL or not after editedAt (#4318).
 //

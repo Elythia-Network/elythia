@@ -267,3 +267,52 @@ func TestIngestNote_ReadsUpdated(t *testing.T) {
 		})
 	}
 }
+
+func questionBody(content, updated string) []byte {
+	extra := ""
+	if updated != "" {
+		extra = `, "updated": "` + updated + `"`
+	}
+	return []byte(`{ "@context": "https://www.w3.org/ns/activitystreams",
+		"id": "https://remote.example/notes/edited-at",
+		"type": "Question",
+		"attributedTo": "https://remote.example/users/alice",
+		"content": "` + content + `",
+		"oneOf": [{"type": "Note", "name": "a", "replies": {"type": "Collection", "totalItems": 1}}]` + extra + `
+	}`)
+}
+
+// #4320: a poll note is federated as a Question, so its edit arrives as an
+// Update(Question). The text is applied only when `updated` is newer than the
+// stored edit time; vote-count Updates (no or the same `updated`) do not run
+// the note ingestion.
+func TestApplyQuestionEdit(t *testing.T) {
+	created := time.Now().Add(-time.Hour).UTC()
+	stored := created.Add(10 * time.Minute).Truncate(time.Millisecond)
+	for _, tc := range []struct {
+		name    string
+		updated string
+		want    string
+	}{
+		{"newer updated", stored.Add(time.Minute).Format(time.RFC3339Nano), "after"},
+		{"same updated", stored.Format(time.RFC3339Nano), "before"},
+		{"no updated", "", "before"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := stored
+			r, _, n := editedAtFixture(t, created, "before", &s)
+			require.NoError(t, r.ApplyQuestionEdit(questionBody("after", tc.updated), ""))
+			require.NotNil(t, n.Text)
+			assert.Equal(t, tc.want, *n.Text)
+		})
+	}
+}
+
+// #4320: the vote-count Update(Question) of a never-edited poll (the common
+// case) does not run the note ingestion.
+func TestApplyQuestionEdit_VoteUpdateOfUneditedPoll(t *testing.T) {
+	r, noteRepo, n := editedAtFixture(t, time.Now().Add(-time.Hour).UTC(), "before", nil)
+	require.NoError(t, r.ApplyQuestionEdit(questionBody("after", ""), ""))
+	assert.Equal(t, "before", *n.Text)
+	assert.Empty(t, noteRepo.UpdateFieldsCalls)
+}

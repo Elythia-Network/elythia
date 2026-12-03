@@ -218,8 +218,8 @@ func TestRenderNoteUpdate(t *testing.T) {
 	obj := m["object"].(map[string]any)
 	assert.Equal(t, "Note", obj["type"])
 	assert.Equal(t, "https://example.com/notes/u1", obj["id"])
-	// 編集ではないので updated を付けない (Mastodon は updated の無い Update を
-	// 付随情報の更新として扱う)。
+	// 編集していないノートには updated を付けない (Mastodon は updated の無い
+	// Update を付随情報の更新として扱う)。
 	assert.NotContains(t, obj, "updated")
 	assert.NotContains(t, obj, "@context")
 	assert.Equal(t, obj["to"], m["to"])
@@ -272,4 +272,25 @@ func TestRenderQuoteAuthorizationDelete(t *testing.T) {
 	assert.Equal(t, "QuoteAuthorization", obj["type"])
 	assert.Equal(t, "https://remote.example/notes/q", obj["interactingObject"])
 	assert.NotContains(t, obj, "@context")
+}
+
+// #4320: an edited note carries its edit time as `updated` (in the Update and
+// in the plain rendering), formatted like `published`.
+func TestRenderNote_UpdatedForEditedNote(t *testing.T) {
+	idGen := newIDGen(t)
+	text := "edited"
+	edited := time.Date(2026, 12, 3, 1, 2, 3, 456789000, time.UTC)
+	n := &model.Note{ID: idGen.Generate(edited.Add(-time.Hour)), UserID: "alice", Text: &text, Visibility: model.NoteVisibilityPublic, UpdatedAt: &edited}
+	u, err := newRenderer().RenderNoteUpdate(n, idGen)
+	require.NoError(t, err)
+	raw, err := json.Marshal(u)
+	require.NoError(t, err)
+	var m map[string]any
+	require.NoError(t, json.Unmarshal(raw, &m))
+	assert.Equal(t, "2026-12-03T01:02:03.456Z", m["object"].(map[string]any)["updated"])
+
+	raw, err = json.Marshal(newRenderer().RenderNote(n, idGen))
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(raw, &m))
+	assert.Equal(t, "2026-12-03T01:02:03.456Z", m["updated"], "取得にも載せる")
 }
