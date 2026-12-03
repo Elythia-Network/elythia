@@ -43,7 +43,6 @@ type Service struct {
 	repo             repository.ChannelRepository
 	followingRepo    repository.ChannelFollowingRepository
 	noteRepo         repository.NoteRepository
-	unreadRepo       repository.ChannelNoteUnreadRepository
 	moderatorChecker ModeratorChecker
 	idGen            id.Generator
 	clock            func() time.Time
@@ -78,13 +77,6 @@ func (s *Service) SetClock(now func() time.Time) {
 // owner-only edit semantics.
 func (s *Service) SetModeratorChecker(m ModeratorChecker) {
 	s.moderatorChecker = m
-}
-
-// SetUnreadRepo attaches a ChannelNoteUnreadRepository so OnNotePosted can
-// fan out per-follower unread rows. Optional — nil disables unread
-// tracking (lastNotedAt / notesCount updates still run).
-func (s *Service) SetUnreadRepo(r repository.ChannelNoteUnreadRepository) {
-	s.unreadRepo = r
 }
 
 // CreateInput is the parameter set for Service.Create.
@@ -379,15 +371,18 @@ func (s *Service) Timeline(channelID, viewerID, untilID, sinceID string, limit i
 	return s.noteRepo.ListByChannelID(channelID, viewerID, untilID, sinceID, limit)
 }
 
-// OnNotePosted updates lastNotedAt / notesCount, counts the author into
-// usersCount on their first post in the channel, and, when unreadRepo is
-// wired, fans out per-follower unread rows so /api/i can populate
-// hasUnreadChannel. Best-effort: errors are ignored.
+// OnNotePosted updates lastNotedAt / notesCount and counts the author into
+// usersCount on their first post in the channel. Best-effort: errors are
+// ignored.
 //
 // 呼び出し元: NoteCreateService 経由 (ChannelHook interface 経由で疎結合)。
-// note.CreateService は safeGo でこのメソッドを呼ぶため、フォロワー数が
-// 多いチャンネルでもループ全体が note 作成のレスポンスをブロックしない。
-// authorID は自身の投稿を自身の未読にしないための除外キー。
+// note.CreateService は safeGo でこのメソッドを呼ぶ。
+//
+// 以前はここで、チャンネルのフォロワー全員に投稿ごとの未読の行
+// (channel_note_unread)を書いていた。既読にする経路が無く、行は消されずに
+// 増え続け、/api/iのhasUnreadChannelも一度trueになると戻らなかった。
+// 本家はhasUnreadChannelを常にfalseで返し、この表も持たないので、書くのを
+// やめて本家に揃えた(#4328)。
 func (s *Service) OnNotePosted(channelID, noteID, authorID string) {
 	now := s.clock()
 	_ = s.repo.UpdateFields(channelID, map[string]any{"lastNotedAt": &now})
@@ -396,42 +391,5 @@ func (s *Service) OnNotePosted(channelID, noteID, authorID string) {
 	// ときだけ 1 増やす (判定は repository の 1 文で行う、#3369)。
 	if noteID != "" && authorID != "" {
 		_ = s.repo.IncrementUsersCountOnFirstPost(channelID, authorID, noteID)
-	}
-	if s.unreadRepo == nil || noteID == "" {
-		return
-	}
-	// cursor-based pagination で全フォロワーを走査する (#320)。1 page ごとに
-	// bulk INSERT ... ON CONFLICT DO NOTHING するため、popular channel でも
-	// O(followers / batchSize) 回のラウンドトリップで fanout 完了する。
-	const batchSize = 500
-	cursor := ""
-	for {
-		ids, next, err := s.followingRepo.ListFollowerIDsPage(channelID, cursor, batchSize)
-		if err != nil {
-			return
-		}
-		if len(ids) == 0 {
-			return
-		}
-		rows := make([]*model.ChannelNoteUnread, 0, len(ids))
-		for _, fid := range ids {
-			if fid == authorID {
-				continue
-			}
-			rows = append(rows, &model.ChannelNoteUnread{
-				ID:        s.idGen.Generate(now),
-				ChannelID: channelID,
-				NoteID:    noteID,
-				UserID:    fid,
-			})
-		}
-		if len(rows) > 0 {
-			_ = s.unreadRepo.CreateMany(rows)
-		}
-		// 最終ページ (limit 未満) に達したら終了。
-		if len(ids) < batchSize {
-			return
-		}
-		cursor = next
 	}
 }

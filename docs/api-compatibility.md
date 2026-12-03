@@ -296,7 +296,7 @@ Go側のマイグレーション (000001〜) はTS版テーブルに対して原
 
 | テーブル | 用途 | migration |
 |---|---|---|
-| `antenna_note_unread` / `channel_note_unread` | アンテナ / チャンネルの未読管理 | `000037` |
+| `antenna_note_unread` / `channel_note_unread` | アンテナの未読管理 (`channel_note_unread` は #4328 から使っていない。行は `000152` で消した) | `000037` |
 | `user_keypair_extra` / `user_publickey_extra` | Ed25519 鍵の保持 (FEP-521a Multikey) | `000049` / `000050` |
 | `chunked_upload_session` | 分割アップロードのセッション (#2313) | `000069` |
 | `relay_observed_user` | リレー経由で観測したユーザー | `000071` |

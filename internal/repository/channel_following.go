@@ -22,7 +22,8 @@ type ChannelFollowingRepository interface {
 	// ListFollowerIDsPage returns a batch of follower userIds for a channel,
 	// ordered by row id ASC. afterRowID は前ページの nextCursor を渡す
 	// (空なら先頭から)。返り値の nextCursor は次回 call にそのまま渡せる
-	// (空なら全件走査済み)。#320 の channel unread fanout で使用。
+	// (空なら全件走査済み)。チャンネルのフォロワーのタイムラインへの配信
+	// (core/timeline の fanout_hook.go) で使う。
 	ListFollowerIDsPage(channelID, afterRowID string, limit int) (ids []string, nextCursor string, err error)
 }
 
@@ -101,8 +102,8 @@ func (r *channelFollowingRepository) ExistsMany(followerID string, channelIDs []
 }
 
 // ListFollowerIDsPage returns a batch of follower userIds for a channel,
-// ordered by row id ASC. Used by channel-note fanout (#320) to walk all
-// followers without the previous 1000-row cap. Returns (ids, nextCursor,
+// ordered by row id ASC. Used by the timeline fanout of channel notes to
+// walk all followers without the previous 1000-row cap (#320). Returns (ids, nextCursor,
 // err). nextCursor is the last row's id; pass it back to continue.
 // 空 slice + 空 cursor で全件走査完了。
 func (r *channelFollowingRepository) ListFollowerIDsPage(channelID, afterRowID string, limit int) ([]string, string, error) {

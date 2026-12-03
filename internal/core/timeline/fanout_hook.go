@@ -621,7 +621,6 @@ func (h *FanoutHook) fanoutToUserLists(ctx context.Context, n *model.Note, autho
 }
 
 // channelFollowerPageSize は channel follower fanout の cursor batch サイズ。
-// #320 の channel unread fanout (channel_service.go) と同値に揃える。
 const channelFollowerPageSize = 500
 
 // fanoutToChannelFollowers pushes a channel note ID onto every channel

@@ -96,7 +96,6 @@ type Handler struct {
 	announcementRepo      AnnouncementUnreadSource
 	chatRepo              ChatUnreadSource
 	antennaUnreadRepo     AntennaUnreadSource
-	channelUnreadRepo     ChannelUnreadSource
 	unreadFlags           repository.MeUnreadFlagsReader
 	piningRepo            repository.UserNotePiningRepository
 	noteRepo              repository.NoteRepository
@@ -529,12 +528,6 @@ type AntennaUnreadSource interface {
 	HasAnyByUser(userID string) (bool, error)
 }
 
-// ChannelUnreadSource reports whether a user has any unread channel notes.
-// Satisfied by repository.ChannelNoteUnreadRepository.
-type ChannelUnreadSource interface {
-	HasAnyByUser(userID string) (bool, error)
-}
-
 // AnnouncementUnreadSource lists active announcements the user has not read.
 // Mirrors the subset of AnnouncementRepository needed here.
 type AnnouncementUnreadSource interface {
@@ -668,16 +661,9 @@ func (h *Handler) SetAntennaUnreadRepo(r AntennaUnreadSource) {
 	h.antennaUnreadRepo = r
 }
 
-// SetChannelUnreadRepo wires the channel_note_unread repository used to
-// populate hasUnreadChannel on /api/i. Optional — nil leaves the field
-// false (current behaviour).
-func (h *Handler) SetChannelUnreadRepo(r ChannelUnreadSource) {
-	h.channelUnreadRepo = r
-}
-
 // SetMeUnreadFlagsReader wires the reader that fetches
-// hasPendingReceivedFollowRequest / hasUnreadChatMessages / hasUnreadAntenna /
-// hasUnreadChannel, and hasUnreadSpecifiedNotes when the notification service
+// hasPendingReceivedFollowRequest / hasUnreadChatMessages / hasUnreadAntenna,
+// and hasUnreadSpecifiedNotes when the notification service
 // takes it from note_unread, in one statement (#3608). Each field is still
 // written only when its source above is wired, so the response is the same
 // with or without it; without it each field is one query.

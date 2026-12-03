@@ -3,7 +3,6 @@ package repository
 import (
 	"github.com/elythia-network/elythia/internal/model"
 	"gorm.io/gorm"
-	"gorm.io/gorm/clause"
 )
 
 // AntennaNoteUnreadRepository tracks per-user-per-note antenna unreads.
@@ -45,57 +44,6 @@ func (r *antennaNoteUnreadRepository) HasAnyByUser(userID string) (bool, error) 
 func (r *antennaNoteUnreadRepository) DeleteByAntennaUser(userID, antennaID string) error {
 	return r.db.Where(`"userId" = ? AND "antennaId" = ?`, userID, antennaID).
 		Delete(&model.AntennaNoteUnread{}).Error
-}
-
-// ChannelNoteUnreadRepository tracks per-follower-per-note channel unreads.
-type ChannelNoteUnreadRepository interface {
-	Create(m *model.ChannelNoteUnread) error
-	// CreateMany inserts the given rows in bulk, silently skipping ones that
-	// violate the (userId, channelId, noteId) unique constraint. Used by
-	// channel-note fanout (#320) to avoid per-follower round trips on
-	// popular channels. 空 slice は no-op.
-	CreateMany(rows []*model.ChannelNoteUnread) error
-	// HasAnyByUser reports whether the user has any unread channel notes.
-	HasAnyByUser(userID string) (bool, error)
-	// DeleteByChannelUser removes all unread rows for a given (user, channel)
-	// pair. Used when a user reads a channel timeline.
-	DeleteByChannelUser(userID, channelID string) error
-}
-
-type channelNoteUnreadRepository struct{ db *gorm.DB }
-
-// NewChannelNoteUnreadRepository constructs a repository backed by db.
-func NewChannelNoteUnreadRepository(db *gorm.DB) ChannelNoteUnreadRepository {
-	return &channelNoteUnreadRepository{db: db}
-}
-
-func (r *channelNoteUnreadRepository) Create(m *model.ChannelNoteUnread) error {
-	return r.db.Where(`"userId" = ? AND "channelId" = ? AND "noteId" = ?`, m.UserID, m.ChannelID, m.NoteID).
-		FirstOrCreate(m).Error
-}
-
-func (r *channelNoteUnreadRepository) CreateMany(rows []*model.ChannelNoteUnread) error {
-	if len(rows) == 0 {
-		return nil
-	}
-	// Bulk insert with ON CONFLICT DO NOTHING on the
-	// (userId, channelId, noteId) unique index. GORM's clause.OnConflict
-	// は composite unique index 全体を対象にする (DoNothing=true)。
-	return r.db.Clauses(clause.OnConflict{DoNothing: true}).Create(rows).Error
-}
-
-func (r *channelNoteUnreadRepository) HasAnyByUser(userID string) (bool, error) {
-	var exists bool
-	err := r.db.Raw(
-		`SELECT EXISTS(SELECT 1 FROM "channel_note_unread" WHERE "userId" = ?)`,
-		userID,
-	).Scan(&exists).Error
-	return exists, err
-}
-
-func (r *channelNoteUnreadRepository) DeleteByChannelUser(userID, channelID string) error {
-	return r.db.Where(`"userId" = ? AND "channelId" = ?`, userID, channelID).
-		Delete(&model.ChannelNoteUnread{}).Error
 }
 
 // NoteUnreadRepository tracks per-user-per-note unread rows for specified /

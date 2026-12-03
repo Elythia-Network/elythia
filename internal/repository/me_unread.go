@@ -16,8 +16,6 @@ type MeUnreadFlags struct {
 	HasUnreadChatMessages bool
 	// HasUnreadAntenna: AntennaNoteUnreadRepository.HasAnyByUser (unread.go).
 	HasUnreadAntenna bool
-	// HasUnreadChannel: ChannelNoteUnreadRepository.HasAnyByUser (unread.go).
-	HasUnreadChannel bool
 	// HasUnreadSpecifiedNotes: NoteUnreadRepository.HasAnySpecified
 	// (unread.go), which notification.Service.UnreadSummary reads when it has
 	// a note_unread repository.
@@ -41,7 +39,7 @@ func NewMeUnreadFlagsRepository(db *gorm.DB) MeUnreadFlagsReader {
 // 片方を変えたらもう片方も変える:
 //   - follow_request: followRequestRepository.CountReceived (follow_request.go)
 //   - chat_message: chatRepository.CountUnread (chat.go)
-//   - antenna_note_unread / channel_note_unread: HasAnyByUser (unread.go)
+//   - antenna_note_unread: antennaNoteUnreadRepository.HasAnyByUser (unread.go)
 //   - note_unread: noteUnreadRepository.HasAnySpecified (unread.go)
 //
 // 件数は「1 件以上か」しか使わないので count ではなく EXISTS で見る。
@@ -53,7 +51,6 @@ const meUnreadFlagsSQL = `SELECT
 	EXISTS(SELECT 1 FROM "follow_request" WHERE "followeeId" = ?),
 	EXISTS(SELECT 1 FROM "chat_message" WHERE "toUserId" = ? AND NOT ("reads" @> ARRAY[?]::varchar[])),
 	EXISTS(SELECT 1 FROM "antenna_note_unread" WHERE "userId" = ?),
-	EXISTS(SELECT 1 FROM "channel_note_unread" WHERE "userId" = ?),
 	EXISTS(SELECT 1 FROM "note_unread" WHERE "userId" = ? AND "isSpecified" = true)`
 
 func (r *meUnreadFlagsRepository) ReadMeUnreadFlags(userID string) (MeUnreadFlags, error) {
@@ -61,11 +58,10 @@ func (r *meUnreadFlagsRepository) ReadMeUnreadFlags(userID string) (MeUnreadFlag
 	if !storable(userID) {
 		return f, nil
 	}
-	err := r.db.Raw(meUnreadFlagsSQL, userID, userID, userID, userID, userID, userID).Row().Scan(
+	err := r.db.Raw(meUnreadFlagsSQL, userID, userID, userID, userID, userID).Row().Scan(
 		&f.HasPendingReceivedFollowRequest,
 		&f.HasUnreadChatMessages,
 		&f.HasUnreadAntenna,
-		&f.HasUnreadChannel,
 		&f.HasUnreadSpecifiedNotes,
 	)
 	if err != nil {

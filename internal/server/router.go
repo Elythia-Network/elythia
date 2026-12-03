@@ -191,7 +191,6 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	clipFavoriteRepo := w.repos.clipFavorite
 	userListFavoriteRepo := w.repos.userListFavorite
 	retentionRepo := w.repos.retention
-	channelNoteUnreadRepo := w.repos.channelNoteUnread
 	antennaNoteUnreadRepo := w.repos.antennaNoteUnread
 	chunkedUploadSessionRepo := w.repos.chunkedUploadSession
 	publickeyRepo := w.repos.publickey
@@ -629,9 +628,6 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// channels/update の moderator bypass (#1540): owner でなくても moderator
 	// なら他人の channel を編集できる upstream 互換のため roleService を inject。
 	channelService.SetModeratorChecker(roleService)
-	// Phase 7-2 follow-up (#271): channel note 着信時に follower ごとの
-	// unread row を作成して /api/i の hasUnreadChannel に反映する。
-	channelService.SetUnreadRepo(channelNoteUnreadRepo)
 	noteCreateService.SetChannelHook(corechannel.NewNoteCreateHook(channelService))
 
 	// Antennas (Phase 4.3)
@@ -1998,7 +1994,6 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 		chatRepo:                   chatRepo,
 		clipFavoriteRepo:           clipFavoriteRepo,
 		userListFavoriteRepo:       userListFavoriteRepo,
-		channelNoteUnreadRepo:      channelNoteUnreadRepo,
 		antennaNoteUnreadRepo:      antennaNoteUnreadRepo,
 		signinRepo:                 signinRepo,
 		avatarDecorationRepo:       avatarDecorationRepo,
