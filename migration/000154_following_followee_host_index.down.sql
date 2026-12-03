@@ -1,0 +1,2 @@
+-- 000153のdownと同じ扱い。
+DROP INDEX CONCURRENTLY IF EXISTS "IDX_fcdafee716dfe9c3b5fde90f30";

@@ -1,0 +1,2 @@
+-- CONCURRENTLYで作ったindexはCONCURRENTLYでdropして書き込みを止めない。
+DROP INDEX CONCURRENTLY IF EXISTS "IDX_note_local_id";

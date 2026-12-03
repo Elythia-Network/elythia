@@ -571,7 +571,9 @@ func (r *chatRepository) FindInvitationByID(id string) (*model.ChatRoomInvitatio
 func (r *chatRepository) CountUnread(userID string) (int64, error) {
 	var count int64
 	if err := r.db.Model(&model.ChatMessage{}).
-		Where(`"toUserId" = ? AND NOT ("reads" @> ARRAY[?]::varchar[])`, userID, userID).
+		// 読み手は"toUserId"なので、述語を行の列だけで書く。000156の部分indexと
+		// 同じ式にしないと、plannerはそのindexを使えない(#4329)。
+		Where(`"toUserId" = ? AND NOT ("reads" @> ARRAY["toUserId"]::varchar[])`, userID).
 		Count(&count).Error; err != nil {
 		return 0, err
 	}
@@ -845,8 +847,9 @@ func (r *chatRepository) ListRoomHistory(userID string, limit int, untilID strin
 }
 
 func (r *chatRepository) MarkAllRead(userID string) error {
-	return r.db.Exec(`UPDATE "chat_message" SET "reads" = array_append("reads", ?) WHERE "toUserId" = ? AND NOT ("reads" @> ARRAY[?]::varchar[])`,
-		userID, userID, userID).Error
+	// 絞り込みはCountUnreadと同じ式にし、000156の部分indexで未読の行だけを引く(#4329)。
+	return r.db.Exec(`UPDATE "chat_message" SET "reads" = array_append("reads", ?) WHERE "toUserId" = ? AND NOT ("reads" @> ARRAY["toUserId"]::varchar[])`,
+		userID, userID).Error
 }
 
 // MarkAllReadFromUser appends readerID to `reads` for every unread DM

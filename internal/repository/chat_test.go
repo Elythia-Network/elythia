@@ -355,6 +355,14 @@ func TestChatRepository_MarkAllRead(t *testing.T) {
 	require.NoError(t, repo.MarkAllRead(user2.ID))
 	count, _ = repo.CountUnread(user2.ID)
 	assert.EqualValues(t, 0, count)
+
+	// 既に読んだDMには、もう一度読み手を足さない(冪等)。未読の絞り込み
+	// (NOT ("reads" @> ...))が外れたり、読み手でない列で書かれたりすると、読んだDMも
+	// 当たって"reads"に読み手が重なる。
+	require.NoError(t, repo.MarkAllRead(user2.ID))
+	var reads []string
+	require.NoError(t, testDB.Raw(`SELECT unnest("reads") FROM "chat_message" WHERE id = 'cm_mr1'`).Scan(&reads).Error)
+	assert.Equal(t, []string{user2.ID}, reads)
 }
 
 func TestChatRepository_ListHistory(t *testing.T) {

@@ -49,7 +49,7 @@ func NewMeUnreadFlagsRepository(db *gorm.DB) MeUnreadFlagsReader {
 // 含まれる時点で gorm は名前付きとして解釈するが、? は順に bind される。
 const meUnreadFlagsSQL = `SELECT
 	EXISTS(SELECT 1 FROM "follow_request" WHERE "followeeId" = ?),
-	EXISTS(SELECT 1 FROM "chat_message" WHERE "toUserId" = ? AND NOT ("reads" @> ARRAY[?]::varchar[])),
+	EXISTS(SELECT 1 FROM "chat_message" WHERE "toUserId" = ? AND NOT ("reads" @> ARRAY["toUserId"]::varchar[])),
 	EXISTS(SELECT 1 FROM "antenna_note_unread" WHERE "userId" = ?),
 	EXISTS(SELECT 1 FROM "note_unread" WHERE "userId" = ? AND "isSpecified" = true)`
 
@@ -58,7 +58,7 @@ func (r *meUnreadFlagsRepository) ReadMeUnreadFlags(userID string) (MeUnreadFlag
 	if !storable(userID) {
 		return f, nil
 	}
-	err := r.db.Raw(meUnreadFlagsSQL, userID, userID, userID, userID, userID).Row().Scan(
+	err := r.db.Raw(meUnreadFlagsSQL, userID, userID, userID, userID).Row().Scan(
 		&f.HasPendingReceivedFollowRequest,
 		&f.HasUnreadChatMessages,
 		&f.HasUnreadAntenna,

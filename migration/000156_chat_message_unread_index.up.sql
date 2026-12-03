@@ -1,0 +1,28 @@
+-- #4329:未読の1対1のDMだけを持つ部分indexを張る。
+--
+-- /api/iのhasUnreadChatMessages (internal/repository/me_unread.go)と未読の数
+-- (chat.goのCountUnread)は「自分宛てで、まだ読んでいないDMが1通でもあるか」を
+-- 見る。今は"toUserId"のindexで受け取ったDMを1通ずつ読んで"reads"を確かめる
+-- ので、すべて既読(普段の状態)だと最後まで読む。/api/iは画面を開くたびに呼ばれる
+-- (受け取ったDM 1.5万通がすべて既読の試験データで4.1〜35ms → 0.07ms)。
+--
+-- 読み手は"toUserId"なので、述語は行の自分の列だけで書ける。問い合わせも同じ式
+-- (NOT ("reads" @> ARRAY["toUserId"]::varchar[]))に揃える。bind変数を含まないので、
+-- prepared statementのgeneric planでも使える。ルームの未読("toRoomId")は読み手が
+-- 列に無いので対象外。ルームのメッセージは"toUserId"がNULLで、ARRAY[NULL]は
+-- 何にも含まれない(@>がfalse)ので、"toUserId" IS NOT NULLで外さないと既読でも
+-- 全行がこのindexに入る。問い合わせ側の"toUserId" = ?からIS NOT NULLが導けるので、
+-- 問い合わせには書き足さなくてよい。
+--
+-- "reads"を書くUPDATEは、述語の列を変えるのでHOTにならず、chat_messageのほかの
+-- indexにも書く。1対1のDMは1通につき1回、ルームのメッセージは読んだメンバーごとに
+-- 1回。本家は1対1のDMの未読をRedisで持ち、この表の"reads"を書かないので、TS版から
+-- 移したDMは"reads"が空のまま未読としてこのindexに入る(今のElythiaも未読として
+-- 扱っており、挙動は変わらない)。elythia backfill chat-reads(#3653)で既読にすると
+-- 出ていく(その一括のUPDATEもHOTにならない)。
+--
+-- 本家の"toUserId"の全行のindex(IDX_25e097b51d7622c249452c6f75)とは列が同じだが、
+-- 既読の行を含まない別物なので、TS製のDBでは両方が並ぶ(internal/entitycompatの
+-- intended_partial_indexes.jsonに理由を書いた)。CONCURRENTLYで書き込みを止めずに
+-- 作る。失敗したときの回復はdocs/deployment.mdの「大きな表にindexを足すmigration」にある。
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_chat_message_toUserId_unread" ON "chat_message" ("toUserId") WHERE "toUserId" IS NOT NULL AND NOT ("reads" @> ARRAY["toUserId"]::varchar[]);
