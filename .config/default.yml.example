@@ -290,6 +290,13 @@ db:
   #connMaxLifetime: 1800  # 秒
   #connMaxIdleTime: 300   # 秒
 
+  # PostgreSQL's JIT (Elythia specific). By default Elythia turns JIT off on
+  # its connections by sending "options=-c jit=off" at startup. Set to true to
+  # send nothing and leave JIT to the server, e.g. behind a connection pooler
+  # such as PgBouncer that rejects unknown startup parameters.
+  # See docs/configuration.md.
+  #jit: false
+
 dbReplications: false
 
 # You can configure any number of read replicas here

@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/elythia-network/elythia/internal/misc/password"
@@ -1119,6 +1120,31 @@ func TestLoad_DBPoolConfig_Defaults(t *testing.T) {
 	assert.Nil(t, cfg.DB.MaxIdleConns)
 	assert.Nil(t, cfg.DB.ConnMaxLifetime)
 	assert.Nil(t, cfg.DB.ConnMaxIdleTime)
+}
+
+// TestLoad_DBJIT checks that db.jit is read from the file and from MK_DB_JIT
+// without the key in the file, and stays nil when absent (#4327).
+func TestLoad_DBJIT(t *testing.T) {
+	t.Run("absent", func(t *testing.T) {
+		cfg, err := Load(writeTestConfig(t, testYAML))
+		require.NoError(t, err)
+		assert.Nil(t, cfg.DB.JIT)
+	})
+	t.Run("file", func(t *testing.T) {
+		yaml := strings.Replace(testYAML, "db:\n", "db:\n  jit: true\n", 1)
+		require.NotEqual(t, testYAML, yaml)
+		cfg, err := Load(writeTestConfig(t, yaml))
+		require.NoError(t, err)
+		require.NotNil(t, cfg.DB.JIT)
+		assert.True(t, *cfg.DB.JIT)
+	})
+	t.Run("env", func(t *testing.T) {
+		t.Setenv("MK_DB_JIT", "true")
+		cfg, err := Load(writeTestConfig(t, testYAML))
+		require.NoError(t, err)
+		require.NotNil(t, cfg.DB.JIT)
+		assert.True(t, *cfg.DB.JIT)
+	})
 }
 
 func TestLoad_RedisPoolSize(t *testing.T) {

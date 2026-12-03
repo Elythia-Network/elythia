@@ -319,6 +319,84 @@ func TestDBTLSErrorHint_FollowsConfiguredKeys(t *testing.T) {
 	assert.Contains(t, explicitCA.DBTLSErrorHint(verr), "/etc/ssl/pg-ca.pem")
 }
 
+// TestDSN_TurnsOffJIT checks that the keyword DSNs carry "-c jit=off" in the
+// startup options, including the form the plugin store appends search_path
+// to (#4327).
+func TestDSN_TurnsOffJIT(t *testing.T) {
+	t.Setenv("PGOPTIONS", "")
+	cfg := &Config{
+		DB:                DBOptions{Host: "db", Port: 5432, DB: "misskey", User: "u", Pass: "p"},
+		DBSlaves:          []DBSlaveOptions{{Host: "replica", Port: 5432, DB: "misskey", User: "u", Pass: "p"}},
+		DBApplicationName: "elythia/server 1",
+	}
+	off := false
+	explicitOff := &Config{DB: DBOptions{Host: "db", Port: 5432, DB: "misskey", User: "u", Pass: "p", JIT: &off}}
+	for label, dsn := range map[string]string{
+		"keyword":      cfg.DSN(),
+		"slave":        cfg.SlaveDSN(0),
+		"pluginst":     cfg.DSN() + " search_path=plugin_x",
+		"socket":       (&Config{DB: DBOptions{Host: "/var/run/postgresql", Port: 5432, DB: "misskey", User: "u", Pass: "p"}}).DSN(),
+		"explicit off": explicitOff.DSN(),
+	} {
+		pc, err := pgconn.ParseConfig(dsn)
+		require.NoError(t, err, label)
+		assert.Equal(t, "-c jit=off", pc.RuntimeParams["options"], label)
+	}
+}
+
+// TestDSN_KeepsPGOPTIONS checks that PGOPTIONS, which a DSN options keyword
+// would otherwise override, is kept after "-c jit=off", so a jit setting in
+// PGOPTIONS wins (#4327).
+func TestDSN_KeepsPGOPTIONS(t *testing.T) {
+	t.Setenv("PGOPTIONS", "-c statement_timeout=30s")
+	cfg := &Config{
+		DB:       DBOptions{Host: "db", Port: 5432, DB: "misskey", User: "u", Pass: "p"},
+		DBSlaves: []DBSlaveOptions{{Host: "replica", Port: 5432, DB: "misskey", User: "u", Pass: "p"}},
+	}
+	for label, dsn := range map[string]string{"keyword": cfg.DSN(), "slave": cfg.SlaveDSN(0)} {
+		pc, err := pgconn.ParseConfig(dsn)
+		require.NoError(t, err, label)
+		assert.Equal(t, "-c jit=off -c statement_timeout=30s", pc.RuntimeParams["options"], label)
+	}
+}
+
+// TestDSN_JITTrueSendsNoOptions checks that db.jit: true sends no options of
+// its own, so PGOPTIONS reaches the server as before (#4327).
+func TestDSN_JITTrueSendsNoOptions(t *testing.T) {
+	t.Setenv("PGOPTIONS", "-c statement_timeout=30s")
+	on := true
+	cfg := &Config{
+		DB:       DBOptions{Host: "db", Port: 5432, DB: "misskey", User: "u", Pass: "p", JIT: &on},
+		DBSlaves: []DBSlaveOptions{{Host: "replica", Port: 5432, DB: "misskey", User: "u", Pass: "p"}},
+	}
+	for label, dsn := range map[string]string{"keyword": cfg.DSN(), "slave": cfg.SlaveDSN(0)} {
+		assert.NotContains(t, dsn, "options=", label)
+		pc, err := pgconn.ParseConfig(dsn)
+		require.NoError(t, err, label)
+		assert.Equal(t, "-c statement_timeout=30s", pc.RuntimeParams["options"], label)
+	}
+}
+
+// TestDBStartupOptionsHint checks that a pooler's rejection of the startup
+// options gets a hint naming the remedies, and nothing else does (#4327).
+func TestDBStartupOptionsHint(t *testing.T) {
+	rejected := errors.New("failed to connect to `user=u database=misskey`: server error: ERROR: unsupported startup parameter in options: jit (SQLSTATE 08P01)")
+	cfg := &Config{}
+	hint := cfg.DBStartupOptionsHint(fmt.Errorf("connect: %w", rejected))
+	assert.Contains(t, hint, "track_extra_parameters")
+	assert.Contains(t, hint, "db.jit: true")
+
+	oldPooler := errors.New("server error: ERROR: unsupported startup parameter: options (SQLSTATE 08P01)")
+	assert.Contains(t, cfg.DBStartupOptionsHint(oldPooler), "db.jit: true", "a pooler without track_extra_parameters rejects options as a whole")
+
+	assert.Empty(t, cfg.DBStartupOptionsHint(nil))
+	assert.Empty(t, cfg.DBStartupOptionsHint(errors.New("password authentication failed")))
+	assert.Empty(t, cfg.DBStartupOptionsHint(errors.New("ERROR: unsupported startup parameter in options: statement_timeout (SQLSTATE 08P01)")),
+		"a PGOPTIONS parameter the pooler rejects is not fixed by db.jit")
+	on := true
+	assert.Empty(t, (&Config{DB: DBOptions{JIT: &on}}).DBStartupOptionsHint(rejected), "db.jit: true sends no options, so the hint would mislead")
+}
+
 // TestDSN_ApplicationName checks that DBApplicationName reaches pgx as the
 // application_name runtime parameter on every DSN form, and that leaving it
 // empty adds nothing (#3463).

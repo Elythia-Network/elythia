@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elythia-network/elythia/internal/config"
+	"github.com/elythia-network/elythia/internal/maintenance"
 )
 
 // fakeMigrator records which operation the command asked for.
@@ -167,6 +168,28 @@ func TestRun_Failures(t *testing.T) {
 		e, out, _ := testEnv(t, nil, certErr)
 		assert.Equal(t, 1, run(e, &bytes.Buffer{}, []string{"-config", writeConfig(t)}))
 		assert.Contains(t, out.String(), "hint=")
+	})
+	t.Run("pooler rejecting the startup options carries the hint", func(t *testing.T) {
+		// "-c jit=off"を送るのはDSN()の経路だけで、migrate本体(DatabaseURL)は
+		// 送らない。プーラーに拒まれうるのは、その前のCherryPickの確認。
+		rejected := errors.New("server error: FATAL: unsupported startup parameter in options: jit (SQLSTATE 08P01)")
+		e, out, _ := testEnv(t, &fakeMigrator{}, nil)
+		e.cherrypick = func(*config.Config) (maintenance.CherryPickReport, error) {
+			return maintenance.CherryPickReport{}, rejected
+		}
+		assert.Equal(t, 1, run(e, &bytes.Buffer{}, []string{"-config", writeConfig(t)}))
+		assert.Contains(t, out.String(), "failed to check whether the database came from CherryPick")
+		assert.Contains(t, out.String(), "track_extra_parameters")
+	})
+	t.Run("pooler rejection under -allow-cherrypick still carries the hint", func(t *testing.T) {
+		rejected := errors.New("server error: FATAL: unsupported startup parameter in options: jit (SQLSTATE 08P01)")
+		e, out, _ := testEnv(t, &fakeMigrator{}, nil)
+		e.cherrypick = func(*config.Config) (maintenance.CherryPickReport, error) {
+			return maintenance.CherryPickReport{}, rejected
+		}
+		run(e, &bytes.Buffer{}, []string{"-config", writeConfig(t), "-allow-cherrypick"})
+		assert.Contains(t, out.String(), "migrating because of -allow-cherrypick")
+		assert.Contains(t, out.String(), "track_extra_parameters")
 	})
 	t.Run("missing config", func(t *testing.T) {
 		e, out, opened := testEnv(t, &fakeMigrator{}, nil)

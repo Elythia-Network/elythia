@@ -317,6 +317,10 @@ func (e env) checkCherryPick(logger *slog.Logger, cfg *config.Config, allow bool
 	if err != nil {
 		var statusErr *maintenance.CherryPickStatusError
 		if allow && !errors.As(err, &statusErr) {
+			if hint := cfg.DBStartupOptionsHint(err); hint != "" {
+				logger.Warn("could not check whether the database came from CherryPick; migrating because of -allow-cherrypick", "error", err, "hint", hint)
+				return maintenance.CherryPickReport{}, 0
+			}
 			logger.Warn("could not check whether the database came from CherryPick; migrating because of -allow-cherrypick", "error", err)
 			return maintenance.CherryPickReport{}, 0
 		}
@@ -610,14 +614,19 @@ func upVersions(dir string) ([]uint, error) {
 }
 
 // logDBError logs a DB error, adding the TLS remediation hint when the
-// failure was a certificate verification error, or the connect timeout hint
-// when the server did not answer within db.extra.connectionTimeoutMillis.
+// failure was a certificate verification error, the connect timeout hint
+// when the server did not answer within db.extra.connectionTimeoutMillis, or
+// the startup options hint when a pooler rejected "-c jit=off".
 func logDBError(logger *slog.Logger, cfg *config.Config, msg string, err error) {
 	if hint := cfg.DBTLSErrorHint(err); hint != "" {
 		logger.Error(msg, "error", err, "hint", hint)
 		return
 	}
 	if hint := cfg.DBConnectTimeoutHint(err); hint != "" {
+		logger.Error(msg, "error", err, "hint", hint)
+		return
+	}
+	if hint := cfg.DBStartupOptionsHint(err); hint != "" {
 		logger.Error(msg, "error", err, "hint", hint)
 		return
 	}
