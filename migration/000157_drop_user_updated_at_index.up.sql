@@ -1,0 +1,23 @@
+-- #4330:使わない索引IDX_80ca6e6ef65fb9ef34ea8c90f4(user ("updatedAt"))を落とす。
+--
+-- 投稿とリモートのノートの受信のたびに著者の行の"updatedAt"を書く(internal/repository/user.go)ので、
+-- この索引があるとuserの更新がHOT更新にならない(試験データでHOTの割合が0%、
+-- WALが2〜3倍)。Elythiaの問い合わせの多くは使えない。
+-- 並べ替えはDESC NULLS LAST / ASC NULLS FIRSTで、
+-- この昇順の索引とは向きが合わない。範囲の条件は管理画面・検索・おすすめで、
+-- ほかの条件(host IS NULLのuser(host)の索引など。ElythiaはIDX_user_host、TS版はIDX_3252a5df8d5bbd16b281f7799e)で先に絞れる。
+-- 例外はhashtags/usersをupdatedAtの順で並べたときで、
+-- この索引を逆向きに読めるので、
+-- 人気のタグ(利用者1万人)の10人目までが0.16msから17msになる(使い捨てのDB、
+-- 利用者5万人で測った)。Elythiaで作ったDBは最初からこの索引が無く、
+-- 17msで動いてきた。めったに使わない並べ替えより、
+-- 投稿と受信のたびの書き込みを取る(#4330で運営者が判断)。
+--
+-- TS版から移ったDBにだけ残っていた本家の索引。
+-- Elythiaの問い合わせはこれが無くても動くように作られ、
+-- Elythiaで作ったDBで測られてきた。
+-- 書き込みのたびに更新する手間と容量の無駄になっていたので落とす。
+-- 名前で落とすので、この索引が無いDB(Elythiaで作ったDB)では何もしない。
+--
+-- 書き込みを止めないよう、CONCURRENTLYで1ファイル1文にする。
+DROP INDEX CONCURRENTLY IF EXISTS "IDX_80ca6e6ef65fb9ef34ea8c90f4";

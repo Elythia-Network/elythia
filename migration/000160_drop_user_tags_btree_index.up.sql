@@ -1,0 +1,13 @@
+-- #4330:使わない索引IDX_fa99d777623947a5b05f394cae(user (tags))を落とす。
+--
+-- Elythiaはtags @> ?だけを使い、配列のbtreeは包含に使えない。
+-- GINのIDX_user_tags(000052)は両方のDBにある。
+--
+-- TS版から移ったDBにだけ残っていた本家の索引。
+-- Elythiaの問い合わせはこれが無くても動くように作られ、
+-- Elythiaで作ったDBで測られてきた。
+-- 書き込みのたびに更新する手間と容量の無駄になっていたので落とす。
+-- 名前で落とすので、この索引が無いDB(Elythiaで作ったDB)では何もしない。
+--
+-- 書き込みを止めないよう、CONCURRENTLYで1ファイル1文にする。
+DROP INDEX CONCURRENTLY IF EXISTS "IDX_fa99d777623947a5b05f394cae";

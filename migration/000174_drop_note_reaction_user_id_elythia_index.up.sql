@@ -1,0 +1,14 @@
+-- #4330:使わない索引IDX_note_reaction_userId(note_reaction ("userId"))を落とす。
+--
+-- "userId"で始まる複合索引(Elythiaで作ったDBはIDX_note_reaction_userId_noteIdとIDX_note_reaction_userId_id、
+-- TS版から移ったDBはIDX_ad0c221b25672daf2df320a817とIDX_note_reaction_userId_id)が受ける。
+-- リアクションの書き込みのWALが約11%減る(試験データ)。
+--
+-- Elythiaの名前の索引で、Elythiaで作ったDBにある(TS版から移ったDBでは、
+-- 000068が本家の同じ定義の索引を残してこちらを落としている)。
+-- 同じ列で始まる複合索引と重なり、
+-- 書き込みのたびに更新する手間と容量の無駄になっていたので落とす。
+-- 名前で落とすので、この索引が無いDBでは何もしない。
+--
+-- 書き込みを止めないよう、CONCURRENTLYで1ファイル1文にする。
+DROP INDEX CONCURRENTLY IF EXISTS "IDX_note_reaction_userId";

@@ -1,0 +1,13 @@
+-- #4330:使わない索引IDX_a6f649630f55af3888e5a42919(note ("userId", "id" DESC))を落とす。
+--
+-- 本家の名前の("userId", id DESC)。
+-- 本家はIDX_724b311e6f883751f261ebe378をこの名前に改名したが、
+-- Elythiaの000083は元の名前でIF NOT EXISTSのまま作るので、
+-- TS版から移ったDBでは同じ定義の索引が2本になる。
+-- 000083の1本を残して揃える(Elythiaで作ったDBにはこの名前は無く、何もしない)。
+--
+-- Elythiaの問い合わせは000083の索引を使う。名前で落とすので、
+-- この索引が無いDBでは何もしない。
+--
+-- 書き込みを止めないよう、CONCURRENTLYで1ファイル1文にする。
+DROP INDEX CONCURRENTLY IF EXISTS "IDX_a6f649630f55af3888e5a42919";

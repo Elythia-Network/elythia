@@ -824,7 +824,7 @@ worker 数は既定値がキューごとに違い、`stuck 検出` は**キュ�
 
 ```
   ok    config.url   https://example.com
-  ok    database     接続 ok / migration version 156
+  ok    database     接続 ok / migration version 179
   ok    database-health dead tuple と VACUUM に問題なし (122 テーブル)
   ok    pg-stat-statements 使っていない (shared_preload_libraries に無い)
   ok    root user    meta.rootUserId 設定済み
@@ -1473,7 +1473,7 @@ upstream以外の設定はTCP構成と同じ。同梱の`deploy/uds/nginx/mkgo.c
 
 既存のMisskey (TypeScript版)からの移行手順は[TS版からの移行ガイド](migration-from-ts.md)を参照。
 
-ElythiaはTS版のPostgreSQL/Redisをそのまま引き継いで起動できる。設定の`id`をTS版と揃えること、`migrate up`の前にバックアップを取ることなどの条件は移行ガイドにある。TS版へ戻すことは保証しない (#3191)。マイグレーションはTS版テーブルに対して原則追加のみだが、例外が 23 件ある ([TS版からの移行](migration-from-ts.md#破壊的なマイグレーション))。
+ElythiaはTS版のPostgreSQL/Redisをそのまま引き継いで起動できる。設定の`id`をTS版と揃えること、`migrate up`の前にバックアップを取ることなどの条件は移行ガイドにある。TS版へ戻すことは保証しない (#3191)。マイグレーションはTS版テーブルに対して原則追加のみだが、例外が 46 件ある ([TS版からの移行](migration-from-ts.md#破壊的なマイグレーション))。
 
 ## アップデート
 
@@ -1612,6 +1612,8 @@ SELECT version, dirty FROM schema_migrations;
 ### 大きな表に index を足す migration
 
 `note` などの大きな表への index は、`CREATE INDEX CONCURRENTLY` で 1 ファイルに 1 本ずつ作る (例: `000054`、`000091`)。`000123`〜`000131` (#3590) も、`000126` を除いてこの形にしている。`000132` (#3612、`note_reaction` の `IDX_note_reaction_userId_id`) と `000140` (#3369、`note` のチャンネルの部分 index `IDX_note_channelId_userId_id`)、`000141` (#4021、`following` の配信の部分 index `IDX_following_followeeId_id_home`)、`000142` (#4164、`drive_file` の本家と同じ index `IDX_55720b33a61a7c806a8215b825`。TS 版から移った DB には元からある)、`000150` (#4263、`user` の凍結中とローカルの削除済みの部分 index `IDX_user_hidden_id`)、`000153`〜`000156` (#4329、`following` の本家と同じ 2 本 `IDX_4ccd2239268ebbd1b35e318754` / `IDX_fcdafee716dfe9c3b5fde90f30`、`note` のローカルのノートの部分 index `IDX_note_local_id`、`chat_message` の未読の DM の部分 index `IDX_chat_message_toUserId_unread`) も同じ形。`000126` (`user` の `avatarId` / `bannerId`) は、TS 版から移った DB では作らないための条件を `DO` ブロックで書いており、`DO` の中では `CONCURRENTLY` が使えないので、普通の `CREATE INDEX` で作る。
+
+`000157`〜`000179` (#4330、Elythia が使わない index を落とす) も、`DROP INDEX CONCURRENTLY` を 1 ファイルに 1 本ずつ流す。作るときと同じく書き込みを止めず、下の「始まる前からある transaction の終わりを待つ」と `statement_timeout` / `lock_timeout` の注意も同じく当たる。落とす途中で切られた index は INVALID のまま残るので、流し直せば名前で落ちる。**流す前に、残す側の index (`000123`・`000131`・`000132`・`000140`・`000142` が作るもの) が INVALID になっていないことを下の SQL で確かめる。** INVALID のまま単独列の index を落とすと、その列を引く問い合わせと外部キーの検索が表を全部読む。
 
 `CONCURRENTLY` は書き込みを止めないが、次の点に注意する。
 

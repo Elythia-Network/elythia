@@ -77,7 +77,7 @@ id: aidx             # Misskey-TS側のID生成方式と一致させること
 
 Elythiaの追加テーブルを作り、共有テーブルを upstream の形に揃える。**Misskey-TSが書いたデータは原則として保持される** (例外は `000081` / `000084` / `000085` / `000094`、後述)。`000082` も行を DELETE するが、対象は upstream Misskey に無い `transfer-ownership` が作った行だけで TS 由来のものは含まない。
 
-共有テーブルにも触るものが 23 件あるので、内容と、TS へ戻したときの影響 (保証はしない) を[破壊的なマイグレーション](#破壊的なマイグレーション)にまとめてある。**先に読むこと。**
+共有テーブルにも触るものが 46 件あるので、内容と、TS へ戻したときの影響 (保証はしない) を[破壊的なマイグレーション](#破壊的なマイグレーション)にまとめてある。**先に読むこと。**
 
 **適用する前に、データベースのバックアップを取ること。** down が何もしない (戻せない) ものがあり、戻す手段はバックアップだけになる。
 
@@ -93,7 +93,7 @@ docker compose exec app /app/elythia migrate -config .config/default.yml -direct
 
 ### 破壊的なマイグレーション
 
-「追加のみ」ではない。共有テーブルに触るものが 23 件ある。**うち 17 件は Elythia 側だけが作るもの (列 / FK / index / seed / 重複行 / 譲渡が残した membership) の除去、その初期化、または upstream 追随で、Misskey-TS が書いた列の値には影響しない。残る 6 件 (`000081` / `000084` / `000085` / `000094` / `000121` / `000138`) は TS が書いた値にも当たる。ただし `000121` と `000138` が変えるのは値ではなく TS の列の型で、全行を書き直すが、TS が書いた値はそのまま残る (`000121` は `public`、`000138` は数を広い型へ移すだけ)。**
+「追加のみ」ではない。共有テーブルに触るものが 46 件ある。**うち 40 件は Elythia 側だけが作るもの (列 / FK / index / seed / 重複行 / 譲渡が残した membership) の除去、その初期化、upstream 追随、または Elythia が使わない本家の index の除去 (`000157`〜`000179`) で、Misskey-TS が書いた列の値には影響しない。残る 6 件 (`000081` / `000084` / `000085` / `000094` / `000121` / `000138`) は TS が書いた値にも当たる。ただし `000121` と `000138` が変えるのは値ではなく TS の列の型で、全行を書き直すが、TS が書いた値はそのまま残る (`000121` は `public`、`000138` は数を広い型へ移すだけ)。**
 
 | migration | 内容 | 位置づけ |
 |---|---|---|
@@ -103,11 +103,11 @@ docker compose exec app /app/elythia migrate -config .config/default.yml -direct
 | `000056` | `note.uri` の重複行を DELETE (最小 `id` を残す) | **Elythia固有の race で作られた重複コピーの除去** (#1527)。`IngestNote` の `FindByURI` → `Create` が並行すると同一 URI の行が増えていた。`000057` で UNIQUE index を張る前提として要る |
 | `000064` | `registration_ticket_pendingUserId_fkey` を DROP | Elythiaが `000026` で余分に張った FK (#2083)。upstream の `pendingUserId` は無制約 `varchar`。この FK があると確認メール再送防止が必ず FK 違反で no-op になっていた |
 | `000067` | `migrations` の seed 行を DELETE + 正式名へ `UPDATE` + 未 seed 分を `INSERT` | **`000029` が seed した Elythia 由来の行を直すもの** (#2244)。TypeORM は `name` 列の文字列一致で未実行判定するので、短縮形のままだと TS 復帰時に本家 migration が再実行される |
-| `000068` | 冗長な index を DROP | **落とすのは Elythia の migration が作った index だけ**。upstream 由来の index は絶対に触らない (TS 生まれの DB と Elythia 生まれの DB で index の名前を揃え、後の migration (`000083` など) が upstream の名前を前提に書けるようにするため。当初の理由は TS へ戻したときに本家が再作成できないことだったが、そちらは今は保証しない) |
+| `000068` | 冗長な index を DROP | **落とすのは Elythia の migration が作った index だけ**。upstream 由来の index は触らない (TS 生まれの DB と Elythia 生まれの DB で index の名前を揃え、後の migration (`000083` など) が upstream の名前を前提に書けるようにするため。当初の理由は TS へ戻したときに本家が再作成できないことだったが、そちらは今は保証しない)。**例外は `000157`〜`000179` (#4330)** — Elythia が使わない upstream の index を落とし、両方の DB を「その index が無い」形に揃える。名前を揃えるという目的は保たれる |
 | `000080` | `note` の自己参照 FK (`renoteId` / `replyId`) を DROP | **upstream 追随。** 本家も 2025.8.0 の `1753868431598-remove_note_constraints.js` でこの 2 本を削除しており、現在の `MiNote` は `createForeignKeyConstraints: false` で FK を作らない |
 | `000081` | 孤児化した `note` 行を DELETE + 痕跡列を NULL 化 | **TS が書いた行が対象になりうる 1 つ目。** 下記参照 |
 | `000082` | owner が持つ `chat_room_membership` / `chat_room_invitation` を DELETE | **`transfer-ownership` だけが作れる行の除去** (#2858)。この endpoint は upstream Misskey に無い (出自は [乖離一覧](divergence/api.md))。upstream は owner に membership 行を作らず (`ChatService.ts` の `concat({userId: room.ownerId, isMuted: false})`)、owner 宛の招待も `createRoomInvitation` が弾くので TS 生まれの DB には存在しない |
-| `000083` | `IDX_note_userId` を DROP して `("userId","id" DESC)` の複合 index を作る | **upstream 追随であり、seed の実体が無かった穴を塞ぐもの。** 本家は 2025-04 の `1745378064470-composite-note-index.js` で同じ張り替えをしており、`000067` はその `CompositeNoteIndex1745378064470` を**適用済みとして seed していた**。しかし Elythia 側に index を作る migration が無かったため、TS へ復路で渡すと「適用済み」と誤認したまま index が存在しない状態になっていた。落とすのは Elythia 固有名の `IDX_note_userId` だけで、upstream 由来の index には触らない (`000068` と同じ方針)。作る側は upstream と同名なので TS 生まれの DB では `IF NOT EXISTS` で skip される |
+| `000083` | `IDX_note_userId` を DROP して `("userId","id" DESC)` の複合 index を作る | **upstream 追随であり、seed の実体が無かった穴を塞ぐもの。** 本家は 2025-04 の `1745378064470-composite-note-index.js` で同じ張り替えをしており、`000067` はその `CompositeNoteIndex1745378064470` を**適用済みとして seed していた**。しかし Elythia 側に index を作る migration が無かったため、TS へ復路で渡すと「適用済み」と誤認したまま index が存在しない状態になっていた。落とすのは Elythia 固有名の `IDX_note_userId` だけで、upstream 由来の index には触らない (`000068` と同じ方針)。作る側は upstream と同名なので TS 生まれの DB では `IF NOT EXISTS` で skip される。ただし本家はその後 (2025.7 系の `1752509043847-migration-cleanup.js`) でこの index を `IDX_a6f649630f55af3888e5a42919` に改名したので、改名の後の TS 生まれの DB では同じ定義の index が 2 本になる。`000163` が本家の名前の側を落として 1 本に揃える |
 | `000084` | `meta."repositoryUrl"` の未設定行を Elythia のリポジトリで `UPDATE` | **TS が書いた列の値に当たる 2 つ目。** 対象は NULL と upstream の列 DEFAULT (`https://github.com/misskey-dev/misskey`) のままの行だけで、operator が設定した URL には触らない。下記参照 |
 | `000085` | `meta."feedbackUrl"` の未設定行を Elythia の issues で `UPDATE` | **TS が書いた列の値に当たる 3 つ目。** `000084` とまったく同じ構造で、`000029` が隣り合う 2 行で設定している列 DEFAULT のもう一方。対象は NULL と upstream の列 DEFAULT (`https://github.com/misskey-dev/misskey/issues/new`) のままの行だけ。下記参照 |
 | `000094` | `user_ip.ip` を正規化 (`UPDATE`) + 正規化で衝突した行を統合して DELETE | **TS が書いた値にも当たる。** IPv4-mapped IPv6 (`::ffff:a.b.c.d`) を対応する IPv4 へ畳み、IPv6 の大文字・ゼロ圧縮も正規形にする。畳んだ結果 `(userId, ip)` が衝突する行は 1 行へ統合し (初回 = 最古 / 最終 = 最新 / 回数 = 合算)、元の行は DELETE する。**down では戻らない** — 統合前の行数も個別の観測時刻も残っていない。`inet` が読めない値 (port 付き / zone 付き / IP でない文字列) と CIDR は触らない。あわせて Elythia 独自列 `lastSeenAt` / `observationCount` を 足すが、こちらは追加のみ (#3103) |
@@ -120,6 +120,29 @@ docker compose exec app /app/elythia migrate -config .config/default.yml -direct
 | `000137` | 従来のローカルユーザーを外部参照済みとして記録し、`user` / `user_pending` の状態制約を検証 | **Elythia が追加した列への backfill と検証。** legacy local account を不可逆な OFF 切替から保護する。down は安全印を保持するため no-op |
 | `000139` | `page."eyeCatchingImageId"` のうち、どの `drive_file` も指していない id と空文字を NULL に `UPDATE` し、本家と同じ名前の外部キー `FK_a9ca79ad939bf06066b81c9d3aa` (`drive_file` へ `ON DELETE SET NULL`) を足す | **upstream 追随** (#3369)。本家 `1756062689648-NonCascadingPageEyeCatching.js` と同じ外部キーにする。Elythia は列だけを作っていたので、drive file を消すと消えた id が残っていた。**TS 製 DB には元から本家の外部キーがあるので、`ON DELETE SET NULL` なら何もしない** (名前と削除時の動作で見る。外部キーがあれば消えた id は残りえないので `UPDATE` も当たらない)。本家の `NonCascadingPageEyeCatching` より前の TS 製 DB に残る `ON DELETE CASCADE` の外部キー (同じ名前か、さらに古い `FK_3126dd7c502c9e4d7597ef7ef10`) は、本家と同じく落としてから張り直す。NULL にする値は表示に使われていなかった (見つからない画像は null として返していた) もので、down でも戻らない |
 | `000138` | `__chart__instance` / `__chart_day__instance` の `___requests_failed` / `___requests_succeeded` / `___requests_received` を `smallint` から `integer` へ広げる | **Elythia の変更 (#3873)。** 本家は `range: 'small'` で 32767 が上限になり、大きなサーバーとの間の 1 日の数が頭打ちになる。値はそのまま移る。down は `smallint` へ戻し、32767 を超えた値を 32767 に切り詰める (`-- data loss:`)。TS へ戻したときの扱いは下記 |
+| `000157` | `user` の index `IDX_80ca6e6ef65fb9ef34ea8c90f4` `("updatedAt")` を `DROP INDEX CONCURRENTLY IF EXISTS` | **Elythia が使わない本家の index の除去** (#4330)。書き込みのたびの更新と容量の無駄になっていた。名前で落とすので、無い DB (Elythia 生まれの DB) では何もしない。down は同じ定義で作り直す |
+| `000158` | `user` の index `IDX_c8cc87bd0f2f4487d17c651fbf` `("lastActiveDate")` を `DROP INDEX CONCURRENTLY IF EXISTS` | **Elythia が使わない本家の index の除去** (#4330)。書き込みのたびの更新と容量の無駄になっていた。名前で落とすので、無い DB (Elythia 生まれの DB) では何もしない。down は同じ定義で作り直す |
+| `000159` | `user` の index `IDX_d5a1b83c7cab66f167e6888188` `("isExplorable")` を `DROP INDEX CONCURRENTLY IF EXISTS` | **Elythia が使わない本家の index の除去** (#4330)。書き込みのたびの更新と容量の無駄になっていた。名前で落とすので、無い DB (Elythia 生まれの DB) では何もしない。down は同じ定義で作り直す |
+| `000160` | `user` の index `IDX_fa99d777623947a5b05f394cae` `(tags)` を `DROP INDEX CONCURRENTLY IF EXISTS` | **Elythia が使わない本家の index の除去** (#4330)。書き込みのたびの更新と容量の無駄になっていた。名前で落とすので、無い DB (Elythia 生まれの DB) では何もしない。down は同じ定義で作り直す |
+| `000161` | `note` の index `IDX_d4ebdef929896d6dc4a3c5bb48` `("threadId")` を `DROP INDEX CONCURRENTLY IF EXISTS` | **Elythia が使わない本家の index の除去** (#4330)。書き込みのたびの更新と容量の無駄になっていた。名前で落とすので、無い DB (Elythia 生まれの DB) では何もしない。down は同じ定義で作り直す |
+| `000162` | `note` の index `IDX_f22169eb10657bded6d875ac8f` `("channelId")` を `DROP INDEX CONCURRENTLY IF EXISTS` | **Elythia が使わない本家の index の除去** (#4330)。書き込みのたびの更新と容量の無駄になっていた。名前で落とすので、無い DB (Elythia 生まれの DB) では何もしない。down は同じ定義で作り直す |
+| `000163` | `note` の index `IDX_a6f649630f55af3888e5a42919` `("userId", "id" DESC)` を `DROP INDEX CONCURRENTLY IF EXISTS` | **`000083` の index と同じ定義の重複の除去** (#4330)。本家は `IDX_724b311e6f883751f261ebe378` をこの名前に改名したので、改名の後の TS の DB では `000083` が同じ定義の index をもう 1 本作っていた。`000083` が作る本家の旧名の 1 本 (`IDX_724b311e6f883751f261ebe378`) を残す。名前で落とすので、無い DB では何もしない。down は同じ定義で作り直す |
+| `000164` | `drive_file` の index `IDX_3b33dff77bb64b23c88151d23e` `("maybeSensitive")` を `DROP INDEX CONCURRENTLY IF EXISTS` | **Elythia が使わない本家の index の除去** (#4330)。書き込みのたびの更新と容量の無駄になっていた。名前で落とすので、無い DB (Elythia 生まれの DB) では何もしない。down は同じ定義で作り直す |
+| `000165` | `drive_file` の index `IDX_8bdcd3dd2bddb78014999a16ce` `("maybePorn")` を `DROP INDEX CONCURRENTLY IF EXISTS` | **Elythia が使わない本家の index の除去** (#4330)。書き込みのたびの更新と容量の無駄になっていた。名前で落とすので、無い DB (Elythia 生まれの DB) では何もしない。down は同じ定義で作り直す |
+| `000166` | `drive_file` の index `IDX_a7eba67f8b3fa27271e85d2e26` `("isSensitive")` を `DROP INDEX CONCURRENTLY IF EXISTS` | **Elythia が使わない本家の index の除去** (#4330)。書き込みのたびの更新と容量の無駄になっていた。名前で落とすので、無い DB (Elythia 生まれの DB) では何もしない。down は同じ定義で作り直す |
+| `000167` | `following` の index `IDX_5108098457488634a4768e1d12` `(notify)` を `DROP INDEX CONCURRENTLY IF EXISTS` | **Elythia が使わない本家の index の除去** (#4330)。書き込みのたびの更新と容量の無駄になっていた。名前で落とすので、無い DB (Elythia 生まれの DB) では何もしない。down は同じ定義で作り直す |
+| `000168` | `note_unread` の index `IDX_25b1dd384bec391b07b74b861c` `("isMentioned")` を `DROP INDEX CONCURRENTLY IF EXISTS` | **Elythia が使わない本家の index の除去** (#4330)。書き込みのたびの更新と容量の無駄になっていた。名前で落とすので、無い DB (Elythia 生まれの DB) では何もしない。down は同じ定義で作り直す |
+| `000169` | `note_unread` の index `IDX_29e8c1d579af54d4232939f994` `("noteUserId")` を `DROP INDEX CONCURRENTLY IF EXISTS` | **Elythia が使わない本家の index の除去** (#4330)。書き込みのたびの更新と容量の無駄になっていた。名前で落とすので、無い DB (Elythia 生まれの DB) では何もしない。down は同じ定義で作り直す |
+| `000170` | `note_unread` の index `IDX_6a57f051d82c6d4036c141e107` `("noteChannelId")` を `DROP INDEX CONCURRENTLY IF EXISTS` | **Elythia が使わない本家の index の除去** (#4330)。書き込みのたびの更新と容量の無駄になっていた。名前で落とすので、無い DB (Elythia 生まれの DB) では何もしない。down は同じ定義で作り直す(列か関数があるときだけ) |
+| `000171` | `note_unread` の index `IDX_89a29c9237b8c3b6b3cbb4cb30` `("isSpecified")` を `DROP INDEX CONCURRENTLY IF EXISTS` | **Elythia が使わない本家の index の除去** (#4330)。書き込みのたびの更新と容量の無駄になっていた。名前で落とすので、無い DB (Elythia 生まれの DB) では何もしない。down は同じ定義で作り直す |
+| `000172` | `user_profile` の index `IDX_3befe6f999c86aff06eb0257b4` `("enableWordMute")` を `DROP INDEX CONCURRENTLY IF EXISTS` | **Elythia が使わない本家の index の除去** (#4330)。書き込みのたびの更新と容量の無駄になっていた。名前で落とすので、無い DB (Elythia 生まれの DB) では何もしない。down は同じ定義で作り直す |
+| `000173` | `user_profile` の index `IDX_USERPROFILE_BIRTHDAY_DATE` `(get_birthday_date(birthday))` を `DROP INDEX CONCURRENTLY IF EXISTS` | **Elythia が使わない本家の index の除去** (#4330)。書き込みのたびの更新と容量の無駄になっていた。名前で落とすので、無い DB (Elythia 生まれの DB) では何もしない。down は同じ定義で作り直す(列か関数があるときだけ) |
+| `000174` | `note_reaction` の index `IDX_note_reaction_userId` `("userId")` を `DROP INDEX CONCURRENTLY IF EXISTS` | **複合 index の先頭と重なる、Elythia の名前の単独列の index の除去** (#4330)。同じ列で始まる複合 index が両方の DB に残る。名前で落とすので、無い DB では何もしない。down は同じ定義で作り直す |
+| `000175` | `note_reaction` の index `IDX_13761f64257f40c5636d0ff95e` `("userId")` を `DROP INDEX CONCURRENTLY IF EXISTS` | **Elythia が使わない本家の index の除去** (#4330)。書き込みのたびの更新と容量の無駄になっていた。名前で落とすので、無い DB (Elythia 生まれの DB) では何もしない。down は同じ定義で作り直す |
+| `000176` | `following` の index `IDX_following_followerId` `("followerId")` を `DROP INDEX CONCURRENTLY IF EXISTS` | **複合 index の先頭と重なる、Elythia の名前の単独列の index の除去** (#4330)。同じ列で始まる複合 index が両方の DB に残る。名前で落とすので、無い DB では何もしない。down は同じ定義で作り直す |
+| `000177` | `following` の index `IDX_6516c5a6f3c015b4eed39978be` `("followerId")` を `DROP INDEX CONCURRENTLY IF EXISTS` | **Elythia が使わない本家の index の除去** (#4330)。書き込みのたびの更新と容量の無駄になっていた。名前で落とすので、無い DB (Elythia 生まれの DB) では何もしない。down は同じ定義で作り直す |
+| `000178` | `drive_file` の index `IDX_drive_file_userId` `("userId")` を `DROP INDEX CONCURRENTLY IF EXISTS` | **複合 index の先頭と重なる、Elythia の名前の単独列の index の除去** (#4330)。同じ列で始まる複合 index が両方の DB に残る。名前で落とすので、無い DB では何もしない。down は同じ定義で作り直す |
+| `000179` | `drive_file` の index `IDX_860fa6f6c7df5bb887249fba22` `("userId")` を `DROP INDEX CONCURRENTLY IF EXISTS` | **Elythia が使わない本家の index の除去** (#4330)。書き込みのたびの更新と容量の無駄になっていた。名前で落とすので、無い DB (Elythia 生まれの DB) では何もしない。down は同じ定義で作り直す |
 
 #### `000081` について
 
@@ -329,9 +352,33 @@ Elythia のコンテナは Misskey-TS と同じ **UID/GID 991** で起動する�
 
 今の版でどこまで戻れるかは、`make dropin-elythia-born-test` (Elythia 生まれの DB を TS に引き渡す) と `make dropin-swap-test` の復路の段階 (TS → Elythia → TS) で**測っている**。どちらも守る対象ではなく、意図的な変更で通らなくなったら期待値を更新し、何が戻らなくなったかを下の「[戻らなくなったもの](#戻らなくなったもの)」に記録する (手順は [dropin-e2e.md](dropin-e2e.md#復路は測る対象-3191))。Elythia が追加したテーブルは Misskey-TS からは無視される。
 
-[破壊的なマイグレーション](#破壊的なマイグレーション) の 23 件は戻らない。うち 17 件は Elythia が自分で作ったものの除去・初期化か upstream 追随なので**戻す必要が無い**。`000056` / `000081` / `000082` が消した行と `000053` / `000067` / `000084` / `000085` が上書きした値は、down が `SELECT 1;` の no-op なので復元できない。`000137` が追加した初回参照印も安全のため保持する。`000138` は型を広げるだけなので、TS は down を流さなくてもそのまま読める。down で `smallint` へ戻すこともできるが、32767 を超えた値は切り詰められる (下記)。**`000094` は down を持つが、それでも戻らない** — 消すのは自分で足した列と index だけで、正規化した `ip` の値と統合で消えた行は復元できない (統合前の行数も個別の観測時刻も残っていない)。**`000084` / `000085` が書き換えるのは `meta."repositoryUrl"` と `meta."feedbackUrl"` なので、TS へ戻すときは admin 画面で設定し直すこと** (Elythia のリポジトリと issues を案内したままになる)。この経路を CI で測っているのは `make dropin-swap-test` (TS → Elythia → TS) で、`make dropin-elythia-born-test` は逆に Elythia 生まれの DB を TS に引き渡せるかを見ている。
+[破壊的なマイグレーション](#破壊的なマイグレーション) の 46 件は戻らない。うち 40 件は Elythia が自分で作ったものの除去・初期化か upstream 追随、または Elythia が使わない本家の index の除去で、**戻す必要が無い**か、down で戻せる。`000157`〜`000179` が落とした本家の index は、流さずに TS へ戻すと TS の一部の問い合わせが遅くなる (動きは変わらない)。down を流すと、それより後の migration の down も先に流すことになるので、TS 版から移った DB を TS へ戻すときは、戻す前に次の SQL を手で流して作り直す。**1 文ずつ、transaction の外で流す** (`CREATE INDEX CONCURRENTLY` は transaction の中では流せない。`psql -1` や transaction で包む GUI では失敗する)。`CREATE` はどれも `IF NOT EXISTS` なので、ある index は何もしない。`noteChannelId` の列と `get_birthday_date` の関数は TS 版から移った DB にはある。`note` の 1 本は作り直さず、`000083` が作った同じ定義の index の名前を本家の名前に戻す (作り直すと同じ定義の index が 2 本になる)。Elythia で作った DB を TS へ渡すときは、元からこれらの index が無いので流さなくてよい。
 
-migration の注記やコードのコメントには、TS へ戻せることを設計の理由にした記述が残っている。**それらは当時の判断の記録で、今は保証ではない。** 往路にも要る制約 (upstream 由来の index を触らない、TS が書いた RSA 鍵のテーブルをそのまま読む、など) は、往路の理由で引き続き守る。
+```sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_80ca6e6ef65fb9ef34ea8c90f4" ON "user" ("updatedAt");
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_c8cc87bd0f2f4487d17c651fbf" ON "user" ("lastActiveDate");
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_d5a1b83c7cab66f167e6888188" ON "user" ("isExplorable");
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_fa99d777623947a5b05f394cae" ON "user" (tags);
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_d4ebdef929896d6dc4a3c5bb48" ON "note" ("threadId");
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_f22169eb10657bded6d875ac8f" ON "note" ("channelId");
+ALTER INDEX IF EXISTS "IDX_724b311e6f883751f261ebe378" RENAME TO "IDX_a6f649630f55af3888e5a42919";
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_3b33dff77bb64b23c88151d23e" ON "drive_file" ("maybeSensitive");
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_8bdcd3dd2bddb78014999a16ce" ON "drive_file" ("maybePorn");
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_a7eba67f8b3fa27271e85d2e26" ON "drive_file" ("isSensitive");
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_5108098457488634a4768e1d12" ON "following" (notify);
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_25b1dd384bec391b07b74b861c" ON "note_unread" ("isMentioned");
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_29e8c1d579af54d4232939f994" ON "note_unread" ("noteUserId");
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_6a57f051d82c6d4036c141e107" ON "note_unread" ("noteChannelId");
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_89a29c9237b8c3b6b3cbb4cb30" ON "note_unread" ("isSpecified");
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_3befe6f999c86aff06eb0257b4" ON "user_profile" ("enableWordMute");
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_USERPROFILE_BIRTHDAY_DATE" ON "user_profile" (get_birthday_date(birthday));
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_13761f64257f40c5636d0ff95e" ON "note_reaction" ("userId");
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_6516c5a6f3c015b4eed39978be" ON "following" ("followerId");
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_860fa6f6c7df5bb887249fba22" ON "drive_file" ("userId");
+```
+`000056` / `000081` / `000082` が消した行と `000053` / `000067` / `000084` / `000085` が上書きした値は、down が `SELECT 1;` の no-op なので復元できない。`000137` が追加した初回参照印も安全のため保持する。`000138` は型を広げるだけなので、TS は down を流さなくてもそのまま読める。down で `smallint` へ戻すこともできるが、32767 を超えた値は切り詰められる (下記)。**`000094` は down を持つが、それでも戻らない** — 消すのは自分で足した列と index だけで、正規化した `ip` の値と統合で消えた行は復元できない (統合前の行数も個別の観測時刻も残っていない)。**`000084` / `000085` が書き換えるのは `meta."repositoryUrl"` と `meta."feedbackUrl"` なので、TS へ戻すときは admin 画面で設定し直すこと** (Elythia のリポジトリと issues を案内したままになる)。この経路を CI で測っているのは `make dropin-swap-test` (TS → Elythia → TS) で、`make dropin-elythia-born-test` は逆に Elythia 生まれの DB を TS に引き渡せるかを見ている。
+
+migration の注記やコードのコメントには、TS へ戻せることを設計の理由にした記述が残っている。**それらは当時の判断の記録で、今は保証ではない。** 往路にも要る制約 (upstream 由来の index の名前を揃える、TS が書いた RSA 鍵のテーブルをそのまま読む、など) は、往路の理由で引き続き守る。upstream 由来の index は、Elythia が使わないことを確かめたものに限って落とす (`000157`〜`000179`、#4330)。落とした後は、TS 生まれの DB と Elythia 生まれの DB のどちらにもその index が無い形に揃う。
 
 **プラグインが管理するアカウント (#3468) は、TS へ戻すと普通のアカウントになる。** TS は `user."managedByPlugin"` を読まないので、Elythia がしていたログインの拒否が外れ、そのアカウントのネイティブトークンが外からのリクエストでも通るようになる (パスワードは持たないので、パスワードではログインできないまま)。戻す前に該当するアカウントを凍結するか削除すること。詳細は [divergence/db.md](divergence/db.md) の `managedByPlugin` の行と [divergence/security.md](divergence/security.md) §6。復路の検証は落ちない (列が無視されるだけ) ので、下の表には載せていない。
 

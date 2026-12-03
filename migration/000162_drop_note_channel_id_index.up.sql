@@ -1,0 +1,15 @@
+-- #4330:使わない索引IDX_f22169eb10657bded6d875ac8f(note ("channelId"))を落とす。
+--
+-- "channelId" = ?やIN ?は、
+-- 両方のDBにある部分索引IDX_note_channelId_id_desc(000123)とIDX_note_channelId_userId_id(000140)が受ける。
+-- "channelId" IS NULL(大半の行)には全体の索引は使われない。
+-- channelの削除の外部キーの検索も部分索引で引ける。
+--
+-- TS版から移ったDBにだけ残っていた本家の索引。
+-- Elythiaの問い合わせはこれが無くても動くように作られ、
+-- Elythiaで作ったDBで測られてきた。
+-- 書き込みのたびに更新する手間と容量の無駄になっていたので落とす。
+-- 名前で落とすので、この索引が無いDB(Elythiaで作ったDB)では何もしない。
+--
+-- 書き込みを止めないよう、CONCURRENTLYで1ファイル1文にする。
+DROP INDEX CONCURRENTLY IF EXISTS "IDX_f22169eb10657bded6d875ac8f";
