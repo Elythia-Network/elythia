@@ -13,6 +13,7 @@ import (
 	"github.com/elythia-network/elythia/internal/config"
 	"github.com/elythia-network/elythia/internal/db"
 	"github.com/elythia-network/elythia/internal/testutil"
+	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/plugin/dbresolver"
@@ -306,4 +307,113 @@ func TestNew_ReplicaTimesOutAgainstSilentServer(t *testing.T) {
 	require.Error(t, err)
 	assert.Less(t, elapsed, 5*time.Second)
 	assert.Contains(t, err.Error(), "failed to register db replicas (a PostgreSQL read replica (dbSlaves) did not answer within 1s")
+}
+
+// TestNew_TurnsOffJIT checks that every connection db.New opens, on the
+// primary and on a read replica, runs with jit off, and that the value comes
+// from the connection's startup options rather than from the server's own
+// configuration (#4327).
+func TestNew_TurnsOffJIT(t *testing.T) {
+	skipIfNoTestDB(t)
+	t.Setenv("PGOPTIONS", "")
+	cfg := testCfgFromEnv(t)
+	// CIには専用のレプリカが無いので、primary自身をreplicaとして登録し、
+	// SlaveDSNの経路でも切れていることを見る。
+	cfg.DBReplications = true
+	cfg.DBSlaves = []config.DBSlaveOptions{
+		{Host: cfg.DB.Host, Port: cfg.DB.Port, DB: cfg.DB.DB, User: cfg.DB.User, Pass: cfg.DB.Pass},
+	}
+	gdb, err := db.New(cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close(gdb) })
+
+	// dbresolverがreplicaへ回すのはSELECTで始まる文だけなので、SHOWではなく
+	// pg_settingsを読む。sourceがclientなら、サーバーの設定ではなくstartupの
+	// optionsから来た値で、テスト用のDBがjit=offで動いていても見分けられる。
+	const q = "SELECT setting || '/' || source FROM pg_settings WHERE name = 'jit'"
+	var replica, primary string
+	require.NoError(t, gdb.Raw(q).Scan(&replica).Error)
+	require.NoError(t, gdb.Clauses(dbresolver.Write).Raw(q).Scan(&primary).Error)
+	assert.Equal(t, "off/client", replica, "replica connection")
+	assert.Equal(t, "off/client", primary, "primary connection")
+}
+
+// TestNew_JITTrueLeavesJITToServer checks that db.jit: true sends nothing,
+// so the setting is not from the client (#4327).
+func TestNew_JITTrueLeavesJITToServer(t *testing.T) {
+	skipIfNoTestDB(t)
+	t.Setenv("PGOPTIONS", "")
+	cfg := testCfgFromEnv(t)
+	on := true
+	cfg.DB.JIT = &on
+	gdb, err := db.New(cfg)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close(gdb) })
+
+	var source string
+	require.NoError(t, gdb.Raw("SELECT source FROM pg_settings WHERE name = 'jit'").Scan(&source).Error)
+	assert.NotEqual(t, "client", source)
+}
+
+// rejectingPooler listens like a connection pooler that refuses the startup
+// options, as PgBouncer does by default for parameters it does not track.
+func rejectingPooler(t *testing.T) *net.TCPAddr {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go func(c net.Conn) {
+				defer func() { _ = c.Close() }()
+				be := pgproto3.NewBackend(c, c)
+				msg, err := be.ReceiveStartupMessage()
+				if err != nil {
+					return
+				}
+				if _, ok := msg.(*pgproto3.SSLRequest); ok {
+					if _, err := c.Write([]byte("N")); err != nil {
+						return
+					}
+					if _, err := be.ReceiveStartupMessage(); err != nil {
+						return
+					}
+				}
+				be.Send(&pgproto3.ErrorResponse{Severity: "FATAL", Code: "08P01", Message: "unsupported startup parameter in options: jit"})
+				_ = be.Flush()
+			}(c)
+		}
+	}()
+	return l.Addr().(*net.TCPAddr)
+}
+
+// TestNew_PoolerRejectingStartupOptionsGetsHint checks that a pooler's
+// rejection of "-c jit=off" fails with the remedies in the error (#4327).
+func TestNew_PoolerRejectingStartupOptionsGetsHint(t *testing.T) {
+	t.Setenv("PGOPTIONS", "")
+	addr := rejectingPooler(t)
+	cfg := &config.Config{DB: config.DBOptions{Host: "127.0.0.1", Port: addr.Port, DB: "x", User: "x", Pass: "x"}}
+	_, err := db.New(cfg)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "track_extra_parameters")
+	assert.Contains(t, err.Error(), "db.jit: true")
+}
+
+// TestNew_ReplicaPoolerRejectingStartupOptionsGetsHint is the read replica
+// (dbSlaves) counterpart of TestNew_PoolerRejectingStartupOptionsGetsHint.
+func TestNew_ReplicaPoolerRejectingStartupOptionsGetsHint(t *testing.T) {
+	skipIfNoTestDB(t)
+	t.Setenv("PGOPTIONS", "")
+	addr := rejectingPooler(t)
+	cfg := testCfgFromEnv(t)
+	cfg.DBReplications = true
+	cfg.DBSlaves = []config.DBSlaveOptions{{Host: "127.0.0.1", Port: addr.Port, DB: "x", User: "x", Pass: "x"}}
+	_, err := db.New(cfg)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "failed to register db replicas (")
+	assert.Contains(t, err.Error(), "track_extra_parameters")
 }

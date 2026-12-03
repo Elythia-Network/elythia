@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"os"
 	"strconv"
 	"strings"
 )
@@ -268,7 +269,67 @@ func buildKeywordDSN(host string, port int, user, pass, dbname string, t DBTLS, 
 // (socket 名 .s.PGSQL.<port> の末尾数字) を渡す。UDS では TLS を張れないので
 // sslmode は強制的に disable になる。TLS の設定は ResolveDBTLS を参照。
 func (c *Config) DSN() string {
-	return c.withApplicationName(buildKeywordDSN(c.DB.Host, c.DB.Port, c.DB.User, c.DB.Pass, c.DB.DB, c.dbTLS(), c.dbConnectTimeoutSeconds()))
+	return c.withApplicationName(c.withSessionOptions(buildKeywordDSN(c.DB.Host, c.DB.Port, c.DB.User, c.DB.Pass, c.DB.DB, c.dbTLS(), c.dbConnectTimeoutSeconds())))
+}
+
+// jitOffOption is the startup option Elythia sends to turn JIT off on every
+// connection built from DSN / SlaveDSN, unless db.jit is true.
+//
+// JITを切る(#4327)。Elythiaの問い合わせの多くはORDER BY id DESC LIMITで、
+// 実際には数十行で止まるのに、見積もりのcostはjit_above_cost(10万)を
+// 超えやすい。notes/searchでは、実行の6msにJITのコンパイルが約690ms乗って
+// いた。JITの元が取れるほど長い分析の問い合わせは無いので、接続の単位で
+// 切る。運営者のpostgresql.confに頼らず、同じDBを使う他のアプリにも効かせない。
+// 渡し方はstartupの"options"にする。libpqもpgxも受け付ける形で、pgxは未知の
+// keywordをruntime parameterとして送り、サーバーが-cを読む。jit=offのような
+// keywordを直に書くと、libpqはinvalid connection optionで拒む。
+const jitOffOption = "-c jit=off"
+
+// keepsJIT reports whether db.jit asks to leave JIT to the server.
+func (c *Config) keepsJIT() bool {
+	return c.DB.JIT != nil && *c.DB.JIT
+}
+
+// withSessionOptions appends the startup options to a keyword/value DSN.
+//
+// DSNのoptionsは環境変数PGOPTIONSより優先されるので、PGOPTIONSで接続の
+// 設定を渡している構成では、そのままだとPGOPTIONSが黙って効かなくなる。
+// 後ろに連結して残す。同じ設定は後ろが勝つので、PGOPTIONSでjitを明示した
+// ときはそちらが効く。
+func (c *Config) withSessionOptions(dsn string) string {
+	if c.keepsJIT() {
+		return dsn
+	}
+	opts := jitOffOption
+	if pg := strings.TrimSpace(os.Getenv("PGOPTIONS")); pg != "" {
+		opts = opts + " " + pg
+	}
+	return dsn + " options=" + dsnQuote(opts)
+}
+
+// DBStartupOptionsHint returns an operator-facing hint when err shows that
+// the server, typically a connection pooler such as PgBouncer, rejected the
+// "-c jit=off" startup option Elythia sends, or "" otherwise.
+//
+// PgBouncerは既定では、追跡していないstartupのパラメータを拒む。
+// track_extra_parametersのある版は"unsupported startup parameter in options: jit"、
+// 無い版はoptionsそのものを"unsupported startup parameter: options"で拒む。
+// TS版はoptionsを送らないので、PgBouncer経由のまま上げると起動で止まる。
+// PGOPTIONSで渡した別のパラメータが拒まれたとき(in options: statement_timeout
+// など)は、db.jitを変えても直らないので案内しない。
+func (c *Config) DBStartupOptionsHint(err error) string {
+	if err == nil || c.keepsJIT() {
+		return ""
+	}
+	msg := err.Error()
+	if !strings.Contains(msg, "unsupported startup parameter in options: jit") &&
+		!strings.Contains(msg, "unsupported startup parameter: options") {
+		return ""
+	}
+	return "the server (likely a connection pooler such as PgBouncer) rejected the startup options " +
+		jitOffOption + " that Elythia sends to turn off PostgreSQL's JIT. " +
+		"Allow jit in the pooler (for PgBouncer versions that have track_extra_parameters, add jit to it), " +
+		"or set db.jit: true to stop sending it. See docs/configuration.md"
 }
 
 // withApplicationName appends application_name to a keyword/value DSN when
@@ -295,7 +356,7 @@ func (c *Config) SlaveDSN(idx int) string {
 		return ""
 	}
 	s := c.DBSlaves[idx]
-	return c.withApplicationName(buildKeywordDSN(s.Host, s.Port, s.User, s.Pass, s.DB, c.dbTLS(), c.dbConnectTimeoutSeconds()))
+	return c.withApplicationName(c.withSessionOptions(buildKeywordDSN(s.Host, s.Port, s.User, s.Pass, s.DB, c.dbTLS(), c.dbConnectTimeoutSeconds())))
 }
 
 // DatabaseURL returns the primary connection as a postgres URL with the given

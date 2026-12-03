@@ -71,6 +71,8 @@ id: aidx             # Misskey-TS側のID生成方式と一致させること
 
 > **重要:** `id` フィールドはMisskey-TSインスタンスで使われているID生成方式と必ず一致させること。Misskey-TS側の `.config/default.yml` を確認して正しい値を設定する。よく使われる値: `aidx`, `aid`, `meid`, `ulid`, `objectid`。
 
+> **PgBouncerなどの接続プーラーを挟んでいる場合:** Elythiaは接続の開始時に`options=-c jit=off`を送る(TS版は送らない)。PgBouncerは既定でこれを拒むので、そのままでは`elythia migrate`の前の確認や起動で止まる。プーラーの`track_extra_parameters`に`jit`を足すか、`db.jit: true`にする。詳しくは[configuration.md](configuration.md)の「PostgreSQLのJIT (`db.jit`)」。
+
 ## 4. データベースマイグレーション
 
 Elythiaの追加テーブルを作り、共有テーブルを upstream の形に揃える。**Misskey-TSが書いたデータは原則として保持される** (例外は `000081` / `000084` / `000085` / `000094`、後述)。`000082` も行を DELETE するが、対象は upstream Misskey に無い `transfer-ownership` が作った行だけで TS 由来のものは含まない。

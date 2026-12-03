@@ -68,8 +68,21 @@ cp .config/docker.yml.example .config/docker.yml
 | `db.extra.sslmode` | string | - | **Elythia 独自**。libpq の `sslmode` を直接指定する (`disable` / `allow` / `prefer` / `require` / `verify-ca` / `verify-full`)。`db.extra.ssl` と同時には書けない |
 | `db.extra.sslrootcert` | string | - | **Elythia 独自**。検証に使う CA 証明書 (PEM) の**ファイルパス**。自己署名 / 私設 CA の DB に使う |
 | `db.extra.connectionTimeoutMillis` | int (ミリ秒) | `10000` | 1 回の接続の確立 (TCP / UNIX ソケットの接続、TLS、認証) を待つ上限。`0` は待ち続ける。負の値・数でない値・`2147483647` を超える値は起動エラー。詳細は下記 |
+| `db.jit` | bool | `false` | **Elythia独自**。`false`(既定)では、Elythiaの接続でPostgreSQLのJITを切る(接続の開始時に`options=-c jit=off`を送る)。`true`にすると何も送らず、PostgreSQLの設定に任せる。詳細は下記 |
 
 `dbReplications: true`とすると`dbSlaves`設定でリードレプリカを使用可能。レプリカは primary の `db.extra` の TLS 設定と接続の待ち時間 (`connectionTimeoutMillis`) を引き継ぐ (ホスト名の検証はレプリカ自身の `host` で行う)。
+
+#### PostgreSQLのJIT (`db.jit`)
+
+Elythiaの接続は、既定でPostgreSQLのJITを切って動く(#4327)。
+
+- **理由**: Elythiaの問い合わせの多くは`ORDER BY id DESC LIMIT`の形で、実際には数十行で止まる。それでも見積もりの費用は`jit_above_cost`(既定は10万)を超えやすく、そのたびにLLVMのコンパイルが乗る。試験データ(ノート60万件)では、`notes/search`の1回が737ms(うちJITが690ms)から6msに、リストのタイムラインのDBからの組み立てが62msから0.9msになった。JITの元が取れるほど長い分析の問い合わせは、Elythiaには無い
+- **切り方**: 接続の開始時(startup)の`options`で`-c jit=off`を送る。Elythiaの接続にだけ効き、`postgresql.conf`も、同じDBを使うほかのアプリも変えない。本体・read replica(`dbSlaves`)・プラグイン・保守の処理(`elythia migrate`の前のCherryPickの確認など)の接続が対象。migrationそのものと、バックアップ(`pg_dump`・`pg_restore`ほか)は、別の形の接続文字列(URL)を使うので、送らない
+- **環境変数`PGOPTIONS`**: 設定していれば、`-c jit=off`の後ろにつなげて送る(`PGOPTIONS`は消えない)。同じ設定は後ろが勝つので、`PGOPTIONS`で`jit`を明示すればそちらが効く
+- **接続プーラー(PgBouncerなど)を挟んでいる構成**: PgBouncerは既定では、追跡していないstartupのパラメータを`unsupported startup parameter`で拒む。`options`の中の`jit`も拒まれ、Elythiaは起動できない(PgBouncerの文言で拒まれたときは、起動のエラーに対処を添える)。次のどちらかで対処する
+  - プーラーに`jit`を受け付けさせる。PgBouncerなら`track_extra_parameters`に`jit`を足す。`track_extra_parameters`の無い古い版では、この方法は使えない
+  - `db.jit: true`(または`MK_DB_JIT=true`)にして、`options`を送らないようにする。JITを切りたいなら、DB側で`ALTER ROLE <Elythiaのユーザー> SET jit = off;`とする
+- PgBouncerの`ignore_startup_parameters`に`options`か`jit`を書いている構成では、Elythiaは起動するが、`-c jit=off`は黙って捨てられ、JITは切れない。切りたいなら、上と同じく役割の既定値で切る
 
 #### DB への接続を待つ上限 (`db.extra.connectionTimeoutMillis`)
 
@@ -333,6 +346,7 @@ Elythia 側のマイグレーションには含めていない。pgroonga 拡張
 | `MK_DB_USER` | `db.user` |
 | `MK_DB_PASS` | `db.pass` |
 | `MK_DB_EXTRA_CONNECTIONTIMEOUTMILLIS` | `db.extra.connectionTimeoutMillis` |
+| `MK_DB_JIT` | `db.jit` |
 | `MK_REDIS_HOST` | `redis.host` |
 | `MK_REDIS_PORT` | `redis.port` |
 | `MK_REDIS_PASS` | `redis.pass` |

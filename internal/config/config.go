@@ -119,6 +119,9 @@ type DBOptions struct {
 	MaxIdleConns    *int `mapstructure:"maxIdleConns"`
 	ConnMaxLifetime *int `mapstructure:"connMaxLifetime"` // 秒
 	ConnMaxIdleTime *int `mapstructure:"connMaxIdleTime"` // 秒
+	// JIT, when true, leaves PostgreSQL's JIT setting to the server. Unset or
+	// false makes DSN / SlaveDSN send "-c jit=off" at startup (#4327).
+	JIT *bool `mapstructure:"jit"`
 }
 
 // DBSlaveOptions represents a single read-replica PostgreSQL connection.
@@ -694,6 +697,7 @@ func bindEnvKeys(v *viper.Viper) {
 		"redisForReactions.host", "redisForReactions.path", "redisForReactions.port", "redisForReactions.pass",
 		"redisForReactions.family", "redisForReactions.prefix", "redisForReactions.db", "redisForReactions.username",
 		"db.maxOpenConns", "db.maxIdleConns", "db.connMaxLifetime", "db.connMaxIdleTime",
+		"db.jit",
 		"redis.poolSize",
 		"redisForPubsub.poolSize",
 		"redisForJobQueue.poolSize",
