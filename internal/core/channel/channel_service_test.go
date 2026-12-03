@@ -2,7 +2,6 @@ package channel_test
 
 import (
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 
@@ -629,79 +628,33 @@ func TestOnNotePosted_SkipsUsersCountWithoutIDs(t *testing.T) {
 	assert.Equal(t, 2, repo.Channels["c1"].NotesCount)
 }
 
-func TestOnNotePosted_FansOutUnreadToFollowers(t *testing.T) {
-	svc, repo, followRepo, _ := newSvc(t)
+// followerWalkCounter counts ListFollowerIDsPage calls on the channel
+// following repository.
+type followerWalkCounter struct {
+	*testutil.MockChannelFollowingRepository
+	walks int
+}
+
+func (c *followerWalkCounter) ListFollowerIDsPage(channelID, afterRowID string, limit int) ([]string, string, error) {
+	c.walks++
+	return c.MockChannelFollowingRepository.ListFollowerIDsPage(channelID, afterRowID, limit)
+}
+
+// TestOnNotePosted_DoesNotWalkFollowers checks that a channel post no longer
+// visits every follower: the per-follower unread rows it used to write were
+// never cleared, and hasUnreadChannel is now always false (#4328). The
+// timeline fanout to followers lives in core/timeline and is not this hook.
+func TestOnNotePosted_DoesNotWalkFollowers(t *testing.T) {
+	repo := testutil.NewMockChannelRepository()
+	follows := &followerWalkCounter{MockChannelFollowingRepository: testutil.NewMockChannelFollowingRepository()}
+	follows.Followings["f1"] = &model.ChannelFollowing{ID: "f1", FollowerID: "alice", FolloweeID: "c1"}
+	idGen, _ := id.NewGenerator("aidx")
+	svc := channel.NewService(repo, follows, testutil.NewMockNoteRepository(), idGen)
 	repo.Channels["c1"] = &model.Channel{ID: "c1"}
-	// 2 followers, 1 is the author (self) — skipped
-	followRepo.Followings["f1"] = &model.ChannelFollowing{ID: "f1", FollowerID: "alice", FolloweeID: "c1"}
-	followRepo.Followings["f2"] = &model.ChannelFollowing{ID: "f2", FollowerID: "author", FolloweeID: "c1"}
-	unread := testutil.NewMockChannelNoteUnreadRepository()
-	svc.SetUnreadRepo(unread)
 
 	svc.OnNotePosted("c1", "n1", "author")
 
-	// 1 row expected (alice), author is skipped
-	require.Len(t, unread.Rows, 1)
-	assert.Equal(t, "alice", unread.Rows[0].UserID)
-	assert.Equal(t, "c1", unread.Rows[0].ChannelID)
-	assert.Equal(t, "n1", unread.Rows[0].NoteID)
-}
-
-func TestOnNotePosted_FansOutUnreadToManyFollowersAcrossPages(t *testing.T) {
-	// #320: 1000 を超えるフォロワー数でも全員に unread row が作られることを確認。
-	svc, repo, followRepo, _ := newSvc(t)
-	repo.Channels["c1"] = &model.Channel{ID: "c1"}
-	const n = 1500
-	for i := 0; i < n; i++ {
-		id := fmt.Sprintf("f_%05d", i)
-		userID := fmt.Sprintf("u_%05d", i)
-		followRepo.Followings[id] = &model.ChannelFollowing{ID: id, FollowerID: userID, FolloweeID: "c1"}
-	}
-	unread := testutil.NewMockChannelNoteUnreadRepository()
-	svc.SetUnreadRepo(unread)
-
-	svc.OnNotePosted("c1", "n1", "author")
-
-	// 全 1500 followers に対応する unread row が作られる
-	require.Len(t, unread.Rows, n)
-	// ユーザーが重複していないこと
-	seen := map[string]struct{}{}
-	for _, r := range unread.Rows {
-		assert.Equal(t, "c1", r.ChannelID)
-		assert.Equal(t, "n1", r.NoteID)
-		_, dup := seen[r.UserID]
-		assert.False(t, dup, "userID %s is duplicated across pages", r.UserID)
-		seen[r.UserID] = struct{}{}
-	}
-}
-
-func TestOnNotePosted_FansOutSkipsAuthorAcrossPages(t *testing.T) {
-	// 作者 ID はどのページに入ってもスキップされる。
-	svc, repo, followRepo, _ := newSvc(t)
-	repo.Channels["c1"] = &model.Channel{ID: "c1"}
-	for i := 0; i < 600; i++ {
-		id := fmt.Sprintf("f_%05d", i)
-		userID := fmt.Sprintf("u_%05d", i)
-		followRepo.Followings[id] = &model.ChannelFollowing{ID: id, FollowerID: userID, FolloweeID: "c1"}
-	}
-	authorID := "u_00501"
-	unread := testutil.NewMockChannelNoteUnreadRepository()
-	svc.SetUnreadRepo(unread)
-
-	svc.OnNotePosted("c1", "n1", authorID)
-
-	// 599 行 (著者以外)
-	require.Len(t, unread.Rows, 599)
-	for _, r := range unread.Rows {
-		assert.NotEqual(t, authorID, r.UserID)
-	}
-}
-
-func TestOnNotePosted_NoUnreadRepoSkipsFanout(t *testing.T) {
-	svc, repo, _, _ := newSvc(t)
-	repo.Channels["c1"] = &model.Channel{ID: "c1"}
-	// unread repo未配線でも counter更新は動作する
-	svc.OnNotePosted("c1", "n1", "author")
+	assert.Zero(t, follows.walks)
 	assert.Equal(t, 1, repo.Channels["c1"].NotesCount)
 }
 

@@ -167,9 +167,9 @@ func (h *Handler) me(c *echo.Context, allowSecrets bool) error {
 	}
 	// isDeleted / isExplorable は PackMeDetailed 由来で base 展開済 (#971)。
 	// 未読系フィールドを依存する repo / service から実際に引く
-	// (hasUnreadAntenna / hasUnreadChannel は antennaUnreadRepo /
-	// channelUnreadRepo、hasUnreadSpecifiedNotes は notificationSvc.UnreadSummary
-	// 経由で fillUnreadFields が populate する)。未wireのものは false/0/[] に
+	// (hasUnreadAntenna は antennaUnreadRepo、hasUnreadSpecifiedNotes は
+	// notificationSvc.UnreadSummary 経由で fillUnreadFields が populate する。
+	// hasUnreadChannel は本家と同じく常に false)。未wireのものは false/0/[] に
 	// フォールバックする (テスト互換)。
 	h.fillUnreadFields(c.Request().Context(), u, resp)
 	h.fillPinnedFields(c.Request().Context(), u, profile, resp)
@@ -367,6 +367,7 @@ func (h *Handler) fillUnreadFields(ctx context.Context, u *model.User, resp map[
 	resp["unreadAnnouncements"] = []any{}
 	resp["hasUnreadChatMessages"] = false
 	resp["hasUnreadAntenna"] = false
+	// 本家と同じく常にfalse(#4328)。本家は後方互換のためだけに残している。
 	resp["hasUnreadChannel"] = false
 	resp["hasUnreadSpecifiedNotes"] = false
 
@@ -468,9 +469,6 @@ func (h *Handler) applyUnreadFlags(f repository.MeUnreadFlags, resp map[string]a
 	if h.antennaUnreadRepo != nil {
 		resp["hasUnreadAntenna"] = f.HasUnreadAntenna
 	}
-	if h.channelUnreadRepo != nil {
-		resp["hasUnreadChannel"] = f.HasUnreadChannel
-	}
 }
 
 // fillUnreadFlagsEach is fillUnreadFlags with one query per field, used when
@@ -490,11 +488,6 @@ func (h *Handler) fillUnreadFlagsEach(userID string, resp map[string]any) {
 	if h.antennaUnreadRepo != nil {
 		if ok, err := h.antennaUnreadRepo.HasAnyByUser(userID); err == nil {
 			resp["hasUnreadAntenna"] = ok
-		}
-	}
-	if h.channelUnreadRepo != nil {
-		if ok, err := h.channelUnreadRepo.HasAnyByUser(userID); err == nil {
-			resp["hasUnreadChannel"] = ok
 		}
 	}
 }

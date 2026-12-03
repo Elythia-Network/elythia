@@ -158,8 +158,8 @@ type ChannelHook interface {
 	// error aborts the note creation.
 	EnsureChannelExists(channelID string) error
 	// OnNotePosted is called after the note row has been persisted. noteID
-	// / authorID are passed so the hook can fan out per-follower unread
-	// tracking (hasUnreadChannel) while skipping self-posts.
+	// / authorID are passed so the hook can count the author into the
+	// channel's usersCount on their first post.
 	OnNotePosted(channelID, noteID, authorID string)
 }
 

@@ -540,65 +540,6 @@ func (m *MockAntennaNoteUnreadRepository) DeleteByAntennaUser(userID, antennaID 
 	return nil
 }
 
-// MockChannelNoteUnreadRepository is a test double for
-// repository.ChannelNoteUnreadRepository.
-type MockChannelNoteUnreadRepository struct {
-	Rows []*model.ChannelNoteUnread
-}
-
-// NewMockChannelNoteUnreadRepository returns an empty repository.
-func NewMockChannelNoteUnreadRepository() *MockChannelNoteUnreadRepository {
-	return &MockChannelNoteUnreadRepository{}
-}
-
-// Create records the unread row.
-func (m *MockChannelNoteUnreadRepository) Create(row *model.ChannelNoteUnread) error {
-	m.Rows = append(m.Rows, row)
-	return nil
-}
-
-// CreateMany appends all rows, silently skipping entries whose
-// (UserID, ChannelID, NoteID) triple already exists (mirrors the real
-// repository's ON CONFLICT DO NOTHING semantics).
-func (m *MockChannelNoteUnreadRepository) CreateMany(rows []*model.ChannelNoteUnread) error {
-	for _, r := range rows {
-		dup := false
-		for _, existing := range m.Rows {
-			if existing.UserID == r.UserID && existing.ChannelID == r.ChannelID && existing.NoteID == r.NoteID {
-				dup = true
-				break
-			}
-		}
-		if !dup {
-			m.Rows = append(m.Rows, r)
-		}
-	}
-	return nil
-}
-
-// HasAnyByUser returns whether any row exists for the userID.
-func (m *MockChannelNoteUnreadRepository) HasAnyByUser(userID string) (bool, error) {
-	for _, r := range m.Rows {
-		if r.UserID == userID {
-			return true, nil
-		}
-	}
-	return false, nil
-}
-
-// DeleteByChannelUser removes all rows for the (user, channel) pair.
-func (m *MockChannelNoteUnreadRepository) DeleteByChannelUser(userID, channelID string) error {
-	out := m.Rows[:0]
-	for _, r := range m.Rows {
-		if r.UserID == userID && r.ChannelID == channelID {
-			continue
-		}
-		out = append(out, r)
-	}
-	m.Rows = out
-	return nil
-}
-
 // MockChannelFavoriteRepository is a test double for repository.ChannelFavoriteRepository.
 type MockChannelFavoriteRepository struct {
 	Favorites map[string]*model.ChannelFavorite // keyed by "userId:channelId"

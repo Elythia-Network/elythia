@@ -66,7 +66,6 @@ type accountsDeps struct {
 	chatRepo                   repository.ChatRepository
 	clipFavoriteRepo           repository.ClipFavoriteRepository
 	userListFavoriteRepo       repository.UserListFavoriteRepository
-	channelNoteUnreadRepo      repository.ChannelNoteUnreadRepository
 	antennaNoteUnreadRepo      repository.AntennaNoteUnreadRepository
 	signinRepo                 repository.SigninRepository
 	avatarDecorationRepo       repository.AvatarDecorationRepository
@@ -141,7 +140,6 @@ func (s *Server) wireAccounts(d accountsDeps) (*corefederation.RemoteStatsFetche
 	chatRepo := d.chatRepo
 	clipFavoriteRepo := d.clipFavoriteRepo
 	userListFavoriteRepo := d.userListFavoriteRepo
-	channelNoteUnreadRepo := d.channelNoteUnreadRepo
 	antennaNoteUnreadRepo := d.antennaNoteUnreadRepo
 	signinRepo := d.signinRepo
 	avatarDecorationRepo := d.avatarDecorationRepo
@@ -306,7 +304,6 @@ func (s *Server) wireAccounts(d accountsDeps) (*corefederation.RemoteStatsFetche
 	iHandler.SetChatRepo(chatRepo)
 	// Phase 7-2 follow-up (#271)
 	iHandler.SetAntennaUnreadRepo(antennaNoteUnreadRepo)
-	iHandler.SetChannelUnreadRepo(channelNoteUnreadRepo)
 	iHandler.SetMeUnreadFlagsReader(repository.NewMeUnreadFlagsRepository(s.db)) // #3608: 未読の真偽値 (note_unread を含む) を 1 文で引く
 	// Phase 7-3 (#245): pinnedNoteIds / pinnedNotes / pinnedPageId / pinnedPage
 	iHandler.SetPiningRepo(piningRepo)

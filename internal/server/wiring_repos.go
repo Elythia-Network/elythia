@@ -70,7 +70,6 @@ type repos struct {
 	retention            repository.RetentionAggregationRepository
 	promoRead            repository.PromoReadRepository
 	hashtag              repository.HashtagRepository
-	channelNoteUnread    repository.ChannelNoteUnreadRepository
 	antennaNoteUnread    repository.AntennaNoteUnreadRepository
 	chunkedUploadSession repository.ChunkedUploadSessionRepository
 	publickey            repository.UserPublickeyRepository
@@ -191,7 +190,6 @@ func (s *Server) buildRepos() repos {
 	hashtagRepo := repository.NewHashtagRepository(s.db)
 	// 以下は受け手 (service / handler) より後で作り、後から setter で入れていたもの
 	// (#3676)。repository は作っても DB に触らないので、ここで先に作る。
-	channelNoteUnreadRepo := repository.NewChannelNoteUnreadRepository(s.db)
 	antennaNoteUnreadRepo := repository.NewAntennaNoteUnreadRepository(s.db)
 	chunkedUploadSessionRepo := repository.NewChunkedUploadSessionRepository(s.db)
 	publickeyRepo := repository.NewUserPublickeyRepository(s.db)
@@ -279,7 +277,6 @@ func (s *Server) buildRepos() repos {
 		retention:            retentionRepo,
 		promoRead:            promoReadRepo,
 		hashtag:              hashtagRepo,
-		channelNoteUnread:    channelNoteUnreadRepo,
 		antennaNoteUnread:    antennaNoteUnreadRepo,
 		chunkedUploadSession: chunkedUploadSessionRepo,
 		publickey:            publickeyRepo,

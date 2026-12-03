@@ -116,14 +116,13 @@ func BenchmarkApply(b *testing.B) {
 	}
 }
 
-// BenchmarkMeUnreadFlags compares the five per-table /api/i unread queries
+// BenchmarkMeUnreadFlags compares the four per-table /api/i unread queries
 // with the one-statement read (#3608).
 func BenchmarkMeUnreadFlags(b *testing.B) {
 	db, viewerID, _ := benchDB(b)
 	fr := repository.NewFollowRequestRepository(db)
 	chat := repository.NewChatRepository(db)
 	antenna := repository.NewAntennaNoteUnreadRepository(db)
-	channel := repository.NewChannelNoteUnreadRepository(db)
 	noteUnread := repository.NewNoteUnreadRepository(db)
 	reader := repository.NewMeUnreadFlagsRepository(db)
 	b.Run("PerTable", func(b *testing.B) {
@@ -131,7 +130,6 @@ func BenchmarkMeUnreadFlags(b *testing.B) {
 			_, _ = fr.CountReceived(viewerID)
 			_, _ = chat.CountUnread(viewerID)
 			_, _ = antenna.HasAnyByUser(viewerID)
-			_, _ = channel.HasAnyByUser(viewerID)
 			_, _ = noteUnread.HasAnySpecified(viewerID)
 		})
 	})

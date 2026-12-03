@@ -1,0 +1,20 @@
+-- #4328: channel_note_unreadの行を消す。
+--
+-- Elythia独自の表で、チャンネルへの投稿のたびにフォロワー全員へ1行ずつ
+-- 書いていた。既読にする経路が無く、行は消されずに増え続け、/api/iの
+-- hasUnreadChannelも一度trueになると戻らなかった。本家はhasUnreadChannelを
+-- 常にfalseで返し、この表も持たないので、書くのも読むのもやめた(同じPR)。
+-- 残った行は誰も読まないので消す。
+--
+-- **このDELETEは戻せない。** 消した行は誰も読まない値なので、失うものは無い。
+-- 表と索引は残す(落とすかは後のリリースで決める)。
+--
+-- TRUNCATEにしないのは、ACCESS EXCLUSIVEを取るため。バックアップのpg_dumpや
+-- 長いトランザクションがこの表を読んでいると、終わるまで待つ。待つあいだは、
+-- この表にON DELETE CASCADEで連なるnote・channel・userの削除も、後ろに並んで
+-- 止まる。DELETEが取るのはROW EXCLUSIVEだけで、読む側とぶつからない。
+-- DELETEのあいだ、同じ行をCASCADEで消しに来るnote・channel・userの削除は
+-- 待つが、待つのはDELETEの所要時間だけ。消した行のdead tupleは、autovacuumに
+-- 任せる(行の多いDBでは、直後のselfcheckが指摘することがある)。この表を
+-- 参照する外部キーは無い。
+DELETE FROM "channel_note_unread";
