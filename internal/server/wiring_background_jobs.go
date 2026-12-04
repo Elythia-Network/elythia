@@ -114,6 +114,9 @@ func (s *Server) wireBackgroundJobs(d backgroundJobsDeps) (*processors.ReactionF
 	cleanGenericProcessor.SetIPLookupLogPruner(repository.NewIPLookupLogRepository(s.db))
 	// 対戦の記録は終局から 30 日で消す (#3232)。
 	cleanGenericProcessor.SetBubbleVersusRecordPruner(bubbleVersusRecordRepo)
+	// 消した利用者の、利用者別のチャートの行を消す (#4335)。この行が無いと、チャートの
+	// 表に消した利用者の行が残り続ける。
+	cleanGenericProcessor.SetDeletedUserChartPurger(repository.NewDeletedUserChartPurger(s.db))
 
 	// Reaction flush (issue #57): buffered writer 使用時は 30 秒ごとに flush。
 	flushProcessor := processors.NewReactionFlushProcessor(reactionCountWriter)
