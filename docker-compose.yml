@@ -85,6 +85,12 @@ services:
   db:
     logging: *default-logging
     image: postgres:18-alpine
+    # PostgreSQLの設定の目安(docs/deployment.mdの「PostgreSQLの設定の目安」)。
+    # 既定はshared_buffers 128MB、/dev/shm 64MB。メモリに余裕があれば、次のように
+    # 上げる(メモリ4GBをPostgreSQLに使わせる例。値はPostgreSQLに使わせるメモリの
+    # 1/4と3/4で計算し直す。メモリの少ない機械では既定のままでよい)。command:は1つにまとめる。
+    # shm_size: 256mb
+    # command: ["postgres", "-c", "shared_buffers=1GB", "-c", "effective_cache_size=3GB", "-c", "random_page_cost=1.1"]
     environment:
       POSTGRES_DB: misskey
       POSTGRES_USER: misskey

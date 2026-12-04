@@ -451,6 +451,49 @@ LIMIT 20;
 
 `auto_explain.log_analyze` を `on` にすると実際の行数と時間も出るが、すべての SQL に計測の負荷が掛かるので、本番では既定 (`off`) のままにする。
 
+## PostgreSQLの設定の目安
+
+**同梱のcomposeの例は、PostgreSQLに設定を何も渡していない。** そのままだと`shared_buffers`は既定の128MB、コンテナの`/dev/shm`はDockerの既定の64MBで動く。小さな構成ではそれで動くが、メモリに余裕があるなら次を目安に上げる(#4336)。値はサーバーのメモリと、同じ機械で動かすもの(Elythia、Redis、Meilisearchなど)を見て決める。**メモリの少ない機械(2GB前後で全部を同居させるなど)では、既定のままでよい。**
+
+| 設定 | 既定 | 目安 | 理由 |
+|---|---|---|---|
+| `shared_buffers` | 128MB | PostgreSQLに使わせるメモリの1/4程度 | 表と索引をメモリに置く量。足りないと、よく読む表もOSのキャッシュとの往復になる。**再起動しないと変わらない** |
+| `effective_cache_size` | 4GB | PostgreSQLに使わせるメモリの1/2〜3/4 | plannerが「キャッシュに載っている」と見込む量で、メモリを確保するものではない。実際より大きいと、索引を使う計画を選びすぎる |
+| `random_page_cost` | 4 | SSDなら1.1 | 既定は回転するディスクを前提にしている。SSDで既定のままだと、索引を使う方が速い問い合わせでも表を全部読む計画を選びやすい |
+| `shm_size`(composeの設定) | 64MB | 256MB以上 | `/dev/shm`は、並列の問い合わせ(`max_parallel_workers_per_gather`、既定2)や並列の索引作成(migrationを含む)が使う共有メモリの置き場(`dynamic_shared_memory_type=posix`)。足りないと`could not resize shared memory segment`で落ちる。`shared_buffers`は`/dev/shm`を使わない(`shared_memory_type=mmap`) |
+
+Docker Composeでは、PostgreSQLのサービス(UDS構成の`compose.uds.yaml`では`postgres`、`docker-compose.yml`などでは`db`)に足す。次は**メモリ4GBをPostgreSQLに使わせる例**で、値は上の目安で計算し直す。composeの例にもコメントで添えてある。
+
+```yaml
+  db:   # compose.uds.yaml では postgres
+    shm_size: 256mb
+    command: ["postgres",
+              "-c", "shared_buffers=1GB",
+              "-c", "effective_cache_size=3GB",
+              "-c", "random_page_cost=1.1"]
+```
+
+- **`command:`は1つにまとめる。** 上の[pg_stat_statements](#pg_stat_statements-重い-sql-を測る)の`-c`と一緒に使うときは、同じ配列に並べる(`command:`を2つ書くと、composeが`mapping key "command" already defined`で読み込めない)
+- 変えたらPostgreSQLのコンテナを作り直す(`docker compose up -d db`、bundled imageの構成なら`docker compose -f docker-compose.image.yml up -d db`、UDS構成なら`docker compose -f compose.uds.yaml up -d postgres`)。効いているかは`SHOW shared_buffers;`などで確かめる
+- **Elythiaは自分の接続でJITを切っている**(#4327)。Elythiaの問い合わせの多くは数十行で止まるのに、見積もりの費用がJITの閾値を超えやすく、そのたびにコンパイルが乗るため。サーバーの`jit`を変える必要は無い。PgBouncerのように起動時の`options`を受け付けない経路では、設定の`db.jit: true`で送らないようにする([configuration.mdの「PostgreSQLのJIT」](configuration.md#postgresqlのjit-dbjit))
+
+### 接続の数
+
+PostgreSQLの`max_connections`の既定は100で、そのうち3本(`superuser_reserved_connections`)はsuperuser用に残る。Elythiaが張りうる接続の上限は次のとおりで、DBのサーバーごとに数える(実際に張るのは、混み具合に応じてこれ以下)。25本は`db.maxOpenConns`の既定(`internal/db/db.go`)、4本はプラグインの保存先のプールの上限(`internal/pluginstore`の`defaultMaxConns`)。
+
+| 張るもの | 主のDB | レプリカ(`dbReplications`を使うとき) |
+|---|---|---|
+| Elythiaのプロセス(`serve`)1つ | 25本(`db.maxOpenConns`、既定25) | レプリカそれぞれに25本(同じ値) |
+| 有効なプラグイン1つ | 4本(プラグインの保存先。起動のときに開く。プロセスごと) | 0本 |
+| バックアップのdaemon | 取るあいだ2本(snapshotを持つ接続と`pg_dump`)。戻すあいだも数本 | 0本 |
+| `elythia migrate`/`backfill`などのコマンド | 動かしているあいだだけ | 0本 |
+
+このほか、メンテナンスモードの判定や、プラグインの保存先のschemaを作るとき、バックアップの前の疎通の確認で、短い接続を1本ずつ張る。
+
+- **プロセスを増やすと掛け算になる。** [Webと配送を別ノードに分ける](#web-と配送を別ノードに分ける)ときや、`MK_ONLY_QUEUE`/`MK_ONLY_SERVER`のプロセスを並べるときは、プロセスの数だけ25本(と、プラグインの分)が増える。例: Webと配送の2プロセスで、プラグインが3つなら、主のDBに`2 × (25 + 3 × 4) = 74`本(バックアップのdaemonを動かすなら、取るあいだはさらに2本)
+- **超えたときのエラーは2つある。** superuserでないロールは、`max_connections`から予約の3本を引いた数(既定97)を超えると`remaining connection slots are reserved for roles with the SUPERUSER attribute`、100本に達すると`sorry, too many clients already`で失敗する。**同梱のcomposeでは、Elythiaは`POSTGRES_USER`(公式のimageではsuperuser)で繋ぐので、予約の3本もElythiaが使い切りうる。** そうなると、運営者が`psql`で入って調べることもできない。Elythiaの合計に一時的な接続を足しても、`max_connections`から予約の3本を引いた数(既定97)を超えないようにする(superuserでない専用のロールで繋げば、予約の3本は運営者に残る)
+- 足りなくなるときは、`max_connections`を上げる(PostgreSQLの再起動が要り、1本ごとにメモリを使う)か、`db.maxOpenConns`を下げる。**レプリカ(物理レプリケーション)を使っているなら、レプリカの`max_connections`も主と同じかそれ以上にする**(下回るとレプリカが起動しない)。**上げるときはレプリカを先に、下げるときは主を先に変える。** 逆の順にすると、動いているレプリカは値の変更をWALで受け取った時点でWALの適用を止め、Elythiaが読みに行くレプリカが古い内容を返し続ける。`db.maxOpenConns`を下げると、混んでいるときにGoの側で接続の空きを待つ。多くは応答が遅くなるだけだが、期限のある処理では待っているあいだに時間切れになりうる
+
 ## Docker Compose (TCP)
 
 最も簡単な起動方法。PostgreSQL、Redis、Elythiaの3サービスをTCPで接続する。
