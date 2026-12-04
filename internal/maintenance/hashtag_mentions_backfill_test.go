@@ -30,6 +30,17 @@ func seedHashtag(t *testing.T, h *model.Hashtag) {
 	}
 	require.NoError(t, testDB.Create(h).Error)
 	t.Cleanup(func() { testDB.Exec(`DELETE FROM "hashtag" WHERE id = ?`, h.ID) })
+	// 利用者の一覧は #4333 から hashtag_user にある。fixture は配列の形で書き、ここで行にする。
+	for kind, ids := range [][2]model.StringArray{{h.MentionedUserIds, h.MentionedLocalUserIds}, {h.AttachedUserIds, h.AttachedLocalUserIds}} {
+		for _, u := range ids[0] {
+			isLocal := false
+			for _, l := range ids[1] {
+				isLocal = isLocal || l == u
+			}
+			require.NoError(t, testDB.Exec(`INSERT INTO "hashtag_user" ("hashtagName", "kind", "userId", "isLocal") VALUES (?, ?, ?, ?)`,
+				h.Name, kind, u, isLocal).Error)
+		}
+	}
 }
 
 func hashtagByName(t *testing.T, name string) (model.Hashtag, bool) {
@@ -39,7 +50,29 @@ func hashtagByName(t *testing.T, name string) (model.Hashtag, bool) {
 	if len(rows) == 0 {
 		return model.Hashtag{}, false
 	}
-	return rows[0], true
+	h := rows[0]
+	type row struct {
+		Kind    int
+		UserID  string `gorm:"column:userId"`
+		IsLocal bool   `gorm:"column:isLocal"`
+	}
+	var users []row
+	require.NoError(t, testDB.Raw(`SELECT "kind", "userId", "isLocal" FROM "hashtag_user" WHERE "hashtagName" = ?`, name).Scan(&users).Error)
+	h.MentionedUserIds, h.MentionedLocalUserIds, h.MentionedRemoteUserIds = model.StringArray{}, model.StringArray{}, model.StringArray{}
+	h.AttachedUserIds, h.AttachedLocalUserIds, h.AttachedRemoteUserIds = model.StringArray{}, model.StringArray{}, model.StringArray{}
+	for _, u := range users {
+		total, local, remote := &h.MentionedUserIds, &h.MentionedLocalUserIds, &h.MentionedRemoteUserIds
+		if u.Kind == 1 {
+			total, local, remote = &h.AttachedUserIds, &h.AttachedLocalUserIds, &h.AttachedRemoteUserIds
+		}
+		*total = append(*total, u.UserID)
+		if u.IsLocal {
+			*local = append(*local, u.UserID)
+		} else {
+			*remote = append(*remote, u.UserID)
+		}
+	}
+	return h, true
 }
 
 // 公開範囲を限ったノートでだけタグを使った利用者を、hashtag の mentioned から外す。
@@ -192,7 +225,8 @@ func TestBackfillHashtagMentionsBatch_ClampsDriftedCounts(t *testing.T) {
 	}
 	seedHashtag(t, r)
 	require.NoError(t, testDB.Exec(`UPDATE "hashtag" SET "mentionedRemoteUsersCount" = 0, "attachedUsersCount" = 0 WHERE id = ?`, r.ID).Error)
-	require.NoError(t, testDB.Exec(`UPDATE "hashtag" SET "attachedUserIds" = '{x}' WHERE id = ?`, r.ID).Error)
+	// プロフィールに書いた利用者を残し、行が消えないようにする。
+	require.NoError(t, testDB.Exec(`INSERT INTO "hashtag_user" ("hashtagName", "kind", "userId", "isLocal") VALUES (?, 1, 'x', true)`, r.Name).Error)
 	_, err = BackfillHashtagMentionsBatch(testDB, "hmc_n1", 100, false, nil)
 	require.NoError(t, err)
 	got, ok = hashtagByName(t, "hmctag2")

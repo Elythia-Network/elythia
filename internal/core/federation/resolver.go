@@ -606,8 +606,8 @@ func (r *Resolver) incrementAuthorNotesCount(userID string) {
 }
 
 // SetHashtagHook attaches a HashtagHook invoked after a remote note has
-// been ingested or updated, so the hashtag table mentionedUsersCount /
-// mentionedUserIds arrays stay in sync with /api/hashtags/list ranking
+// been ingested or updated, so the hashtag table's mentionedUsersCount and
+// its users (hashtag_user, #4333) stay in sync with /api/hashtags/list ranking
 // (#680)。nil 渡しは無効化と同義。
 func (r *Resolver) SetHashtagHook(h HashtagHook) {
 	r.hashtagHook = h

@@ -9,6 +9,36 @@ import (
 	"gorm.io/gorm"
 )
 
+// findHashtagWithUsers reads a hashtag and fills its *UserIds fields from
+// hashtag_user, where the users have been kept since #4333.
+func findHashtagWithUsers(t *testing.T, repo HashtagRepository, name string) *model.Hashtag {
+	t.Helper()
+	h, err := repo.FindByName(name)
+	require.NoError(t, err)
+	type row struct {
+		Kind    int
+		UserID  string `gorm:"column:userId"`
+		IsLocal bool   `gorm:"column:isLocal"`
+	}
+	var rows []row
+	require.NoError(t, testDB.Raw(`SELECT "kind", "userId", "isLocal" FROM "hashtag_user" WHERE "hashtagName" = ? ORDER BY "userId"`, name).Scan(&rows).Error)
+	h.MentionedUserIds, h.MentionedLocalUserIds, h.MentionedRemoteUserIds = model.StringArray{}, model.StringArray{}, model.StringArray{}
+	h.AttachedUserIds, h.AttachedLocalUserIds, h.AttachedRemoteUserIds = model.StringArray{}, model.StringArray{}, model.StringArray{}
+	for _, r := range rows {
+		total, local, remote := &h.MentionedUserIds, &h.MentionedLocalUserIds, &h.MentionedRemoteUserIds
+		if r.Kind == hashtagUserKindAttached {
+			total, local, remote = &h.AttachedUserIds, &h.AttachedLocalUserIds, &h.AttachedRemoteUserIds
+		}
+		*total = append(*total, r.UserID)
+		if r.IsLocal {
+			*local = append(*local, r.UserID)
+		} else {
+			*remote = append(*remote, r.UserID)
+		}
+	}
+	return h
+}
+
 // cleanupHashtag removes a hashtag row by name. テスト同士の干渉を防ぐために
 // テスト末尾で必ず呼ぶこと。
 func cleanupHashtag(t *testing.T, name string) {
@@ -32,8 +62,7 @@ func TestHashtagRepository_RecordMention_LocalUser_FreshRow(t *testing.T) {
 
 	require.NoError(t, repo.RecordMention("h_ht_l1", "#htlocal1", user.ID, true))
 
-	got, err := repo.FindByName("#htlocal1")
-	require.NoError(t, err)
+	got := findHashtagWithUsers(t, repo, "#htlocal1")
 	assert.Equal(t, "#htlocal1", got.Name)
 	assert.Equal(t, 1, got.MentionedUsersCount)
 	assert.Equal(t, 1, got.MentionedLocalUsersCount)
@@ -51,8 +80,7 @@ func TestHashtagRepository_RecordMention_RemoteUser_FreshRow(t *testing.T) {
 
 	require.NoError(t, repo.RecordMention("h_ht_r1", "#htremote1", user.ID, false))
 
-	got, err := repo.FindByName("#htremote1")
-	require.NoError(t, err)
+	got := findHashtagWithUsers(t, repo, "#htremote1")
 	assert.Equal(t, 1, got.MentionedUsersCount)
 	assert.Equal(t, 0, got.MentionedLocalUsersCount)
 	assert.Equal(t, 1, got.MentionedRemoteUsersCount)
@@ -69,8 +97,7 @@ func TestHashtagRepository_RecordMention_Idempotent(t *testing.T) {
 	require.NoError(t, repo.RecordMention("h_ht_idem1", "#htidem", user.ID, true))
 	require.NoError(t, repo.RecordMention("h_ht_idem2", "#htidem", user.ID, true))
 
-	got, err := repo.FindByName("#htidem")
-	require.NoError(t, err)
+	got := findHashtagWithUsers(t, repo, "#htidem")
 	assert.Equal(t, 1, got.MentionedUsersCount, "duplicate mention should not double-count")
 	assert.Equal(t, 1, got.MentionedLocalUsersCount)
 	assert.Equal(t, model.StringArray{user.ID}, got.MentionedUserIds)
@@ -91,8 +118,7 @@ func TestHashtagRepository_RecordMention_MultipleUsers(t *testing.T) {
 	require.NoError(t, repo.RecordMention("h_ht_m2", "#htmix", u2.ID, true))
 	require.NoError(t, repo.RecordMention("h_ht_m3", "#htmix", u3.ID, false))
 
-	got, err := repo.FindByName("#htmix")
-	require.NoError(t, err)
+	got := findHashtagWithUsers(t, repo, "#htmix")
 	assert.Equal(t, 3, got.MentionedUsersCount)
 	assert.Equal(t, 2, got.MentionedLocalUsersCount)
 	assert.Equal(t, 1, got.MentionedRemoteUsersCount)
@@ -109,8 +135,7 @@ func TestHashtagRepository_RecordAttach_FreshRow(t *testing.T) {
 
 	require.NoError(t, repo.RecordAttach("h_ht_a1", "#htattach1", user.ID, true))
 
-	got, err := repo.FindByName("#htattach1")
-	require.NoError(t, err)
+	got := findHashtagWithUsers(t, repo, "#htattach1")
 	assert.Equal(t, 1, got.AttachedUsersCount)
 	assert.Equal(t, 1, got.AttachedLocalUsersCount)
 	assert.Equal(t, model.StringArray{user.ID}, got.AttachedLocalUserIds)
@@ -128,8 +153,7 @@ func TestHashtagRepository_RecordAttach_Idempotent(t *testing.T) {
 	require.NoError(t, repo.RecordAttach("h_ht_aid1", "#htattachidem", user.ID, true))
 	require.NoError(t, repo.RecordAttach("h_ht_aid2", "#htattachidem", user.ID, true))
 
-	got, err := repo.FindByName("#htattachidem")
-	require.NoError(t, err)
+	got := findHashtagWithUsers(t, repo, "#htattachidem")
 	assert.Equal(t, 1, got.AttachedUsersCount)
 }
 
@@ -147,8 +171,7 @@ func TestHashtagRepository_RecordDetach(t *testing.T) {
 
 	// u1 を detach → count 2->1、u1 だけ配列から消える。
 	require.NoError(t, repo.RecordDetach("#htdetach", u1.ID, true))
-	got, err := repo.FindByName("#htdetach")
-	require.NoError(t, err)
+	got := findHashtagWithUsers(t, repo, "#htdetach")
 	assert.Equal(t, 1, got.AttachedUsersCount)
 	assert.Equal(t, 1, got.AttachedLocalUsersCount)
 	assert.Equal(t, model.StringArray{u2.ID}, got.AttachedLocalUserIds)
@@ -165,8 +188,7 @@ func TestHashtagRepository_RecordDetach_Idempotent(t *testing.T) {
 	// 二重 detach: 1 回目で 0、2 回目は list に居ないので no-op。
 	require.NoError(t, repo.RecordDetach("#htdetachidem", u.ID, true))
 	require.NoError(t, repo.RecordDetach("#htdetachidem", u.ID, true))
-	got, err := repo.FindByName("#htdetachidem")
-	require.NoError(t, err)
+	got := findHashtagWithUsers(t, repo, "#htdetachidem")
 	assert.Equal(t, 0, got.AttachedUsersCount)
 	assert.Empty(t, []string(got.AttachedLocalUserIds))
 
@@ -190,8 +212,7 @@ func TestHashtagRepository_RecordMention_ConcurrentInsert(t *testing.T) {
 	// 違う id を渡しても既存行が選ばれて count++ される
 	require.NoError(t, repo.RecordMention("h_ht_late", "#htrace", user.ID, true))
 
-	got, err := repo.FindByName("#htrace")
-	require.NoError(t, err)
+	got := findHashtagWithUsers(t, repo, "#htrace")
 	assert.Equal(t, "h_ht_pre", got.ID, "existing row id is preserved")
 	assert.Equal(t, 1, got.MentionedUsersCount)
 }
@@ -221,8 +242,7 @@ func TestHashtagRepository_RecordMention_RowDeletedBeforeLock(t *testing.T) {
 	require.NoError(t, repo.RecordMention("h_ht_vanish_new", "#htvanish", user.ID, true))
 	assert.Equal(t, 1, deletes)
 
-	got, err := repo.FindByName("#htvanish")
-	require.NoError(t, err)
+	got := findHashtagWithUsers(t, repo, "#htvanish")
 	assert.Equal(t, "h_ht_vanish_new", got.ID)
 	assert.Equal(t, 1, got.MentionedUsersCount)
 	assert.Equal(t, model.StringArray{user.ID}, got.MentionedUserIds)

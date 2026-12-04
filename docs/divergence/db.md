@@ -10,13 +10,14 @@
 
 もう 1 つは、インスタンスごとのチャートのリクエスト数 (`__chart__instance` / `__chart_day__instance` の `___requests_failed` / `___requests_succeeded` / `___requests_received`) で、本家の `smallint` (`range: 'small'`) を `000138` で `integer` に広げた (#3873)。本家は 32767 が上限で、大きなサーバーとの間の 1 日の数が頭打ちになる。上限で止める処理 (本家 2026.9.1) は Elythia にもあり、上限が `integer` の範囲になっただけで、API の応答の形は変わらない。TS へ戻したときの扱いは [TS版からの移行](../migration-from-ts.md#misskey-tsへのロールバック) にある。
 
-### 2-1. Elythia 独自テーブル (25)
+### 2-1. Elythia 独自テーブル (26)
 
 | テーブル | 由来 | 理由 |
 |---|---|---|
 | `user_keypair_extra` | Elythia 独自 | local user の Ed25519 鍵ペア。既存 `user_keypair` (RSA) を touch せず別テーブルに分離し、**TS へ swap back しても壊れない**設計 |
 | `user_publickey_extra` | Elythia 独自 | remote user の追加公開鍵。actor JSON の `assertionMethod[]` (FEP-521a Multikey) を keyId 単位で保持 |
 | `antenna_note_unread` | Elythia 独自 | per-user per-note の antenna 未読 |
+| `hashtag_user` | Elythia 独自 | ハッシュタグを使った利用者の一覧 (`kind` 0 がノートで使った、1 がプロフィールに書いた。`isLocal` はローカルの数に数えたか)。本家は `hashtag` の行の配列 (`mentionedUserIds` など 6 本) に持ち、新しい利用者のたびに配列を丸ごと書き直していた。人気のタグで書き込みが利用者数に比例し、その間ずっと行を握って同じタグの処理を待たせるので、別の表に分けた (#4333)。配列の列は残し、`000192` の時点の中身から移した後は書かない。TS へ戻すと数が膨らむ ([migration-from-ts.md](../migration-from-ts.md#戻らなくなったもの)) |
 | `channel_note_unread` | Elythia 独自 | channel follower の未読追跡に使っていた。既読にする経路が無く行が増え続け、`/api/i` の `hasUnreadChannel` も一度 true になると戻らなかったので、#4328 で書くのも読むのもやめた (`hasUnreadChannel` は本家と同じく常に false)。表と索引は残し、行は `000152` で消した。表を落とすかは後のリリースで決める |
 | `chunked_upload_session` | Elythia 独自 | 分割アップロード (#2313) の進行中セッション。S3 の `UploadId` はここでだけ保持しクライアントには露出しない。`user` への FK は張らない — CASCADE で行だけ消えると `AbortMultipartUpload` されない未完了マルチパートアップロードが孤児として課金され続けるため、期限切れ GC に回収させる |
 | `emoji_application` | Elythia 独自 | カスタム絵文字の登録申請 (#2934)。**承認までは `emoji` 行を作らない** — 承認待ちを `emoji` に隠し列で持たせると、TS へ切り替えた瞬間に未承認の絵文字が全部有効になる (TS は Elythia 独自の列を知らない)。`signup_application` (#2555) が `user` に対して採ったのと同じ形。`kind` 列は自作画像 (`own`) とリモート絵文字の取り込み (`remote`、#2935) で 1 テーブルを共有するために持つ — 審査する側が見る場所を 2 つに増やさないため。`remote` では `fileId` ではなく `remoteHost` / `remoteName` が素材を指す。`user` / `drive_file` / `emoji` への FK は張らない (`signup_application` と同じ方針)。**純正へは還元できない行** (申請という概念自体が upstream に無い)。 |

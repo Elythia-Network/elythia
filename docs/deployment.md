@@ -824,7 +824,7 @@ worker 数は既定値がキューごとに違い、`stuck 検出` は**キュ�
 
 ```
   ok    config.url   https://example.com
-  ok    database     接続 ok / migration version 191
+  ok    database     接続 ok / migration version 192
   ok    database-health dead tuple と VACUUM に問題なし (122 テーブル)
   ok    pg-stat-statements 使っていない (shared_preload_libraries に無い)
   ok    root user    meta.rootUserId 設定済み
@@ -2041,11 +2041,12 @@ docker compose run --rm --no-deps --entrypoint /app/elythia app backfill channel
 
 ### `backfill hashtag-mentions` — 公開範囲を限ったノートだけで使われたタグの利用者を外す
 
-ハッシュタグの利用者 (`hashtag` の `mentioned{,Local,Remote}UserIds` と各数) は、本家と同じく
+ハッシュタグの利用者 (`000192` からは `hashtag_user` の `kind` 0 の行と、`hashtag` の `mentioned{,Local,Remote}UsersCount`。#4333) は、本家と同じく
 public / home のノートだけから積む。それより前の版は、フォロワー限定・宛先指定のノートからも積んでいた。
 このバッチは、フォロワー限定・宛先指定でタグの付いたノートを id の順に読み、「作者 × タグ」の組ごとに、
-その作者に同じタグの public / home のノートが無ければ、利用者の配列と数から外す。利用者が誰も残らず、
-プロフィールのタグ (`attached*`) にも使われていない行は、名前ごと消す。
+その作者に同じタグの public / home のノートが無ければ、利用者の一覧 (`hashtag_user`) と数から外す。
+利用者が誰も残らず、プロフィールのタグ (`hashtag_user` の `kind` 1) にも使われていない行は、名前ごと消す。
+`hashtag` の配列の列 (`mentionedUserIds` など) は `000192` から書かないので、結果は `hashtag_user` で確かめる。
 
 本家は利用者を足すだけで、ノートを消しても引かない。このため、いまあるノートから全体を作り直すことは
 しない (消したノートの分まで落ちてしまう)。public / home のノートを消していて、公開範囲を限ったノートだけが

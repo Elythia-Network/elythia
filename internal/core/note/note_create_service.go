@@ -196,7 +196,7 @@ type ChartHook interface {
 }
 
 // HashtagHook is invoked after a note has been persisted so the hashtag
-// subsystem can record mentionedUsersCount / mentionedUserIds (#680)。
+// subsystem can record mentionedUsersCount and its users (hashtag_user) (#680, #4333)。
 // 各 tag に対して per-user dedup された upsert を実行する。失敗は best-effort
 // で握り潰す (note 作成自体は成功扱い)。
 //

@@ -184,7 +184,7 @@ func (s *Server) buildCore(w *wiring, idGen id.Generator, roleService *corerole.
 	// notes/featured・users/featured-notes が読む。upstream と同じ default Redis。
 	featuredService := corefeatured.NewService(s.redis.Default)
 	// Hashtag service: ノート作成 (local / federation 両経路) で hashtag table の
-	// mentionedUsersCount / mentionedUserIds を更新する (#680)。/api/hashtags/list
+	// mentionedUsersCount と利用者の一覧 (hashtag_user、#4333) を更新する (#680)。/api/hashtags/list
 	// 等の trends ranking はこの集計を見るので、未配線だと空集合のままになる。
 	hashtagService := corehashtag.NewService(hashtagRepo, idGen)
 	// moderation log (#1548 / #1765)。admin / announcement / gallery / flash と、moderator の

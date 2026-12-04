@@ -154,7 +154,7 @@ func (r *Resolver) UpdateRemoteQuestion(object json.RawMessage, actorURI string)
 //     `emoji` / hashtag の行が作られ、**`emoji` と hashtag は既存行も書き換わる**
 //     — `upsertEmojis` は同名 + 同 host の行の `originalUrl` / `publicUrl` /
 //     `uri` / `license` を上書きし、`hashtagHook.OnNoteCreated` は
-//     `mentionedUserIds` への append と count++ を撃つ。`drive_file` だけは
+//     利用者の一覧 (`hashtag_user`) への追加と count++ を撃つ。`drive_file` だけは
 //     URI で dedup するので新規作成のみ
 func (r *Resolver) UpdateRemoteNote(body []byte, actorURI string, inboundSourceHost ...string) (*model.Note, error) {
 	if r.noteRepo == nil {
