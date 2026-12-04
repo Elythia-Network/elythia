@@ -102,10 +102,12 @@ db:
   #disableCache: true
 
   # Connection pool tuning (mk-go specific)
-  #maxOpenConns: 25
-  #maxIdleConns: 5
-  #connMaxLifetime: 1800
-  #connMaxIdleTime: 300
+  # 値は既定(internal/db/db.go)。プロセス1つが張る接続の上限で、レプリカにも同じ値が
+  # 効く。合計とPostgreSQLのmax_connectionsの関係はdocs/deployment.mdの「接続の数」。
+  #maxOpenConns: 25       # 既定25(Elythiaの値。database/sqlの既定は無制限)
+  #maxIdleConns: 25
+  #connMaxLifetime: 300   # 秒
+  #connMaxIdleTime: 300   # 秒
 
   # PostgreSQL's JIT (Elythia specific). By default Elythia turns JIT off on
   # its connections by sending "options=-c jit=off" at startup. Set to true to

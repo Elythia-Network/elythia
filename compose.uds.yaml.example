@@ -47,6 +47,12 @@ services:
     # track_utility=off は、パスワードを含む文 (ALTER ROLE ... PASSWORD など) を
     # 値ごと記録しないため。手順と読み方は docs/deployment.md の「pg_stat_statements」。
     # command: ["postgres", "-c", "shared_preload_libraries=pg_stat_statements", "-c", "pg_stat_statements.track_utility=off"]
+    # PostgreSQLの設定の目安(docs/deployment.mdの「PostgreSQLの設定の目安」)。
+    # 既定はshared_buffers 128MB、/dev/shm 64MB。メモリに余裕があれば、次のように
+    # 上げる(メモリ4GBをPostgreSQLに使わせる例。値はPostgreSQLに使わせるメモリの
+    # 1/4と3/4で計算し直す。メモリの少ない機械では既定のままでよい)。command:は1つにまとめる。
+    # shm_size: 256mb
+    # command: ["postgres", "-c", "shared_buffers=1GB", "-c", "effective_cache_size=3GB", "-c", "random_page_cost=1.1"]
     environment:
       POSTGRES_DB: mkgo
       POSTGRES_USER: mkgo

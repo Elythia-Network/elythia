@@ -285,9 +285,11 @@ db:
   #  connectionTimeoutMillis: 10000
 
   # Connection pool tuning (mk-go specific; Misskey TS does not expose these)
-  #maxOpenConns: 25       # default: GORM/database/sql の既定値
-  #maxIdleConns: 5
-  #connMaxLifetime: 1800  # 秒
+  # 値は既定(internal/db/db.go)。プロセス1つが張る接続の上限で、レプリカにも同じ値が
+  # 効く。合計とPostgreSQLのmax_connectionsの関係はdocs/deployment.mdの「接続の数」。
+  #maxOpenConns: 25       # 既定25(Elythiaの値。database/sqlの既定は無制限)
+  #maxIdleConns: 25
+  #connMaxLifetime: 300   # 秒
   #connMaxIdleTime: 300   # 秒
 
   # PostgreSQL's JIT (Elythia specific). By default Elythia turns JIT off on
