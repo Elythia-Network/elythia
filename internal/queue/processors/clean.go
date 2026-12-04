@@ -64,6 +64,11 @@ type (
 	BubbleVersusRecordPruner interface {
 		DeleteExpired(cutoff time.Time) (int64, error)
 	}
+	// DeletedUserChartPurger removes the per-user chart rows of deleted users
+	// (repository.DeletedUserChartPurger, #4335).
+	DeletedUserChartPurger interface {
+		PurgeDeletedUserCharts(ctx context.Context) (int64, error)
+	}
 )
 
 const (
@@ -124,6 +129,7 @@ type CleanProcessor struct {
 	pending          PendingSignupPruner
 	ipLookupLog      IPLookupLogPruner
 	bubbleVersus     BubbleVersusRecordPruner
+	userCharts       DeletedUserChartPurger
 }
 
 // SetIPLookupLogPruner wires the IP lookup audit retention (#3106).
@@ -137,6 +143,13 @@ func (p *CleanProcessor) SetIPLookupLogPruner(pr IPLookupLogPruner) { p.ipLookup
 // grow; nil makes the sub-task a no-op.
 func (p *CleanProcessor) SetBubbleVersusRecordPruner(pr BubbleVersusRecordPruner) {
 	p.bubbleVersus = pr
+}
+
+// SetDeletedUserChartPurger wires the removal of the per-user chart rows of
+// deleted users (#4335). Like the other setters it keeps the constructor from
+// growing; nil makes the sub-task a no-op.
+func (p *CleanProcessor) SetDeletedUserChartPurger(pr DeletedUserChartPurger) {
+	p.userCharts = pr
 }
 
 // SetOutdatedFederatedGameCanceler wires the notification of the remote side
@@ -209,6 +222,17 @@ func (p *CleanProcessor) Handle(ctx context.Context, _ driver.Task) error {
 			slog.Warn("clean: prune bubble game versus records failed", "err", err)
 		} else if n > 0 {
 			slog.Info("clean: pruned bubble game versus records", "count", n)
+		}
+	}
+
+	if p.userCharts != nil {
+		// 失敗した表があっても、他の表で消せた分は数に入る (エラーと一緒に返る)。
+		n, err := p.userCharts.PurgeDeletedUserCharts(ctx)
+		if err != nil {
+			slog.Warn("clean: purge per-user charts of deleted users failed", "err", err)
+		}
+		if n > 0 {
+			slog.Info("clean: purged per-user charts of deleted users", "count", n)
 		}
 	}
 

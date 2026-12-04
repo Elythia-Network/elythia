@@ -163,9 +163,9 @@ func (s *Scheduler) RegisterResendQuoteRequestsJob() error {
 }
 
 // RegisterCleanJob registers the daily generic clean cron (#1563) at 00:00,
-// mirroring upstream `clean`. user_ip 90 日 prune / 期限切れ
-// role_assignment 削除 / reversi outdated game 削除を processors.CleanProcessor
-// が行う。
+// mirroring upstream `clean`. 中身は processors.CleanProcessor にあり、user_ip 90 日
+// prune / 期限切れ role_assignment 削除 / reversi outdated game 削除のほか、
+// 消した利用者の利用者別のチャートの行の削除 (#4335) なども行う。
 func (s *Scheduler) RegisterCleanJob() error {
 	return s.register("0 0 * * *", TaskTypeClean, nil,
 		driver.WithQueue(MaintenanceQueueName),
