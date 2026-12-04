@@ -264,8 +264,9 @@ type NoteRepository interface {
 	//
 	// filter の withRenotes / includeMyRenotes / includeRenotedMyNotes /
 	// includeLocalRenotes / withFiles は applyTimelineFilter で他 timeline と同じ
-	// SQL を適用する (#1498, upstream getFromDb と一致)。muting / WithReplies は
-	// user-list-timeline では使わない (返信は上記 per-member 経路、muting は対象外)。
+	// SQL を適用する (#1498, upstream getFromDb と一致)。muting などの base-filter は
+	// handler が filter に積む (#1681)。WithReplies は使わない (返信は上記の
+	// per-member 経路)。
 	ListByUserList(listID string, limit int, sinceID, untilID string, filter model.TimelineDBFilter) ([]*model.Note, error)
 	// CountReplyTargets returns the users that userID most frequently replies
 	// to, ordered by reply count descending. Used by
@@ -1554,8 +1555,8 @@ func applyTimelineFilter(q *gorm.DB, f model.TimelineDBFilter) *gorm.DB {
 		q = q.Where(`(`+cond+`)`, args...)
 	}
 	if f.IncludeMyRenotes != nil && !*f.IncludeMyRenotes && f.ViewerID != "" {
-		// "userId" は JOIN を持つ呼び出し元 (ListByUserList の user_list_membership)
-		// で membership.userId と衝突するため "note". で修飾する (#1498)。
+		// "userId" は ListByUserList で外側の user_list_membership m.userId が見える
+		// (LATERAL、#4332) ので、取り違えないよう "note". で修飾する (#1498)。
 		q = q.Where(`NOT (`+pureRenoteCondSQL+` AND "note"."userId" = ?)`, f.ViewerID)
 	}
 	if f.IncludeRenotedMyNotes != nil && !*f.IncludeRenotedMyNotes && f.ViewerID != "" {
@@ -1632,8 +1633,9 @@ func applyTimelineFilter(q *gorm.DB, f model.TimelineDBFilter) *gorm.DB {
 		// 同じ一覧を使うので、2 つの経路の結果が揃う。
 		//
 		// IN (?, ?, ...) に展開せず配列 1 つで渡すのは、件数ごとに別の文になって
-		// prepared statement が増えないようにするため。"userId" は JOIN 併用時の
-		// 曖昧性回避のため "note". で修飾する (#1498)。
+		// prepared statement が増えないようにするため。"userId" は ListByUserList で
+		// 外側の user_list_membership m.userId が見える (LATERAL、#4332) ので、
+		// 取り違えないよう "note". で修飾する (#1498)。
 		muted := pgarray.StringArray(f.MutedUserIDs)
 		q = q.Where(
 			`"note"."userId" <> ALL(?::varchar[]) AND ("renoteUserId" IS NULL OR "renoteUserId" <> ALL(?::varchar[])) AND ("replyUserId" IS NULL OR "replyUserId" <> ALL(?::varchar[]))`,
@@ -2069,8 +2071,8 @@ func (r *noteRepository) DeleteByUserBatch(userID string, batchSize int) (int64,
 }
 
 // ListByUserList returns notes authored by members of the given user list
-// with keyset pagination via paginationOrder. user_list_membership テーブルと
-// INNER JOIN してメンバーのノートだけを返す。channel ノートは除外する (TS互換)。
+// with keyset pagination via paginationOrder. user_list_membership の各メンバーの
+// ノートを LATERAL で新しい順に引いて並べ直す (#4332)。channel ノートは除外する (TS互換)。
 func (r *noteRepository) ListByUserList(listID string, limit int, sinceID, untilID string, filter model.TimelineDBFilter) ([]*model.Note, error) {
 	if limit <= 0 {
 		limit = 10
@@ -2078,16 +2080,25 @@ func (r *noteRepository) ListByUserList(listID string, limit int, sinceID, until
 	// #1452 (visibility) / #1496 (reply) push-down は viewer ID を使う。旧 viewerID
 	// 引数を filter.ViewerID に畳み込んだ (#1498)。
 	viewerID := filter.ViewerID
-	q := r.db.
-		Joins(`INNER JOIN "user_list_membership" m ON m."userId" = "note"."userId" AND m."userListId" = ?`, listID).
+	// メンバーごとに新しい順に上から引き(内側)、最後に並べ直す(外側)形にする
+	// (#4332)。以前はnoteとuser_list_membershipをJOINしてid順にLIMITしていたが、
+	// pgxは文を接続ごとに準備して使い回すので、同じ接続の6回目からPostgreSQLが
+	// 引数に依らない共通の計画(generic plan)に切り替える。この問い合わせでは共通の
+	// 計画が選ばれ、それはメンバーの全ノートを引いて並べ替える(メンバー100人で
+	// 228ms)。メンバーごとに上から引く形は、共通の計画でも同じ形になり、費用は
+	// メンバーの数に比例してノートの総数には比例しない(同じ条件で約6ms)。
+	// 条件は内側に置く。内側からはLATERALで外側のm(user_list_membership)が見える。
+	q := r.db.Model(&model.Note{}).
+		Where(`"note"."userId" = m."userId"`).
 		Where(`"note"."channelId" IS NULL`)
 	// visibility push-down: handler の post-fetch FilterVisible を SQL へ移し、
 	// LIMIT 前に絞ることで under-fill と followers 判定 N+1 を解消する (#1452)。
 	// 条件は FilterVisible (= CanSeeNote) と等価: public/home は常時、followers は
 	// viewer が author 本人か follow 済みのときだけ。specified は list timeline には
 	// 含めない既存挙動を維持する (DM 非表示 / upstream 準拠)。
-	// JOIN した user_list_membership m も "userId" 列を持つため、note 側の列は
-	// "note". で修飾して曖昧性を回避する。
+	// 内側からは LATERAL で外側の user_list_membership m が見えるので、note 側の列は
+	// "note". で修飾しておく (修飾しない列も内側の note に先に解決されるが、読み手が
+	// 取り違えないため)。
 	if viewerID == "" {
 		q = q.Where(`"note"."visibility" IN ('public','home')`)
 	} else {
@@ -2113,8 +2124,8 @@ func (r *noteRepository) ListByUserList(listID string, limit int, sinceID, until
 	// reply 内包: user_list_membership.withReplies を尊重して返信を出し分ける
 	// (#1496, upstream user-list-timeline getFromDb と一致)。返信でない / 自己への
 	// 返信 / viewer 宛ての返信 / メンバーが withReplies=ON のときだけ返信を含め、
-	// それ以外 (第三者宛ての返信) は既定で除外する。withReplies 列は JOIN した
-	// membership 由来なので m. で参照する。
+	// それ以外 (第三者宛ての返信) は既定で除外する。withReplies 列は外側の
+	// membership (LATERAL で見える m) 由来なので m. で参照する。
 	// upstream は各 OR 分岐に `replyId IS NOT NULL AND` ガードを付けるが、非返信は
 	// 先頭の `replyId IS NULL` 分岐が必ず拾うため、後続分岐のガードは冗長で省ける
 	// (replyId NOT NULL の reply にのみ replyUserId / withReplies 条件が効く)。
@@ -2138,8 +2149,15 @@ func (r *noteRepository) ListByUserList(listID string, limit int, sinceID, until
 	// は handler が filter に積むので applyTimelineFilter がここで適用する
 	// (#1681、upstream user-list-timeline の generateBaseNoteFilteringQuery 相当)。
 	q = applyTimelineFilter(q, filter)
+	q = q.Order(paginationOrder(sinceID, untilID, `"note"."id"`)).Limit(limit)
 	var notes []*model.Note
-	if err := q.Order(paginationOrder(sinceID, untilID, `"note"."id"`)).Limit(limit).Find(&notes).Error; err != nil {
+	if err := r.db.Table(`"user_list_membership" m`).
+		Select(`n.*`).
+		Joins(`CROSS JOIN LATERAL (?) n`, q).
+		Where(`m."userListId" = ?`, listID).
+		Order(paginationOrder(sinceID, untilID, `n."id"`)).
+		Limit(limit).
+		Find(&notes).Error; err != nil {
 		return nil, err
 	}
 	return r.hydrate(notes)
