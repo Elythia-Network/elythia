@@ -233,8 +233,8 @@ func TestDriveFileRepository_FindByAnyURL(t *testing.T) {
 // indexes (migration 000059-000061) are created and actually usable for the
 // FindByAnyURL OR-equality query. testutil.ApplyMigrations は migration の
 // エラーを swallow するため、これらが落ちても CI は沈黙し drive_file 肥大に
-// 比例して静かに性能退行する。000054/000055 の GIN index guard
-// (TestNoteRepository_MentionsFileIdsGINIndexes) と同じ regression guard。
+// 比例して静かに性能退行する。note の配列の GIN index の guard
+// (TestNoteArrayQueries_UsePartialIndexes) と同じ regression guard。
 func TestDriveFileRepository_URLIndexes(t *testing.T) {
 	// 1. index が存在すること (CONCURRENTLY migration が適用されたことの確認
 	//    も兼ねる)。nullable 列の 2 本は部分 index (WHERE IS NOT NULL) で

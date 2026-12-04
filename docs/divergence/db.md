@@ -89,7 +89,7 @@
 | `user.tags` の GIN | upstream は btree (`@Index()`) で配列 containment に効かないため GIN に変更 |
 | `drive_file(uri)` | upstream にも index がある。Elythia の差分は **partial (`WHERE uri IS NOT NULL`) にしている点と index 名** |
 | `note.uri` UNIQUE | upstream にも UNIQUE がある。差分は **partial にしている点と index 名** |
-| `note.tags` / `note.mentions` / `note.fileIds` の GIN | **upstream にも同じ GIN がある** (`IDX_NOTE_TAGS` / `IDX_NOTE_MENTIONS` / `IDX_NOTE_FILE_IDS`)。Elythia は名前だけが違う (`IDX_note_tags` / `IDX_note_mentions` / `IDX_note_fileIds` — case に加え `fileIds` は語区切りも異なる) |
+| `note.tags` / `note.mentions` / `note.fileIds` / `note.visibleUserIds` の GIN | **upstream は全体の GIN** (`IDX_NOTE_TAGS` / `IDX_NOTE_MENTIONS` / `IDX_NOTE_FILE_IDS` / `IDX_NOTE_VISIBLE_USER_IDS`)。Elythia は空でない配列だけの部分 index (`IDX_note_<列>_nonempty`、`WHERE cardinality(<列>) > 0`、#4331) で、問い合わせも同じ条件を書く。以前の Elythia の全体の GIN (`IDX_note_tags` / `IDX_note_mentions` / `IDX_note_fileIds`) と本家の名前の全体の GIN は、`000185`〜`000191` で落とした |
 
 #### index 命名の非対称と、その解消 (#2246)
 
@@ -110,6 +110,8 @@ Misskey TS 2026.7.0 が作った DB に Elythia の全 migration を適用した
 新規に同型の重複を作らないよう、`TestIndexNaming_NoNewUpstreamDuplicates` が CI で検出する。upstream に同内容の index があるなら **upstream の index 名をそのまま使う** (`000058_channel_muting_expires_at.up.sql` が前例)。
 
 `000157`〜`000179` (#4330) は、Elythia の問い合わせが使わない upstream 由来の index と、複合 index の先頭と重なる単独列の index を落とす。TS 生まれの DB では、投稿や受信のたびの `user` の更新が `"updatedAt"` の index のせいで HOT 更新にならないなど、書き込みのたびに使わない index を更新していた。落とした index については、TS 生まれの DB と Elythia 生まれの DB のどちらにも無い形に揃う (ほかの本家だけの index は残る)。どれも down で同じ定義に作り直せる。一覧と理由は各 migration のコメントと [migration-from-ts.md](../migration-from-ts.md#破壊的なマイグレーション) にある。
+
+`000180`〜`000191` (#4331) は、`note` の `fillfactor` を 90 にし (リアクションなどの更新を HOT 更新にするため)、配列の 4 列の GIN を空でない配列だけの部分 index (`IDX_note_<列>_nonempty`、`WHERE cardinality(<列>) > 0`) に置き換える。本家の GIN は空の配列の行も持ち、ノートの挿入のたびに書いていた。Elythia の問い合わせは同じ条件を書く。TS の問い合わせはこの条件を書かないので、TS へ戻すときは全体の GIN を作り直す ([migration-from-ts.md](../migration-from-ts.md) の切り戻しの節)。
 
 #### migration の冪等性
 

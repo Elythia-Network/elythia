@@ -24,7 +24,7 @@ type HashtagMentionsBackfillResult struct {
 const hashtagMentionCondition = `"name" = ? AND ? = ANY("mentionedUserIds")
   AND NOT EXISTS (
     SELECT 1 FROM "note" n
-    WHERE n."userId" = ? AND n."tags" @> ARRAY[?]::varchar[] AND n."visibility" IN ('public', 'home')
+    WHERE n."userId" = ? AND cardinality(n."tags") > 0 AND n."tags" @> ARRAY[?]::varchar[] AND n."visibility" IN ('public', 'home')
   )`
 
 // hashtagMentionArgs returns the values for hashtagMentionCondition.

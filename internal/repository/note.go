@@ -1311,11 +1311,14 @@ func (r *noteRepository) ListMentions(userID, visibility string, following bool,
 	//
 	// 両枝とも containment 演算子 `@>` で書く: `scalar = ANY(array)` は GIN を使えず、
 	// `array @> ARRAY[scalar]` だけが GIN index 対象になる。viewer は単一要素なので
-	// 論理的に等価で、将来 visibleUserIds に GIN index を足せば mentions 枝
-	// (IDX_note_mentions, #1427) と揃って planner が BitmapOr で両枝 index 利用できる
-	// (#1484 review)。
+	// 論理的に等価で、両枝ともGINの部分index(IDX_note_mentions_nonempty /
+	// IDX_note_visibleUserIds_nonempty、#4331)を使い、plannerはBitmapOrで両方を引ける。
+	//
+	// それぞれの枝にcardinality(...) > 0を付けるのは、GINのindexが空でない配列だけの
+	// 部分index(#4331)なため。@> ARRAY[x]が真なら配列は空でないが、plannerはそれを
+	// 導けないので、同じ条件を書かないと部分indexを使えず、noteを全部読む。
 	q := r.db.
-		Where(`(mentions @> ARRAY[?]::varchar[] OR "visibleUserIds" @> ARRAY[?]::varchar[])`, userID, userID)
+		Where(`((cardinality(mentions) > 0 AND mentions @> ARRAY[?]::varchar[]) OR (cardinality("visibleUserIds") > 0 AND "visibleUserIds" @> ARRAY[?]::varchar[]))`, userID, userID)
 	// visibility push-down: mention 対象 (= viewer = userID) が CanSeeNote で
 	// 見られる note のみ返す。mentions 配列は本文の @user パース結果で specified
 	// の visibleUserIds とは独立なので、これが無いと followers/specified note を
@@ -1392,7 +1395,8 @@ func (r *noteRepository) SearchByTag(tagGroups [][]string, viewerID string, limi
 		for i := range clean {
 			ph[i] = "?"
 		}
-		conds = append(conds, "tags @> ARRAY["+strings.Join(ph, ",")+"]::varchar[]")
+		// cardinality(tags) > 0はGINの部分index(#4331)を使うための条件。
+		conds = append(conds, "(cardinality(tags) > 0 AND tags @> ARRAY["+strings.Join(ph, ",")+"]::varchar[])")
 		for _, t := range clean {
 			args = append(args, t)
 		}
@@ -1461,7 +1465,8 @@ func (r *noteRepository) ListByFileID(fileID, sinceID, untilID string, limit int
 	if limit > 100 {
 		limit = 100
 	}
-	q := r.db.Where(`"fileIds" @> ARRAY[?]::varchar[]`, fileID)
+	// cardinality("fileIds") > 0はGINの部分index(#4331)を使うための条件。
+	q := r.db.Where(`cardinality("fileIds") > 0 AND "fileIds" @> ARRAY[?]::varchar[]`, fileID)
 	if sinceID != "" {
 		q = q.Where(`"id" > ?`, sinceID)
 	}

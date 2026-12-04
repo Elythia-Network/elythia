@@ -824,7 +824,7 @@ worker 数は既定値がキューごとに違い、`stuck 検出` は**キュ�
 
 ```
   ok    config.url   https://example.com
-  ok    database     接続 ok / migration version 179
+  ok    database     接続 ok / migration version 191
   ok    database-health dead tuple と VACUUM に問題なし (122 テーブル)
   ok    pg-stat-statements 使っていない (shared_preload_libraries に無い)
   ok    root user    meta.rootUserId 設定済み
@@ -1473,7 +1473,7 @@ upstream以外の設定はTCP構成と同じ。同梱の`deploy/uds/nginx/mkgo.c
 
 既存のMisskey (TypeScript版)からの移行手順は[TS版からの移行ガイド](migration-from-ts.md)を参照。
 
-ElythiaはTS版のPostgreSQL/Redisをそのまま引き継いで起動できる。設定の`id`をTS版と揃えること、`migrate up`の前にバックアップを取ることなどの条件は移行ガイドにある。TS版へ戻すことは保証しない (#3191)。マイグレーションはTS版テーブルに対して原則追加のみだが、例外が 46 件ある ([TS版からの移行](migration-from-ts.md#破壊的なマイグレーション))。
+ElythiaはTS版のPostgreSQL/Redisをそのまま引き継いで起動できる。設定の`id`をTS版と揃えること、`migrate up`の前にバックアップを取ることなどの条件は移行ガイドにある。TS版へ戻すことは保証しない (#3191)。マイグレーションはTS版テーブルに対して原則追加のみだが、例外が 54 件ある ([TS版からの移行](migration-from-ts.md#破壊的なマイグレーション))。
 
 ## アップデート
 
@@ -1615,9 +1615,11 @@ SELECT version, dirty FROM schema_migrations;
 
 `000157`〜`000179` (#4330、Elythia が使わない index を落とす) も、`DROP INDEX CONCURRENTLY` を 1 ファイルに 1 本ずつ流す。作るときと同じく書き込みを止めず、下の「始まる前からある transaction の終わりを待つ」と `statement_timeout` / `lock_timeout` の注意も同じく当たる。落とす途中で切られた index は INVALID のまま残るので、流し直せば名前で落ちる。**流す前に、残す側の index (`000123`・`000131`・`000132`・`000140`・`000142` が作るもの) が INVALID になっていないことを下の SQL で確かめる。** INVALID のまま単独列の index を落とすと、その列を引く問い合わせと外部キーの検索が表を全部読む。
 
+`000181`〜`000191` (#4331) は、`note` の配列の 4 列 (`fileIds` / `mentions` / `tags` / `visibleUserIds`) の全体の GIN を、空でない配列だけの部分 index に置き換える。新しい部分 index を作ってから古い index を落とす順なので、索引の無い時間はできない。**ただし、`000181`〜`000184` が途中で失敗して流し直したときは、作りかけ (INVALID) の部分 index を `IF NOT EXISTS` が素通りする。** 失敗して dirty になったら、流し直す前 (`migrate force` の前) に、下の SQL で 4 本の部分 index が INVALID でないことを確かめる (INVALID なら落としてから流し直す)。ただし**旧版を動かしたまま流さない**。旧版の問い合わせは部分 index の条件 (`cardinality(...) > 0`) を書かないので、古い index が落ちた時点から、メンション・ハッシュタグ・添付で引く問い合わせが `note` を全部読む。`000180` は `note` の `fillfactor` を 90 にする設定で、一瞬のロックしか取らない。
+
 `CONCURRENTLY` は書き込みを止めないが、次の点に注意する。
 
-- **migration を流しているあいだ、Elythia は起動しない。** UDS の entrypoint と compose の `migrate` サービスは、migration を流し終えてからサーバーを起動する。作る時間は表の行数に比例する。検証用の DB (ノート 60 万件、`note` の本体 257MB、`note_unread` 10 万行、PostgreSQL 18、キャッシュに載った状態) では、`000123` (チャンネルの部分 index) が 0.34 秒、`000124` (`visibleUserIds` の GIN) が 0.39 秒、`000127` (`note_unread`) が 0.20 秒だった。`000140` は、別の検証用の DB (ノート 200 万件、`note` の本体 333MB、うちチャンネル付き 11.7 万件、PostgreSQL 18.6、キャッシュに載った状態) で 0.53 秒だった。`000141` は、使い捨ての `following` (100 万行、本体 208MB、PostgreSQL 18.6、キャッシュに載った状態) で 0.77 秒だった。`000150` は、使い捨ての `user` (2.2 万行、PostgreSQL 18.6、キャッシュに載った状態) で 0.03 秒だった (index に入るのは凍結・削除の行だけだが、作るときは表を全部読む)。`000155` はノート 60 万件、`000156` は `chat_message` 23 万行 (うち受け取った DM 1.5 万通) の検証用の DB (#4329 の調査、PostgreSQL 18、キャッシュに載った状態) で、それぞれ 0.33 秒と 0.1 秒だった。`000153` / `000154` は測っていない。本番の行数では測っていないので、`SELECT count(*) FROM note;` (`000141`・`000153`・`000154` なら `following`、`000150` なら `"user"`、`000156` なら `chat_message`) で見積もる
+- **migration を流しているあいだ、Elythia は起動しない。** UDS の entrypoint と compose の `migrate` サービスは、migration を流し終えてからサーバーを起動する。作る時間は表の行数に比例する。検証用の DB (ノート 60 万件、`note` の本体 257MB、`note_unread` 10 万行、PostgreSQL 18、キャッシュに載った状態) では、`000123` (チャンネルの部分 index) が 0.34 秒、`000124` (`visibleUserIds` の GIN) が 0.39 秒、`000127` (`note_unread`) が 0.20 秒だった。`000140` は、別の検証用の DB (ノート 200 万件、`note` の本体 333MB、うちチャンネル付き 11.7 万件、PostgreSQL 18.6、キャッシュに載った状態) で 0.53 秒だった。`000141` は、使い捨ての `following` (100 万行、本体 208MB、PostgreSQL 18.6、キャッシュに載った状態) で 0.77 秒だった。`000150` は、使い捨ての `user` (2.2 万行、PostgreSQL 18.6、キャッシュに載った状態) で 0.03 秒だった (index に入るのは凍結・削除の行だけだが、作るときは表を全部読む)。`000155` はノート 60 万件、`000156` は `chat_message` 23 万行 (うち受け取った DM 1.5 万通) の検証用の DB (#4329 の調査、PostgreSQL 18、キャッシュに載った状態) で、それぞれ 0.33 秒と 0.1 秒だった。`000153` / `000154` と `000181`〜`000184` は測っていない (`000181`〜`000184` は `note` の行数で見積もる。部分 index に入るのは空でない配列の行だけだが、作るときは表を全部読む)。本番の行数では測っていないので、`SELECT count(*) FROM note;` (`000141`・`000153`・`000154` なら `following`、`000150` なら `"user"`、`000156` なら `chat_message`) で見積もる
 - **止めずに済ませたいときは、旧版を動かしたまま同じ SQL を先に流してよい。** どれも `IF NOT EXISTS` なので、後で migration が流れたときは名前で何もしない。index を足すだけの migration に限る (旧版のサーバーが、知らない index があっても動くため)
 - **`000126` は、作るあいだ `user` への書き込みを止める。** 止まる時間は `user` の行数に比例する (規模の例: 利用者 22,000 人の DB で 2 本合わせて 50ms)。先に流すなら、書き込みの少ない時間帯にする。**`user` に書き込み中の長い transaction があると、`000126` はその終わりを待ち、待っているあいだも後から来た `user` への書き込みが全て後ろに並ぶ。** 下の `lock_timeout` を 0 にして流すときは、待ちが切られずに続くので、この意味でも書き込みの少ない時間帯を選ぶ
 - **`CONCURRENTLY` は、始まる前からある transaction が全て終わるのを待つ。** 長い transaction (バックアップの `pg_dump` など) が走っていると、その終わりまで進まない。待っているあいだも書き込みは止めないが、migration は終わらない
@@ -1637,7 +1639,7 @@ SELECT version, dirty FROM schema_migrations;
 - **途中で失敗すると、使えない (INVALID の) index が名前ごと残る。** 次に流すと `IF NOT EXISTS` が名前で何もしないので、**使えない index が残ったまま migration が成功扱いになる**。流し直す前に、INVALID の index が無いかを見る
 
   ```sql
-  -- 000123〜000132 (#3590 / #3612)、000140 (#3369)、000141 (#4021)、000142 (#4164)、000150 (#4263)、000153〜000156 (#4329) の index に絞る。別の migration なら、その migration が作る名前に置き換える
+  -- 000123〜000132 (#3590 / #3612)、000140 (#3369)、000141 (#4021)、000142 (#4164)、000150 (#4263)、000153〜000156 (#4329)、000181〜000184 (#4331) の index に絞る。別の migration なら、その migration が作る名前に置き換える
   SELECT i.relname FROM pg_index x JOIN pg_class i ON i.oid = x.indexrelid
     JOIN pg_namespace n ON n.oid = i.relnamespace
    WHERE n.nspname = current_schema() AND NOT x.indisvalid
@@ -1649,7 +1651,9 @@ SELECT version, dirty FROM schema_migrations;
                        'IDX_following_followeeId_id_home', 'IDX_55720b33a61a7c806a8215b825',
                        'IDX_user_hidden_id', 'IDX_4ccd2239268ebbd1b35e318754',
                        'IDX_fcdafee716dfe9c3b5fde90f30', 'IDX_note_local_id',
-                       'IDX_chat_message_toUserId_unread');
+                       'IDX_chat_message_toUserId_unread', 'IDX_note_fileIds_nonempty',
+                       'IDX_note_mentions_nonempty', 'IDX_note_tags_nonempty',
+                       'IDX_note_visibleUserIds_nonempty');
   ```
 
   名前で絞るのは、別の作業の index を消さないため。例えば `REINDEX CONCURRENTLY` の途中には `<名前>_ccnew` という INVALID の index ができ、その `REINDEX` が失敗するとそのまま残る。失敗して残ったものは作っている最中ではないので、下の `pg_stat_progress_create_index` の確認をすり抜ける。migration の index と取り違えて消すと、その作業の後始末の手がかりを失う

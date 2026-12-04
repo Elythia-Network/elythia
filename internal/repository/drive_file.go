@@ -638,10 +638,9 @@ func (r *driveFileRepository) ListOrphans(limit int) ([]*model.DriveFile, error)
 // drive_file.userId を backfill しない**。さらに `upsertAttachments` の dedup
 // (`FindByURI`) は既存行を再利用するので、owner 有りの note が owner 無しの行を
 // 掴む経路もある。つまり「owner 無し = 参照されていない」は成り立たない。
-// この述語だけが表示中の添付を守っている。`note.fileIds` には GIN index
-// (`IDX_note_fileIds`、migration 000055。TS 由来の DB では migration 000068 が
-// この名前を落として upstream の hash 名が残るが、index 自体はある) があるので
-// index が効く。ただし GIN の pending list を flush する前は効かない — 実測で
+// この述語だけが表示中の添付を守っている。`note.fileIds` には空でない配列だけの
+// GIN の部分 index (`IDX_note_fileIds_nonempty`、#4331) があり、述語に同じ条件
+// `cardinality(n."fileIds") > 0` を書いているので index が効く。ただし GIN の pending list を flush する前は効かない — 実測で
 // 同じクエリが VACUUM 前 4.9 秒 / VACUUM 後 1.5 ミリ秒だった。
 //
 // **cutoffID は「印を打つまでの窓」を覆うだけで、ephemeral note の寿命を覆う
@@ -677,7 +676,7 @@ const orphanRemoteAttachmentWhere = `"userId" IS NULL
 	AND id < ?
 	AND NOT EXISTS (
 		SELECT 1 FROM "note" n
-		WHERE n."fileIds" @> ARRAY["drive_file".id]::varchar[]
+		WHERE cardinality(n."fileIds") > 0 AND n."fileIds" @> ARRAY["drive_file".id]::varchar[]
 	)`
 
 func (r *driveFileRepository) ListOrphanRemoteAttachmentCandidates(cutoffID, afterID string, limit int) ([]string, error) {

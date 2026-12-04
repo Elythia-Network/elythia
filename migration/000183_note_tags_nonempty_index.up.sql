@@ -1,0 +1,18 @@
+-- #4331:noteの"tags"に、空でない配列だけのGINの部分索引IDX_note_tags_nonemptyを張る。
+--
+-- GINは空の配列にも「空」という項目を作るので、
+-- ノートを1件足すたびに書いていた。試験データでは"tags"が空の行が95.0%あり、
+-- 索引の中身のほとんどが使われない項目だった(配列の4本をまとめて部分索引にすると、
+-- ノート1件の書き込みのWALが18%減った)。
+--
+-- 使う問い合わせはハッシュタグのタイムラインと検索(note.goのSearchByTag(ハッシュタグの保守の処理hashtag_mentions_backfill.goも同じ条件を書く))で、
+-- どれも同じ条件cardinality("tags") > 0を書いている(#4331で足した)。
+-- @> ARRAY[x]が真なら配列は空でないが、plannerはそれを導けないので、
+-- 条件が無いと部分索引を使えずnoteを全部読む。
+--
+-- 古い索引は後のmigrationで落とす(作ってから落とすので、
+-- あいだも索引が無い時間はできない)。
+-- 本家の"tags"の全体の索引とは列が同じになるので、
+-- internal/entitycompatのintended_partial_indexes.jsonに理由を書いた。
+-- noteは大きいのでCONCURRENTLYで書き込みを止めずに作る。
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_note_tags_nonempty" ON "note" USING gin ("tags") WHERE cardinality("tags") > 0;

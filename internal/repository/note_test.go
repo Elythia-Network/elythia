@@ -3494,40 +3494,10 @@ func TestNoteRepository_ListByFileID_Cursor(t *testing.T) {
 	assert.Equal(t, "n_lbfi_d", rows[1].ID)
 }
 
-// TestNoteRepository_MentionsFileIdsGINIndexes verifies that the #1427 GIN
-// indexes (migration 000054 / 000055) are created and actually usable for the
-// array-containment (@>) queries behind ListMentions / ListByFileID. これらが
-// 落ちると seq scan に戻り、note テーブル肥大に比例して静かに性能退行するため
-// regression guard として固定する。
-func TestNoteRepository_MentionsFileIdsGINIndexes(t *testing.T) {
-	// 1. index が存在し GIN 型であること (CONCURRENTLY migration が適用された
-	//    ことの確認も兼ねる)。
-	for _, idx := range []string{"IDX_note_mentions", "IDX_note_fileIds"} {
-		indexdef := indexDef(t, "note", idx)
-		require.NotEmpty(t, indexdef, "GIN index %s must exist (migration applied)", idx)
-		assert.Contains(t, indexdef, "USING gin", "%s must be a GIN index", idx)
-	}
-
-	// 2. planner が @> containment に GIN index を選べること。小さな test
-	//    テーブルでは planner が seq scan を選ぶため、同一接続上で
-	//    enable_seqscan=off を効かせて index 経路を強制し、plan に index 名が
-	//    現れることを確認する (index が無ければ強制しても seq scan のまま)。
-	//    SET LOCAL は transaction スコープなので Begin/Rollback で閉じる。
-	checkPlanUsesIndex := func(query, arg, indexName string) {
-		tx := testDB.Begin()
-		defer tx.Rollback()
-		require.NoError(t, tx.Exec(`SET LOCAL enable_seqscan = off`).Error)
-		var lines []string
-		require.NoError(t, tx.Raw(`EXPLAIN `+query, arg).Scan(&lines).Error)
-		plan := strings.Join(lines, "\n")
-		assert.Contains(t, plan, indexName,
-			"@> query should use %s under enable_seqscan=off; plan was:\n%s", indexName, plan)
-	}
-	checkPlanUsesIndex(
-		`SELECT * FROM "note" WHERE "mentions" @> ARRAY[?]::varchar[]`, "u1", "IDX_note_mentions")
-	checkPlanUsesIndex(
-		`SELECT * FROM "note" WHERE "fileIds" @> ARRAY[?]::varchar[]`, "f1", "IDX_note_fileIds")
-}
+// 配列の列(mentions / fileIds / tags / visibleUserIds)のGINのindexが使われることは、
+// note_array_index_4331_test.goのTestNoteArrayQueries_UsePartialIndexesが確かめる。
+// #4331で空でない配列だけの部分indexに置き換えたので、ここにあった
+// TestNoteRepository_MentionsFileIdsGINIndexes(全体のindexを前提にしていた)は移した。
 
 func TestNoteRepository_IncrementUserNotesCount(t *testing.T) {
 	repo := NewNoteRepository(testDB)
