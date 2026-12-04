@@ -85,17 +85,31 @@ func listTimelineHandlerFilter(viewerID string) model.TimelineDBFilter {
 // notes through note ("userId", id DESC) and merges them (a Limit inside the
 // per-member scan and one outside), instead of reading every member note and
 // sorting (#4332).
+//
+// It plans on a dedicated schema at the latest migration with only that
+// index left on note, as the shared schema's statistics depend on what other
+// tests inserted (the planner chose note_pkey there once in CI).
 func TestNoteRepository_ListByUserList_GenericPlanReadsPerMember(t *testing.T) {
-	sql, vars := recordSQL(t, testDB, func(s *gorm.DB) {
+	db, m := openPerfIndexSchema(t, "listtl4332")
+	require.NoError(t, runMigrate(m.Up))
+	// 共通の schema では、他のテストが入れた行で統計が変わり、主キーの逆順を選ぶことが
+	// あった (CI で 1 回)。note の索引をこの索引だけにし、問い合わせの形がこの索引で
+	// メンバーごとに引けるかだけを見る。
+	keepOnlyIndexes(t, db, "note", []string{"IDX_724b311e6f883751f261ebe378"})
+	sql, vars := recordSQL(t, db, func(s *gorm.DB) {
 		_, err := NewNoteRepository(s).ListByUserList("ulgp_list", 10, "", "", listTimelineHandlerFilter("ulgp_v"))
 		require.NoError(t, err)
 	})
 	require.Contains(t, sql, "LATERAL", "メンバーごとのLATERALの形になっていない")
 	require.Contains(t, sql, `"muting"`, "handlerと同じミュートの副問い合わせが入っていない")
-	plan := genericPlan(t, testDB, sql, vars)
+	plan := genericPlan(t, db, sql, vars)
 	assert.GreaterOrEqual(t, strings.Count(plan, "Limit"), 2, "メンバーごとに上から引く形になっていない:\n%s", plan)
 	assert.Contains(t, plan, "Nested Loop", "メンバーごとに引いていない:\n%s", plan)
 	assert.Contains(t, plan, "IDX_724b311e6f883751f261ebe378", "メンバーのノートを (userId, id DESC) で引いていない:\n%s", plan)
+	// 索引の名前だけでなく、メンバーの userId を条件にして引いていること (条件なしで
+	// 索引全体を読む計画でも名前は出る)。
+	assert.Regexp(t, `Index Cond: .*"userId"\)::text = \(m\."userId"\)`, plan, "メンバーの userId で索引を引いていない:\n%s", plan)
+	assert.NotRegexp(t, `Seq Scan on note\b`, plan, "note を全部読む:\n%s", plan)
 }
 
 // TestNoteRepository_ListByUserList_HandlerFilter checks the per-member form
