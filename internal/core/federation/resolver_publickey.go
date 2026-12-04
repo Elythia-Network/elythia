@@ -242,8 +242,9 @@ func (r *Resolver) cacheAssertionMethods(userID, actorURI string, ams activitypu
 	}
 	// この host が Ed25519 を expose していることを instance 単位で記録する
 	// (#2393)。鍵が複数あっても host 単位の事実は 1 つなので、ループ内ではなく
-	// ここで 1 回だけ書く。actor resolve は inbound ほど高頻度ではないので buffer は
-	// 挟まない。best-effort なので失敗しても actor の取り込みは続ける。
+	// ここで 1 回だけ書く。本番の配線では buffer (coreinstance.CapabilityBuffer) が
+	// ホストごとに窓で 1 回にまとめて書く (#4334)。best-effort なので失敗しても actor の
+	// 取り込みは続ける。
 	// **参照形式 (bare IRI) では宣言しない。** ref は purge 保護のために
 	// receivedKeyIDs へ入れるが、鍵素材が無いので Ed25519 対応の根拠にならない
 	// (FEP-521a の bare IRI は alg も分からない)。ref だけで宣言すると

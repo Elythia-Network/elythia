@@ -620,8 +620,8 @@ func (r *Resolver) SetPublickeyRepo(repo PublickeyStore) {
 }
 
 // SignatureCapabilityDeclarer records that a remote host declared Ed25519
-// support by publishing an assertionMethod Multikey (#2393). 実装は
-// repository.InstanceSignatureCapabilityRepository。
+// support by publishing an assertionMethod Multikey (#2393). 本番の実装は
+// coreinstance.CapabilityBuffer で、ホストごとにまとめて repository へ書く (#4334)。
 type SignatureCapabilityDeclarer interface {
 	RecordEd25519Declared(host string, at time.Time) error
 }
