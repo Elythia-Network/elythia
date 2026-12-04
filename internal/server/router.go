@@ -1192,9 +1192,9 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// 署名方式はそう頻繁に変わらないので、60s 窓で十分に追随できる。
 	sigCapBuffer := coreinstance.NewCapabilityBuffer(sigCapRepo, time.Minute)
 	s.addStartCloser(context.Background(), "sigCapBuffer", sigCapBuffer)
-	// 宣言 (assertionMethod の Ed25519) は actor resolve 経路で同期に書く。
-	// inbound ほど高頻度ではないので buffer を挟まない。
-	federationResolver.SetSignatureCapabilityDeclarer(sigCapRepo)
+	// 宣言 (assertionMethod の Ed25519) も buffer に通す。actor を取り直すたびに
+	// 同じホストの行へ時刻だけを書き直していたため (#4334)。
+	federationResolver.SetSignatureCapabilityDeclarer(sigCapBuffer)
 
 	// AP delivery: DeliverService + フック登録 + queue processor 登録。
 	// deliverService と配送の hook は buildFederation で作る (#3688)。host のブロックの

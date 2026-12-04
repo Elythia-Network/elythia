@@ -15,6 +15,7 @@ type CapabilityTarget interface {
 	RecordInboundAlg(host, alg string, at time.Time) error
 	RecordLDSignature(host string, at time.Time) error
 	RecordEd25519Accepted(host string, at time.Time) error
+	RecordEd25519Declared(host string, at time.Time) error
 }
 
 // capabilityObservation accumulates one host's observations within a flush
@@ -25,6 +26,7 @@ type capabilityObservation struct {
 	inboundAt         time.Time
 	ldSignatureAt     time.Time
 	ed25519AcceptedAt time.Time
+	ed25519DeclaredAt time.Time
 }
 
 // CapabilityBuffer coalesces high-frequency signature observations into at most
@@ -137,6 +139,25 @@ func (b *CapabilityBuffer) ObserveEd25519Accepted(host string) {
 	})
 }
 
+// RecordEd25519Declared records that host's actor published an Ed25519 key.
+// It satisfies federation.SignatureCapabilityDeclarer and only buffers the
+// observation, so it never fails. It ignores at and records the time of the
+// last observation in the window with the buffer's clock, like the other
+// signals.
+//
+// 以前は actor を取り直すたびに同期に upsert していた。同じホストの利用者の
+// 取り直しが同じ行に集まり、毎回時刻だけを書き換えていたので、他の系統と同じく
+// 窓ごとに 1 回にまとめる (#4334)。
+func (b *CapabilityBuffer) RecordEd25519Declared(host string, _ time.Time) error {
+	if b == nil || host == "" {
+		return nil
+	}
+	b.withPending(host, func(obs *capabilityObservation) {
+		obs.ed25519DeclaredAt = b.clock()
+	})
+	return nil
+}
+
 // FlushNow drains the pending map and applies updates synchronously.
 // Test 用。production 経路は runLoop が定期 flush する。
 func (b *CapabilityBuffer) FlushNow() {
@@ -227,6 +248,11 @@ func (b *CapabilityBuffer) write(host string, obs *capabilityObservation) {
 	if !obs.ed25519AcceptedAt.IsZero() {
 		if err := b.target.RecordEd25519Accepted(host, obs.ed25519AcceptedAt); err != nil {
 			slog.Warn("signature capability flush failed", "host", host, "signal", "ed25519Accepted", "err", err)
+		}
+	}
+	if !obs.ed25519DeclaredAt.IsZero() {
+		if err := b.target.RecordEd25519Declared(host, obs.ed25519DeclaredAt); err != nil {
+			slog.Warn("signature capability flush failed", "host", host, "signal", "ed25519Declared", "err", err)
 		}
 	}
 }

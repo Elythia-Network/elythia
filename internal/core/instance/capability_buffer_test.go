@@ -46,6 +46,10 @@ func (f *fakeCapabilityTarget) RecordEd25519Accepted(host string, at time.Time) 
 	return f.record(capabilityCall{signal: "ed25519Accepted", host: host, at: at})
 }
 
+func (f *fakeCapabilityTarget) RecordEd25519Declared(host string, at time.Time) error {
+	return f.record(capabilityCall{signal: "ed25519Declared", host: host, at: at})
+}
+
 func (f *fakeCapabilityTarget) snapshot() []capabilityCall {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -105,9 +109,10 @@ func TestCapabilityBuffer_FlushesAllObservedSignals(t *testing.T) {
 	b.ObserveInboundAlg("all.example", model.SignatureAlgRSA)
 	b.ObserveLDSignature("all.example")
 	b.ObserveEd25519Accepted("all.example")
+	require.NoError(t, b.RecordEd25519Declared("all.example", time.Time{}))
 	b.FlushNow()
 
-	assert.ElementsMatch(t, []string{"inboundAlg", "ldSignature", "ed25519Accepted"}, target.signals())
+	assert.ElementsMatch(t, []string{"inboundAlg", "ldSignature", "ed25519Accepted", "ed25519Declared"}, target.signals())
 	for _, c := range target.snapshot() {
 		assert.Equal(t, "all.example", c.host)
 		assert.False(t, c.at.IsZero(), "観測時刻が入る: %s", c.signal)
@@ -165,6 +170,7 @@ func TestCapabilityBuffer_IgnoresEmptyInput(t *testing.T) {
 	b.ObserveInboundAlg("no-alg.example", "")
 	b.ObserveLDSignature("")
 	b.ObserveEd25519Accepted("")
+	require.NoError(t, b.RecordEd25519Declared("", time.Now()))
 	b.FlushNow()
 
 	assert.Empty(t, target.snapshot())
@@ -178,7 +184,27 @@ func TestCapabilityBuffer_NilReceiverIsNoOp(t *testing.T) {
 		b.ObserveInboundAlg("x.example", model.SignatureAlgRSA)
 		b.ObserveLDSignature("x.example")
 		b.ObserveEd25519Accepted("x.example")
+		assert.NoError(t, b.RecordEd25519Declared("x.example", time.Now()))
 	})
+}
+
+// actor の取り直しのたびの Ed25519 の宣言も、ホストごとに窓で 1 回にまとめる (#4334)。
+// 同期に書いていたころは、同じホストの利用者の取り直しが同じ行を毎回書き直していた。
+func TestCapabilityBuffer_CoalescesEd25519Declarations(t *testing.T) {
+	target := &fakeCapabilityTarget{}
+	b := NewCapabilityBuffer(target, time.Hour)
+
+	for i := 0; i < 10; i++ {
+		require.NoError(t, b.RecordEd25519Declared("declare.example", time.Now()))
+	}
+	assert.Empty(t, target.snapshot(), "flush の前には書かない")
+	b.FlushNow()
+
+	calls := target.snapshot()
+	require.Len(t, calls, 1)
+	assert.Equal(t, "ed25519Declared", calls[0].signal)
+	assert.Equal(t, "declare.example", calls[0].host)
+	assert.False(t, calls[0].at.IsZero())
 }
 
 // target 未配線でも pending を捨てるだけで panic しない。

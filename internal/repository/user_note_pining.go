@@ -17,7 +17,8 @@ type UserNotePiningRepository interface {
 	//
 	// リモートの featured コレクションを取り込む経路で使う (#2552)。差分更新に
 	// しないのは、**リモート側で外されたピンを残さない**ため。upstream
-	// ApPersonService.updateFeatured も同じく全削除してから入れ直す。
+	// ApPersonService.updateFeatured も同じく全削除してから入れ直す。今と同じノートが
+	// 同じ順に並んでいるときは何も書かない (#4334)。
 	ReplaceByUser(userID string, pins []*model.UserNotePining) error
 }
 
@@ -90,6 +91,17 @@ func (r *userNotePiningRepository) ReplaceByUser(userID string, pins []*model.Us
 	// 削除と挿入の間に他経路 (inbound Add) が割り込むと、ピンが一瞬消えた状態が
 	// 見える。トランザクションに包んで外から見えないようにする。
 	return r.db.Transaction(func(tx *gorm.DB) error {
+		// 今のピン留めと同じノートが同じ順に並んでいれば書かない。取り直しのたびに
+		// 全行を消して入れ直すと、行の版と WAL が増えるため (#4334)。並びは id の降順
+		// (読む側と同じ) で比べる。pins も呼び出し側が id の降順に採番している。
+		var current []string
+		if err := tx.Model(&model.UserNotePining{}).Where("\"userId\" = ?", userID).
+			Order("id DESC").Pluck("noteId", &current).Error; err != nil {
+			return err
+		}
+		if samePinnedNotes(current, pins) {
+			return nil
+		}
 		if err := tx.Where("\"userId\" = ?", userID).Delete(&model.UserNotePining{}).Error; err != nil {
 			return err
 		}
@@ -108,4 +120,18 @@ func (r *userNotePiningRepository) CountByUser(userID string) (int, error) {
 		return 0, err
 	}
 	return int(count), nil
+}
+
+// samePinnedNotes reports whether pins hold exactly the notes of current, in
+// the same order.
+func samePinnedNotes(current []string, pins []*model.UserNotePining) bool {
+	if len(current) != len(pins) {
+		return false
+	}
+	for i, p := range pins {
+		if p.NoteID != current[i] {
+			return false
+		}
+	}
+	return true
 }

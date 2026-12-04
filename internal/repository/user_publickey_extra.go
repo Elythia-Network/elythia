@@ -39,6 +39,10 @@ func (r *userPublickeyExtraRepository) Upsert(pk *model.UserPublickeyExtra) erro
 	return r.db.Clauses(clause.OnConflict{
 		Columns:   []clause.Column{{Name: "userId"}, {Name: "keyId"}},
 		DoUpdates: clause.AssignmentColumns([]string{"keyPem", "alg"}),
+		// 取り直しのたびに同じ鍵を書き直さない (#4334)。
+		Where: clause.Where{Exprs: []clause.Expression{clause.Expr{
+			SQL: `("user_publickey_extra"."keyPem", "user_publickey_extra"."alg") IS DISTINCT FROM (EXCLUDED."keyPem", EXCLUDED."alg")`,
+		}}},
 	}).Create(pk).Error
 }
 

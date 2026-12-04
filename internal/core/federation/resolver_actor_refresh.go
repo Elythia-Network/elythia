@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"reflect"
 	"strings"
 	"time"
 
@@ -309,7 +310,7 @@ func (r *Resolver) refreshActorInMove(existing *model.User, uri string, skipFeat
 	// 一時的な失敗 (ネットワーク / 5xx / 429 / 文書の不備) では保存済みの値を
 	// 変えず、4xx なら非公開にする。
 	followingVis, followingOK, followersVis, followersOK := r.followVisibilitiesOnUpdate(actor.ID, actor.FollowingRaw, actor.FollowersRaw)
-	if _, err := r.userRepo.FindProfileByUserID(existing.ID); err != nil {
+	if profile, err := r.userRepo.FindProfileByUserID(existing.ID); err != nil {
 		// back-fill では「保存済みの値」が無い。一時的な失敗で列の既定値
 		// (public) に任せると、非公開の一覧を公開扱いにしうるので、作成時と
 		// 同じく非公開に倒す。
@@ -346,7 +347,16 @@ func (r *Resolver) refreshActorInMove(existing *model.User, uri string, skipFeat
 		if followersOK {
 			profileFields["followersVisibility"] = string(followersVis)
 		}
-		_ = r.userRepo.UpdateProfile(existing.ID, profileFields)
+		// 値の変わらない列は書かない。取り直しのたびに同じ値で UPDATE すると、行の版と
+		// WAL が増えるため (#4334)。全部同じなら呼ばない (呼ぶとキャッシュを捨てる通知が
+		// 出る)。比べる元は、主に複製 (dbresolver が素の SELECT をレプリカへ振る) の遅れの
+		// 分だけ古いことがある (このプロセスのキャッシュは直前の UpdateUser で捨てている)。
+		// 相手の値が A→B→A と戻ったときだけ書き漏らしうるが、次の取り直し (actor の TTL か
+		// Update の受信) で直る。
+		dropUnchangedProfileFields(profile, profileFields)
+		if len(profileFields) > 0 {
+			_ = r.userRepo.UpdateProfile(existing.ID, profileFields)
+		}
 	}
 	r.cachePublicKey(existing.ID, actor.PublicKey.ID, actor.PublicKey.PublicKeyPEM.String())
 	r.cacheAssertionMethods(existing.ID, actor.ID, actor.AssertionMethod)
@@ -675,4 +685,54 @@ func (r *Resolver) fetchActor(uri string, allowCrossHost bool) (*activitypub.Per
 		return nil, ErrObjectHostMismatch
 	}
 	return &actor, nil
+}
+
+// dropUnchangedProfileFields removes from fields the user_profile columns
+// whose new value equals the one stored in p. It handles the columns the
+// actor refresh writes; fields is the map passed to UpdateProfile.
+func dropUnchangedProfileFields(p *model.UserProfile, fields map[string]any) {
+	for col, v := range fields {
+		var same bool
+		switch col {
+		case "description":
+			same = sameStringPtr(p.Description, v)
+		case "location":
+			same = sameStringPtr(p.Location, v)
+		case "birthday":
+			same = sameStringPtr(p.Birthday, v)
+		case "fields":
+			s, ok := v.(string)
+			same = ok && sameJSON(p.Fields, []byte(s))
+		case "followingVisibility":
+			same = v == string(p.FollowingVisibility)
+		case "followersVisibility":
+			same = v == string(p.FollowersVisibility)
+		}
+		if same {
+			delete(fields, col)
+		}
+	}
+}
+
+// sameStringPtr reports whether stored and the new value v (a *string) are
+// both nil or hold the same string.
+func sameStringPtr(stored *string, v any) bool {
+	next, ok := v.(*string)
+	if !ok {
+		return false
+	}
+	if stored == nil || next == nil {
+		return stored == nil && next == nil
+	}
+	return *stored == *next
+}
+
+// sameJSON reports whether a and b decode to the same JSON value. jsonb は
+// 保存の際にキーの順と空白を正規化するので、バイト列では比べない。
+func sameJSON(a, b []byte) bool {
+	var av, bv any
+	if json.Unmarshal(a, &av) != nil || json.Unmarshal(b, &bv) != nil {
+		return false
+	}
+	return reflect.DeepEqual(av, bv)
 }
