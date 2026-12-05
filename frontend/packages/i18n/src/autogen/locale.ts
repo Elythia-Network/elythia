@@ -15060,6 +15060,36 @@ export interface Locale extends ILocale {
          */
         "requiresObjectStorage": string;
     };
+    "_inboundIpBlock": {
+        /**
+         * 受信を止めるIP
+         */
+        "label": string;
+        /**
+         * ここに書いたIPアドレスかCIDRの範囲から届く配送 (inboxへのPOST) を断ります。1行に1つ書きます。IPv4で/16、IPv6で/32より広い範囲は書けません。止めるのは受信だけで、こちらからの配送や、アカウントの取得は止めません。
+         */
+        "description": string;
+        /**
+         * 配送を中継するサービスや大きなホスティングでは、多くのサーバーが同じIPから送ってきます。止める前に、そのIPから送ってきたサーバーを確かめてください。
+         */
+        "sharedNote": string;
+        /**
+         * IPアドレスかCIDRの範囲
+         */
+        "entries": string;
+        /**
+         * この一覧から送ってきたサーバーを見る
+         */
+        "preview": string;
+        /**
+         * 記録されたサーバーはありません。
+         */
+        "previewNone": string;
+        /**
+         * 読み込めませんでした。
+         */
+        "previewFailed": string;
+    };
     "_federationInboundIp": {
         /**
          * 配送元のIP

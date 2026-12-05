@@ -455,6 +455,14 @@ _chunkedUpload:
   sessionTtl: "Session lifetime (minutes)"
   sessionTtlDescription: "Unfinished uploads older than this are discarded."
   requiresObjectStorage: "Chunked uploads are not available because object storage is not enabled."
+_inboundIpBlock:
+  label: "IPs refused at the inbox"
+  description: "Deliveries (POSTs to the inbox) from the IP addresses or CIDR ranges written here are refused. Write one per line. A range wider than /16 (IPv4) or /32 (IPv6) cannot be written. Only receiving is stopped; deliveries from this server and fetching accounts are not."
+  sharedNote: "Relay services and large hosting providers deliver many servers from the same IP. Before refusing an IP, check the servers that delivered from it."
+  entries: "IP addresses or CIDR ranges"
+  preview: "Show the servers that delivered from this list"
+  previewNone: "No servers are recorded."
+  previewFailed: "Could not load."
 _federationInboundIp:
   label: "Source IPs of deliveries"
   description: "The IP addresses this server delivered from. While IP address logging is on, only deliveries whose signature was verified are recorded, and a record is removed {n} days after it was last seen. Only administrators can see them."

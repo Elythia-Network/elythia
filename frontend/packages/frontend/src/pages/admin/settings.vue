@@ -359,6 +359,22 @@ SPDX-License-Identifier: AGPL-3.0-only
 								</MkFolder>
 							</SearchMarker>
 
+							<SearchMarker :keywords="['ip', 'block', 'inbox']">
+								<MkFolder>
+									<template #icon><i class="ti ti-ban"></i></template>
+									<template #label><SearchLabel>{{ i18n.ts._inboundIpBlock.label }}</SearchLabel></template>
+
+									<div class="_gaps_s">
+										<MkInfo>{{ i18n.ts._inboundIpBlock.description }}</MkInfo>
+										<MkInfo warn>{{ i18n.ts._inboundIpBlock.sharedNote }}</MkInfo>
+										<MkTextarea v-model="federationForm.state.inboundBlockedIps" :spellcheck="false" data-testid="inbound-blocked-ips">
+											<template #label>{{ i18n.ts._inboundIpBlock.entries }}</template>
+										</MkTextarea>
+										<MkInboundIPBlockPreview :value="federationForm.state.inboundBlockedIps"/>
+									</div>
+								</MkFolder>
+							</SearchMarker>
+
 							<!-- Elythia の取得はまず署名し、拒否されたときだけ署名なしで取り直すので、
 							     このスイッチは効かない。操作できないようにしてある (#4067)。
 							     消さずに残す理由は下の cacheRemoteFiles と同じ。 -->
@@ -451,6 +467,7 @@ import { i18n } from '@/i18n.js';
 import { definePage } from '@/page.js';
 import MkButton from '@/components/MkButton.vue';
 import MkFolder from '@/components/MkFolder.vue';
+import MkInboundIPBlockPreview from '@/components/MkInboundIPBlockPreview.vue';
 import { useForm } from '@/composables/use-form.js';
 import MkFormFooter from '@/components/MkFormFooter.vue';
 import MkRadios from '@/components/MkRadios.vue';
@@ -571,6 +588,8 @@ const federationForm = useForm({
 	deliverSuspendedSoftware: meta.deliverSuspendedSoftware,
 	// Elythia 独自 (#3362)。本家や古い版のサーバーは返さないので、空の一覧として扱う。
 	inboxSuspendedSoftware: meta.inboxSuspendedSoftware ?? [],
+	// Elythia 独自 (#4340)。1 行に 1 つ。本家や古い版のサーバーは返さないので空にする。
+	inboundBlockedIps: (meta.inboundBlockedIps ?? []).join('\n'),
 	signToActivityPubGet: meta.signToActivityPubGet,
 	proxyRemoteFiles: meta.proxyRemoteFiles,
 	allowExternalApRedirect: meta.allowExternalApRedirect,
@@ -582,6 +601,8 @@ const federationForm = useForm({
 		federationHosts: state.federationHosts.split('\n'),
 		deliverSuspendedSoftware: state.deliverSuspendedSoftware,
 		inboxSuspendedSoftware: state.inboxSuspendedSoftware,
+		// 空行や前後の空白、重複は、サーバーが落として正規の形に揃える。
+		inboundBlockedIps: state.inboundBlockedIps.split('\n'),
 		signToActivityPubGet: state.signToActivityPubGet,
 		proxyRemoteFiles: state.proxyRemoteFiles,
 		allowExternalApRedirect: state.allowExternalApRedirect,
