@@ -50,6 +50,7 @@ type userOpts struct {
 	host             string
 	accountCreatedAt *time.Time
 	locked           bool
+	bot              bool
 }
 
 // user inserts a user and its profile, and returns the ID.
@@ -62,8 +63,8 @@ func (e *approvalEnv) user(o userOpts) string {
 		host = &o.host
 	}
 	require.NoError(e.t, e.db.Exec(
-		`INSERT INTO "user" (id, "updatedAt", username, "usernameLower", host, "isLocked", "accountCreatedAt") VALUES (?, NOW(), ?, ?, ?, ?, ?)`,
-		uid, name, name, host, o.locked, o.accountCreatedAt,
+		`INSERT INTO "user" (id, "updatedAt", username, "usernameLower", host, "isLocked", "isBot", "accountCreatedAt") VALUES (?, NOW(), ?, ?, ?, ?, ?, ?)`,
+		uid, name, name, host, o.locked, o.bot, o.accountCreatedAt,
 	).Error)
 	require.NoError(e.t, e.db.Exec(`INSERT INTO "user_profile" ("userId") VALUES (?)`, uid).Error)
 	e.t.Cleanup(func() {
@@ -269,8 +270,8 @@ func TestFollow_DB_SilentFollowRefollow(t *testing.T) {
 }
 
 // 自分がフォローしていて autoAcceptFollowed が有効な相手は、期間に関係なく
-// 通常どおり (通知付きで) 成立する。鍵アカウントは止め方に関係なく通知付きの
-// リクエストになる (本家どおり)。
+// 通常どおり (通知付きで) 成立する。鍵アカウントは止め方に関係なくリクエストに
+// なり、期間に満たない相手なら止め方に応じて通知を作らない (#4337)。
 func TestFollow_DB_AutoAcceptAndLockedOverrideAction(t *testing.T) {
 	e := newApprovalEnv(t)
 	now := time.Now()
@@ -295,6 +296,54 @@ func TestFollow_DB_AutoAcceptAndLockedOverrideAction(t *testing.T) {
 			followee := e.user(userOpts{seenAt: now.Add(-365 * 24 * time.Hour), locked: true})
 			e.setProfile(followee, map[string]any{"followApprovalLocalSeconds": hour, "followApprovalAction": action, "autoAcceptFollowed": false})
 			follower := e.user(userOpts{seenAt: now})
+
+			old := e.user(userOpts{seenAt: now.Add(-2 * time.Hour)})
+
+			res, err := e.svc.Follow(follower, followee, following.FollowOptions{})
+			require.NoError(t, err)
+			require.NotNil(t, res.Request, "silentFollow でも承認なしで成立させない")
+			assert.True(t, e.isRequested(follower, followee))
+			assert.False(t, e.isFollowing(follower, followee))
+			var want []string
+			if action == model.FollowApprovalActionRequest {
+				want = []string{follower + "->" + followee}
+			}
+			assert.Equal(t, want, e.hook.requests, "期間に満たない相手は止め方に応じて通知する")
+			assert.Empty(t, e.hook.follows)
+			assert.Empty(t, e.silentRows(followee))
+
+			// 期間を過ぎた相手は、止め方に関係なく通知付きのリクエストになる
+			e.hook.requests = nil
+			res, err = e.svc.Follow(old, followee, following.FollowOptions{})
+			require.NoError(t, err)
+			require.NotNil(t, res.Request)
+			assert.Equal(t, []string{old + "->" + followee}, e.hook.requests)
+		})
+		t.Run("lockedMutual/"+action, func(t *testing.T) {
+			// 鍵アカウントでも、自分がフォローしていて autoAcceptFollowed が有効な相手は
+			// 期間に関係なく通知付きで成立する (本家どおり)。#4337 の前から同じ動きで、
+			// 期間を見るようにしたことでこれが崩れないかを守る回帰のテスト
+			e.hook.follows, e.hook.requests = nil, nil
+			followee := e.user(userOpts{seenAt: now.Add(-365 * 24 * time.Hour), locked: true})
+			e.setProfile(followee, map[string]any{"followApprovalLocalSeconds": hour, "followApprovalAction": action, "autoAcceptFollowed": true})
+			follower := e.user(userOpts{seenAt: now})
+			_, err := e.svc.Follow(followee, follower, following.FollowOptions{})
+			require.NoError(t, err)
+			e.hook.follows = nil
+
+			res, err := e.svc.Follow(follower, followee, following.FollowOptions{})
+			require.NoError(t, err)
+			require.NotNil(t, res.Following)
+			assert.Equal(t, []string{follower + "->" + followee}, e.hook.follows)
+			assert.Empty(t, e.hook.requests)
+			assert.Empty(t, e.silentRows(followee))
+		})
+		t.Run("carefulBot/"+action, func(t *testing.T) {
+			// Bot に慎重で承認待ちになるフォローは、今までどおり期間を見ず通知する
+			e.hook.follows, e.hook.requests = nil, nil
+			followee := e.user(userOpts{seenAt: now.Add(-365 * 24 * time.Hour)})
+			e.setProfile(followee, map[string]any{"followApprovalLocalSeconds": hour, "followApprovalAction": action, "autoAcceptFollowed": false, "carefulBot": true})
+			follower := e.user(userOpts{seenAt: now, bot: true})
 
 			res, err := e.svc.Follow(follower, followee, following.FollowOptions{})
 			require.NoError(t, err)

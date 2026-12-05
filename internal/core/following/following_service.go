@@ -599,16 +599,24 @@ func (s *Service) Follow(followerID, followeeID string, opts FollowOptions) (*Fo
 		needsApproval = true
 	}
 	// **作られてから日の浅いアカウントからのフォローを止める (#3466)。** 本家
-	// PR 17998 の requiresAgeBasedApproval。他の条件で既に承認待ちになるなら
-	// 見ない (鍵アカウントなどは本家どおり通知付きのリクエストにする)。止め方
-	// (followApprovalAction) は Elythia 独自で、既定は本家と同じ request。
+	// PR 17998 の requiresAgeBasedApproval。止め方 (followApprovalAction) は
+	// Elythia 独自で、既定は本家と同じ request。鍵アカウントでない人が Bot に慎重・
+	// サイレンスしたホストで既に承認待ちになるなら見ない (本家どおり通知付きの
+	// リクエストにする)。
+	//
+	// 鍵アカウントでは見る (#4337)。全員がリクエストになるので、変わるのは通知を
+	// 作るかどうかだけ。「静かに成立させる」は、承認なしで成立する経路を増やさない
+	// よう、通知なしのリクエストに読み替える。
 	var approval followApproval
-	if !needsApproval {
+	if !needsApproval || followee.IsLocked {
 		approval, err = s.checkFollowApproval(follower, followee)
 		if err != nil {
 			return nil, err
 		}
-		needsApproval = approval.request
+		if followee.IsLocked && approval.silentFollow {
+			approval = followApproval{request: true, silentRequest: true}
+		}
+		needsApproval = needsApproval || approval.request
 	}
 	// 「静かに成立させる」でも、下の autoAccept に当たる相手 (自分がフォロー
 	// していて autoAcceptFollowed が有効) は、本家ならリクエストにならず通知付きで

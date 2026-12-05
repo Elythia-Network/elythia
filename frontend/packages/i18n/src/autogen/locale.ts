@@ -6463,6 +6463,10 @@ export interface Locale extends ILocale {
          */
         "silentFollowsDescription": string;
         /**
+         * 鍵アカウントでは、すべてのフォローがリクエストになります。期間に満たない相手からのリクエストを通知するかどうかは、下の扱いで決まります。「通知せずにフォローを受け入れる」を選んでいても、受け入れずに通知なしのリクエストにします。
+         */
+        "lockedDescription": string;
+        /**
          * 通知せずに受け入れたフォローはありません
          */
         "noSilentFollows": string;
