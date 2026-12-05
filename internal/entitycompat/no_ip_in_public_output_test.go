@@ -164,6 +164,17 @@ var ipShapeAllowlist = map[string]string{
 		"`admin/ip/lookup-log` が返す照会の監査記録 (#3106)。**応答自体が機密**なので" +
 		"照会 API と同じ 3 段で守ってある。",
 
+	// --- admin/federation/inbound-ips (#4339) ---
+	//
+	// 利用者ではなく、連合のサーバーの配送元の IP。**管理者だけ**
+	// (`RequireAdmin` + `RequireScope("read:admin:server-info")`、
+	// `TestFederationInboundIPRouteIsAdminOnly` が固定)。1 人で運営しているサーバーでは
+	// 個人の自宅を指すことがあるので、モデレーターには開かない。
+	"internal/api/admin/inbound_ip.go#func FederationInboundIPs.IP": "" +
+		"`admin/federation/inbound-ips` がリクエストを bind する構造体。**入力**であって出力ではない。",
+	"internal/api/admin/inbound_ip.go#inboundIPItem.IP": "" +
+		"同 API の応答。サーバーが配送してきた送り元の IP そのもの (#4339)。",
+
 	// --- ここから下はレスポンスではない ---
 	"internal/api/drive/url_upload.go#URLUploadInput.RequestIP": "" +
 		"`drive/files/upload-from-url` の処理に渡す入力。`Process(ctx, in)` に直接渡すだけで " +
@@ -182,6 +193,8 @@ func TestIPShapeAllowlistMatchesExpected(t *testing.T) {
 	}
 	sort.Strings(got)
 	assert.Equal(t, []string{
+		"internal/api/admin/inbound_ip.go#func FederationInboundIPs.IP",
+		"internal/api/admin/inbound_ip.go#inboundIPItem.IP",
 		"internal/api/admin/ip_lookup_log.go#ipLookupLogEntity.IP",
 		"internal/api/admin/ip_related.go#ipRelatedCandidate.SharedIPCount",
 		"internal/api/admin/ip_related.go#ipRelatedCandidate.SharedIPs",
@@ -353,6 +366,8 @@ var ipRefAllowlist = map[string]string{
 		"`admin/ip/related-accounts` の応答が候補を並べる。",
 	"internal/api/admin/ip_related.go#ipRelatedCandidate.SharedIPs": "" +
 		"候補が共有 IP の行を並べる。",
+	"internal/api/admin/inbound_ip.go#inboundIPResponse.Items": "" +
+		"`admin/federation/inbound-ips` の応答が配送元の IP の行を並べる (#4339、管理者だけ)。",
 
 	// --- ここから下は marshal されない構造体 ---
 	"internal/api/drive/url_upload.go#URLUploadInput.User": "" +
@@ -375,6 +390,7 @@ func TestIPRefAllowlistMatchesExpected(t *testing.T) {
 	}
 	sort.Strings(got)
 	assert.Equal(t, []string{
+		"internal/api/admin/inbound_ip.go#inboundIPResponse.Items",
 		"internal/api/admin/ip_lookup_log.go#ipLookupLogResponse.Entries",
 		"internal/api/admin/ip_related.go#ipRelatedCandidate.SharedIPs",
 		"internal/api/admin/ip_related.go#ipRelatedResponse.Candidates",
@@ -494,7 +510,10 @@ func TestCustomJSONMarshalersAreKnown(t *testing.T) {
 		// 応答の日時を本家の書式 (Date.toISOString) で書く (#4091)。中身は時刻だけ。
 		"internal/misc/jsdate/iso.go#Time.MarshalJSON",
 		// job の payload (#3614)。struct の field (タグ付き) をそのまま書き、本文
-		// (activity) の形だけを変える。field は増やしていないので IP は持たない。
+		// (activity) の形だけを変える。**InboxPayload は送り元の IP (`remoteIp`、#4339) を
+		// 持つ。** job は API の応答ではないが、`admin/queue/*` が中身を返すので、
+		// `internal/api/admin/queue.go` の jobSecretKeys で伏せている
+		// (`TestPackTaskSummary_RedactsInboxRemoteIP`)。
 		"internal/queue/activity_body.go#DeliverPayload.MarshalJSON",
 		"internal/queue/activity_body.go#InboxPayload.MarshalJSON",
 	}, found,

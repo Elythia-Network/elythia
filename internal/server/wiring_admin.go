@@ -264,6 +264,8 @@ func (s *Server) wireAdmin(d adminDeps) (*apiadmin.Handler, *emojiapplication.Se
 	// 500 を返す** — 空の結果は「その IP を使ったアカウントは無い」という誤った
 	// 事実になり、調査の結論を反転させる。
 	adminHandler.SetIPSearchRepo(repository.NewUserIPSearchRepository(s.db))
+	// 連合の配送元の IP の照会 (#4339)。未配線なら admin/federation/inbound-ips が 500 を返す。
+	adminHandler.SetFederationInboundIPReader(repository.NewFederationInboundIPRepository(s.db))
 	adminHandler.SetIPLookupLogRepo(ipLookupLogRepo)
 	// ドライブ使用量の集計 (#3053)。**この行を落とすと admin/drive/usage が
 	// 500 を返す** — 0 バイトを返して「使っていない」と誤認させるよりよい。

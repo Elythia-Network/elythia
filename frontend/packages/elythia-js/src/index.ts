@@ -79,6 +79,8 @@ export type {
 	FederationRuleMode,
 	FederationRuleTarget,
 	FollowApprovalAction,
+	FederationInboundIP,
+	FederationInboundIPs,
 	GoneInstance,
 	GoneInstanceCleanResult,
 	InboxOutcomeClass,

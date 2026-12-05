@@ -625,6 +625,32 @@ func TestInbox_AsyncMode_DispatchesToQueue(t *testing.T) {
 	assert.Empty(t, followingRepo.Followings, "Process should NOT have been invoked synchronously")
 }
 
+// 非同期経路は、送り元の IP を正規化してジョブに載せる (#4339)。記録は worker が
+// 署名を確かめた後に行うので、ここでは載せるだけ。
+func TestInbox_AsyncMode_CarriesRemoteIP(t *testing.T) {
+	priv, pub, err := activitypub.GenerateRSAKeypair()
+	require.NoError(t, err)
+	key, err := activitypub.NewPrivateKey("https://remote.example/users/alice#main-key", priv)
+	require.NoError(t, err)
+
+	h, _, _ := newHandler(t, pub)
+	enq := &recordingEnqueuer{}
+	h.enqueuer = enq
+
+	body := []byte(`{"type":"Follow","actor":"https://remote.example/users/alice","object":"https://example.com/users/bob"}`)
+	c, rec := newPost(t, body)
+	req := c.Request()
+	require.NoError(t, activitypub.SignRequest(req, key, activitypub.SHA256Digest(body), []string{"(request-target)", "date", "host", "digest"}))
+	req.Host = "example.com"
+	// 大文字とゼロの揃っていない IPv6 は、正規化した形で載る。
+	req.RemoteAddr = "[2001:DB8::0001]:44321"
+
+	require.NoError(t, h.Inbox(c))
+	require.Equal(t, http.StatusAccepted, rec.Code)
+	require.Len(t, enq.calls, 1)
+	assert.Equal(t, "2001:db8::1", enq.calls[0].RemoteIP)
+}
+
 // 非同期経路は query 込みの RequestURI を積む。worker と同じく placeholder
 // host で組み直した request で、送信側の署名 (path + query) が検証できること
 // (本家 7c9c38c04a)。URL.Path だけを積むと query が落ちて署名が合わない。

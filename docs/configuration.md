@@ -234,6 +234,19 @@ Elythiaの接続は、既定でPostgreSQLのJITを切って動く(#4327)。
 - **`[]` は「信頼しない」。** 以前の Elythia は空リストを既定値として扱っていたが、upstream (`config.trustProxy ?? 既定`) では空リストがそのまま効くので揃えた。
 - UNIX ソケットで待ち受けている場合は接続元アドレスが無いので、`X-Forwarded-For` を右から左へ見て `trustProxy` に含まれない最初の (解析できる) アドレスを採る。`X-Forwarded-For` が無ければ `X-Real-IP` を使う (接続できるのは同じホストの proxy だけという前提)。**`false` / `[]` でもこれらのヘッダは読む** — その場合は `X-Forwarded-For` の右端 (前段 proxy が追記した接続元) がそのまま採られる。
 
+#### CDN (Cloudflare など) の後ろに置くとき
+
+クライアント IP は、rate limit・サインイン履歴・IP 履歴 (`user_ip`) のほか、**連合の配送元の IP (#4339)** にも使う。配送元の IP は、受信 (inbox への POST) の送り元を、相手のサーバーと組にして記録し、管理画面のサーバーの情報に出す。**前段の設定を誤ると、どの利用者もどの配送も、前段のアドレスから来たように見える** (管理画面で、どのサーバーの配送元の IP も同じアドレスになる)。
+
+CDN → nginx → Elythia の構成では、`X-Forwarded-For` は「元の送り元, CDN のエッジ」の順で届く (CDN が元の送り元を書き、nginx の `$proxy_add_x_forwarded_for` が接続元の CDN のエッジを足す)。Elythia は右から見て `trustProxy` に含まれない最初のアドレスを採るので、**CDN のエッジの範囲を信頼しないと、CDN のエッジのアドレスを採る**。次のどちらかで、元の送り元を採れるようにする。
+
+- **`trustProxy` に CDN のエッジの範囲を足す。** Cloudflare は自社のエッジの IP の範囲を公開している。既定 (private と loopback) を残すなら、それも書く (例: `trustProxy: ['<Cloudflare の範囲>', ..., 'uniquelocal', 'loopback']`)。範囲は CDN の側で変わることがあるので、ときどき見直す
+- **nginx で元の送り元に置き換える。** `ngx_http_realip_module` で CDN のエッジの範囲を `set_real_ip_from` に並べ、`real_ip_header CF-Connecting-IP;` にすると、`$remote_addr` が元の送り元になり、`X-Forwarded-For` に足されるのもそのアドレスになる。この場合は Elythia の `trustProxy` は既定のままでよい
+
+**Cloudflare Tunnel (`cloudflared`) のように、同じホストやネットワークの中継が nginx へ繋ぐ構成では、既定のままでよい。** 中継は元の送り元を `X-Forwarded-For` に入れて渡し、nginx から見た接続元は中継の private のアドレスになるので、Elythia には「元の送り元, 中継のアドレス」の順で届き、既定の `trustProxy` (private を信頼する) が中継を飛ばして元の送り元を採る。確かめるには、公開の URL からサインインして、サインイン履歴に記録された IP が自分の送り元の IP と一致するかを見る。
+
+`CF-Connecting-IP` を無条件に `X-Forwarded-For` へ写す形 (`proxy_set_header X-Forwarded-For $http_cf_connecting_ip;`) にはしない。CDN を通らずに nginx へ直接届いたリクエストが、任意の IP を名乗れるため。CDN を置かず nginx だけの構成では、既定のままで元の送り元を採る。
+
 ### 検索
 
 | キー | 型 | 説明 |

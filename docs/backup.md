@@ -138,7 +138,7 @@ unix extensionsの無いCIFSなど、chmodを受け付けないファイルシ�
 
 ## 暗号化
 
-dumpには、利用者の秘密鍵(`user_keypair`)、token、パスワードのhashが入る。`backup.encryption.enabled: true`にすると、dumpを[age](https://age-encryption.org)で暗号化してから送る。
+dumpには、利用者の秘密鍵(`user_keypair`)、token、パスワードのhashが入る。IPアドレスも入る(利用者の接続元の`user_ip`、IP照会の監査の`ip_lookup_log`、連合の配送元の`federation_inbound_ip`(#4339))。1人で運営しているサーバーでは、IPが個人の自宅を指すことがある。`backup.encryption.enabled: true`にすると、dumpを[age](https://age-encryption.org)で暗号化してから送る。
 
 **取るのに要るのは公開鍵だけ。** 秘密鍵はバックアップを取るホストに置かなくてよい。[確かめる](#確かめる)・戻す(#3461)ときにだけ、`backup.encryption.identityFile`で渡す。
 

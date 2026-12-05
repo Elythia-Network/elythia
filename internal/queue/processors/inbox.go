@@ -163,6 +163,8 @@ type LDSignatureVerifier interface {
 type SignatureCapabilityRecorder interface {
 	ObserveInboundAlg(host, alg string)
 	ObserveLDSignature(host string)
+	// ObserveInboundIP records the source IP a verified delivery came from (#4339).
+	ObserveInboundIP(host, ip string)
 }
 
 type InboxProcessor struct {
@@ -423,6 +425,10 @@ func (p *InboxProcessor) Handle(ctx context.Context, t driver.Task) error {
 				// ドメインブロックの相手は refreshMetadata が除く。
 				p.refreshMetadata(host)
 			}
+			// ブロックした相手の配送元の IP も記録する (#4339)。署名は確かめてあるので
+			// 組は偽られない。ブロックした相手が別のドメインで戻ってきたときに、同じ
+			// マシンからだと見分けるのがこの記録の目的なので、ここで止めると役に立たない。
+			p.recordInboundIP(actor, payload.RemoteIP)
 			p.recordInboxTelemetry(host, deliveryhealth.ClassBlocked, started, "")
 			return nil
 		}
@@ -498,6 +504,7 @@ func (p *InboxProcessor) Handle(ctx context.Context, t driver.Task) error {
 			p.refreshMetadata(*actor.Host)
 		}
 		p.recordSignatureCapability(actor, keyType, payload.Body)
+		p.recordInboundIP(actor, payload.RemoteIP)
 		p.commitChart(actor)
 		signer = actor
 	} else if p.ldVerifier != nil {
@@ -934,6 +941,23 @@ func (p *InboxProcessor) recordSignatureCapability(actor *model.User, kt activit
 	if hasLDSignature(body) {
 		p.capabilities.ObserveLDSignature(host)
 	}
+}
+
+// recordInboundIP records the source IP of the delivery with the signer's
+// host (#4339). HTTP 署名を確かめた後にだけ呼ぶ (ブロックした相手の出口と、actor 認可と
+// 再投函の判定を通った後の 2 か所)。確かめる前の値で記録すると、誰でも任意のホストの
+// 名前を名乗って、別のサーバーに IP を結び付けられるため。
+//
+// 処理 (dispatch) の結果は待たない。処理が失敗し続ける配送の送り元も残すためで、
+// 迷惑な相手ほど処理に失敗する本文を送る。そのぶん回数は「署名を確かめた配送を受けた
+// 回数」で、処理の失敗で再試行したぶんも数える。通常の経路では再投函を判定で捨てるので
+// 数えないが、ブロックの出口は再投函の判定より前なので投げ直しも数え、対応しない種類・
+// 連合できない参照の出口は判定に覚えないので、その投げ直しも数える。
+func (p *InboxProcessor) recordInboundIP(actor *model.User, ip string) {
+	if p.capabilities == nil || actor == nil || actor.Host == nil || ip == "" {
+		return
+	}
+	p.capabilities.ObserveInboundIP(*actor.Host, ip)
 }
 
 func (p *InboxProcessor) commitChart(actor *model.User) {

@@ -36,6 +36,7 @@ import type {
 	FederationRuleBody,
 	FederationRuleHit,
 	GoneInstance,
+	FederationInboundIPs,
 	GoneInstanceCleanResult,
 	InboxOutcomeClass,
 	IPAccountsResult,
@@ -297,6 +298,25 @@ export type ElythiaEndpoints = {
 	'admin/federation/gone-instances': {
 		req: Misskey.entities.EmptyRequest;
 		res: GoneInstance[];
+	};
+	'admin/federation/inbound-ips': {
+		/** Pass either host or ip, not both (BOTH_HOST_AND_IP). */
+		req: {
+			/** List the IPs this server delivered from. */
+			host: string;
+			/** Must be empty or absent when host is given. */
+			ip?: string;
+			/** Defaults to 30. Outside 1-100 is rejected. */
+			limit?: number;
+		} | {
+			/** List the servers that delivered from this IP. Normalized before the search; a value that is not an IP is rejected (INVALID_IP). */
+			ip: string;
+			/** Must be empty or absent when ip is given. */
+			host?: string;
+			/** Defaults to 30. Outside 1-100 is rejected. */
+			limit?: number;
+		};
+		res: FederationInboundIPs;
 	};
 	'admin/federation/inbox-health': {
 		req: {

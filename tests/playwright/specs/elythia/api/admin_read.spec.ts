@@ -52,6 +52,18 @@ test.describe('admin: the Elythia endpoints that read answer as declared', () =>
     await callWithRows(request, 'admin/federation/gone-instances', { i: token });
   });
 
+  // 連合の配送元の IP (#4339)。署名を確かめた受信を処理するたびに記録されるので、ほかの spec の
+  // 配送で増え減りする。host で引く形と ip で引く形の両方を、宣言で照合する
+  test('the source IPs of the federation', async ({ request }) => {
+    const { token } = rootFixture();
+    await callWithRows(request, 'admin/federation/inbound-ips', { i: token, host: HOST });
+    await callWithRows(request, 'admin/federation/inbound-ips', { i: token, ip: '192.0.2.1', limit: 5 });
+    // host と ip の両方は、宣言は通すが専用のエラーで断る
+    const both = await callApi(request, 'admin/federation/inbound-ips', { i: token, host: HOST, ip: '192.0.2.1' });
+    expect(both.status()).toBe(400);
+    expect(((await both.json()) as { error: { code: string } }).error.code).toBe('BOTH_HOST_AND_IP');
+  });
+
   test('list and update a federation rule', async ({ request }) => {
     const { token } = rootFixture();
     const created = await callApi(request, 'admin/federation/rules/create', { i: token, name: 'pw read', mode: 'record', target: 'note', hosts: [HOST], unlist: true });

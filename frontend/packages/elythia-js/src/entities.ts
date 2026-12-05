@@ -590,6 +590,26 @@ export type RemoteCheckReport = SelfCheckReport & {
 	host: string;
 };
 
+/** A source IP a remote server delivered from, recorded after the delivery's signature was verified (#4339). */
+export type FederationInboundIP = {
+	host: string;
+	ip: string;
+	firstSeenAt: string;
+	lastSeenAt: string;
+	/** How many deliveries with a verified signature came from this pair. Retries after a processing failure count, and so do resends in the cases the replay check does not cover (blocked servers, unsupported activities). */
+	count: number;
+};
+
+/** What `admin/federation/inbound-ips` returns. */
+export type FederationInboundIPs = {
+	/** Days a record is kept after it was last seen. Older deliveries are not listed. */
+	retentionDays: number;
+	/** Whether IP logging (enableIpLogging) is on. When off, nothing new is recorded and only the rows left are listed. */
+	loggingEnabled: boolean;
+	/** Most recently seen first. */
+	items: FederationInboundIP[];
+};
+
 /** A goneSuspended instance and the follow relations left with it. */
 export type GoneInstance = {
 	host: string;

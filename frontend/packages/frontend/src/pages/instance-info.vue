@@ -111,6 +111,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 				</MkKeyValue>
 			</FormSection>
 
+			<!-- Elythia: 連合の配送元のIP (#4339)。呼び出す API が管理者だけなので、管理者のときだけ置く。 -->
+			<MkFederationInboundIPs v-if="iAmAdmin" :host="host"/>
+
 			<FormSection>
 				<MkKeyValue oneline style="margin: 1em 0;">
 					<template #key>Following (Pub)</template>
@@ -220,6 +223,7 @@ import { useMkSelect } from '@/composables/use-mkselect.js';
 import MkTextarea from '@/components/MkTextarea.vue';
 import { Paginator } from '@/utility/paginator.js';
 import { signatureCapabilityOf } from '@/utility/signature-capability.js';
+import MkFederationInboundIPs from '@/components/MkFederationInboundIPs.vue';
 
 const props = defineProps<{
 	host: string;

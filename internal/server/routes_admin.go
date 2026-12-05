@@ -215,6 +215,10 @@ func registerAdminRoutes(api apiRoutes, adminHandler *apiadmin.Handler, announce
 	api.POST("/admin/federation/check-host", adminHandler.FederationCheckHost, middleware.RequireModerator(roleService), middleware.RequireScope("read:admin:server-info"))
 	// mk-go 独自 (#3067)。消えたインスタンスと、残っているフォロー関係の件数。
 	api.POST("/admin/federation/gone-instances", adminHandler.FederationGoneInstances, middleware.RequireModerator(roleService), middleware.RequireScope("read:admin:server-info"))
+	// 連合の配送元の IP (#4339、Elythia 独自)。**管理者だけ** — IP は 1 人で運営している
+	// サーバーでは個人の自宅を指すことがあるので、モデレーターには開かない。scope は
+	// 連合の読み取りの既存のもの (`internal/misc/permissions` は misskey-js と一致させる契約)。
+	api.POST("/admin/federation/inbound-ips", adminHandler.FederationInboundIPs, middleware.RequireAdmin(roleService), middleware.RequireScope("read:admin:server-info"))
 	// mk-go 独自 (#3067)。消えたインスタンスとのフォロー関係を片付ける。取り返しが
 	// つかない書き込みなので、既存の admin/federation/* の書き込み系と同じ scope。
 	api.POST("/admin/federation/clean-gone-instance", adminHandler.FederationCleanGoneInstance, middleware.RequireModerator(roleService), middleware.RequireScope("write:admin:federation"))

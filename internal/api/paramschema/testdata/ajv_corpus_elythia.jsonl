@@ -1,4 +1,4 @@
-{"misskeyVersion":"2026.11.1","ajv":"8.20.0","paramdefsSha256":"98a895282d57b2f551dded8df738705501b41a2813ce5b2d5842e61ac351acb8","elythiaParamdefsSha256":"e512f2317e93b865ef799dcf56b88cbc359e89a4228d69329db1a9b00ab7b4bd","cases":4044}
+{"misskeyVersion":"2026.11.1","ajv":"8.20.0","paramdefsSha256":"98a895282d57b2f551dded8df738705501b41a2813ce5b2d5842e61ac351acb8","elythiaParamdefsSha256":"e03435cecddfad1a3e3cb1efe3368bad4e279151512f88a9501966072ea41b38","cases":4130}
 {"ep":"admin/backup/delete"}
 {"in":{"password":"hello","id":"hello"},"ok":true}
 {"in":{},"ok":false,"path":"#/required","msg":"must have required property 'password'"}
@@ -1120,6 +1120,93 @@
 {"in":true,"ok":false,"path":"#/type","msg":"must be object"}
 {"in":1.0,"ok":false,"path":"#/type","msg":"must be object"}
 {"in":{"unknownProperty":1},"ok":true}
+{"ep":"admin/federation/inbound-ips"}
+{"in":{"host":"hello"},"ok":true}
+{"in":{},"ok":false,"path":"#/anyOf/0/required","msg":"must have required property 'host'"}
+{"in":null,"ok":false,"path":"#/anyOf/0/type","msg":"must be object"}
+{"in":[],"ok":false,"path":"#/anyOf/0/type","msg":"must be object"}
+{"in":"x","ok":false,"path":"#/anyOf/0/type","msg":"must be object"}
+{"in":1,"ok":false,"path":"#/anyOf/0/type","msg":"must be object"}
+{"in":true,"ok":false,"path":"#/anyOf/0/type","msg":"must be object"}
+{"in":1.0,"ok":false,"path":"#/anyOf/0/type","msg":"must be object"}
+{"in":123,"ok":false,"path":"#/anyOf/0/type","msg":"must be object"}
+{"in":1.5,"ok":false,"path":"#/anyOf/0/type","msg":"must be object"}
+{"in":10.0,"ok":false,"path":"#/anyOf/0/type","msg":"must be object"}
+{"in":"","ok":false,"path":"#/anyOf/0/type","msg":"must be object"}
+{"in":"x-y","ok":false,"path":"#/anyOf/0/type","msg":"must be object"}
+{"in":{"host":"hello","unknownProperty":1},"ok":true}
+{"in":{"host":null},"ok":false,"path":"#/anyOf/0/properties/host/type","msg":"must be string"}
+{"in":{"host":123},"ok":false,"path":"#/anyOf/0/properties/host/type","msg":"must be string"}
+{"in":{"host":true},"ok":false,"path":"#/anyOf/0/properties/host/type","msg":"must be string"}
+{"in":{"host":[]},"ok":false,"path":"#/anyOf/0/properties/host/type","msg":"must be string"}
+{"in":{"host":""},"ok":false,"path":"#/anyOf/0/properties/host/minLength","msg":"must NOT have fewer than 1 characters"}
+{"in":{"host":"a"},"ok":true}
+{"in":{"host":"😀"},"ok":true}
+{"in":{"host":"x-y"},"ok":true}
+{"in":{"host":"hello","ip":null},"ok":false,"path":"#/anyOf/0/properties/ip/type","msg":"must be string"}
+{"in":{"host":"hello","ip":123},"ok":false,"path":"#/anyOf/0/properties/ip/type","msg":"must be string"}
+{"in":{"host":"hello","ip":true},"ok":false,"path":"#/anyOf/0/properties/ip/type","msg":"must be string"}
+{"in":{"host":"hello","ip":[]},"ok":false,"path":"#/anyOf/0/properties/ip/type","msg":"must be string"}
+{"in":{"host":"hello","ip":""},"ok":true}
+{"in":{"host":"hello","ip":"x-y"},"ok":true}
+{"in":{"host":"hello","ip":"hello"},"ok":true}
+{"in":{"host":"hello","limit":null},"ok":false,"path":"#/anyOf/0/properties/limit/type","msg":"must be integer"}
+{"in":{"host":"hello","limit":1.5},"ok":false,"path":"#/anyOf/0/properties/limit/type","msg":"must be integer"}
+{"in":{"host":"hello","limit":10.0},"ok":true}
+{"in":{"host":"hello","limit":1e1},"ok":true}
+{"in":{"host":"hello","limit":1e400},"ok":false,"path":"#/anyOf/0/properties/limit/type","msg":"must be integer"}
+{"in":{"host":"hello","limit":-0},"ok":false,"path":"#/anyOf/0/properties/limit/minimum","msg":"must be >= 1"}
+{"in":{"host":"hello","limit":"1"},"ok":false,"path":"#/anyOf/0/properties/limit/type","msg":"must be integer"}
+{"in":{"host":"hello","limit":true},"ok":false,"path":"#/anyOf/0/properties/limit/type","msg":"must be integer"}
+{"in":{"host":"hello","limit":1},"ok":true}
+{"in":{"host":"hello","limit":0},"ok":false,"path":"#/anyOf/0/properties/limit/minimum","msg":"must be >= 1"}
+{"in":{"host":"hello","limit":0.5},"ok":false,"path":"#/anyOf/0/properties/limit/type","msg":"must be integer"}
+{"in":{"host":"hello","limit":1.0},"ok":true}
+{"in":{"host":"hello","limit":100},"ok":true}
+{"in":{"host":"hello","limit":101},"ok":false,"path":"#/anyOf/0/properties/limit/maximum","msg":"must be <= 100"}
+{"in":{"host":"hello","limit":100.5},"ok":false,"path":"#/anyOf/0/properties/limit/type","msg":"must be integer"}
+{"in":{"host":"hello","limit":100e0},"ok":true}
+{"in":{"host":"hello","limit":-1},"ok":false,"path":"#/anyOf/0/properties/limit/minimum","msg":"must be >= 1"}
+{"in":{"host":{"bad":1},"ip":{"bad":1}},"ok":false,"path":"#/anyOf/0/properties/host/type","msg":"must be string"}
+{"in":{"host":"hello","ip":{"bad":1},"limit":{"bad":1}},"ok":false,"path":"#/anyOf/0/properties/ip/type","msg":"must be string"}
+{"in":{"host":"hello","limit":{"bad":1},"ip":{"bad":1}},"ok":false,"path":"#/anyOf/0/properties/ip/type","msg":"must be string"}
+{"in":{"limit":{"bad":1}},"ok":false,"path":"#/anyOf/0/required","msg":"must have required property 'host'"}
+{"in":{"ip":"hello"},"ok":true}
+{"in":{"ip":"hello","unknownProperty":1},"ok":true}
+{"in":{"ip":"hello","host":null},"ok":false,"path":"#/anyOf/0/properties/host/type","msg":"must be string"}
+{"in":{"ip":"hello","host":123},"ok":false,"path":"#/anyOf/0/properties/host/type","msg":"must be string"}
+{"in":{"ip":"hello","host":true},"ok":false,"path":"#/anyOf/0/properties/host/type","msg":"must be string"}
+{"in":{"ip":"hello","host":[]},"ok":false,"path":"#/anyOf/0/properties/host/type","msg":"must be string"}
+{"in":{"ip":"hello","host":""},"ok":true}
+{"in":{"ip":"hello","host":"x-y"},"ok":true}
+{"in":{"ip":"hello","host":"hello"},"ok":true}
+{"in":{"ip":null},"ok":false,"path":"#/anyOf/0/required","msg":"must have required property 'host'"}
+{"in":{"ip":123},"ok":false,"path":"#/anyOf/0/required","msg":"must have required property 'host'"}
+{"in":{"ip":true},"ok":false,"path":"#/anyOf/0/required","msg":"must have required property 'host'"}
+{"in":{"ip":[]},"ok":false,"path":"#/anyOf/0/required","msg":"must have required property 'host'"}
+{"in":{"ip":""},"ok":false,"path":"#/anyOf/0/required","msg":"must have required property 'host'"}
+{"in":{"ip":"a"},"ok":true}
+{"in":{"ip":"😀"},"ok":true}
+{"in":{"ip":"x-y"},"ok":true}
+{"in":{"ip":"hello","limit":null},"ok":false,"path":"#/anyOf/0/required","msg":"must have required property 'host'"}
+{"in":{"ip":"hello","limit":1.5},"ok":false,"path":"#/anyOf/0/required","msg":"must have required property 'host'"}
+{"in":{"ip":"hello","limit":10.0},"ok":true}
+{"in":{"ip":"hello","limit":1e1},"ok":true}
+{"in":{"ip":"hello","limit":1e400},"ok":false,"path":"#/anyOf/0/required","msg":"must have required property 'host'"}
+{"in":{"ip":"hello","limit":-0},"ok":false,"path":"#/anyOf/0/required","msg":"must have required property 'host'"}
+{"in":{"ip":"hello","limit":"1"},"ok":false,"path":"#/anyOf/0/required","msg":"must have required property 'host'"}
+{"in":{"ip":"hello","limit":true},"ok":false,"path":"#/anyOf/0/required","msg":"must have required property 'host'"}
+{"in":{"ip":"hello","limit":1},"ok":true}
+{"in":{"ip":"hello","limit":0},"ok":false,"path":"#/anyOf/0/required","msg":"must have required property 'host'"}
+{"in":{"ip":"hello","limit":0.5},"ok":false,"path":"#/anyOf/0/required","msg":"must have required property 'host'"}
+{"in":{"ip":"hello","limit":1.0},"ok":true}
+{"in":{"ip":"hello","limit":100},"ok":true}
+{"in":{"ip":"hello","limit":101},"ok":false,"path":"#/anyOf/0/required","msg":"must have required property 'host'"}
+{"in":{"ip":"hello","limit":100.5},"ok":false,"path":"#/anyOf/0/required","msg":"must have required property 'host'"}
+{"in":{"ip":"hello","limit":100e0},"ok":true}
+{"in":{"ip":"hello","limit":-1},"ok":false,"path":"#/anyOf/0/required","msg":"must have required property 'host'"}
+{"in":{"ip":{"bad":1},"host":{"bad":1}},"ok":false,"path":"#/anyOf/0/properties/host/type","msg":"must be string"}
+{"in":{"ip":{"bad":1},"limit":{"bad":1}},"ok":false,"path":"#/anyOf/0/required","msg":"must have required property 'host'"}
 {"ep":"admin/federation/inbox-health"}
 {"in":{},"ok":true}
 {"in":null,"ok":false,"path":"#/type","msg":"must be object"}

@@ -1191,6 +1191,9 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// UPDATE が増え、instance touch の書き込み負荷を実質倍にしてしまう。相手の
 	// 署名方式はそう頻繁に変わらないので、60s 窓で十分に追随できる。
 	sigCapBuffer := coreinstance.NewCapabilityBuffer(sigCapRepo, time.Minute)
+	// 署名を確かめた受信の送り元の IP も、同じ窓でまとめて書く (#4339)。
+	// 記録するのは IP の記録 (enableIpLogging) が有効なときだけ。
+	sigCapBuffer.SetInboundIPTarget(repository.NewFederationInboundIPRepository(s.db), metaRepo)
 	s.addStartCloser(context.Background(), "sigCapBuffer", sigCapBuffer)
 	// 宣言 (assertionMethod の Ed25519) も buffer に通す。actor を取り直すたびに
 	// 同じホストの行へ時刻だけを書き直していたため (#4334)。

@@ -554,6 +554,21 @@
 				}
 			}
 		},
+		"admin/federation/inbound-ips": {
+			"meta": {
+				"requireCredential": true,
+				"requireAdmin": true,
+				"kind": "read:admin:server-info"
+			},
+			"doc": {
+				"res": {
+					"type": "object",
+					"optional": false,
+					"nullable": false,
+					"ref": "FederationInboundIPs"
+				}
+			}
+		},
 		"admin/federation/inbox-health": {
 			"meta": {
 				"requireCredential": true,
@@ -2931,6 +2946,64 @@
 						"optional": false,
 						"nullable": false,
 						"ref": "DeliveryBreakerState"
+					}
+				}
+			}
+		},
+		"FederationInboundIP": {
+			"type": "object",
+			"properties": {
+				"host": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"ip": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"firstSeenAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"format": "date-time"
+				},
+				"lastSeenAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"format": "date-time"
+				},
+				"count": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				}
+			}
+		},
+		"FederationInboundIPs": {
+			"type": "object",
+			"properties": {
+				"retentionDays": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				},
+				"loggingEnabled": {
+					"type": "boolean",
+					"optional": false,
+					"nullable": false
+				},
+				"items": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "FederationInboundIP"
 					}
 				}
 			}

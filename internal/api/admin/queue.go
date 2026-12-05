@@ -1407,6 +1407,11 @@ var jobSecretKeys = map[string]struct{}{
 	// 伏せても運用は困らない — 同じ job に `host` / `sendId` / 試行回数 /
 	// 失敗理由が出るので、送信の追跡はできる。
 	"envelope": {},
+	// 受信の job の送り元の IP (`queue.InboxPayload.RemoteIP`、#4339)。記録した配送元の
+	// IP は管理者だけが `admin/federation/inbound-ips` で見られるが、job はモデレーターが
+	// (`read:admin:queue` で) 読めるので、ここで伏せないと管理者だけという線が崩れる。
+	// job には署名した相手の keyId も残るので、送り元の追跡は host でできる。
+	"remoteIp": {},
 }
 
 // jobSecretKeysByType are payload fields hidden only for one task type,

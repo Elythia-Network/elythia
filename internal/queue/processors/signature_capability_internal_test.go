@@ -27,6 +27,7 @@ func (r *internalCapabilityRecorder) ObserveLDSignature(host string) {
 func (r *internalCapabilityRecorder) ObserveEd25519Accepted(host string) {
 	r.edHosts = append(r.edHosts, host)
 }
+func (r *internalCapabilityRecorder) ObserveInboundIP(string, string) {}
 
 // hasLDSignature の判定条件は LDSignatureVerifier 側の presence 判定
 // (`!hasSig || sigRaw == nil`) と一致していなければならない。ここがずれると
