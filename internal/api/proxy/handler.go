@@ -235,9 +235,12 @@ func (h *Handler) Handle(c *echo.Context) error {
 			// `httpClient.Timeout` に当たったものは 504 で、それ以外が 502。
 			// 混ぜると監視でどちらか分からない。
 			status := http.StatusBadGateway
+			reason := "fetch_failed"
 			if errors.Is(err, context.DeadlineExceeded) {
 				status = http.StatusGatewayTimeout
+				reason = "timeout"
 			}
+			logRemoteFetchFailure(reason, rawURL, mode, err)
 			if c.QueryParam("fallback") != "" {
 				return h.serveFallback(c)
 			}
@@ -256,6 +259,12 @@ func (h *Handler) Handle(c *echo.Context) error {
 			return c.NoContent(http.StatusBadRequest)
 		}
 		if errors.Is(err, mediaproxy.ErrNotFound) {
+			switch {
+			case errors.Is(err, mediaproxy.ErrRemoteNotFound):
+				logRemoteFetchFailure("not_found", rawURL, mode, err)
+			case errors.Is(err, mediaproxy.ErrRemoteNotUsable):
+				logRemoteFetchFailure("not_usable", rawURL, mode, err)
+			}
 			if c.QueryParam("fallback") != "" {
 				return h.serveFallback(c)
 			}
@@ -369,6 +378,31 @@ func (h *Handler) serveFallbackWithCache(c *echo.Context, cacheControl string) e
 	setProxyContentSecurityHeaders(c)
 	data, _ := io.ReadAll(dummy.Body)
 	return c.Blob(http.StatusOK, dummy.ContentType, data)
+}
+
+// logRemoteFetchFailure logs a remote image the proxy could not get: a 404 or
+// 410 from the remote ("not_found"), a 2xx body that cannot be served in the
+// mode ("not_usable", answered with 404 too), or a failed fetch answered with
+// 502 ("fetch_failed") or 504 ("timeout") (#3960).
+//
+// リモートの利用者のアバターが消えたという報告を、後からホストごとに数えて
+// 確かめるためのログ。404 は 1 日、502 / 504 は 5 分キャッシュされ、同梱の
+// nginx はクエリを記録しないので、ここに出さないとどのホストで何が起きたかが
+// 残らない。host は url から切り出して別の項目にし、集計しやすくする。
+//
+// **未認証の利用者がこのログを生成できる。** 既存の proxy failed と同じく、
+// 1 リクエスト 1 行でローテーションは #2828 で効いているので Warn で残す。
+// 取りに行くのは allowlist か署名を通った URL だけ。2026-12-05 に本番の nginx の
+// アクセスログ (docker logs --since 168h、残っていたのは 11-29 からの約 6 日分) を
+// /proxy/ の status で数えると、404 が 18 件 (ローカルの 404 も含む)、502 が 4 件
+// だった。
+func logRemoteFetchFailure(reason, rawURL string, mode mediaproxy.ProxyMode, err error) {
+	host := ""
+	if u, perr := url.Parse(rawURL); perr == nil {
+		host = u.Hostname()
+	}
+	slog.Warn("mediaproxy: remote fetch failed",
+		"host", host, "reason", reason, "mode", mode.String(), "url", rawURL, "err", err)
 }
 
 // parseMode determines the processing mode from query parameters.

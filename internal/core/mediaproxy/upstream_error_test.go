@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
@@ -193,9 +194,51 @@ func TestFetchRemote_404And410StayNotFound(t *testing.T) {
 			_, err := s.Fetch(context.Background(), ts.URL+"/x.png", ModeDefault, FormatWebP, true)
 			require.Error(t, err)
 			assert.ErrorIs(t, err, ErrNotFound)
+			// handler がリモートの 404 だけをログに残せるよう印を付ける (#3960)
+			assert.ErrorIs(t, err, ErrRemoteNotFound)
 			assert.NotErrorIs(t, err, ErrUpstreamUnavailable)
 		})
 	}
+}
+
+// リダイレクトの先で 404 になったときは、最後に取りに行ったホストをエラーに
+// 入れる (#3960)。handler のログの host は元の URL のホストなので、CDN 側で
+// 消えたのかを err から見分けるため。
+func TestFetchRemote_404AfterRedirectNamesFinalHost(t *testing.T) {
+	final := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	defer final.Close()
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, final.URL+"/moved.png", http.StatusFound)
+	}))
+	defer origin.Close()
+
+	s := testService(map[string]bool{origin.URL + "/a.png": true})
+	_, err := s.Fetch(context.Background(), origin.URL+"/a.png", ModeDefault, FormatWebP, true)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrRemoteNotFound)
+	finalURL, perr := url.Parse(final.URL)
+	require.NoError(t, perr)
+	assert.Contains(t, err.Error(), "from "+finalURL.Host)
+}
+
+// リモートが 2xx で画像でないもの (チャレンジのページなど) を返したときは、
+// 404 のまま ErrRemoteNotUsable の印を付ける (#3960)。ローカルの同じ 404 と
+// 分けて、handler がログに残せるようにするため。
+func TestFetchRemote_NonImageBodyIsRemoteNotUsable(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		_, _ = w.Write([]byte("<html>checking your browser</html>"))
+	}))
+	defer ts.Close()
+
+	s := testService(map[string]bool{ts.URL + "/a.png": true})
+	_, err := s.Fetch(context.Background(), ts.URL+"/a.png", ModeAvatar, FormatWebP, true)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, ErrNotFound)
+	assert.ErrorIs(t, err, ErrRemoteNotUsable)
+	assert.NotErrorIs(t, err, ErrRemoteNotFound)
 }
 
 // 取得中に利用者が切った場合、`context.Canceled` が生き残ること。
