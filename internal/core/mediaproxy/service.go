@@ -116,6 +116,21 @@ var (
 	ErrNotFound     = errors.New("mediaproxy: resource not found")
 	ErrBadRequest   = errors.New("mediaproxy: bad request")
 	ErrTooLarge     = errors.New("mediaproxy: file too large")
+	// ErrRemoteNotFound is the ErrNotFound returned when the remote answered
+	// 404 or 410 (#3960). It wraps ErrNotFound, so errors.Is(err, ErrNotFound)
+	// still holds.
+	//
+	// 404 はローカルのファイルが無い・変換できない形式などからも返るので、
+	// handler がリモートの 404 だけをログに残せるよう印を分ける。
+	ErrRemoteNotFound = fmt.Errorf("%w: remote returned 404 or 410", ErrNotFound)
+	// ErrRemoteNotUsable is the ErrNotFound returned when the remote answered
+	// 2xx but the body cannot be served in the requested mode: a MIME that is
+	// not a convertible image (an HTML challenge or login page, for example)
+	// or a badge that cannot be told apart (#3960). It wraps ErrNotFound.
+	//
+	// リモートの 404 と同じく 1 日キャッシュされるので、アバターが消える原因の
+	// 候補として handler がログに残せるよう、ローカルの同じ 404 と分ける。
+	ErrRemoteNotUsable = fmt.Errorf("%w: remote content cannot be served in this mode", ErrNotFound)
 	// ErrUpstreamUnavailable はリモートからバイト列を取れなかったことを表す
 	// (#3034)。**「無い」とは言えない**ので `ErrNotFound` と分ける — DNS
 	// 失敗・接続拒否・TLS エラー・タイムアウトはどれもリモート側の一時障害
@@ -702,7 +717,15 @@ func (s *Service) fetchRemote(ctx context.Context, rawURL string, mode ProxyMode
 	defer resp.Body.Close()
 
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
-		return nil, ErrNotFound
+		// リダイレクトの先で 404 になったのかを見分けられるよう、最後に取りに
+		// 行ったホストも入れる。handler の host は元の URL のホストのまま。
+		// 自前の RoundTripper は resp.Request を埋めないことがあるので確かめる
+		// (標準の client.go も同じ検査をしている)。
+		finalHost := req.URL.Host
+		if resp.Request != nil && resp.Request.URL != nil {
+			finalHost = resp.Request.URL.Host
+		}
+		return nil, fmt.Errorf("%w (%d from %s)", ErrRemoteNotFound, resp.StatusCode, finalHost)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("mediaproxy: remote returned %d", resp.StatusCode)
@@ -739,7 +762,11 @@ func (s *Service) fetchRemote(ctx context.Context, rawURL string, mode ProxyMode
 		contentType = http.DetectContentType(data)
 	}
 
-	return s.processAndReturn(ctx, data, contentType, mode, out, rawURL, animated)
+	res, err := s.processAndReturn(ctx, data, contentType, mode, out, rawURL, animated)
+	if err != nil && errors.Is(err, ErrNotFound) {
+		return nil, fmt.Errorf("%w (%s)", ErrRemoteNotUsable, contentType)
+	}
+	return res, err
 }
 
 // OutputFormat selects the encoder used by resize-class processing modes.
