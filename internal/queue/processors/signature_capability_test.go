@@ -21,6 +21,7 @@ type capabilityRecorderStub struct {
 	algs    map[string]string
 	ldHosts []string
 	edHosts []string
+	ips     []string // "host ip"
 }
 
 func newCapabilityRecorderStub() *capabilityRecorderStub {
@@ -33,6 +34,9 @@ func (r *capabilityRecorderStub) ObserveLDSignature(host string) {
 }
 func (r *capabilityRecorderStub) ObserveEd25519Accepted(host string) {
 	r.edHosts = append(r.edHosts, host)
+}
+func (r *capabilityRecorderStub) ObserveInboundIP(host, ip string) {
+	r.ips = append(r.ips, host+" "+ip)
 }
 
 // worker verify 経路でも署名方式が記録される。handler 側だけに入れると、
@@ -56,6 +60,7 @@ func TestInboxProcessor_RecordsSignatureCapabilityAfterVerify(t *testing.T) {
 
 	body := []byte(`{"id":"https://remote.example/follows/1","type":"Follow","actor":"https://remote.example/users/alice"}`)
 	payload := signedInboxPayload(t, key, body)
+	payload.RemoteIP = "203.0.113.7"
 
 	require.NoError(t, p.Handle(context.Background(), driver.RawTask{
 		TypeName: queue.TaskTypeInbox,
@@ -63,6 +68,7 @@ func TestInboxProcessor_RecordsSignatureCapabilityAfterVerify(t *testing.T) {
 	}))
 	assert.Equal(t, model.SignatureAlgRSA, recorder.algs[host])
 	assert.Empty(t, recorder.ldHosts, "LD-Signature の無い activity では記録しない")
+	assert.Equal(t, []string{"remote.example 203.0.113.7"}, recorder.ips, "署名を確かめた配送の送り元の IP を記録していない (#4339)")
 }
 
 // 署名検証に失敗した payload では何も記録しない。
@@ -88,17 +94,20 @@ func TestInboxProcessor_DoesNotRecordCapabilityOnVerifyFailure(t *testing.T) {
 
 	body := []byte(`{"id":"https://remote.example/follows/1","type":"Follow","actor":"https://remote.example/users/alice"}`)
 	payload := signedInboxPayload(t, key, body)
+	payload.RemoteIP = "203.0.113.7"
 
 	require.NoError(t, p.Handle(context.Background(), driver.RawTask{
 		TypeName: queue.TaskTypeInbox,
 		Body:     mustEncode(t, payload),
 	}))
 	assert.Empty(t, recorder.algs)
+	assert.Empty(t, recorder.ips, "署名を確かめられなかった配送の IP を記録した (#4339)")
 }
 
-// block した host は記録しない。連合しない相手の行を作っても表示先が無いうえ、
+// block した host の署名方式は記録しない。連合しない相手の行を作っても表示先が無いうえ、
 // 記録位置が block gate より前に動くと「拒否した相手の観測が残る」ことになる。
-// この不変条件を固定するためのテスト。
+// この不変条件を固定するためのテスト。**配送元の IP は逆に記録する** (#4339): 署名を
+// 確かめてあり、ブロックした相手が別のドメインで戻ってきたときに見分けるのが目的のため。
 func TestInboxProcessor_DoesNotRecordCapabilityForBlockedHost(t *testing.T) {
 	priv, pub, err := activitypub.GenerateRSAKeypair()
 	require.NoError(t, err)
@@ -118,12 +127,15 @@ func TestInboxProcessor_DoesNotRecordCapabilityForBlockedHost(t *testing.T) {
 
 	body := []byte(`{"id":"https://remote.example/follows/1","type":"Follow","actor":"https://remote.example/users/alice"}`)
 	payload := signedInboxPayload(t, key, body)
+	payload.RemoteIP = "203.0.113.7"
 
 	require.NoError(t, p.Handle(context.Background(), driver.RawTask{
 		TypeName: queue.TaskTypeInbox,
 		Body:     mustEncode(t, payload),
 	}))
 	assert.Empty(t, recorder.algs, "block した host の観測は残さない")
+	// 配送元の IP はブロックした相手も記録する。別のドメインで戻ってきたときに見分けるため (#4339)。
+	assert.Equal(t, []string{host + " 203.0.113.7"}, recorder.ips, "ブロックした相手の配送元の IP を記録していない (#4339)")
 }
 
 // LD-Signature 付き activity では inboundAlg と併せて ldSignature も記録する。

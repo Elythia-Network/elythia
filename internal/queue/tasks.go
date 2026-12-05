@@ -211,6 +211,11 @@ type InboxPayload struct {
 	Method  string            `json:"method,omitempty"`
 	Path    string            `json:"path,omitempty"`
 	Headers map[string]string `json:"headers,omitempty"`
+	// RemoteIP is the normalized source IP the delivery came from, as the
+	// inbox handler saw it (trustProxy applied). The worker records it with
+	// the signer's host after the signature is verified (#4339). 空なら記録しない
+	// (この項目を持たない以前の版のジョブも含む)。
+	RemoteIP string `json:"remoteIp,omitempty"`
 }
 
 // NewInboxTask serializes the payload into a driver.Task ready to pass

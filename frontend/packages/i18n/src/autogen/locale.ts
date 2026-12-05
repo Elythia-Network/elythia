@@ -15060,6 +15060,60 @@ export interface Locale extends ILocale {
          */
         "requiresObjectStorage": string;
     };
+    "_federationInboundIp": {
+        /**
+         * 配送元のIP
+         */
+        "label": string;
+        /**
+         * このサーバーが配送してきたときの送り元のIPです。IPアドレスの記録が有効なときに、署名を確かめた配送だけを記録し、最後に見てから{n}日で消えます。見られるのは管理者だけです。
+         */
+        "description": ParameterizedString<"n">;
+        /**
+         * IPアドレスの記録が無効なので、新しい配送元のIPは記録していません。残っている記録だけを出しています。
+         */
+        "loggingDisabled": string;
+        /**
+         * 同じIPから送ってくるサーバーが同じ運営者とは限りません。配送を中継するサービスや大きなホスティングでは、多くのサーバーが同じIPから送ってきます。
+         */
+        "sharedNote": string;
+        /**
+         * 記録はありません。
+         */
+        "none": string;
+        /**
+         * 配送元のIPを読み込めませんでした。
+         */
+        "failed": string;
+        /**
+         * 初めて見た日時
+         */
+        "firstSeenAt": string;
+        /**
+         * 最後に見た日時
+         */
+        "lastSeenAt": string;
+        /**
+         * 回数
+         */
+        "count": string;
+        /**
+         * {n}回
+         */
+        "countValue": ParameterizedString<"n">;
+        /**
+         * このIPから送ってきたサーバー
+         */
+        "showHosts": string;
+        /**
+         * このサーバーのほかにはありません。
+         */
+        "noOtherHosts": string;
+        /**
+         * このIPから送ってきたサーバーを読み込めませんでした。
+         */
+        "hostsFailed": string;
+    };
     "_signatureCapability": {
         /**
          * 署名方式

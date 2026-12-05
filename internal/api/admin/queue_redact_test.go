@@ -64,6 +64,7 @@ func TestJobSecretKeysMatchPayloadTags(t *testing.T) {
 	specs := []spec{
 		{reflect.TypeOf(queue.DeliverPayload{}), []string{"KeyPEM", "Ed25519PrivPEM"}},
 		{reflect.TypeOf(queue.WebhookPayload{}), []string{"OverrideSecret", "OverrideURL"}},
+		{reflect.TypeOf(queue.InboxPayload{}), []string{"RemoteIP"}},
 	}
 
 	// **別 package の非公開 struct に由来するものは、ここでは名前で持つ。**
@@ -139,6 +140,20 @@ func TestPackTaskSummary_RedactsSecretsInAllFields(t *testing.T) {
 	dataJSON, err := json.Marshal(got["data"])
 	require.NoError(t, err)
 	require.NotContainsf(t, string(dataJSON), "RSA-SECRET", "data フィールドから鍵が読める")
+}
+
+// 受信の job の送り元の IP が出ないこと (#4339)。管理者だけが見る配送元の IP を、
+// モデレーターが job から読めないようにする。`payload` と `data` の両方を見る。
+func TestPackTaskSummary_RedactsInboxRemoteIP(t *testing.T) {
+	raw := []byte(`{"body":{"type":"Follow"},"method":"POST","path":"/inbox","headers":{"Signature":"keyId=\"https://remote.example/users/a#main-key\""},"remoteIp":"203.0.113.77"}`)
+	got := packTaskSummary(&QueueTaskSummary{ID: "j3", Queue: "inbox", Type: "inbox", Payload: raw})
+	require.NotNil(t, got)
+	require.NotContainsf(t, got["payload"].(string), "203.0.113.77", "payload フィールドから送り元の IP が読める")
+	dataJSON, err := json.Marshal(got["data"])
+	require.NoError(t, err)
+	require.NotContainsf(t, string(dataJSON), "203.0.113.77", "data フィールドから送り元の IP が読める")
+	// 追跡に要る署名の情報は残す。
+	require.Contains(t, got["payload"].(string), "remote.example")
 }
 
 // webhook の上書き secret も同じ経路で出ないこと。

@@ -15,6 +15,7 @@ import (
 	"github.com/elythia-network/elythia/internal/core/federation"
 	corelocalfederation "github.com/elythia-network/elythia/internal/core/localfederation"
 	"github.com/elythia-network/elythia/internal/misc/colfit"
+	"github.com/elythia-network/elythia/internal/misc/ipnorm"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/queue"
 	"github.com/elythia-network/elythia/internal/repository"
@@ -373,6 +374,11 @@ func (h *Handler) Inbox(c *echo.Context) error {
 			Method:  c.Request().Method,
 			Path:    c.Request().URL.RequestURI(),
 			Headers: headers,
+		}
+		// 送り元の IP を載せる (#4339)。記録は worker が署名を確かめた後に行う。
+		// RealIP は trustProxy に沿って X-Forwarded-For を読む。正規化できない値は載せない。
+		if ip, ok := ipnorm.Normalize(c.RealIP()); ok {
+			payload.RemoteIP = ip
 		}
 		if err := h.enqueuer.EnqueueInbox(c.Request().Context(), payload); err != nil {
 			// queue 障害時は 500 を返して上流に retry させる (best-effort

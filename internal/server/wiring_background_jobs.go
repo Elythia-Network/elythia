@@ -117,6 +117,9 @@ func (s *Server) wireBackgroundJobs(d backgroundJobsDeps) (*processors.ReactionF
 	// 消した利用者の、利用者別のチャートの行を消す (#4335)。この行が無いと、チャートの
 	// 表に消した利用者の行が残り続ける。
 	cleanGenericProcessor.SetDeletedUserChartPurger(repository.NewDeletedUserChartPurger(s.db))
+	// 連合の配送元の IP は、最後に見てから 90 日で消す (#4339)。この行が無いと、IP が
+	// 永久に残る (1 人で運営しているサーバーでは個人の自宅を指すことがある)。
+	cleanGenericProcessor.SetFederationInboundIPPruner(repository.NewFederationInboundIPRepository(s.db))
 
 	// Reaction flush (issue #57): buffered writer 使用時は 30 秒ごとに flush。
 	flushProcessor := processors.NewReactionFlushProcessor(reactionCountWriter)

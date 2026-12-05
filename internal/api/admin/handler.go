@@ -220,6 +220,8 @@ type Handler struct {
 	remoteCheckSelfHost string
 	// goneCleaner は消えたインスタンスとのフォロー関係の片付け (#3067)。
 	goneCleaner GoneInstanceCleaner
+	// inboundIPReader は連合の配送元の IP の読み出し元 (#4339)。**未配線なら 500 を返す**。
+	inboundIPReader FederationInboundIPReader
 	// fedRules は連合のルール (#3090)。
 	fedRules FederationRuleManager
 	// dbHealth は DB の健全性 (#3095)。
