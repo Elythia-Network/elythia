@@ -448,6 +448,7 @@ func NewSSRFSafeTransport(allowedCIDRs []string, opts ...Option) *http.Transport
 				return nil, err
 			}
 			if _, ok := bypass[host]; ok {
+				traceRoute(req.Context(), RouteNameDirect)
 				return nil, nil
 			}
 			if !cache.fresh(host) {
@@ -456,7 +457,18 @@ func NewSSRFSafeTransport(allowedCIDRs []string, opts ...Option) *http.Transport
 				}
 				cache.store(host)
 			}
-			return pool.proxyFor(req)
+			u, err := pool.proxyFor(req)
+			if err == nil {
+				traceRoute(req.Context(), RouteNameProxy(proxyDialAddr(u)))
+			}
+			return u, err
+		}
+	} else {
+		// プロキシの無い構成でも、経路ごとの数 (#4358) で「直接」と数えるために
+		// Proxy を置く。nil を返すので、Proxy が無いときと同じく直接つなぐ。
+		tr.Proxy = func(req *http.Request) (*url.URL, error) {
+			traceRoute(req.Context(), RouteNameDirect)
+			return nil, nil
 		}
 	}
 	return tr

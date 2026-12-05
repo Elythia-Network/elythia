@@ -64,6 +64,24 @@ test.describe('admin: the Elythia endpoints that read answer as declared', () =>
     expect(((await both.json()) as { error: { code: string } }).error.code).toBe('BOTH_HOST_AND_IP');
   });
 
+  // 外向きの通信の経路の状態と件数 (#4358)。件数はほかの spec の外向きの要求で増え減りする
+  // ので、宣言で照合する。このスタックは中継 Worker を使っていない
+  test('the outbound routes and request counts', async ({ request }) => {
+    const { token } = rootFixture();
+    const st = await callWithRows<{ relay: { configured: boolean }; days: unknown[] }>(request, 'admin/outbound/status', { i: token });
+    expect(st.relay.configured).toBe(false);
+    expect(st.days).toHaveLength(8);
+    // 止める・戻すは meta に書くだけなので、中継を使っていない構成でも応える。最後に戻す
+    for (const disabled of [true, false]) {
+      const resp = await callApi(request, 'admin/outbound/relay/update', { i: token, disabled });
+      expect(resp.status()).toBe(204);
+      const after = await callWithRows<{ relay: { disabled: boolean } }>(request, 'admin/outbound/status', { i: token });
+      expect(after.relay.disabled).toBe(disabled);
+    }
+    const bad = await callApi(request, 'admin/outbound/relay/update', { i: token });
+    expect(bad.status()).toBe(400);
+  });
+
   test('list and update a federation rule', async ({ request }) => {
     const { token } = rootFixture();
     const created = await callApi(request, 'admin/federation/rules/create', { i: token, name: 'pw read', mode: 'record', target: 'note', hosts: [HOST], unlist: true });

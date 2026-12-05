@@ -985,6 +985,27 @@
 			},
 			"meta": {}
 		},
+		"admin/outbound/relay/update": {
+			"paramDef": {
+				"type": "object",
+				"properties": {
+					"disabled": {
+						"type": "boolean"
+					}
+				},
+				"required": [
+					"disabled"
+				]
+			},
+			"meta": {}
+		},
+		"admin/outbound/status": {
+			"paramDef": {
+				"type": "object",
+				"properties": {}
+			},
+			"meta": {}
+		},
 		"admin/roles/assignment-show": {
 			"paramDef": {
 				"type": "object",

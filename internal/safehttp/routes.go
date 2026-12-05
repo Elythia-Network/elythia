@@ -137,6 +137,7 @@ func (f *routeFailover) RoundTrip(req *http.Request) (*http.Response, error) {
 		switch f.routes.choose(att, f.relay, relayOK) {
 		case routeRelay:
 			relayOK = false
+			traceRoute(r.Context(), RelayRouteName)
 			resp, err := f.relay.roundTrip(r)
 			var nd *errRelayNotDelivered
 			if err == nil || !errors.As(err, &nd) {

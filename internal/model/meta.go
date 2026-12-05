@@ -248,6 +248,10 @@ type Meta struct {
 	// InboundBlockedIPs is the addresses and CIDR ranges an inbox refuses
 	// deliveries from (Elythia specific, #4340).
 	InboundBlockedIPs StringArray `gorm:"column:inboundBlockedIps;type:varchar(64)[];default:'{}'" json:"inboundBlockedIps"`
+	// WorkersRelayDisabled reports that an administrator turned the relay
+	// Worker off from the admin page (Elythia specific, #4358). While true,
+	// outbound requests skip the relay and use the next route.
+	WorkersRelayDisabled bool `gorm:"column:workersRelayDisabled;not null;default:false" json:"workersRelayDisabled"`
 
 	// Relations
 	RootUser *User `gorm:"foreignKey:RootUserID" json:"rootUser,omitempty"`

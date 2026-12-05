@@ -151,10 +151,13 @@ type writerFunc func(p []byte) (int, error)
 
 func (f writerFunc) Write(p []byte) (int, error) { return f(p) }
 
-// proxies に workers が無ければ、経路の一覧を作らない (今までどおり)。
-func TestOutboundRoutes_NilWithoutTheRelay(t *testing.T) {
+// proxies に workers が無ければ、中継の無い経路の一覧を作る (#4358。止まった
+// プロキシの記録を全部の Transport で共有し、管理画面に出すため)。中継は作らない。
+func TestOutboundRoutes_WithoutTheRelay(t *testing.T) {
 	s := &Server{config: &config.Config{Proxies: []string{"http://a.example:3128"}}}
-	assert.Nil(t, s.outboundRoutes())
+	require.NotNil(t, s.outboundRoutes())
+	assert.False(t, s.outboundRoutes().HasRelay())
+	assert.Nil(t, s.outboundRelay())
 }
 
 // 作れない設定では、中継を使わずプロキシだけで送る。

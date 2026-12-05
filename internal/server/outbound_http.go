@@ -41,7 +41,10 @@ func (s *Server) outboundOpts() []safehttp.Option {
 // Transport ごとに踏み直すため。中継 Worker 自体は outboundRelay が作る。
 func (s *Server) outboundRoutes() *safehttp.Routes {
 	s.outboundRoutesOnce.Do(func() {
-		if !s.config.UsesWorkersRelay() {
+		// 中継 Worker を使わない構成でも、プロキシがあれば経路の並びを作る
+		// (#4358)。止まったプロキシの記録を全部の Transport で共有し、管理画面に
+		// 経路の状態として出すため。プロキシが無ければ作らない (全部直接)。
+		if !s.config.UsesWorkersRelay() && len(s.config.OutboundProxies()) == 0 {
 			return
 		}
 		routes, err := safehttp.NewRoutes(s.config.OutboundRoutes())
@@ -60,7 +63,7 @@ func (s *Server) outboundRoutes() *safehttp.Routes {
 // used or cannot be built.
 func (s *Server) outboundRelay() *safehttp.WorkersRelay {
 	s.outboundRelayOnce.Do(func() {
-		if s.outboundRoutes() == nil {
+		if routes := s.outboundRoutes(); routes == nil || !routes.HasRelay() {
 			return
 		}
 		relay, err := s.newWorkersRelay()
@@ -106,6 +109,7 @@ func (s *Server) newWorkersRelay() (*safehttp.WorkersRelay, error) {
 		AllowedPrivateNetworks: s.config.AllowedPrivateNetworks,
 		BypassHosts:            s.config.ProxyBypassHosts,
 		Lookup:                 s.outboundLookup,
+		Disabled:               s.workersRelayDisabled,
 	})
 }
 
@@ -191,7 +195,7 @@ const outboundMaxIdleConns = 512
 // ずつ立てる (setRequestCancel)。動きは同じで、増えるのは要求 1 件あたりの
 // goroutine の起動だけなので、相手との往復に比べて小さいとして受け入れた。
 func (s *Server) withProxyFailover(rt http.RoundTripper) http.RoundTripper {
-	if routes := s.outboundRoutes(); routes != nil {
+	if routes := s.outboundRoutes(); routes != nil && routes.HasRelay() {
 		// 中継 Worker を含む経路の一覧 (#4304)。プロキシが 1 つでも、中継へ
 		// 送り直す先がある。中継を作れなければ ProxyFailover と同じに動く。
 		return safehttp.RouteFailover(rt, routes, s.outboundRelay())

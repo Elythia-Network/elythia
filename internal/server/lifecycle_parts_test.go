@@ -167,6 +167,8 @@ var lifecyclePartTypes = map[string]string{
 	"sigCapBuffer":                "*instance.CapabilityBuffer",
 	"reactionFlushWorker":         "<nil>",
 	"outboundRequestLog":          "<nil>",
+	"outboundRouteCounts":         "<nil>",
+	"outboundRouteStatus":         "<nil>",
 	"instanceCounterBuffer":       "*instance.CounterBuffer",
 	"deliveryHealth":              "*deliveryhealth.Service",
 	"inboxHealth":                 "*deliveryhealth.Service",
@@ -341,7 +343,7 @@ func TestNewServer_ShutdownStopsThePartsInTheirOrder(t *testing.T) {
 			role: config.RoleBoth,
 			want: []string{
 				"pollExpiryWorker", "fedRuleHits", "metadataRefresher", "instanceTouchBuffer",
-				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "instanceCounterBuffer", "deliveryHealth",
+				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "outboundRouteCounts", "outboundRouteStatus", "instanceCounterBuffer", "deliveryHealth",
 				"inboxHealth", "hashtagService", "retentionAggregateAtStartup",
 				"emojiInvalidationQueue", "userCacheLink", "serverStatsPub", "queueStatsPub",
 			},
@@ -351,7 +353,7 @@ func TestNewServer_ShutdownStopsThePartsInTheirOrder(t *testing.T) {
 			role: config.RoleServer,
 			want: []string{
 				"fedRuleHits", "metadataRefresher", "instanceTouchBuffer",
-				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "instanceCounterBuffer",
+				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "outboundRouteCounts", "outboundRouteStatus", "instanceCounterBuffer",
 				"hashtagService",
 				"emojiInvalidationQueue", "userCacheLink", "serverStatsPub", "queueStatsPub",
 			},
@@ -361,7 +363,7 @@ func TestNewServer_ShutdownStopsThePartsInTheirOrder(t *testing.T) {
 			role: config.RoleQueue,
 			want: []string{
 				"pollExpiryWorker", "fedRuleHits", "metadataRefresher", "instanceTouchBuffer",
-				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "instanceCounterBuffer", "deliveryHealth",
+				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "outboundRouteCounts", "outboundRouteStatus", "instanceCounterBuffer", "deliveryHealth",
 				"inboxHealth", "hashtagService", "retentionAggregateAtStartup",
 				"emojiInvalidationQueue", "userCacheLink",
 			},
@@ -372,7 +374,7 @@ func TestNewServer_ShutdownStopsThePartsInTheirOrder(t *testing.T) {
 			noInspector: true,
 			want: []string{
 				"fedRuleHits", "metadataRefresher", "instanceTouchBuffer",
-				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "instanceCounterBuffer",
+				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "outboundRouteCounts", "outboundRouteStatus", "instanceCounterBuffer",
 				"hashtagService",
 				"emojiInvalidationQueue", "userCacheLink", "serverStatsPub",
 			},
@@ -383,7 +385,7 @@ func TestNewServer_ShutdownStopsThePartsInTheirOrder(t *testing.T) {
 			plugins: []string{"lifecyclea", "lifecycleb"},
 			want: []string{
 				"pollExpiryWorker", "fedRuleHits", "metadataRefresher", "instanceTouchBuffer",
-				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "instanceCounterBuffer", "deliveryHealth",
+				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "outboundRouteCounts", "outboundRouteStatus", "instanceCounterBuffer", "deliveryHealth",
 				"inboxHealth", "hashtagService", "retentionAggregateAtStartup",
 				"emojiInvalidationQueue", "userCacheLink", "serverStatsPub", "queueStatsPub",
 				"pluginStorage:lifecyclea", "pluginStorage:lifecycleb",
@@ -395,7 +397,7 @@ func TestNewServer_ShutdownStopsThePartsInTheirOrder(t *testing.T) {
 			plugins: []string{"lifecyclea"},
 			want: []string{
 				"pollExpiryWorker", "fedRuleHits", "metadataRefresher", "instanceTouchBuffer",
-				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "instanceCounterBuffer", "deliveryHealth",
+				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "outboundRouteCounts", "outboundRouteStatus", "instanceCounterBuffer", "deliveryHealth",
 				"inboxHealth", "hashtagService", "retentionAggregateAtStartup",
 				"emojiInvalidationQueue", "userCacheLink", "pluginStorage:lifecyclea",
 			},

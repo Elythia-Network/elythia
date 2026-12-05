@@ -170,6 +170,7 @@ var knownMetaColumns = []string{
 	"urlPreviewUserAgent",
 	"useObjectStorage",
 	"verifymailAuthKey",
+	"workersRelayDisabled",
 }
 
 func TestUpdateMetaColumnsAreClassified(t *testing.T) {

@@ -297,13 +297,27 @@ func TestNewSSRFSafeTransport_BypassRoutesDirectAndKeepsSSRF(t *testing.T) {
 func TestNewSSRFSafeTransport_InvalidProxyURLFallsBack(t *testing.T) {
 	tr := NewSSRFSafeTransport(nil, WithProxy("://not-a-url", nil))
 	assert.NotNil(t, tr)
-	assert.Nil(t, tr.Proxy, "invalid proxy URL must leave Transport.Proxy unset")
+	assertNoProxy(t, tr, "invalid proxy URL must not proxy")
+}
+
+// assertNoProxy checks that tr sends requests without a proxy. Transport.Proxy
+// is always set (it records the direct route for the route counts, #4358), so
+// it is checked to return no proxy.
+func assertNoProxy(t *testing.T, tr *http.Transport, msg string) {
+	t.Helper()
+	if tr.Proxy == nil {
+		return
+	}
+	req := httptest.NewRequest(http.MethodGet, "https://remote.example/x", nil)
+	u, err := tr.Proxy(req)
+	assert.NoError(t, err, msg)
+	assert.Nil(t, u, msg)
 }
 
 // WithProxy("", ...) は no-op (proxy 不使用)。
 func TestNewSSRFSafeTransport_EmptyProxyURLNoOp(t *testing.T) {
 	tr := NewSSRFSafeTransport(nil, WithProxy("", []string{"example.com"}))
-	assert.Nil(t, tr.Proxy, "empty proxy URL must not enable Transport.Proxy")
+	assertNoProxy(t, tr, "empty proxy URL must not proxy")
 }
 
 // IPv6 host の proxy URL に明示 port が無いとき、u.Host は "[::1]"

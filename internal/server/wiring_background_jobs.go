@@ -6,6 +6,8 @@ import (
 
 	"log/slog"
 
+	"github.com/redis/go-redis/v9"
+
 	apicharts "github.com/elythia-network/elythia/internal/api/charts"
 	"github.com/elythia-network/elythia/internal/core/chart"
 	"github.com/elythia-network/elythia/internal/core/chart/charthook"
@@ -167,6 +169,27 @@ func (s *Server) wireBackgroundJobs(d backgroundJobsDeps) (*processors.ReactionF
 	// どの役割も外へ送るので、全部の役割で回す。
 	s.addWorker("outboundRequestLog", func(ctx context.Context) {
 		newOutboundRequestLog(s.outboundRequestCounter()).run(ctx, outboundRequestLogInterval)
+	})
+	// 経路ごとの件数を Redis に足し、経路の状態を書く (#4358)。管理画面の
+	// 「外向きの通信」が、全部のプロセスの分を読む。どの役割も外へ送るので、
+	// 全部の役割で回す。
+	// Redis が無い構成 (テストの一部) でも登録の順を変えないよう、常に登録し、
+	// Redis が無ければ止められるまで何もしない。
+	var outboundRDB *redis.Client
+	if s.redis != nil {
+		outboundRDB = s.redis.Default
+	}
+	prefix := s.config.Redis.KeyPrefix()
+	store := &outboundRouteCountStore{rdb: outboundRDB, prefix: prefix, now: time.Now}
+	s.addWorker("outboundRouteCounts", func(ctx context.Context) {
+		store.run(ctx, s.outboundRequestCounter(), outboundRouteFlushInterval)
+	})
+	publisher := &outboundStatusPublisher{
+		rdb: outboundRDB, prefix: prefix, id: outboundProcessID(), role: string(s.role),
+		states: s.outboundRouteStates, now: time.Now,
+	}
+	s.addWorker("outboundRouteStatus", func(ctx context.Context) {
+		publisher.run(ctx, outboundStatusPublishInterval)
 	})
 
 	// Charts (Phase 4 Step Q / 4.7) — management service. The 12 chart

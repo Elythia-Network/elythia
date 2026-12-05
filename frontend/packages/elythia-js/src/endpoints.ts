@@ -43,6 +43,7 @@ import type {
 	IPLookupLogResult,
 	IPRelatedAccountsResult,
 	JoinedChatRoom,
+	OutboundStatus,
 	LegacySigninResponse,
 	Note,
 	RelatedEmojiApplication,
@@ -391,6 +392,17 @@ export type ElythiaEndpoints = {
 			offset?: number;
 		};
 		res: IPRelatedAccountsResult;
+	};
+	'admin/outbound/relay/update': {
+		req: {
+			/** Turns the relay Worker off (true) or back on (false) for every process. While off, requests skip it and use the next route. */
+			disabled: boolean;
+		};
+		res: null;
+	};
+	'admin/outbound/status': {
+		req: Misskey.entities.EmptyRequest;
+		res: OutboundStatus;
 	};
 	'admin/roles/assignment-show': {
 		req: {

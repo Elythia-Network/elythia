@@ -35,6 +35,8 @@ var partsStartedByStartBackground = map[string]bool{
 	"sigCapBuffer":                true,
 	"reactionFlushWorker":         true,
 	"outboundRequestLog":          true,
+	"outboundRouteCounts":         true,
+	"outboundRouteStatus":         true,
 	"instanceCounterBuffer":       true,
 	"deliveryHealth":              true,
 	"inboxHealth":                 true,

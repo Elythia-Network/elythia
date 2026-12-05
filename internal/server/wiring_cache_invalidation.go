@@ -185,12 +185,17 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 	// 同じく、meta行を捨てた後に読み直す。
 	s.addCache("captcha", cacheFromDB, reloadOnDrop(reloadCaptcha))
 	s.addCache("reactionBuffering", cacheFromDB, reloadOnDrop(reloadReactionBuffering))
+	// 中継 Worker を管理者が止めたかの写し (#4358)。捨てて未読に戻すと次の要求が
+	// 待って読むので、捨てずに読み直す。
+	s.addCache("workersRelayDisabled", cacheFromDB, reloadOnDrop(s.refreshRelayDisabled))
 	cachedMeta.SetInvalidationHook(func() {
 		metaHandler.InvalidateResponseCache()
 		// /nodeinfo の応答 (10 分) も meta から組むので、同じ順序で捨てる (#3663)。
 		nodeinfoHandler.InvalidateCache()
 		reloadCaptcha()
 		reloadReactionBuffering()
+		// 中継 Worker を止めた・戻した操作を、5 秒の読み直しを待たずに届ける (#4358)。
+		s.refreshRelayDisabled()
 		// サーバーの統計は、無効の間は tick を止めている。有効にした meta を読み直させる
 		// (#4276)。meta 行を捨てた後に呼ぶ (先だと古い行で判定する)。
 		serverStatsPub.Reevaluate()
@@ -204,6 +209,7 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 		nodeinfoHandler.InvalidateCache()
 		reloadCaptcha()
 		reloadReactionBuffering()
+		s.refreshRelayDisabled()
 		serverStatsPub.Reevaluate()
 		if hook := s.metaUpdatedHandled.Load(); hook != nil {
 			(*hook)(payload)

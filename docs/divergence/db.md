@@ -46,9 +46,9 @@
 
 `__chart__*` / `__chart_day__*` 24 テーブルは独自ではない (upstream では `models/` ではなく `core/chart/charts/entities/` で定義されるため、`models/` だけを見ると誤検出する)。
 
-### 2-2. 独自カラム (44 = 実使用 41 + 未使用の残存 3)
+### 2-2. 独自カラム (45 = 実使用 42 + 未使用の残存 3)
 
-うち **Elythia が実際に読み書きするのは 41 件** (cherrypick 由来 3 + Elythia 独自 38)。残り 3 件は fresh な Elythia DB に列だけ残る未使用列で、#2243 で依存を外した。`user_profile` の `followApprovalLocalSeconds` / `followApprovalRemoteSeconds` (#3466 で本家 PR 17998 から先に取り込んだ列) と `announcement` の `autoArchiveAt` (#3809) は、本家 2026.10.1 に同じ列が入ったので独自ではなくなった。`following` の `requestId` (#4277) も、本家 2026.11.1 の列なので独自に数えない。
+うち **Elythia が実際に読み書きするのは 42 件** (cherrypick 由来 3 + Elythia 独自 39)。残り 3 件は fresh な Elythia DB に列だけ残る未使用列で、#2243 で依存を外した。`user_profile` の `followApprovalLocalSeconds` / `followApprovalRemoteSeconds` (#3466 で本家 PR 17998 から先に取り込んだ列) と `announcement` の `autoArchiveAt` (#3809) は、本家 2026.10.1 に同じ列が入ったので独自ではなくなった。`following` の `requestId` (#4277) も、本家 2026.11.1 の列なので独自に数えない。
 
 | テーブル | カラム | 由来 | 理由 |
 |---|---|---|---|
@@ -59,6 +59,7 @@
 | `meta` | `registrationClosed` | Elythia 独自 | 新規登録をどの経路からも受け付けない (#3186)。途中まで進んでいる登録 (承認済みの申請 / メール確認待ち) も止めるが、記録は消さないので解除すれば有効期限内のものはそのまま使える (承認済みの申請は承認制で再開した場合だけ)。**有効にする更新では `disableRegistration` も立てる** (`normalizeRegistrationClosed`) — TS へ戻すとこの列は無視されるが、招待制に落ちるので登録が開く方向には倒れない。承認制の値は残す (照会を開けておくのと、解除後に戻れるように)。解除する更新で承認制が残っていれば登録を開け直す (#2565 の整合) |
 | `meta` | `inboxSuspendedSoftware` | Elythia 独自 | 受信を拒否するソフトウェアの設定 (#3362)。形は本家の `deliverSuspendedSoftware` と同じ `[{software, versionRange}]`。`NOT NULL DEFAULT '[]'`。**TS はこの列を認識しない**ので、TS へ戻すと受信の拒否が黙って効かなくなる ([TS版からの移行](../migration-from-ts.md#misskey-tsへのロールバック)) |
 | `meta` | `inboundBlockedIps` | Elythia 独自 | 受信を止める IP の一覧 (#4340)。1 つのアドレスか CIDR の範囲を正規の形で並べる (`admin/update-meta` が正規化し、IPv4 で /16、IPv6 で /32 より広い範囲は弾く)。受信の入口で、本文を読む前に送り元の IP を照合し、当たれば 403 を返す。`NOT NULL DEFAULT '{}'` なので TS が知らなくても書き込みは落ちない。TS へ戻すと無視される (止まらない) |
+| `meta` | `workersRelayDisabled` | Elythia 独自 | 管理画面から中継 Worker (#4304) を止めているか (#4358)。`true` の間、外向きの要求は中継 Worker を飛ばして次の経路 (フォワードプロキシ) を使う。中継を経路に入れるかどうか自体は設定ファイルの `proxies` で決まり、この列はその上での一時的な停止だけを表す。`admin/outbound/relay/update` だけが書き、`admin/update-meta` からは書かせない。`NOT NULL DEFAULT false`。TS はこの列を読まない |
 | `note` | `updatedAt` | Elythia 独自 | ノートを最後に編集した日時 (#4318)。編集していないノートは NULL。リモートの編集を取り込んだときに書く ([連合の差分](federation.md#3-10-ノートの編集日時-elythia-独自-4318))。本家は列を持たない (2023 年に同じ名前の列を足した migration `1695901659683-note-updated-at` があるが、`1696388600237-revert-note-edit` で消している。どちらも流した TS の DB には列が無い)。CherryPick にも同じ名前・同じ型の列があるので、CherryPick から移した DB では列を作り直さず、CherryPick での編集日時をそのまま読む。**TS はこの列を認識しない**ので、TS へ戻すと読まれないだけで害は無い |
 | `user` | `accountCreatedAt` | Elythia 独自 | リモートの人がアカウントを作った日時 (#3465)。`createdAt` は id から出るので、リモートの人では「このサーバーが初めて知った日時」にしかならない。actor の `published` か、Misskey 系なら相手の `/api/users/show` の `createdAt` から埋める ([連合の差分](federation.md#3-7-リモートのアカウントの作成日時-elythia-独自))。ローカルの人と、どちらからも取れなかった人は NULL。**TS はこの列を認識しない**ので、TS へ戻すと読まれないだけで害は無い |
 | `user` | `federationStatus` / `federationEnabledAt` / `firstExternalReferenceAt` / `firstExternalReferenceReason` / `firstExternalReferenceHost` | Elythia 独自 | アカウント単位の連合状態 (`pending` / `off` / `on`) と、ON にした時刻・最初の外部参照の時刻・理由・相手 host を記録する。外部参照の記録は最初の一度だけで、OFF への切り替え可否にも使う。既存のローカルアカウントは migration で `on`・外部参照済みにする。`firstExternalReferenceHost` は nullable な観測メタデータで、アカウントの `host` や行の関連付けには使わない |

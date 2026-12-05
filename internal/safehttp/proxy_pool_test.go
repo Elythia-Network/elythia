@@ -734,7 +734,7 @@ func TestProxyFailover_PassesThroughWithoutProxies(t *testing.T) {
 	code, err := doGet(&http.Client{Transport: ProxyFailover(tr)}, target.URL)
 	require.NoError(t, err)
 	assert.Equal(t, http.StatusTeapot, code)
-	assert.Nil(t, tr.Proxy)
+	assertNoProxy(t, tr, "プロキシを使わない")
 }
 
 // 要求の取り消しで止まった接続は、プロキシの故障に数えない。
