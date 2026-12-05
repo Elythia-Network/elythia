@@ -1,8 +1,13 @@
 package safehttp
 
 import (
+	"context"
+	"crypto/tls"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httptrace"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -208,4 +213,210 @@ func TestWorkersRelay_DisabledSkipsTheRelay(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int32(1), w.hits.Load(), "戻すと中継を使う")
 	assert.False(t, r.routes.Status(r.relay)[0].Disabled)
+}
+
+// newTunnelProxy starts a forward proxy that serves CONNECT by relaying bytes
+// to the requested address. It counts the tunnels it opened.
+func newTunnelProxy(t *testing.T) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var tunnels atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodConnect {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		dst, err := net.Dial("tcp", r.Host)
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+		conn, buf, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			_ = dst.Close()
+			return
+		}
+		tunnels.Add(1)
+		go func() {
+			_, _ = io.Copy(dst, buf)
+			_ = dst.Close()
+		}()
+		_, _ = io.Copy(conn, dst)
+		_ = conn.Close()
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &tunnels
+}
+
+// HTTP/2 の接続を使い回すと Transport は Proxy を呼ばない。使い回した要求も、
+// その接続の経路 (プロキシ / 直接) で数える (#4360)。
+func TestRequestCounter_CountsReusedHTTP2ConnectionsByTheirRoute(t *testing.T) {
+	target := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.ProtoMajor != 2 {
+			w.WriteHeader(http.StatusHTTPVersionNotSupported)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	target.EnableHTTP2 = true
+	target.StartTLS()
+	t.Cleanup(target.Close)
+	roots := target.Client().Transport.(*http.Transport).TLSClientConfig.RootCAs
+
+	cases := map[string]struct {
+		opts  func(proxyURL string) []Option
+		route func(proxyAddr string) string
+	}{
+		"through a proxy": {
+			opts:  func(u string) []Option { return []Option{WithProxies([]string{u}, nil)} },
+			route: RouteNameProxy,
+		},
+		"bypass host": {
+			opts:  func(u string) []Option { return []Option{WithProxies([]string{u}, []string{"127.0.0.1"})} },
+			route: func(string) string { return RouteNameDirect },
+		},
+		"no proxy": {
+			opts:  func(string) []Option { return nil },
+			route: func(string) string { return RouteNameDirect },
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			proxy, tunnels := newTunnelProxy(t)
+			var dials atomic.Int32
+			d := &net.Dialer{}
+			opts := append(tc.opts(proxy.URL), withDial(func(ctx context.Context, network, addr string) (net.Conn, error) {
+				dials.Add(1)
+				return d.DialContext(ctx, network, addr)
+			}))
+			tr := NewSSRFSafeTransport([]string{"127.0.0.0/8"}, opts...)
+			tr.TLSClientConfig = &tls.Config{RootCAs: roots}
+			t.Cleanup(tr.CloseIdleConnections)
+			counter := &RequestCounter{}
+			c := &http.Client{Transport: TagPurpose(counter.Wrap(tr), PurposeFetch), Timeout: 5 * time.Second}
+
+			for i := 0; i < 3; i++ {
+				code, err := doGet(c, target.URL)
+				require.NoError(t, err, "request %d", i)
+				assert.Equal(t, http.StatusNoContent, code, "HTTP/2 で届く")
+			}
+			assert.Equal(t, map[RouteCountKey]uint64{
+				routeKey(tc.route(proxy.Listener.Addr().String()), PurposeFetch, RouteResultResponse): 3,
+			}, counter.DrainRoutes())
+			assert.Equal(t, int32(1), dials.Load(), "接続は 1 本で、2 回目以降は使い回した")
+			if name == "through a proxy" {
+				assert.Equal(t, int32(1), tunnels.Load(), "2 回目以降は接続を使い回した")
+			} else {
+				assert.Equal(t, int32(0), tunnels.Load())
+			}
+		})
+	}
+}
+
+// 数える層の外で作った接続 (経路の印が無い) は数えない。TLS の下も見る。
+func TestConnRoute(t *testing.T) {
+	a, b := net.Pipe()
+	t.Cleanup(func() { _ = a.Close(); _ = b.Close() })
+	assert.Equal(t, "", connRoute(a))
+	assert.Equal(t, "", connRoute(nil))
+	rc := &routedConn{Conn: a, route: RouteNameDirect}
+	assert.Equal(t, RouteNameDirect, connRoute(rc))
+	assert.Equal(t, RouteNameDirect, connRoute(tls.Client(tls.Client(rc, &tls.Config{}), &tls.Config{})), "TLS の下の印を読む")
+	assert.Equal(t, "", connRoute(tls.Client(a, &tls.Config{})))
+}
+
+// Proxy で選んだだけの経路は、実際に受け取った接続の経路に置き換える (HTTP/2 で
+// 同じ宛先へ同時に張った接続が 1 本にまとめられたとき)。本当の送り直しと、
+// 中継のように接続で裏付けない経路は残す (#4360)。
+func TestRouteTrace_ConnectionReplacesTheChosenRoute(t *testing.T) {
+	conn := func(route string) httptrace.GotConnInfo {
+		return httptrace.GotConnInfo{Conn: &routedConn{route: route}}
+	}
+	a, b := RouteNameProxy("a:1"), RouteNameProxy("b:1")
+	cases := map[string]struct {
+		steps func(ctx context.Context, tr *routeTrace)
+		want  []string
+	}{
+		"merged into another route's connection": {
+			steps: func(ctx context.Context, tr *routeTrace) { traceChosenRoute(ctx, b); tr.gotConn(conn(a)) },
+			want:  []string{a},
+		},
+		"failover then the chosen connection": {
+			steps: func(ctx context.Context, tr *routeTrace) {
+				traceChosenRoute(ctx, a)
+				traceChosenRoute(ctx, b)
+				tr.gotConn(conn(b))
+			},
+			want: []string{a, b},
+		},
+		"failover merged back into the first route": {
+			steps: func(ctx context.Context, tr *routeTrace) {
+				traceChosenRoute(ctx, a)
+				traceChosenRoute(ctx, b)
+				tr.gotConn(conn(a))
+			},
+			want: []string{a},
+		},
+		"confirmed route stays": {
+			steps: func(ctx context.Context, tr *routeTrace) {
+				traceChosenRoute(ctx, a)
+				tr.gotConn(conn(a))
+				tr.gotConn(conn(b))
+			},
+			want: []string{a, b},
+		},
+		"chosen again after a connection stays confirmed": {
+			steps: func(ctx context.Context, tr *routeTrace) {
+				traceChosenRoute(ctx, a)
+				tr.gotConn(conn(a))
+				traceChosenRoute(ctx, a)
+				tr.gotConn(conn(b))
+			},
+			want: []string{a, b},
+		},
+		"relay is not replaced": {
+			steps: func(ctx context.Context, tr *routeTrace) { traceRoute(ctx, RelayRouteName); tr.gotConn(conn(a)) },
+			want:  []string{RelayRouteName, a},
+		},
+		"paused": {
+			steps: func(ctx context.Context, tr *routeTrace) {
+				resume := pauseRouteTrace(ctx)
+				tr.gotConn(conn(a))
+				resume()
+				tr.gotConn(conn(b))
+			},
+			want: []string{b},
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			ctx, tr := withRouteTrace(context.Background())
+			tc.steps(ctx, tr)
+			assert.Equal(t, tc.want, tr.list())
+		})
+	}
+}
+
+// Transport.Proxy が書く経路は、どの構成でも仮の経路で、受け取った接続の経路
+// に置き換わる (#4360)。
+func TestTransportProxy_RecordsTheChosenRouteAsTentative(t *testing.T) {
+	other := httptrace.GotConnInfo{Conn: &routedConn{route: RouteNameProxy("other:1")}}
+	cases := map[string][]Option{
+		"proxy":    {WithProxies([]string{"http://proxy.example:3128"}, nil), WithLookup(remoteLookup)},
+		"bypass":   {WithProxies([]string{"http://proxy.example:3128"}, []string{"remote.example"}), WithLookup(remoteLookup)},
+		"no proxy": nil,
+	}
+	for name, opts := range cases {
+		t.Run(name, func(t *testing.T) {
+			tr := NewSSRFSafeTransport(nil, opts...)
+			ctx, rt := withRouteTrace(context.Background())
+			req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://remote.example/", nil)
+			require.NoError(t, err)
+			_, err = tr.Proxy(req)
+			require.NoError(t, err)
+			require.Len(t, rt.list(), 1, "Proxy が経路を書いた")
+			rt.gotConn(other)
+			assert.Equal(t, []string{RouteNameProxy("other:1")}, rt.list())
+		})
+	}
 }
