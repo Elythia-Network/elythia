@@ -45,6 +45,7 @@ _followApproval:
   actionSilentFollow: "通知せずにフォローを受け入れる"
   silentFollows: "通知せずに受け入れたフォロー"
   silentFollowsDescription: "期間に満たない相手から、通知せずに受け入れたフォローの一覧です。同じ相手から何度フォローされても1件にまとめ、最後にフォローされた日時を表示します。"
+  lockedDescription: "鍵アカウントでは、すべてのフォローがリクエストになります。期間に満たない相手からのリクエストを通知するかどうかは、下の扱いで決まります。「通知せずにフォローを受け入れる」を選んでいても、受け入れずに通知なしのリクエストにします。"
   noSilentFollows: "通知せずに受け入れたフォローはありません"
   notFollower: "フォロワーではありません"
 _abuseReportForm:

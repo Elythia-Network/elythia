@@ -46,6 +46,7 @@ _followApproval:
   actionSilentFollow: "Accept the follow without notifying"
   silentFollows: "Follows accepted without notifying"
   silentFollowsDescription: "Follows from accounts younger than the period that were accepted without notifying you. Repeated follows from the same account are shown once, with the time of the latest one."
+  lockedDescription: "Every follow to your account becomes a follow request. Requests from accounts younger than the period are notified according to the option below. Even with \"Accept the follow without notifying\", they are not accepted but become follow requests without a notification."
   noSilentFollows: "No follows were accepted without notifying you"
   notFollower: "Not following you"
 _abuseReportForm:
