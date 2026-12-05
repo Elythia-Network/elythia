@@ -290,7 +290,11 @@ func NewSSRFSafeTransport(allowedCIDRs []string, opts ...Option) *http.Transport
 			// proxy 未指定の direct dial には従来通りここで SSRF を適用する。
 			// proxy への接続の成否は、どの proxy を使うかの判断に使う (#4291)。
 			if pool != nil && pool.isProxyAddr(addr) {
-				return pool.dial(ctx, dial, network, addr)
+				conn, err := pool.dial(ctx, dial, network, addr)
+				if err != nil {
+					return nil, err
+				}
+				return &routedConn{Conn: conn, route: RouteNameProxy(addr)}, nil
 			}
 
 			host, port, err := net.SplitHostPort(addr)
@@ -338,7 +342,8 @@ func NewSSRFSafeTransport(allowedCIDRs []string, opts ...Option) *http.Transport
 				target := net.JoinHostPort(ipAddr.IP.String(), port)
 				conn, dialErr := dial(ctx, network, target)
 				if dialErr == nil {
-					return conn, nil
+					// 経路ごとの数 (#4358) のために、接続に経路の印を付ける。
+					return &routedConn{Conn: conn, route: RouteNameDirect}, nil
 				}
 				err = dialErr
 			}
@@ -448,7 +453,7 @@ func NewSSRFSafeTransport(allowedCIDRs []string, opts ...Option) *http.Transport
 				return nil, err
 			}
 			if _, ok := bypass[host]; ok {
-				traceRoute(req.Context(), RouteNameDirect)
+				traceChosenRoute(req.Context(), RouteNameDirect)
 				return nil, nil
 			}
 			if !cache.fresh(host) {
@@ -459,7 +464,7 @@ func NewSSRFSafeTransport(allowedCIDRs []string, opts ...Option) *http.Transport
 			}
 			u, err := pool.proxyFor(req)
 			if err == nil {
-				traceRoute(req.Context(), RouteNameProxy(proxyDialAddr(u)))
+				traceChosenRoute(req.Context(), RouteNameProxy(proxyDialAddr(u)))
 			}
 			return u, err
 		}
@@ -467,7 +472,7 @@ func NewSSRFSafeTransport(allowedCIDRs []string, opts ...Option) *http.Transport
 		// プロキシの無い構成でも、経路ごとの数 (#4358) で「直接」と数えるために
 		// Proxy を置く。nil を返すので、Proxy が無いときと同じく直接つなぐ。
 		tr.Proxy = func(req *http.Request) (*url.URL, error) {
-			traceRoute(req.Context(), RouteNameDirect)
+			traceChosenRoute(req.Context(), RouteNameDirect)
 			return nil, nil
 		}
 	}

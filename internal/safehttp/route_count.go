@@ -2,6 +2,8 @@ package safehttp
 
 import (
 	"context"
+	"net"
+	"net/http/httptrace"
 	"sync"
 	"time"
 )
@@ -42,23 +44,51 @@ type RouteCountKey struct {
 // routeTrace records the routes one request went through, in order.
 //
 // 数える層 (countingTransport) が context に入れ、経路を選ぶ層 (Transport.Proxy
-// と中継の送り直し) が書く。Transport は使い回した接続が閉じていたときなどに
-// Proxy を呼び直すので、同じ経路が続いたら 1 回と数える。
+// と中継の送り直し) と、接続を受け取ったとき (httptrace の GotConn) に書く。
+// Transport は使い回した接続が閉じていたときなどに Proxy を呼び直し、Proxy で
+// 選んだ経路の接続は GotConn でもう一度届くので、同じ経路が続いたら 1 回と数える。
+//
+// GotConn でも書くのは、HTTP/2 で接続を使い回すとき、Transport が Proxy を呼ばず
+// に既存の接続へ送るから (#4360)。Proxy でも書き続けるのは、接続できなかった
+// 試み (GotConn が来ない) も数えるため。
 type routeTrace struct {
 	mu     sync.Mutex
 	routes []string
+	// tentative は、末尾の経路が Proxy で選んだだけで、まだその経路の接続を
+	// 受け取っていないことを表す。HTTP/2 では、同じ宛先へ同時に張った接続の
+	// うち先に登録された 1 本へ要求がまとめられ、Proxy で選んだのと別の経路の
+	// 接続で送られることがある。そのときは選んだ経路を送り直しと数えず、
+	// 使った接続の経路に置き換える。本当の送り直しでは、その前に Proxy が
+	// もう一度呼ばれ、次の経路が末尾に来る。
+	tentative bool
+	// paused が 0 より大きい間は、GotConn で届いた接続を数えない。中継 Worker
+	// へ送る間に使う (Worker への接続は宛先への経路ではない)。
+	paused int
 }
 
 type routeTraceKey struct{}
 
+// withRouteTrace returns ctx carrying a new routeTrace, and a client trace
+// that records the route of each connection the request gets.
 func withRouteTrace(ctx context.Context) (context.Context, *routeTrace) {
 	t := &routeTrace{}
-	return context.WithValue(ctx, routeTraceKey{}, t), t
+	ctx = context.WithValue(ctx, routeTraceKey{}, t)
+	return httptrace.WithClientTrace(ctx, &httptrace.ClientTrace{GotConn: t.gotConn}), t
 }
 
 // traceRoute records that the request of ctx goes through route. It does
 // nothing when the request is not counted.
 func traceRoute(ctx context.Context, route string) {
+	traceRouteAs(ctx, route, false)
+}
+
+// traceChosenRoute records route as chosen by Transport.Proxy: the connection
+// the request then gets may replace it (see routeTrace.tentative).
+func traceChosenRoute(ctx context.Context, route string) {
+	traceRouteAs(ctx, route, true)
+}
+
+func traceRouteAs(ctx context.Context, route string, tentative bool) {
 	t, ok := ctx.Value(routeTraceKey{}).(*routeTrace)
 	if !ok {
 		return
@@ -66,9 +96,83 @@ func traceRoute(ctx context.Context, route string) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if n := len(t.routes); n > 0 && t.routes[n-1] == route {
+		t.tentative = t.tentative && tentative
 		return
 	}
 	t.routes = append(t.routes, route)
+	t.tentative = tentative
+}
+
+// gotConn records the route of the connection a request got, new or reused.
+// Connections not made by NewSSRFSafeTransport carry no route and are ignored.
+func (t *routeTrace) gotConn(info httptrace.GotConnInfo) {
+	route := connRoute(info.Conn)
+	if route == "" {
+		return
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.paused > 0 {
+		return
+	}
+	n := len(t.routes)
+	switch {
+	case n > 0 && t.routes[n-1] == route:
+	case n > 1 && t.tentative && t.routes[n-2] == route:
+		// 置き換えると同じ経路が続くので、1 回にまとめる。
+		t.routes = t.routes[:n-1]
+	case n > 0 && t.tentative:
+		t.routes[n-1] = route
+	default:
+		t.routes = append(t.routes, route)
+	}
+	t.tentative = false
+}
+
+// pauseRouteTrace stops recording the connections of the request of ctx until
+// the returned function is called. It does nothing when the request is not
+// counted.
+func pauseRouteTrace(ctx context.Context) (resume func()) {
+	t, ok := ctx.Value(routeTraceKey{}).(*routeTrace)
+	if !ok {
+		return func() {}
+	}
+	t.mu.Lock()
+	t.paused++
+	t.mu.Unlock()
+	return func() {
+		t.mu.Lock()
+		t.paused--
+		t.mu.Unlock()
+	}
+}
+
+// routedConn is a connection made by NewSSRFSafeTransport, with the route it
+// goes through (RouteNameDirect or RouteNameProxy).
+//
+// net.Conn を埋め込むだけなので、*net.TCPConn の ReadFrom (splice / sendfile)
+// は平文の http:// の宛先へ body を送るときに効かなくなる。外向きはほぼ TLS で、
+// TLS の上ではもともと効かないので受け入れた。
+type routedConn struct {
+	net.Conn
+	route string
+}
+
+// connRoute returns the route of c, looking under TLS layers (a request to an
+// https:// destination through a proxy runs TLS over the tunnel to the proxy).
+// It returns "" when c was not made by NewSSRFSafeTransport.
+func connRoute(c net.Conn) string {
+	for c != nil {
+		switch v := c.(type) {
+		case *routedConn:
+			return v.route
+		case interface{ NetConn() net.Conn }:
+			c = v.NetConn()
+		default:
+			return ""
+		}
+	}
+	return ""
 }
 
 func (t *routeTrace) list() []string {

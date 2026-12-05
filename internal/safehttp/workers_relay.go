@@ -521,7 +521,10 @@ func (r *WorkersRelay) send(req *http.Request, body io.ReadCloser, secret string
 		WroteHeaderField: func(string, []string) { wrote.Store(true) },
 	}
 	// Worker への接続は、宛先への経路の数 (#4358) に入れない。Worker への
-	// Transport も Proxy で経路を書くので、外して「中継」1 回として数える。
+	// Transport も Proxy で経路を書き、数える層の GotConn は Worker への接続でも
+	// 呼ばれる (httptrace は外側の trace も呼ぶ) ので、どちらも止めて「中継」
+	// 1 回として数える (#4360)。
+	defer pauseRouteTrace(req.Context())()
 	ctx := httptrace.WithClientTrace(context.WithValue(req.Context(), routeTraceKey{}, nil), trace)
 	// RouteFailover が要求に留めたプロキシの選び方を、Worker への接続 (viaProxy)
 	// に持ち込まない。留めたプロキシは宛先への経路のもので、止まっていることもある。
