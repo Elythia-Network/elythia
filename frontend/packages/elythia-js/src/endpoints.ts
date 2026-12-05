@@ -309,7 +309,7 @@ export type ElythiaEndpoints = {
 			/** Defaults to 30. Outside 1-100 is rejected. */
 			limit?: number;
 		} | {
-			/** List the servers that delivered from this IP. Normalized before the search; a value that is not an IP is rejected (INVALID_IP). */
+			/** List the servers that delivered from this IP, or from this CIDR range (#4340; no wider than /16 for IPv4 or /32 for IPv6). Normalized before the search; a value that is neither, or a wider range, is rejected (INVALID_IP). */
 			ip: string;
 			/** Must be empty or absent when ip is given. */
 			host?: string;

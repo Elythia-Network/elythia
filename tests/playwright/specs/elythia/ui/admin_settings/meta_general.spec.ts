@@ -69,6 +69,13 @@ async function addSoftware(page: Page, folder: string, software: string): Promis
   await group.getByPlaceholder('Version').last().fill('*');
 }
 
+/** Opens a nested folder (MkFolder) when it is closed; its body is hidden (v-show) until then. */
+async function openFolder(page: Page, label: string): Promise<void> {
+  const group = folderGroup(page, label);
+  if ((await group.getAttribute('aria-expanded')) !== 'true') await group.getByTestId('folder-header').first().click();
+  await expect(group).toHaveAttribute('aria-expanded', 'true');
+}
+
 const REMOTE_SKIP = 'リモートのサーバー (連合の相手) が要り、このスタックには居ない';
 
 /** `/api/meta` as a client reads it. */
@@ -247,6 +254,23 @@ const ROWS: MetaRow[] = [
     shows: async ({ page }) => {
       await expect(folderGroup(page, 'Suspended Software').getByPlaceholder('Software').last()).toHaveValue(`${TAG}deliver`);
       await expect(folderGroup(page, 'Software refused at the inbox').getByPlaceholder('Software').last()).toHaveValue(`${TAG}inbox`);
+    },
+    effect: { skip: REMOTE_SKIP },
+  },
+  {
+    // 受信を止める IP (#4340)。文書用の範囲 (192.0.2.0/24) なので、ほかの spec の受信には効かない。
+    // 書いた行は、サーバーが正規の形に揃えて保存する。
+    name: 'inboundBlockedIps', keys: ['inboundBlockedIps'], route: ROUTE,
+    set: async ({ page }) => {
+      await openFolder(page, 'IPs refused at the inbox');
+      await fillField(page, 'IP addresses or CIDR ranges', '192.0.2.77/24');
+      await saveFolder(page, 'Federation');
+    },
+    read: (meta) => meta.inboundBlockedIps,
+    expected: ['192.0.2.0/24'],
+    shows: async ({ page }) => {
+      await openFolder(page, 'IPs refused at the inbox');
+      await expectField(page, 'IP addresses or CIDR ranges', '192.0.2.0/24');
     },
     effect: { skip: REMOTE_SKIP },
   },

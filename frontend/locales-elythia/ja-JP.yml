@@ -450,6 +450,14 @@ _chunkedUpload:
   sessionTtl: "セッションの有効期限 (分)"
   sessionTtlDescription: "この時間を過ぎた未完了のアップロードは破棄されます。"
   requiresObjectStorage: "オブジェクトストレージが有効でないため、分割アップロードは利用できません。"
+_inboundIpBlock:
+  label: "受信を止めるIP"
+  description: "ここに書いたIPアドレスかCIDRの範囲から届く配送 (inboxへのPOST) を断ります。1行に1つ書きます。IPv4で/16、IPv6で/32より広い範囲は書けません。止めるのは受信だけで、こちらからの配送や、アカウントの取得は止めません。"
+  sharedNote: "配送を中継するサービスや大きなホスティングでは、多くのサーバーが同じIPから送ってきます。止める前に、そのIPから送ってきたサーバーを確かめてください。"
+  entries: "IPアドレスかCIDRの範囲"
+  preview: "この一覧から送ってきたサーバーを見る"
+  previewNone: "記録されたサーバーはありません。"
+  previewFailed: "読み込めませんでした。"
 _federationInboundIp:
   label: "配送元のIP"
   description: "このサーバーが配送してきたときの送り元のIPです。IPアドレスの記録が有効なときに、署名を確かめた配送だけを記録し、最後に見てから{n}日で消えます。見られるのは管理者だけです。"
