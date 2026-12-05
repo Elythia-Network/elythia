@@ -208,6 +208,7 @@ export const ROUTE_TABLE: RouteEntry[] = [
   { route: '/admin/roles/:id/edit', kind: 'moderator', area: 'admin', path: (s) => `/admin/roles/${s.roleId}/edit`, marker: (s) => ({ title: 'Control Panel', text: `Edit role: ${s.roleName}` }) },
   { route: '/admin/database', kind: 'moderator', area: 'admin', path: at('/admin/database'), marker: () => ({ title: 'Control Panel', api: 'admin/get-table-stats' }) },
   { route: '/admin/backups', kind: 'moderator', area: 'admin', path: at('/admin/backups'), marker: () => ({ title: 'Control Panel', text: 'Shows the database' }) },
+  { route: '/admin/outbound', kind: 'moderator', area: 'admin', path: at('/admin/outbound'), marker: () => ({ title: 'Control Panel', text: 'Shows the state of the routes' }) },
   { route: '/admin/signup-applications', kind: 'moderator', area: 'admin', path: at('/admin/signup-applications'), marker: () => ({ title: 'Control Panel', text: 'Signup applications' }) },
   { route: '/admin/server-plugins', kind: 'moderator', area: 'admin', path: at('/admin/server-plugins'), marker: () => ({ title: 'Control Panel', api: 'admin/server-plugins' }) },
   { route: '/admin/abuses', kind: 'moderator', area: 'admin', path: at('/admin/abuses'), marker: () => ({ title: 'Control Panel', text: 'Notification settings' }) },

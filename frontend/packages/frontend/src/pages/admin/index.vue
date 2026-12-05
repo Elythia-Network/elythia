@@ -354,6 +354,13 @@ const menuDef = computed<SuperMenuDef[]>(() => [{
 		text: i18n.ts._backups.title,
 		to: '/admin/backups',
 		active: currentPage.value?.route.name === 'backups',
+	}, {
+		// Elythia: 外向きの通信の経路の状態と件数 (#4358)。プロキシのホストを出すので、
+		// 管理者だけに出す (API も管理者だけ)。
+		icon: 'ti ti-world-upload',
+		text: i18n.ts._outbound.title,
+		to: '/admin/outbound',
+		active: currentPage.value?.route.name === 'outbound',
 	}] : [])],
 }, {
 	// サーバープラグインの節 (mk-go #2477 / #2497)。

@@ -484,6 +484,11 @@ export const ROUTE_DEF = [{
 		name: 'backups',
 		component: page(() => import('@/pages/admin/backups.vue')),
 	}, {
+		// Elythia: 外向きの通信の経路の状態と件数 (#4358)。管理者だけ
+		path: '/outbound',
+		name: 'outbound',
+		component: page(() => import('@/pages/admin/outbound.vue')),
+	}, {
 		// mk-go: 承認制の登録の審査 (#2555)
 		path: '/signup-applications',
 		name: 'signup-applications',
