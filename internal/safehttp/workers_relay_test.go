@@ -599,7 +599,7 @@ func TestWithProxies_OverridesRoutes(t *testing.T) {
 	r, err := NewRoutes([]string{"http://a.example:3128", RelayRouteName})
 	require.NoError(t, err)
 	tr := NewSSRFSafeTransport(nil, WithRoutes(r, nil), WithProxies(nil, nil))
-	assert.Nil(t, tr.Proxy, "プロキシを使わない")
+	assertNoProxy(t, tr, "プロキシを使わない")
 	tr = NewSSRFSafeTransport(nil, WithRoutes(r, nil))
 	assert.NotNil(t, tr.Proxy)
 }

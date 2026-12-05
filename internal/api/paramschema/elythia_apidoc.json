@@ -710,6 +710,29 @@
 				}
 			}
 		},
+		"admin/outbound/relay/update": {
+			"meta": {
+				"requireCredential": true,
+				"requireAdmin": true,
+				"kind": "write:admin:meta"
+			},
+			"doc": {}
+		},
+		"admin/outbound/status": {
+			"meta": {
+				"requireCredential": true,
+				"requireAdmin": true,
+				"kind": "read:admin:server-info"
+			},
+			"doc": {
+				"res": {
+					"type": "object",
+					"optional": false,
+					"nullable": false,
+					"ref": "OutboundStatus"
+				}
+			}
+		},
 		"admin/roles/assignment-show": {
 			"meta": {
 				"requireCredential": true,
@@ -5184,6 +5207,210 @@
 					"optional": false,
 					"nullable": false,
 					"format": "date-time"
+				}
+			}
+		},
+		"OutboundRoute": {
+			"type": "object",
+			"properties": {
+				"kind": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"enum": [
+						"proxy",
+						"workers",
+						"direct",
+						"none",
+						"unknown"
+					]
+				},
+				"name": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"down": {
+					"type": "boolean",
+					"optional": false,
+					"nullable": false
+				},
+				"downSince": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "date-time"
+				},
+				"retryAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "date-time"
+				},
+				"quotaReached": {
+					"type": "boolean",
+					"optional": false,
+					"nullable": false
+				},
+				"disabled": {
+					"type": "boolean",
+					"optional": false,
+					"nullable": false
+				}
+			}
+		},
+		"OutboundProcess": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"role": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"updatedAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"format": "date-time"
+				},
+				"routes": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "OutboundRoute"
+					}
+				}
+			}
+		},
+		"OutboundCount": {
+			"type": "object",
+			"properties": {
+				"kind": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"enum": [
+						"proxy",
+						"workers",
+						"direct",
+						"none",
+						"unknown"
+					]
+				},
+				"route": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"purpose": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"enum": [
+						"deliver",
+						"fetch",
+						"media",
+						"other"
+					]
+				},
+				"result": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"enum": [
+						"response",
+						"error",
+						"retried"
+					]
+				},
+				"count": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				}
+			}
+		},
+		"OutboundDay": {
+			"type": "object",
+			"properties": {
+				"date": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"counts": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "OutboundCount"
+					}
+				}
+			}
+		},
+		"OutboundStatus": {
+			"type": "object",
+			"properties": {
+				"relay": {
+					"type": "object",
+					"optional": false,
+					"nullable": false,
+					"properties": {
+						"configured": {
+							"type": "boolean",
+							"optional": false,
+							"nullable": false
+						},
+						"disabled": {
+							"type": "boolean",
+							"optional": false,
+							"nullable": false
+						},
+						"dailyLimit": {
+							"type": "integer",
+							"optional": false,
+							"nullable": false
+						},
+						"todayCount": {
+							"type": "integer",
+							"optional": false,
+							"nullable": false
+						}
+					}
+				},
+				"processes": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "OutboundProcess"
+					}
+				},
+				"days": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "OutboundDay"
+					}
 				}
 			}
 		}

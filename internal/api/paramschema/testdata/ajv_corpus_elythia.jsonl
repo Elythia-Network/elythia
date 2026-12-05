@@ -1,4 +1,4 @@
-{"misskeyVersion":"2026.11.1","ajv":"8.20.0","paramdefsSha256":"98a895282d57b2f551dded8df738705501b41a2813ce5b2d5842e61ac351acb8","elythiaParamdefsSha256":"e03435cecddfad1a3e3cb1efe3368bad4e279151512f88a9501966072ea41b38","cases":4130}
+{"misskeyVersion":"2026.11.1","ajv":"8.20.0","paramdefsSha256":"98a895282d57b2f551dded8df738705501b41a2813ce5b2d5842e61ac351acb8","elythiaParamdefsSha256":"cffba57d01ae63b77c55350748623173757051c4c2ff254afb05db24cf45b66c","cases":4151}
 {"ep":"admin/backup/delete"}
 {"in":{"password":"hello","id":"hello"},"ok":true}
 {"in":{},"ok":false,"path":"#/required","msg":"must have required property 'password'"}
@@ -1884,6 +1884,29 @@
 {"in":{"userId":"abc123","limit":{"bad":1},"offset":{"bad":1}},"ok":false,"path":"#/properties/limit/type","msg":"must be integer"}
 {"in":{"userId":"abc123","offset":{"bad":1},"limit":{"bad":1}},"ok":false,"path":"#/properties/limit/type","msg":"must be integer"}
 {"in":{"offset":{"bad":1}},"ok":false,"path":"#/required","msg":"must have required property 'userId'"}
+{"ep":"admin/outbound/relay/update"}
+{"in":{"disabled":false},"ok":true}
+{"in":{},"ok":false,"path":"#/required","msg":"must have required property 'disabled'"}
+{"in":null,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":[],"ok":false,"path":"#/type","msg":"must be object"}
+{"in":"x","ok":false,"path":"#/type","msg":"must be object"}
+{"in":1,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":true,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":1.0,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":{"disabled":false,"unknownProperty":1},"ok":true}
+{"in":{"disabled":null},"ok":false,"path":"#/properties/disabled/type","msg":"must be boolean"}
+{"in":{"disabled":0},"ok":false,"path":"#/properties/disabled/type","msg":"must be boolean"}
+{"in":{"disabled":"true"},"ok":false,"path":"#/properties/disabled/type","msg":"must be boolean"}
+{"in":{"disabled":{"bad":1}},"ok":false,"path":"#/properties/disabled/type","msg":"must be boolean"}
+{"ep":"admin/outbound/status"}
+{"in":{},"ok":true}
+{"in":null,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":[],"ok":false,"path":"#/type","msg":"must be object"}
+{"in":"x","ok":false,"path":"#/type","msg":"must be object"}
+{"in":1,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":true,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":1.0,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":{"unknownProperty":1},"ok":true}
 {"ep":"admin/roles/assignment-show"}
 {"in":{"userId":"abc123","roleId":"abc123"},"ok":true}
 {"in":{},"ok":false,"path":"#/required","msg":"must have required property 'userId'"}

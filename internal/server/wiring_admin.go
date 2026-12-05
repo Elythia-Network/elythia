@@ -266,6 +266,17 @@ func (s *Server) wireAdmin(d adminDeps) (*apiadmin.Handler, *emojiapplication.Se
 	adminHandler.SetIPSearchRepo(repository.NewUserIPSearchRepository(s.db))
 	// 連合の配送元の IP の照会 (#4339)。未配線なら admin/federation/inbound-ips が 500 を返す。
 	adminHandler.SetFederationInboundIPReader(repository.NewFederationInboundIPRepository(s.db))
+	// 外向きの通信の経路の状態と件数 (#4358)。Redis が無ければ配線しない
+	// (admin/outbound/status は 500)。
+	if s.redis != nil && s.redis.Default != nil {
+		adminHandler.SetOutboundMonitor(&outboundMonitor{
+			rdb:        s.redis.Default,
+			prefix:     s.config.Redis.KeyPrefix(),
+			relay:      s.outboundRelay() != nil,
+			dailyLimit: s.config.WorkersRelay.DailyLimit,
+			now:        time.Now,
+		})
+	}
 	adminHandler.SetIPLookupLogRepo(ipLookupLogRepo)
 	// ドライブ使用量の集計 (#3053)。**この行を落とすと admin/drive/usage が
 	// 500 を返す** — 0 バイトを返して「使っていない」と誤認させるよりよい。

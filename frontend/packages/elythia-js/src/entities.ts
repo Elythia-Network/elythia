@@ -610,6 +610,70 @@ export type FederationInboundIPs = {
 	items: FederationInboundIP[];
 };
 
+/** The kind of an outbound route (#4358). `none` counts requests refused before a route was chosen. */
+export type OutboundRouteKind = 'proxy' | 'workers' | 'direct' | 'none' | 'unknown';
+
+/** The state of one outbound route as one process sees it (#4358). */
+export type OutboundRoute = {
+	kind: OutboundRouteKind;
+	/** The forward proxy's host:port (without credentials). Empty for the other kinds. */
+	name: string;
+	/** The route failed and is avoided until `retryAt`. */
+	down: boolean;
+	downSince: string | null;
+	retryAt: string | null;
+	/** The relay Worker reached its daily limit and is not used until 00:00 UTC. */
+	quotaReached: boolean;
+	/** An administrator turned the relay Worker off. */
+	disabled: boolean;
+};
+
+/** The routes of one running process, in the order they are tried. */
+export type OutboundProcess = {
+	/** host/pid of the process. */
+	id: string;
+	/** The process role (`both`, `server` or `queue`). */
+	role: string;
+	updatedAt: string;
+	/** Empty when no forward proxy is configured: every request goes direct. */
+	routes: OutboundRoute[];
+};
+
+/** One cell of the outbound request counts. */
+export type OutboundCount = {
+	kind: OutboundRouteKind;
+	/** The forward proxy's host:port for `proxy`, empty for the other kinds. */
+	route: string;
+	purpose: 'deliver' | 'fetch' | 'media' | 'other';
+	/** `retried`: the route did not deliver the request, which was sent again through the next route. */
+	result: 'response' | 'error' | 'retried';
+	count: number;
+};
+
+/** The outbound request counts of one UTC day. */
+export type OutboundDay = {
+	/** YYYY-MM-DD (UTC). */
+	date: string;
+	counts: OutboundCount[];
+};
+
+/** What `admin/outbound/status` returns (#4358). */
+export type OutboundStatus = {
+	relay: {
+		/** `proxies` names the relay Worker. */
+		configured: boolean;
+		/** Turned off from the admin page (`admin/outbound/relay/update`). */
+		disabled: boolean;
+		dailyLimit: number;
+		/** Requests sent to the relay Worker today (UTC), every process together. */
+		todayCount: number;
+	};
+	/** The processes that reported their routes in the last minute. */
+	processes: OutboundProcess[];
+	/** Today first, then the 7 days before (UTC). */
+	days: OutboundDay[];
+};
+
 /** A goneSuspended instance and the follow relations left with it. */
 export type GoneInstance = {
 	host: string;

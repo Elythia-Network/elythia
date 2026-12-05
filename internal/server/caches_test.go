@@ -998,7 +998,7 @@ func TestCaches_ExternalLine(t *testing.T) {
 
 // reloadedOnDrop are the items of the cache list that read their values again
 // instead of dropping them (#3777).
-var reloadedOnDrop = []string{"captcha", "reactionBuffering"}
+var reloadedOnDrop = []string{"captcha", "reactionBuffering", "workersRelayDisabled"}
 
 // TestCaches_ReloadedFromMeta checks on a whole server that the captcha
 // providers and the reaction buffering switch are listed as items that read
@@ -1045,8 +1045,12 @@ func TestCaches_ReloadedFromMeta(t *testing.T) {
 
 	// 他のプロセスが書いたときと違い、通知は送らない。このプロセスの写しは古いまま
 	// 残る。
+	require.False(t, srv.workersRelayDisabled(), "前提: 中継 Worker は止めていない")
+	t.Cleanup(func() {
+		require.NoError(t, h.db.Model(&model.Meta{}).Where("1 = 1").Update("workersRelayDisabled", false).Error)
+	})
 	require.NoError(t, h.db.Model(&model.Meta{}).Where("1 = 1").Updates(map[string]any{
-		"enableTestcaptcha": true, "enableReactionsBuffering": true,
+		"enableTestcaptcha": true, "enableReactionsBuffering": true, "workersRelayDisabled": true,
 	}).Error)
 	require.NoError(t, svc.Verify(context.Background(), corecaptcha.CaptchaTokens{}), "前提: 捨てるまでは前のproviderの組で検証する")
 	require.False(t, writer.Buffering(), "前提: 捨てるまでは前の切り替えのまま")
@@ -1059,6 +1063,8 @@ func TestCaches_ReloadedFromMeta(t *testing.T) {
 	assert.Error(t, svc.Verify(context.Background(), corecaptcha.CaptchaTokens{}), "captcha does not verify with the new providers")
 	assert.NoError(t, svc.Verify(context.Background(), corecaptcha.CaptchaTokens{Testcaptcha: "testcaptcha-passed"}))
 	assert.True(t, writer.Buffering(), "the reaction buffering switch was not read again")
+	// 写しは新しいままなので、5 秒の読み直しではなく一覧の読み直しで変わる (#4358)。
+	assert.True(t, srv.workersRelayDisabled(), "the relay Worker switch was not read again")
 	assert.Empty(t, published("caches-reloaded-from-meta"), "dropping the caches told the other processes")
 }
 

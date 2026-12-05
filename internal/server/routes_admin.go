@@ -219,6 +219,10 @@ func registerAdminRoutes(api apiRoutes, adminHandler *apiadmin.Handler, announce
 	// サーバーでは個人の自宅を指すことがあるので、モデレーターには開かない。scope は
 	// 連合の読み取りの既存のもの (`internal/misc/permissions` は misskey-js と一致させる契約)。
 	api.POST("/admin/federation/inbound-ips", adminHandler.FederationInboundIPs, middleware.RequireAdmin(roleService), middleware.RequireScope("read:admin:server-info"))
+	// 外向きの通信の経路の状態と件数 (#4358、Elythia 独自)。**管理者だけ** — プロキシの
+	// ホストを返すので、モデレーターには開かない。中継 Worker を止める・戻す操作も同じ。
+	api.POST("/admin/outbound/status", adminHandler.OutboundStatus, middleware.RequireAdmin(roleService), middleware.RequireScope("read:admin:server-info"))
+	api.POST("/admin/outbound/relay/update", adminHandler.UpdateOutboundRelay, middleware.RequireAdmin(roleService), middleware.RequireScope("write:admin:meta"))
 	// mk-go 独自 (#3067)。消えたインスタンスとのフォロー関係を片付ける。取り返しが
 	// つかない書き込みなので、既存の admin/federation/* の書き込み系と同じ scope。
 	api.POST("/admin/federation/clean-gone-instance", adminHandler.FederationCleanGoneInstance, middleware.RequireModerator(roleService), middleware.RequireScope("write:admin:federation"))

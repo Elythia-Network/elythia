@@ -125,6 +125,8 @@ func (s *Server) buildRepos() repos {
 	// cross-worker cache invalidation (#1740) のため concrete *CachedMetaRepository
 	// を保持する。internal event bus との配線は setupRoutes の stream の節 (metaUpdated の購読) で行う。
 	cachedMeta := repository.NewCachedMetaRepositoryWithTTL(repository.NewMetaRepository(s.db), repository.MetaCacheTTL)
+	// 中継 Worker を管理者が止めたか (#4358) は、外向きの経路がこの meta から読む。
+	s.outboundMeta = cachedMeta
 	pollRepo := repository.NewPollRepository(s.db)
 	// 関係の repository は書き込みのたびに relationCache を捨てる (#3607)。
 	// **ここ以外で関係の repository を作らない。** キャッシュを渡さずに作った

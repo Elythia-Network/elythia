@@ -112,6 +112,9 @@ var Results = [...]Result{ResultResponse, ResultError}
 // The zero value is ready to use and is safe for concurrent use.
 type RequestCounter struct {
 	counts [len(Purposes)][len(Results)]atomic.Uint64
+	// routes は経路ごとの数 (#4358)。用途と結果の数とは別に、取り出して
+	// プロセスの外 (Redis) へ足していく。
+	routes routeCounts
 }
 
 // RequestCounts is a snapshot of a RequestCounter, indexed like Purposes and
@@ -165,12 +168,15 @@ type countingTransport struct {
 }
 
 func (t *countingTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	resp, err := t.next.RoundTrip(req)
+	ctx, trace := withRouteTrace(req.Context())
+	resp, err := t.next.RoundTrip(req.WithContext(ctx))
 	ri := 0
 	if err != nil {
 		ri = 1
 	}
-	t.counter.counts[PurposeOf(req.Context()).index()][ri].Add(1)
+	p := PurposeOf(req.Context())
+	t.counter.counts[p.index()][ri].Add(1)
+	t.counter.routes.add(trace.list(), p, err != nil)
 	return resp, err
 }
 

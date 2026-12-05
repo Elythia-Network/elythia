@@ -214,9 +214,10 @@ type Server struct {
 	// (outboundRoundTripper、#4291)。
 	outboundRTOnce sync.Once
 	outboundRT     http.RoundTripper
-	// outboundRoutesV は proxies に workers があるときの経路の並び
-	// (outboundRoutes、#4304)。外向きの Transport はすべて、これのプロキシの
-	// 状態を共有する。outboundRelayV はその中継 Worker (outboundRelay)。
+	// outboundRoutesV は外向きの経路の並び (outboundRoutes)。proxies に workers
+	// があるとき (#4304) と、プロキシが 1 つ以上あるとき (#4358) に作る。外向きの
+	// Transport はすべて、これのプロキシの状態を共有する。outboundRelayV はその
+	// 中継 Worker (outboundRelay)。
 	outboundRoutesOnce sync.Once
 	outboundRoutesV    *safehttp.Routes
 	outboundRelayOnce  sync.Once
@@ -229,6 +230,13 @@ type Server struct {
 	// しない。初めて使うときに作る (outboundRequestCounter)。
 	outboundRequestsOnce sync.Once
 	outboundRequests     *safehttp.RequestCounter
+	// outboundMeta は中継 Worker を管理者が止めたか (meta.workersRelayDisabled、
+	// #4358) を読むためのキャッシュ付きの meta。repository を組むときに入れる。
+	// 入る前 (nil) は止めていないとみなす。
+	outboundMeta *repository.CachedMetaRepository
+	// outboundRelayDisabled は outboundMeta から読んだ workersRelayDisabled の
+	// 写し (#4358)。中継 Worker が要求ごとに読む (workersRelayDisabled)。
+	outboundRelayDisabled relayDisabledFlag
 
 	// reactionFlushWorkerは全部の役割で回すリアクションのtickのloop。tickごとに
 	// metaから設定を読み直し、flushを積むのはqueue roleだけ(#3663)。field化は

@@ -19,7 +19,11 @@ import (
 // `policies` (既定のポリシー) は `admin/roles/update-default-policies` の管轄。
 // 本家の paramDef に無く、本家は知らない項目として無視する。同梱の frontend も
 // 送らないので、本家と同じく無視する (#3888)。
-var updateMetaProtectedColumns = []string{"id", "rootUserId", "proxyAccountId", "policies"}
+//
+// `workersRelayDisabled` (中継 Worker を止めているか、Elythia 独自) は
+// `admin/outbound/relay/update` の管轄 (#4358)。設定の画面の保存で、ほかの
+// 設定と一緒に書き戻されないようにする。
+var updateMetaProtectedColumns = []string{"id", "rootUserId", "proxyAccountId", "policies", "workersRelayDisabled"}
 
 // metaColumnNames returns every column declared by model.Meta.
 //

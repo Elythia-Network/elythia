@@ -98,6 +98,9 @@ type Handler struct {
 	roleService   *role.Service
 	metaRepo      repository.MetaRepository
 	userRepo      repository.UserRepository
+	// outboundMonitor は外向きの通信の経路の状態と件数の読み出し元 (#4358)。
+	// **未配線なら admin/outbound/status は 500 を返す**。
+	outboundMonitor OutboundMonitor
 	// suspensionOriginRepo は凍結の由来の記録先 (#2973)。モデレーターの判断を
 	// local として刻み、リモートの `toot:suspended` に上書きされないようにする。
 	suspensionOriginRepo repository.UserSuspensionOriginRepository

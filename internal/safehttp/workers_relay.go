@@ -93,6 +93,11 @@ type WorkersRelayConfig struct {
 	// Now and Logger are for tests. nil uses time.Now and slog.Default().
 	Now    func() time.Time
 	Logger *slog.Logger
+	// Disabled reports whether an administrator turned the relay off (#4358).
+	// While it returns true the relay is skipped and the next route is used.
+	// nil means never disabled. It is called for every request, so it must be
+	// cheap (a cached value).
+	Disabled func() bool
 }
 
 // WorkersRelay is the route through the relay Worker (#4304): the request is
@@ -123,6 +128,9 @@ type WorkersRelay struct {
 
 	// secret は今使っているシークレットの添字。
 	secret atomic.Int32
+
+	// isDisabled は管理者が中継を止めたか (#4358)。nil なら止めない。
+	isDisabled func() bool
 
 	mu sync.Mutex
 	// down は止まったとみなしていること。retryAt を過ぎたら 1 本の要求で試し直す。
@@ -158,6 +166,7 @@ func NewWorkersRelay(cfg WorkersRelayConfig) (*WorkersRelay, error) {
 		lookup:     cfg.Lookup,
 		now:        cfg.Now,
 		logger:     cfg.Logger,
+		isDisabled: cfg.Disabled,
 	}
 	for _, p := range cfg.Purposes {
 		r.purposes[p] = true
@@ -250,6 +259,9 @@ func relayRefusedHost(host string) bool {
 // tried again, which then claims the retry for att) and not over the day's
 // limit.
 func (r *WorkersRelay) usable(att *proxyAttempt) bool {
+	if r.disabled() {
+		return false
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	now := r.now()
@@ -272,6 +284,11 @@ func (r *WorkersRelay) usable(att *proxyAttempt) bool {
 }
 
 func relayDay(t time.Time) string { return t.UTC().Format(time.DateOnly) }
+
+// disabled reports whether an administrator turned the relay off (#4358).
+func (r *WorkersRelay) disabled() bool {
+	return r.isDisabled != nil && r.isDisabled()
+}
 
 // releaseRetry gives back the retry that usable claimed for the request of
 // ctx, when it was not sent to the Worker. A retry claimed or a down marked
@@ -503,7 +520,9 @@ func (r *WorkersRelay) send(req *http.Request, body io.ReadCloser, secret string
 	trace := &httptrace.ClientTrace{
 		WroteHeaderField: func(string, []string) { wrote.Store(true) },
 	}
-	ctx := httptrace.WithClientTrace(req.Context(), trace)
+	// Worker への接続は、宛先への経路の数 (#4358) に入れない。Worker への
+	// Transport も Proxy で経路を書くので、外して「中継」1 回として数える。
+	ctx := httptrace.WithClientTrace(context.WithValue(req.Context(), routeTraceKey{}, nil), trace)
 	// RouteFailover が要求に留めたプロキシの選び方を、Worker への接続 (viaProxy)
 	// に持ち込まない。留めたプロキシは宛先への経路のもので、止まっていることもある。
 	ctx = context.WithValue(ctx, proxyAttemptKey{}, (*proxyAttempt)(nil))
