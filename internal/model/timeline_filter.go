@@ -74,6 +74,14 @@ type TimelineDBFilter struct {
 	// timeline.ts の followingChannelIds 分岐)。空なら従来どおり channelId IS NULL
 	// の note のみ (= followed user の channel note は home から除外される)。
 	FollowedChannelIDs []string
+	// FollowingCount is the number of users ViewerID follows, valid only when
+	// FollowingCountKnown is set (the caller read the list).
+	// ListHomeTimelineUnhydrated uses it to pick the per-followee query for
+	// viewers who follow few users (#4356). The query itself still reads the
+	// following table, so a stale count only changes the plan, not the result.
+	FollowingCount int
+	// FollowingCountKnown reports that FollowingCount was read.
+	FollowingCountKnown bool
 	// ExcludeRepliesToOthers は WithReplies に依らず「返信ではない or 自己
 	// スレッド」だけを残す。upstream の notes/timeline (HTL) は withReplies
 	// パラメータを持たず、この条件を無条件に付ける。per-follow の
