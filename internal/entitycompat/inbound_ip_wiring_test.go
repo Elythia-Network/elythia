@@ -34,3 +34,11 @@ func TestFederationInboundIPReaderIsWired(t *testing.T) {
 		"adminHandler.SetFederationInboundIPReader(repository.NewFederationInboundIPRepository(s.db))",
 		"admin/federation/inbound-ips が 500 を返し、配送元の IP を管理画面で見られなくなる (#4339)")
 }
+
+// 受信の入口が、管理者が指定した IP を断る判定を持つこと (#4340)。setter で渡すので、
+// 消えても組み立ては通り、一覧に書いても何も止まらない。
+func TestInboundIPBlockerIsWired(t *testing.T) {
+	assertWired(t, serverPkg,
+		"inboxHandler.SetInboundIPBlocker(inboundipblock.NewChecker(metaRepo))",
+		"受信を止める IP の一覧に書いても、受信が止まらない (#4340)")
+}

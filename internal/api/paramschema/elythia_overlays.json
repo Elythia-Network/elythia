@@ -601,6 +601,14 @@
 						"versionRange"
 					]
 				}
+			},
+			"inboundBlockedIps": {
+				"description": "IP addresses and CIDR ranges the inbox refuses deliveries from (#4340). Each entry is an address or a range no wider than /16 (IPv4) or /32 (IPv6), at most 1000 entries; stored in canonical form. null is the same as an empty array.",
+				"type": "array",
+				"nullable": true,
+				"items": {
+					"type": "string"
+				}
 			}
 		}
 	},

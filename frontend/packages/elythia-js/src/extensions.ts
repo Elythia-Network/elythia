@@ -117,6 +117,13 @@ export type ElythiaRequestExtensions = {
 		 * rules as `deliverSuspendedSoftware`.
 		 */
 		inboxSuspendedSoftware?: SuspendedSoftware[];
+		/**
+		 * IP addresses and CIDR ranges the inbox refuses deliveries from (#4340).
+		 * A range wider than /16 (IPv4) or /32 (IPv6), or more than 1000
+		 * entries, is rejected (INVALID_INBOUND_BLOCKED_IP); stored in
+		 * canonical form.
+		 */
+		inboundBlockedIps?: string[] | null;
 	};
 	'antennas/update': {
 		/**
@@ -208,6 +215,11 @@ export type ResponseOverrides = {
 		 * backends and on older Elythia.
 		 */
 		inboxSuspendedSoftware?: SuspendedSoftware[];
+		/**
+		 * IP addresses and CIDR ranges the inbox refuses deliveries from
+		 * (#4340). Missing on upstream backends and on older Elythia.
+		 */
+		inboundBlockedIps?: string[];
 	};
 	/**
 	 * Elythia adds the plugin that manages the account (#3468). Missing on

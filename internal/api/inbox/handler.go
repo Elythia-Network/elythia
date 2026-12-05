@@ -91,6 +91,8 @@ type Handler struct {
 	// async 一択である前提で、同期の経路はテストのためだけに残してある。構築子の
 	// 必須の引数 (#3833。以前は setter と起動時の検査、#2682)。
 	enqueuer InboxEnqueuer
+	// ipBlocker は管理者が指定した IP からの受信を断る (#4340)。nil なら何も断らない。
+	ipBlocker InboundIPBlocker
 	// keyCache は同期 fallback 経路 (enqueuer が nil のとき) の HTTP Signature
 	// verify で公開鍵パースをメモ化する (#1426)。worker 側 InboxProcessor と
 	// 同じ最適化を、enqueue せず inline verify する構成にも適用する。
@@ -153,6 +155,19 @@ func NewHandler(
 // 成功するたびに対応 instance row の latestRequestReceivedAt が更新される。
 func (h *Handler) SetInstanceTracker(t InstanceTracker) {
 	h.instanceTracker = t
+}
+
+// InboundIPBlocker decides whether a delivery comes from an IP address the
+// administrator blocked, and logs the refusals (inboundipblock.Checker, #4340).
+type InboundIPBlocker interface {
+	Blocked(ip string) bool
+	LogBlocked(ip, claimedHost string)
+}
+
+// SetInboundIPBlocker wires the check of blocked source IPs (#4340). nil
+// refuses nothing.
+func (h *Handler) SetInboundIPBlocker(b InboundIPBlocker) {
+	h.ipBlocker = b
 }
 
 // SetChartHook attaches a ChartHook invoked after each successfully
@@ -278,6 +293,16 @@ func (h *Handler) Inbox(c *echo.Context) error {
 	// local 扱い (host nil) や async enqueue 後にしか効かない経路があるため、最前段で弾く。
 	if h.hostBlocker != nil && h.hostBlocker.FederationDisabled() {
 		return c.NoContent(http.StatusForbidden)
+	}
+	// 管理者が指定した IP からの受信は、このハンドラで本文を読む前に断る (#4340)。ドメインを変えて
+	// 立て直してくる相手でも、同じマシンから送ってくる限り止まる。IP は記録 (#4339) と
+	// 同じく trustProxy に沿って求める。
+	if h.ipBlocker != nil {
+		if ip, ok := ipnorm.Normalize(c.RealIP()); ok && h.ipBlocker.Blocked(ip) {
+			parsed, _ := activitypub.ParseSignatureHeader(c.Request().Header.Get("Signature"))
+			h.ipBlocker.LogBlocked(ip, signerHostOf(parsed))
+			return c.NoContent(http.StatusForbidden)
+		}
 	}
 
 	body, err := io.ReadAll(c.Request().Body)

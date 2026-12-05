@@ -158,6 +158,8 @@ var cacheEntries = map[string]cacheEntry{
 		[]string{"patterns", "rule", "tags", "types"}, nil},
 	"internal/core/gonecleanup.Service": {kindNotCache, "片付け中のホストの印。同じホストを並行して片付けないための排他",
 		[]string{"instances", "mu", "repo", "running", "unfollower"}, nil},
+	"internal/core/inboundipblock.Checker": {kindContentKeyed, "受信を止めるIPの一覧(#4340)を、毎回meta(キャッシュ済みのMetaRepository)から読み、一覧の中身をそのまま鍵にして解析の結果を覚える。一覧が変われば解析し直すので古くならない。loggedは止めた受信のログを間引くための時刻で、捨ててもログが1回増えるだけ",
+		[]string{"key", "logMu", "logged", "meta", "mu", "now", "prefixes"}, nil},
 	"internal/core/instance.CapabilityBuffer": {kindWriteBuffer, "相手の機能の観測と連合の配送元のIP(#4339)を溜めてDBへまとめて書く。メンテナンスでは世代を止めるときのCloseが書き出してからDBを戻す(4.4、#3802)",
 		[]string{"clock", "closed", "doneCh", "flushIn", "ipLogging", "ipTarget", "mu", "pending", "started", "stopCh", "target", "writeMu"}, nil},
 	"internal/core/instance.CounterBuffer": {kindWriteBuffer, "インスタンスの件数の差分を溜めてDBへまとめて書く。メンテナンスでは世代を止めるときのCloseが書き出してからDBを戻す(#3802)",

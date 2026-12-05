@@ -15,6 +15,7 @@ import (
 	"github.com/elythia-network/elythia/internal/api/wellknown"
 	"github.com/elythia-network/elythia/internal/core/chart/charthook"
 	corefederation "github.com/elythia-network/elythia/internal/core/federation"
+	"github.com/elythia-network/elythia/internal/core/inboundipblock"
 	coreinstance "github.com/elythia-network/elythia/internal/core/instance"
 	corerole "github.com/elythia-network/elythia/internal/core/role"
 	"github.com/elythia-network/elythia/internal/entity"
@@ -403,6 +404,8 @@ func (s *Server) wireFederationRoutes(d federationRoutesDeps) (*ssrMetaHandler, 
 	inboxHandler.SetInstanceTracker(instanceService)
 	inboxHandler.SetSignatureCapabilityRecorder(sigCapBuffer)
 	inboxHandler.SetChartHook(chartHooks)
+	// 管理者が指定した IP からの受信を、本文を読む前に断る (#4340)。
+	inboxHandler.SetInboundIPBlocker(inboundipblock.NewChecker(metaRepo))
 	// inbox の 64KB body limit は global pre-auth な middleware.BodyLimitByPath で適用する
 	// (#1958 / #2075)。route-level に置くと global な auth.Authenticate の token 抽出 read が
 	// 先に走って bypass されるため、ここでは limit を付けない。
