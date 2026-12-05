@@ -28,6 +28,9 @@ type FederationInboundIPRepository interface {
 	ListByHost(host string, limit int) ([]model.FederationInboundIP, error)
 	// ListByIP returns the hosts that delivered from ip, most recently seen first.
 	ListByIP(ip string, limit int) ([]model.FederationInboundIP, error)
+	// ListByPrefix returns the pairs whose IP falls in the CIDR range prefix,
+	// most recently seen first (#4340).
+	ListByPrefix(prefix string, limit int) ([]model.FederationInboundIP, error)
 	// DeleteLastSeenBefore deletes the pairs not seen since t.
 	DeleteLastSeenBefore(t time.Time) (int64, error)
 }
@@ -92,6 +95,17 @@ func (r *federationInboundIPRepository) ListByIP(ip string, limit int) ([]model.
 		return rows, nil
 	}
 	err := r.db.Where(`"ip" = ?`, ip).Order(`"lastSeenAt" DESC, "host"`).Limit(limit).Find(&rows).Error
+	return rows, err
+}
+
+func (r *federationInboundIPRepository) ListByPrefix(prefix string, limit int) ([]model.FederationInboundIP, error) {
+	var rows []model.FederationInboundIP
+	if !storable(prefix) {
+		return rows, nil
+	}
+	// 記録側は ipnorm で正規化した IP しか書かないので inet へ変えられる。index は効かないが、
+	// 表は 90 日分の (サーバー, IP) の組だけなので、止める前の確認の 1 回なら全部読んでよい。
+	err := r.db.Where(`"ip"::inet <<= ?::cidr`, prefix).Order(`"lastSeenAt" DESC, "host", "ip"`).Limit(limit).Find(&rows).Error
 	return rows, err
 }
 

@@ -9,12 +9,14 @@ import (
 	"net/http"
 	"net/url"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/elythia-network/elythia/internal/api/apierr"
 	"github.com/elythia-network/elythia/internal/config"
 	coredrive "github.com/elythia-network/elythia/internal/core/drive"
 	corefederation "github.com/elythia-network/elythia/internal/core/federation"
+	"github.com/elythia-network/elythia/internal/core/inboundipblock"
 	"github.com/elythia-network/elythia/internal/core/moderationlog"
 	"github.com/elythia-network/elythia/internal/core/role"
 	"github.com/elythia-network/elythia/internal/core/signup"
@@ -180,7 +182,9 @@ func (h *Handler) AdminMeta(c *echo.Context) error {
 		"deliverSuspendedSoftware":     metaJSONValue(m.DeliverSuspendedSoftware, []any{}),
 		// 受信を拒否するソフトウェア (Elythia 独自、#3362)。
 		"inboxSuspendedSoftware": metaJSONValue(m.InboxSuspendedSoftware, []any{}),
-		"verifymailAuthKey":      m.VerifymailAuthKey, "truemailAuthKey": m.TruemailAuthKey, "truemailInstance": m.TruemailInstance,
+		// 受信を止める IP (Elythia 独自、#4340)。
+		"inboundBlockedIps": nonNilStrings(m.InboundBlockedIPs),
+		"verifymailAuthKey": m.VerifymailAuthKey, "truemailAuthKey": m.TruemailAuthKey, "truemailInstance": m.TruemailInstance,
 		// proxyAccountId は frontend admin/settings 画面が読み込み時に
 		// users/show でこの ID を引くため、必ず非空でなければ画面が
 		// 真っ白になる (#348)。本家 SystemAccountService.fetch('proxy')
@@ -293,6 +297,23 @@ func (h *Handler) UpdateMeta(c *echo.Context) error {
 					key+" must be an array of {software: string, versionRange: string}, and a versionRange written as /pattern/ must compile.", "3d81ceae-475f-4600-b2a8-2bc116157532"))
 			}
 		}
+	}
+
+	// **受信を止める IP を読んで正規化する (#4340)。** 1 つのアドレスか CIDR の範囲で、
+	// 広すぎる範囲 (IPv4 で /16、IPv6 で /32 より広い) は弾く。1 行の書き間違いで多くの
+	// サーバーからの受信が止まらないようにするため。宣言 (elythia_overlays.json) は
+	// 文字列の配列までしか見ないので、中身の誤りは INVALID_PARAM でなく専用のエラーにする。
+	if raw, ok := fields["inboundBlockedIps"]; ok {
+		entries, isList := metaStringSlice(raw)
+		if raw != nil && !isList {
+			return apierr.JSONInvalidParam(c)
+		}
+		norm, err := inboundipblock.Normalize(entries)
+		if err != nil {
+			return c.JSON(http.StatusBadRequest, apierr.Error("INVALID_INBOUND_BLOCKED_IP",
+				"inboundBlockedIps: "+err.Error()+". Write an IP address or a CIDR range no wider than /16 (IPv4) or /32 (IPv6), at most "+strconv.Itoa(inboundipblock.MaxEntries)+" entries.", "926d243a-9887-4b43-94fc-4bc059500cde"))
+		}
+		fields["inboundBlockedIps"] = model.StringArray(norm)
 	}
 
 	// upstream update-meta.ts の値正規化 (host lowercase/sort/dedup、空文字→null、
@@ -698,6 +719,7 @@ var metaArrayColumns = map[string]struct{}{
 	"serverRules":                  {},
 	"federationHosts":              {},
 	"bannedEmailDomains":           {},
+	"inboundBlockedIps":            {},
 	"preservedUsernames":           {},
 	"urlPreviewSensitiveList":      {},
 }
@@ -879,6 +901,15 @@ func normalizeUpdateMetaFields(fields map[string]any) {
 			fields[key] = nil
 		}
 	}
+}
+
+// nonNilStrings returns v, or an empty slice when v is nil, so the response
+// carries [] rather than null.
+func nonNilStrings(v model.StringArray) []string {
+	if v == nil {
+		return []string{}
+	}
+	return []string(v)
 }
 
 // metaStringSlice extracts a []string from a JSON-bound array value. Returns

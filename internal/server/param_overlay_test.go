@@ -291,6 +291,14 @@ func TestUpdateMetaOverlay(t *testing.T) {
 		`{"inboxSuspendedSoftware":[{"software":1,"versionRange":"*"}]}`:            false,
 		`{"inboxSuspendedSoftware":["x"]}`:                                          false,
 		`{"inboxSuspendedSoftware":{}}`:                                             false,
+		// 受信を止める IP (#4340)。広すぎる範囲や読めない行は宣言を通し、専用のエラーで断る。
+		`{"inboundBlockedIps":null}`:            true,
+		`{"inboundBlockedIps":[]}`:              true,
+		`{"inboundBlockedIps":["10.0.0.0/8"]}`:  true,
+		`{"inboundBlockedIps":["example.com"]}`: true,
+		`{"inboundBlockedIps":"x"}`:             false,
+		`{"inboundBlockedIps":[1]}`:             false,
+		`{"inboundBlockedIps":{}}`:              false,
 	} {
 		assert.Equal(t, ok, validate(eff, body) == nil, body)
 	}

@@ -17,11 +17,17 @@ type stubInboundIPReader struct {
 	err      error
 	byHost   []string
 	byIP     []string
+	byPrefix []string
 	gotLimit int
 }
 
 func (s *stubInboundIPReader) ListByHost(host string, limit int) ([]model.FederationInboundIP, error) {
 	s.byHost, s.gotLimit = append(s.byHost, host), limit
+	return s.rows, s.err
+}
+
+func (s *stubInboundIPReader) ListByPrefix(prefix string, limit int) ([]model.FederationInboundIP, error) {
+	s.byPrefix, s.gotLimit = append(s.byPrefix, prefix), limit
 	return s.rows, s.err
 }
 
@@ -52,6 +58,17 @@ func TestFederationInboundIPs(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, []string{"2001:db8::1"}, r.byIP, "IP は正規化して引く")
 	assert.Equal(t, 5, r.gotLimit)
+
+	// CIDR の範囲は、正規の形 (ホストの部分を落とした形) で範囲として引く (#4340)。
+	rec = doPost(h.FederationInboundIPs, `{"ip":"203.0.113.77/24"}`, adminUser)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, []string{"203.0.113.0/24"}, r.byPrefix)
+	assert.Equal(t, []string{"2001:db8::1"}, r.byIP, "範囲は 1 つの IP として引かない")
+	// 広すぎる範囲は、止める一覧と同じ規則で弾く。
+	rec = doPost(h.FederationInboundIPs, `{"ip":"10.0.0.0/8"}`, adminUser)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"code":"INVALID_IP"`)
+	assert.Equal(t, []string{"203.0.113.0/24"}, r.byPrefix)
 
 	r.rows = nil
 	rec = doPost(h.FederationInboundIPs, `{"ip":"203.0.113.9"}`, adminUser)
