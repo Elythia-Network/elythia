@@ -767,6 +767,10 @@ func toDBFilter(f TimelineFilter, viewerID string) model.TimelineDBFilter {
 		// followed channel (mute 済除外) を home DB fallback に渡す (#1686)。
 		// home 以外の timeline では handler が空のまま渡す。
 		FollowedChannelIDs: f.FollowedChannelIDs,
+		// ホームの DB 経路が、フォローの少ない人のときにフォローごとに引く形を
+		// 選ぶのに使う (#4356)。handler が一覧を読めたときだけ数が分かる。
+		FollowingCount:      len(f.FollowingIDs),
+		FollowingCountKnown: f.FollowingIDs != nil,
 		// Redis 経路 (ApplyFilter) だけで落とすと、件数が欠けた分を埋める DB
 		// fallback がリモートのノートを持ってくるので、SQL 側にも渡す。
 		LocalUsersOnly: f.LocalUsersOnly,

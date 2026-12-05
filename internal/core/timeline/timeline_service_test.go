@@ -355,6 +355,22 @@ func TestMergeIDs_Ascending(t *testing.T) {
 	assert.Equal(t, []string{"a", "b"}, out)
 }
 
+// toDBFilter passes the following count only when the handler read the
+// list, so the home DB path picks the per-followee query for viewers who
+// follow few users and keeps the general query otherwise (#4356).
+func TestToDBFilter_FollowingCount(t *testing.T) {
+	out := toDBFilter(TimelineFilter{FollowingIDs: map[string]struct{}{"a": {}, "b": {}}}, "viewer1")
+	assert.True(t, out.FollowingCountKnown)
+	assert.Equal(t, 2, out.FollowingCount)
+
+	out = toDBFilter(TimelineFilter{FollowingIDs: map[string]struct{}{}}, "viewer1")
+	assert.True(t, out.FollowingCountKnown, "誰もフォローしていないことも、読めた数として渡す")
+	assert.Equal(t, 0, out.FollowingCount)
+
+	out = toDBFilter(TimelineFilter{}, "viewer1")
+	assert.False(t, out.FollowingCountKnown, "一覧を読めなかったときは数を渡さない")
+}
+
 // toDBFilter は viewerID が non-empty のとき UseMutingSubquery=true を set
 // する production 経路を担保する (#894)。anonymous viewer (= "") では
 // subquery 経路を使わず literal MutedUserIDs もそのまま 0 件で SQL filter

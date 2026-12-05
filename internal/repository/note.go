@@ -1754,6 +1754,9 @@ func (r *noteRepository) ListHomeTimeline(userID string, limit int, sinceID, unt
 // ListHomeTimelineUnhydrated is ListHomeTimeline without the pack relations, for callers that
 // merge it with another list and hydrate only the rows they keep (#3611).
 func (r *noteRepository) ListHomeTimelineUnhydrated(userID string, limit int, sinceID, untilID string, filter model.TimelineDBFilter) ([]*model.Note, error) {
+	if filter.FollowingCountKnown && filter.FollowingCount+len(filter.FollowedChannelIDs) <= homeTimelinePerFolloweeMax {
+		return r.listHomeTimelinePerFollowee(userID, limit, sinceID, untilID, filter)
+	}
 	q := r.db
 	if len(filter.FollowedChannelIDs) > 0 {
 		q = q.Where(
@@ -1781,6 +1784,80 @@ func (r *noteRepository) ListHomeTimelineUnhydrated(userID string, limit int, si
 	q = applyTimelineFilter(q, filter)
 	var notes []*model.Note
 	if err := q.Find(&notes).Error; err != nil {
+		return nil, err
+	}
+	return notes, nil
+}
+
+// homeTimelinePerFolloweeMax is the largest number of followed users and
+// followed channels together for which ListHomeTimelineUnhydrated reads each
+// followee's and each channel's notes separately (#4356).
+//
+// 今の形 (note_pkey を新しい方から読み、フォローしている人のノートを拾う) は、
+// 読む行数が「LIMIT × 全体の流量 ÷ フォローしている人の流量」になり、フォローが
+// 少ない人や静かな人だけをフォローしている人ほど遅く、ノートの総数に比例して悪く
+// なる。フォローごとに引く形は費用がフォローの数に比例するので、少ないときだけ
+// こちらにする。
+//
+// 閾値は手元の計測で決めた (#4356。ノート 60 万件の fixture、本番と同じ db.New の
+// 接続 1 本で、同じ問い合わせを 40 回流した後半 30 回の中央値。limit 10、HTL の
+// フィルタ)。フォロー先を無作為に選んだ人では 5 人で 33.7ms→1.0ms、40 人で
+// 9.1ms→2.1ms、100 人でも 6.5ms→3.9ms と速く、200 人で 5.5ms→7.1ms と逆転した。
+// 投稿の多い順に選んだ人では今の形が約 3ms で一定で、40 人で 2.95ms→2.37ms、
+// 50 人で 2.92ms→3.18ms と逆転した。どちらの選び方でも遅くならない 40 人にする。
+// 測ったのはフォローしているチャンネルの無い人だけ。チャンネルも 1 つにつき 1 回
+// 索引を引くので、フォローしている人と合わせて数える (チャンネルを数百フォロー
+// している人が、この形に入って遅くならないように)。
+const homeTimelinePerFolloweeMax = 40
+
+// listHomeTimelinePerFollowee is ListHomeTimelineUnhydrated for viewers who
+// follow few users: it takes the newest notes of the viewer and of each
+// followee separately (LATERAL over ("userId", "id" DESC)), adds the notes of
+// the followed channels, then sorts and limits. It returns the same rows as
+// the general query (#4356). The followed channels are read one by one in the
+// same way.
+//
+// 条件 (可視性・返信・ミュートなど) は今の形と同じものを内側に置く。内側から
+// 外側の u が見えるが、条件の列は内側の note に先に解決される (#4332 と同じ)。
+// 本人とフォローしている人の分は channelId IS NULL、フォローしている
+// チャンネルの分は channelId IN (...) なので、2 つの枝は重ならない。
+func (r *noteRepository) listHomeTimelinePerFollowee(userID string, limit int, sinceID, untilID string, filter model.TimelineDBFilter) ([]*model.Note, error) {
+	inner := func(q *gorm.DB) *gorm.DB {
+		q = applyViewerVisibility(q, userID)
+		if sinceID != "" {
+			q = q.Where(`"note"."id" > ?`, sinceID)
+		}
+		if untilID != "" {
+			q = q.Where(`"note"."id" < ?`, untilID)
+		}
+		q = applyTimelineFilter(q, filter)
+		return q.Order(paginationOrder(sinceID, untilID, `"note"."id"`)).Limit(limit)
+	}
+	perUser := inner(r.db.Model(&model.Note{}).
+		Where(`"note"."userId" = u."uid"`).
+		Where(`"note"."channelId" IS NULL`))
+	users := r.db.Table(`(SELECT ?::varchar AS "uid" UNION SELECT "followeeId" FROM "following" WHERE "followerId" = ?) u`, userID, userID).
+		Select(`n.*`).
+		Joins(`CROSS JOIN LATERAL (?) n`, perUser)
+	q := r.db.Table(`(?) t`, users)
+	if len(filter.FollowedChannelIDs) > 0 {
+		// チャンネルも 1 つずつ引く。`"channelId" IN (...)` に ORDER BY id LIMIT を
+		// 付けると、チャンネルが 2 つ以上では ("channelId", id DESC) の順に読めず、
+		// 主キーを新しい方から読んで絞る (静かなチャンネルで表を全部読む) か、
+		// チャンネルの全ノートを並べ替える形になる。
+		perChannel := inner(r.db.Model(&model.Note{}).Where(`"note"."channelId" = c."cid"`))
+		// 一般の形の IN (...) と同じく、同じ ID が 2 回渡っても 1 回だけ引く
+		// (handler の一覧は OFFSET で読むので、読んでいる間にフォローが増えると重なりうる)。
+		channels := r.db.Table(`(SELECT DISTINCT unnest(?::varchar[]) AS "cid") c`, pgarray.StringArray(filter.FollowedChannelIDs)).
+			Select(`n.*`).
+			Joins(`CROSS JOIN LATERAL (?) n`, perChannel)
+		q = r.db.Table(`((?) UNION ALL (?)) t`, users, channels)
+	}
+	var notes []*model.Note
+	if err := q.Select(`t.*`).
+		Order(paginationOrder(sinceID, untilID, `t."id"`)).
+		Limit(limit).
+		Find(&notes).Error; err != nil {
 		return nil, err
 	}
 	return notes, nil
