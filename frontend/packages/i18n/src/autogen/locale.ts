@@ -17556,4 +17556,170 @@ export interface Locale extends ILocale {
          */
         "discardConfirm": string;
     };
+    "_outbound": {
+        /**
+         * 外向きの通信
+         */
+        "title": string;
+        /**
+         * このサーバーから外へ送る要求の経路（フォワードプロキシ・中継Worker・直接）の状態と、要求の件数を表示します。件数は経路・用途・結果ごとに、UTCの日付で数えています。
+         */
+        "description": string;
+        /**
+         * 再読み込み
+         */
+        "reload": string;
+        /**
+         * 取得できませんでした。
+         */
+        "unavailable": string;
+        /**
+         * 中継Worker
+         */
+        "relay": string;
+        /**
+         * 使用中
+         */
+        "relayActive": string;
+        /**
+         * 止めています
+         */
+        "relayDisabled": string;
+        /**
+         * 今日の件数（UTC）: {count} / 上限 {limit}
+         */
+        "relayTodayCount": ParameterizedString<"count" | "limit">;
+        /**
+         * 中継Workerを止める
+         */
+        "relayDisable": string;
+        /**
+         * 中継Workerを戻す
+         */
+        "relayEnable": string;
+        /**
+         * 中継Workerを止めますか？止めている間は、外向きの要求は次の経路（フォワードプロキシ）を使います。
+         */
+        "relayDisableConfirm": string;
+        /**
+         * 中継Workerを戻しますか？
+         */
+        "relayEnableConfirm": string;
+        /**
+         * 中継Workerは使っていません（設定ファイルのproxiesにworkersがありません）。
+         */
+        "relayNotConfigured": string;
+        /**
+         * 経路の状態
+         */
+        "routes": string;
+        /**
+         * プロセスごとに、試す順に並べています。各プロセスが15秒ごとに書き込んだ状態です。
+         */
+        "routesCaption": string;
+        /**
+         * 経路の状態を書き込んだプロセスがありません。
+         */
+        "noProcesses": string;
+        /**
+         * {id}（{role}）
+         */
+        "processLabel": ParameterizedString<"id" | "role">;
+        /**
+         * 更新
+         */
+        "updatedAt": string;
+        /**
+         * フォワードプロキシを設定していないので、すべての要求を直接送ります。
+         */
+        "noProxy": string;
+        /**
+         * フォワードプロキシ
+         */
+        "kindProxy": string;
+        /**
+         * 中継Worker
+         */
+        "kindWorkers": string;
+        /**
+         * 直接
+         */
+        "kindDirect": string;
+        /**
+         * 経路なし（送る前に断った要求）
+         */
+        "kindNone": string;
+        /**
+         * 不明な経路
+         */
+        "kindUnknown": string;
+        /**
+         * 使える
+         */
+        "stateUp": string;
+        /**
+         * つながらないので避けています
+         */
+        "stateDown": string;
+        /**
+         * 次に試す時刻
+         */
+        "retryAt": string;
+        /**
+         * 今日の上限に達しました
+         */
+        "stateQuota": string;
+        /**
+         * 管理者が止めています
+         */
+        "stateDisabled": string;
+        /**
+         * 今日の件数（UTC）
+         */
+        "today": string;
+        /**
+         * 今日と過去7日の件数（UTC）
+         */
+        "history": string;
+        /**
+         * 経路
+         */
+        "route": string;
+        /**
+         * 日付
+         */
+        "date": string;
+        /**
+         * 合計
+         */
+        "total": string;
+        /**
+         * 配送
+         */
+        "purposeDeliver": string;
+        /**
+         * 取得
+         */
+        "purposeFetch": string;
+        /**
+         * メディア
+         */
+        "purposeMedia": string;
+        /**
+         * その他
+         */
+        "purposeOther": string;
+        /**
+         * エラー {errors}・送り直し {retried}
+         */
+        "countDetail": ParameterizedString<"errors" | "retried">;
+        /**
+         * 「送り直し」は、その経路で届かず次の経路で送り直した要求です。宛先への要求としては、最後の経路で1件と数えます。
+         */
+        "countsCaption": string;
+        /**
+         * まだ件数がありません。
+         */
+        "noCounts": string;
+    };
 }
