@@ -13857,6 +13857,88 @@ export interface Locale extends ILocale {
          */
         "elythiaNetworkDescription": string;
     };
+    "_cronJobs": {
+        /**
+         * 定期処理
+         */
+        "title": string;
+        /**
+         * 定期的に走る処理（後片付けやチャートの集計など）ごとに、最後の実行と次の予定を表示します。queueを回すプロセスが、走るたびに記録します。
+         */
+        "description": string;
+        /**
+         * 定期処理の記録を取得できませんでした。
+         */
+        "unavailable": string;
+        /**
+         * 定期処理の記録がありません。queueを回すプロセスが起動していない可能性があります。
+         */
+        "noJobs": string;
+        /**
+         * {n}件に問題
+         */
+        "problems": ParameterizedString<"n">;
+        /**
+         * すべて予定どおり
+         */
+        "allFine": string;
+        /**
+         * 処理
+         */
+        "job": string;
+        /**
+         * 予定（cron）
+         */
+        "schedule": string;
+        /**
+         * 最後の実行
+         */
+        "lastRun": string;
+        /**
+         * 件数
+         */
+        "processed": string;
+        /**
+         * 最後に何かした日時
+         */
+        "lastActive": string;
+        /**
+         * 次の予定
+         */
+        "nextRun": string;
+        /**
+         * プラグイン: {name}
+         */
+        "plugin": ParameterizedString<"name">;
+        /**
+         * 予定を2回過ぎても始まっていません
+         */
+        "stale": string;
+        /**
+         * 登録してからまだ走っていません
+         */
+        "neverRun": string;
+        /**
+         * 実行中
+         */
+        "running": string;
+        /**
+         * 成功
+         */
+        "success": string;
+        /**
+         * 失敗
+         */
+        "failure": string;
+        /**
+         * 中断（停止・ワーカーの縮小・ロックの喪失による取り消し）
+         */
+        "aborted": string;
+        /**
+         * 予定の時刻は{timeZone}で読みます。最後の実行は同じ種類のジョブの最後の実行で、お知らせの自動アーカイブと引用の送り直しは、期限の時刻ごとのジョブも数えます。件数は処理が報告した数で、報告しない処理は「—」です。最後に何かした日時は、件数が1以上だった最後の回の日時です。
+         */
+        "note": ParameterizedString<"timeZone">;
+    };
     "_deliveryActivities": {
         /**
          * activityの種別ごとの配送（UTC）

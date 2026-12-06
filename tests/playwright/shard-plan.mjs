@@ -122,7 +122,9 @@ export function parseShard(value) {
  * @returns {string[][]} files per shard, each sorted
  */
 export function planShards(files, durations, total) {
-  const known = files.map((f) => durations[f]).filter((d) => typeof d === 'number');
+  // 平均は並べ替えた順で足す。浮動小数の和は足す順で変わり、記録の無い spec の
+  // 見積もりが入力の順で揺れて、割り振りが変わる (#3050 で新しい spec を足して表に出た)。
+  const known = [...files].sort().map((f) => durations[f]).filter((d) => typeof d === 'number');
   const mean = known.length > 0 ? known.reduce((a, b) => a + b, 0) / known.length : 1;
   const weighted = files
     .map((f) => ({ file: f, sec: typeof durations[f] === 'number' ? durations[f] : mean }))

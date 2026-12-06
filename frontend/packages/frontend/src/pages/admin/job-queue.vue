@@ -36,6 +36,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 					<XChart :dataSet="{ completed: q.metrics.completed.data, failed: q.metrics.failed.data }"/>
 				</div>
 			</div>
+			<!-- Elythia: 定期処理 (cron) の最後の実行 (#3050)。 -->
+			<XCronJobs/>
 		</div>
 		<div v-else-if="queueInfo" class="_gaps">
 			<MkFolder :defaultOpen="true">
@@ -224,6 +226,7 @@ import { debounce } from 'throttle-debounce';
 import { useInterval } from '@@/js/use-interval.js';
 import XChart from './job-queue.chart.vue';
 import XJob from './job-queue.job.vue';
+import XCronJobs from './job-queue.cron.vue';
 import * as os from '@/os.js';
 import { i18n } from '@/i18n.js';
 import { definePage } from '@/page.js';
