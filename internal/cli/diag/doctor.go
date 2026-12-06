@@ -12,9 +12,12 @@ import (
 	"github.com/elythia-network/elythia/internal/cli/migrate"
 	"github.com/elythia-network/elythia/internal/config"
 	"github.com/elythia-network/elythia/internal/core/dbhealth"
+	"github.com/elythia-network/elythia/internal/core/relayhealth"
 	"github.com/elythia-network/elythia/internal/core/selfcheck"
 	"github.com/elythia-network/elythia/internal/db/pgstat"
+	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/queue/cronruns"
+	"github.com/elythia-network/elythia/internal/repository"
 )
 
 // doctorTimeout bounds the whole run so a hung dependency does not leave the
@@ -72,6 +75,12 @@ func doctor(e env, args []string) int {
 		deps.Redis = rdb
 		// 定期処理の記録 (#3050)。queue を回すプロセスが Redis に書いたものを読む。
 		deps.CronJobs = cronruns.NewStore(rdb, cfg.Redis.KeyPrefix()).List
+		// リレーからの受信 (#3059)。リレーの一覧は DB、受信の記録は Redis から読む。
+		if deps.DB != nil {
+			relays := repository.NewRelayRepository(deps.DB)
+			deps.Relays = relayhealth.ReportFor(func(context.Context) ([]*model.Relay, error) { return relays.List() },
+				relayhealth.NewStore(rdb, cfg.Redis.KeyPrefix()))
+		}
 		defer func() { _ = rdb.Close() }()
 	}
 

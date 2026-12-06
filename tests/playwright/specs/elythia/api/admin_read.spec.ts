@@ -74,6 +74,15 @@ test.describe('admin: the Elythia endpoints that read answer as declared', () =>
     expect(Array.isArray(report.jobs)).toBe(true);
   });
 
+  // リレーごとの受信と、リレーへ送った配送の失敗 (#3059)。このスタックのリレーは何も届けない
+  // ので、宣言との照合を見る
+  test('the receipts of the relays', async ({ request }) => {
+    const { token } = rootFixture();
+    const report = await callWithRows<{ staleAfterDays: number; relays: unknown[] }>(request, 'admin/relays/health', { i: token });
+    expect(report.staleAfterDays).toBe(7);
+    expect(Array.isArray(report.relays)).toBe(true);
+  });
+
   // 外向きの通信の経路の状態と件数 (#4358)。件数はほかの spec の外向きの要求で増え減りする
   // ので、宣言で照合する。このスタックは中継 Worker を使っていない
   test('the outbound routes and request counts', async ({ request }) => {

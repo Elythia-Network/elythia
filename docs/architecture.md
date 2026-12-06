@@ -2249,7 +2249,7 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 | 登録 | 受ける形 | 起動 | 停止 | 部品 |
 |---|---|---|---|---|
 | `s.addStartCloser(ctx, name, part)` | `Start(ctx)` + `Close()` | `StartBackground`で`Start(ctx)`(ctxは登録で渡したもの) | `Close()`。停止の ctx は捨てる | `instanceTouchBuffer`・`sigCapBuffer`・`instanceCounterBuffer` |
-| `s.addStartStopper(ctx, name, part)` | `Start(ctx)` + `Stop(ctx)` | `StartBackground`で`Start(ctx)`(ctxは登録で渡したもの) | 停止の ctx を渡して `Stop(ctx)` | `fedRuleHits`・`deliveryHealth`・`inboxHealth`・`emojiInvalidationQueue` |
+| `s.addStartStopper(ctx, name, part)` | `Start(ctx)` + `Stop(ctx)` | `StartBackground`で`Start(ctx)`(ctxは登録で渡したもの) | 停止の ctx を渡して `Stop(ctx)` | `fedRuleHits`・`deliveryHealth`・`inboxHealth`・`relayHealth`・`emojiInvalidationQueue` |
 | `s.addPlainStartStopper(name, part)` | `Start()` + `Stop()` | `StartBackground`で`Start()` | `Stop()`。停止の ctx は捨てる | `serverStatsPub`・`queueStatsPub` |
 | `s.addCloser(name, part)` | `Close(ctx)` | しない | 停止の ctx を渡して `Close(ctx)` | `metadataRefresher`・`hashtagService` |
 | `s.addErrCloser(name, part)` | `Close() error` | しない | `Close()`。エラーと停止の ctx は捨てる (エラーを捨てるのは前の hook と同じ) | `pluginStorage:<名前>` (`setupRoutes()` の外の `dbBackedStorage` で登録する) |
@@ -2297,14 +2297,14 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 形の判定(テストの`valueShape`)で、その値を受ける登録の名前を添える。形を満たさない値も落とす
 (停止の口を足して、値から作る登録へ移す)。
 違反が0件なのが正常な検査なので、下限を置く。検査が値を持つ部品を見たことを、名前の一覧
-(`valuePartsInspected`。両方のroleの組の11個と、プラグインの組の2つのstoreで13個)で、どれかの組で
+(`valuePartsInspected`。両方のroleの組の12個と、プラグインの組の2つのstoreで14個)で、どれかの組で
 見たことを確かめる。一覧に無い名前で値を持つ部品が出ても落とす(下限が古くならないように)。
 組をまたぐこの検査は、6つの組が全部走ったときだけ行う
 (`-run`で組を絞ったときは、関係の無い失敗を出さないように省く)。
 #3717の前は、`addPart`で登録した部品のうち形を満たすものだけを落とす検査で、理由付きの許可リスト
 (`addPartShapeAllowlist`。#3717の時点で空)を持っていた。形を満たさない値をclosureで登録しても落ちなかった。
 形の判定は、`TestValueShape_ClassifiesThePartTypes`が型の名前を並べて固定する。
-値から作る12個の部品の型は11(`deliveryHealth`と`inboxHealth`は同じ型)で、どれも形を満たす。
+値から作る13個の部品の型は12(`deliveryHealth`と`inboxHealth`は同じ型)で、どれも形を満たす。
 値の無いworkerは満たさない。部品の型にメソッドを足して形が変わると、ここが落ちる。
 判定が知る形の一覧 (`valueShapes`) は、`TestValueShapes_CoverEveryRegistrationFromValue` が
 `internal/server` の非テストの全ファイル (`git ls-files` で列挙) を構文木で読み、`addFromValue` を呼ぶ
@@ -2323,7 +2323,7 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 ような、値と停止で別の部品を指す誤りを書けた。同じ型どうし (`deliveryHealth` と `inboxHealth`) では、
 型の表のテストでも落とせなかった。#3701 の後は次のとおり。
 
-- **値から作る12個(#4172の後。#3717の後は13個、#3705の後は10個)は、値と停止が別の部品を指す誤りを書けない。** 停止は渡した値そのものから作る。
+- **値から作る13個(#3059の後。#4172の後は12個、#3717の後は13個、#3705の後は10個)は、値と停止が別の部品を指す誤りを書けない。** 停止は渡した値そのものから作る。
   起動も同じ値に対して呼ぶので、値と起動が別の部品を指す誤りも書けない
 - **同じ値を 2 回渡す誤りは、テストが落とす。** 例えば `s.addStartStopper(ctx, "inboxHealth", deliveryHealth)`
   と書くと、値が起動と停止を決めるので、`inboxHealth` は起動も停止もされない。同じ型なので型の表では
@@ -2341,7 +2341,7 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
   観測している`hashtagService`のほかは落とせなかった
 
 起動と停止の順と、登録の条件は次のとおり(上から順に起動し、上から順に止める。どちらも登録した順と同じ)。
-「起動」が○の16個は`StartBackground`が起動し、構築だけでは動かない(#3703。`emojiInvalidationQueue`は#3705)。
+「起動」が○の17個は`StartBackground`が起動し、構築だけでは動かない(#3703。`emojiInvalidationQueue`は#3705。`relayHealth`は#3059)。
 
 | 順 | 名前 | 登録 | 起動 | 止め方 | 登録の条件 |
 |---|---|---|---|---|---|
@@ -2357,16 +2357,17 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 | 10 | `instanceCounterBuffer` | `addStartCloser` | ○ | `Close()`。残りを flush する | 常に |
 | 11 | `deliveryHealth` | `addStartStopper` | ○ | `Stop(ctx)` | queue role |
 | 12 | `inboxHealth` | `addStartStopper` | ○ | `Stop(ctx)` | queue role |
-| 13 | `hashtagService` | `addCloser` | | `Close(ctx)`。`Shutdown(ctx)`で in-flight の集計を待ち (#727)、時間切れなら警告を出す | 常に |
-| 14 | `retentionAggregateAtStartup` | `addWorker` | ○ | 1 と同じ | queue role |
-| 15 | `emojiInvalidationQueue` | `addStartStopper` | ○ | `Stop(ctx)`。ctxを切り、`Run`が溜まった分を送って返るのを待つ | 常に |
-| 16 | `userCacheLink` | `addWorker` | ○ | 1 と同じ | 常に |
-| 17 | `serverStatsPub` | `addPlainStartStopper` | ○ | `Stop()` | server role |
-| 18 | `queueStatsPub` | `addPlainStartStopper` | ○ | `Stop()` | server role で、queueInspector があるとき |
-| 19〜 | `pluginStorage:<名前>` | `addErrCloser` | | `Close()` (DB のプールを閉じる) | 有効なプラグインごと (`newServer` が DB の store を開くとき。本番の経路)。プラグインの順 |
+| 13 | `relayHealth` | `addStartStopper` | ○ | `Stop(ctx)`。残りの受信の数を Redis へ足す (#3059) | queue role |
+| 14 | `hashtagService` | `addCloser` | | `Close(ctx)`。`Shutdown(ctx)`で in-flight の集計を待ち (#727)、時間切れなら警告を出す | 常に |
+| 15 | `retentionAggregateAtStartup` | `addWorker` | ○ | 1 と同じ | queue role |
+| 16 | `emojiInvalidationQueue` | `addStartStopper` | ○ | `Stop(ctx)`。ctxを切り、`Run`が溜まった分を送って返るのを待つ | 常に |
+| 17 | `userCacheLink` | `addWorker` | ○ | 1 と同じ | 常に |
+| 18 | `serverStatsPub` | `addPlainStartStopper` | ○ | `Stop()` | server role |
+| 19 | `queueStatsPub` | `addPlainStartStopper` | ○ | `Stop()` | server role で、queueInspector があるとき |
+| 20〜 | `pluginStorage:<名前>` | `addErrCloser` | | `Close()` (DB のプールを閉じる) | 有効なプラグインごと (`newServer` が DB の store を開くとき。本番の経路)。プラグインの順 |
 
-「常に」は role と設定に関係なく登録するもの。両方の role (既定) では 1〜18 がすべて、server role
-では 2〜10・13・15〜18、queue role では 1〜16 が並ぶ。`deliveryBreaker` は停止を持たないので、
+「常に」は role と設定に関係なく登録するもの。両方の role (既定) では 1〜19 がすべて、server role
+では 2〜10・14・16〜19、queue role では 1〜17 が並ぶ。`deliveryBreaker` は停止を持たないので、
 有無で並びは変わらない。
 
 **起動(#3703)。** `StartBackground`は次の順に起動する。本番の経路(Supervisor)は「構築 →
@@ -2378,7 +2379,7 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 3. chartの保存のloopを起動する(両方のrole。前と同じ)
 
 - **一覧をqueueより先に起動する理由。** queueのworkerのジョブが、バッファ(`instanceTouchBuffer`・
-  `sigCapBuffer`・`instanceCounterBuffer`)、配送の健全性(`deliveryHealth`・`inboxHealth`)、連合の
+  `sigCapBuffer`・`instanceCounterBuffer`)、配送の健全性(`deliveryHealth`・`inboxHealth`)、リレーからの受信の数(`relayHealth`、#3059)、連合の
   ルールの記録(`fedRuleHits`)へ書く。書き手より先に、溜めたものを流す側を動かす。schedulerの
   cronのジョブも同じworkerが処理する。#3703の前は構築の途中で起動していたので、queue・
   autoscale・scheduler・chartより先という相対的な順は変わらない。停止はqueueを先に止めてから一覧を
@@ -2431,7 +2432,7 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 | 部品 | 起動していないときの停止 |
 |---|---|
 | `instanceTouchBuffer`・`sigCapBuffer`・`instanceCounterBuffer` | `Close()`は`started`の印が無ければ、loopを待たずに残りを同期でflushして返る(`doneCh`を待たない) |
-| `deliveryHealth`・`inboxHealth` | `Stop(ctx)`は`cancel`がnilなら何もせずに返る |
+| `deliveryHealth`・`inboxHealth`・`relayHealth` | `Stop(ctx)`は`cancel`がnilなら何もせずに返る |
 | `serverStatsPub`・`queueStatsPub` | `Stop()`は`started`がfalseなら何もせずに返る |
 | `emojiInvalidationQueue` | `Stop(ctx)`は起動していなければ`Run`を待たずに、溜まった分を同期で送って返る(#3705。バッファの`Close()`と同じ扱い)。送るのは締め切り(`drainTimeout`、2秒)と停止のctxの期限の早いほうまでで、1件ごとに送る前に見る。送信中の1件はpublishの側のtimeout(2秒)まで待つので、最悪で約4秒かかる(`router.go`のコメントの「最悪約4秒」と同じ) |
 | `fedRuleHits` | `Stop(ctx)`は`Start`の中で作ったctxをcancelするだけ。起動していなければcancelするものも待つgoroutineも無く、停止の印を立てるだけ(#3717。後の`Start`はloopを立てない) |
@@ -2644,7 +2645,7 @@ Supervisorの側は変えていない。停止のエラーの使われ方は次�
   有無) の 6 つの組で、一覧の名前の並びを固定する。`StopBackground` が一覧の停止の関数を、その順に、
   停止の ctx を渡して全部呼ぶことも見る
 - **起動の順と回数(#3703)。** 同じテストが6つの組で、構築の後に一覧の起動の印(`lifecycle.started`)が
-  立っていないことと、`StartBackground`を2回呼んでも、起動を持つ部品(表`partsStartedByStartBackground`の16個のうち、その組で
+  立っていないことと、`StartBackground`を2回呼んでも、起動を持つ部品(表`partsStartedByStartBackground`の17個のうち、その組で
   登録されるもの)が一覧の順に1回ずつ起動されることを見る。起動を持つ部品の集合が表とずれても落ちる
 - **構築だけでは部品が動かないこと(#3703)。** 一覧の起動を差し替えて見る上の検査は、一覧を通らずに構築の
   途中で起動する書き方を落とせない。`TestNewServer_ConstructionStartsNoPart`が両方のroleで、部品が回す
@@ -2665,7 +2666,7 @@ Supervisorの側は変えていない。停止のエラーの使われ方は次�
   名前が別の種類の値を持つ取り違え (`serverStatsPub` に `hashtagService` を渡すなど) は落ちるが、
   **同じ型の部品どうしの名前の取り違えは落とせない**。`deliveryHealth` と `inboxHealth` はどちらも
   `*deliveryhealth.Service` で、`addWorker` の 5 つはどれも nil。値と停止の取り違えは、
-  値から作る12個では書けない(上の「同じ型どうしの取り違えを書く余地が無くなった範囲」)
+  値から作る13個では書けない(上の「同じ型どうしの取り違えを書く余地が無くなった範囲」)
 - **値の同一性と、登録の経路。** 同じテストが、nil でない `part` どうしが互いに異なる値であることと、
   nilでない`part`を持つ部品がすべて値から作る登録を経ていること(上の`partsNotFromValue`の検査。#3717)を
   見る。値は同一性で比べるのでポインタに限り、**ポインタでない値を持つ部品は、それだけで落ちる** (値の型の部品を足すときは、
@@ -2684,7 +2685,7 @@ Supervisorの側は変えていない。停止のエラーの使われ方は次�
   `pluginStorage:<名前>` (閉じた後は DB のプールに Ping できない)。停止が ctx を無視する退行が
   入ると hashtag の worker を待ち続けるので、`StopBackground` を 10 秒で打ち切って落とす
 - **それ以外の部品** (`pollExpiryWorker`・`fedRuleHits`・`metadataRefresher`・`reactionFlushWorker`・`outboundRequestLog`・`outboundRouteCounts`・`outboundRouteStatus`・
-  `deliveryHealth`・`inboxHealth`・`retentionAggregateAtStartup`・
+  `deliveryHealth`・`inboxHealth`・`relayHealth`・`retentionAggregateAtStartup`・
   `emojiInvalidationQueue`・`userCacheLink`・`serverStatsPub`・`queueStatsPub`) は、その名前の停止の
   関数が呼ばれることまでしか見ていない。停止の関数が名前どおりの値を止めているかは、外から観測する
   口が無く、テストしていない。`emojiInvalidationQueue`の`Start`/`Stop`

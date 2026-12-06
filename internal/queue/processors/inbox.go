@@ -66,6 +66,23 @@ type RelayActorChecker interface {
 	IsRelayActor(actor *model.User) bool
 }
 
+// RelayReceiptRecorder counts what each subscribed relay delivers (#3059).
+// 実装は core/relayhealth.Service。
+type RelayReceiptRecorder interface {
+	RecordReceipt(relayID, kind string)
+}
+
+// RelayIdentifier returns which subscribed relay an actor is (#3059).
+// 実装は core/relay.Service。
+type RelayIdentifier interface {
+	RelayIDOf(actor *model.User) (string, bool)
+}
+
+// SetRelayReceipts wires the counting of relay receipts (#3059).
+func (p *InboxProcessor) SetRelayReceipts(ids RelayIdentifier, rec RelayReceiptRecorder) {
+	p.relayIDs, p.relayReceipts = ids, rec
+}
+
 // SetRelayActorChecker wires the relay lookup used to mark relay-derived
 // actors. Optional — nil disables the marking (掃除の対象にならないだけ)。
 func (p *InboxProcessor) SetRelayActorChecker(c RelayActorChecker) {
@@ -183,6 +200,10 @@ type InboxProcessor struct {
 	// relayChecker は LD-Signature 検証で解決する著者に「リレー由来」の印を
 	// 付けるかどうかの判定に使う (#2340)。
 	relayChecker RelayActorChecker
+	// relayIDs と relayReceipts はリレーからの受信を数える (#3059)。どちらかが
+	// nil なら数えない。
+	relayIDs      RelayIdentifier
+	relayReceipts RelayReceiptRecorder
 	// hostBlocker は署名検証の後で、連合をブロックした host / 許可外の host からの
 	// activity を弾く。無いと isBlocked が常に false になる (#2683)。
 	hostBlocker HostBlockChecker
@@ -432,6 +453,10 @@ func (p *InboxProcessor) Handle(ctx context.Context, t driver.Task) error {
 			p.recordInboxTelemetry(host, deliveryhealth.ClassBlocked, started, "")
 			return nil
 		}
+		// リレーからの受信を数える (#3059)。認可より前に数えるのは、元の著者が
+		// LD 署名をしない転送のように認可で落ちる配送も、リレーが届けてはいるから。
+		// 送り主は HTTP 署名を確かめた actor なので偽れない。
+		p.recordRelayReceipt(actor, payload.Body)
 		// HTTP 署名者 (actor) が activity body の actor と一致することを保証する
 		// (actor spoofing 対策)。一致しない場合は転送活動とみなし LD-Signature が
 		// body actor を認証している場合のみ許可する。LD-Signature の hardening
@@ -999,6 +1024,24 @@ func (p *InboxProcessor) resolveLDCreator(uri string, signer *model.User) (*mode
 		}
 	}
 	return p.verifier.ResolveActor(uri)
+}
+
+// recordRelayReceipt counts the delivery as a receipt of the subscribed relay
+// that signed it (#3059).
+//
+// 署名を確かめた送り主で判定する (未署名の申告で数えない)。認可や処理の結果に
+// 関わらず数えるのは、リレーが届けていること自体を見たいから (処理が失敗して
+// 再試行された配送は、もう一度数える)。種別を取るために本文を読むのは、リレー
+// から届いたときだけ (リレーの判定はキャッシュ済みの照合)。
+func (p *InboxProcessor) recordRelayReceipt(actor *model.User, body []byte) {
+	if p.relayIDs == nil || p.relayReceipts == nil || actor == nil {
+		return
+	}
+	id, ok := p.relayIDs.RelayIDOf(actor)
+	if !ok {
+		return
+	}
+	p.relayReceipts.RecordReceipt(id, activitypub.ActivityKind(body))
 }
 
 // signerURIOf returns the signer's actor URI, or "" when unresolved.

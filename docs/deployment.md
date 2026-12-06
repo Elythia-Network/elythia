@@ -873,6 +873,7 @@ worker 数は既定値がキューごとに違い、`stuck 検出` は**キュ�
   ok    root user    meta.rootUserId 設定済み
   ok    redis        接続 ok
   ok    cron-jobs    14 件の定期処理が予定どおり動いている
+  ok    relays       購読しているリレーは無い
   FAIL  webfinger    status 403 (連合が無効)
         インスタンス設定の `federation` が `none` になっている。連合するなら管理画面で有効にする
   ok    nodeinfo     elythia 2.3.0
@@ -895,6 +896,7 @@ warn は「見ておくべき」であって「壊れている」ではないた
 | `root user` | `meta.rootUserId` が設定されているか。**未設定だと root 判定が効かず**、`admin/accounts/create` の初回セットアップ判定がローカル利用者数のガードだけに依存する状態になる。指名し直すには DB を直接更新する (`update-meta` は `rootUserId` を受け付けない) |
 | `redis` | 接続 |
 | `cron-jobs` | 定期処理 (cron) が止まっていないか、最後の回が失敗していないか (警告だけ、#3050)。queue を回すプロセスが Redis に書いた記録を読む。最後に始めた時刻 (一度も走っていなければ登録した時刻) から 2 回分の予定と 1 分を過ぎても始まっていないものを、止まったと見る。1 回の遅れは、長い処理や再起動で普通に起きるので警告にしない。cron の一覧が無いとき (queue を回すプロセスが起動していない) も警告にする。最後の実行は管理画面の「ジョブキュー」の「定期処理」で見られる |
+| `relays` | 購読している (accepted の) リレーから届いているか (警告だけ、#3059)。最後に受け取った時刻・承認された時刻・数え始めた時刻のうち最も新しいものから 7 日を過ぎても何も届いていないリレーを警告にする。queue を回すプロセスが Redis に書いた記録と、DB のリレーの一覧を読む。数え始める前 (queue を回すプロセスが一度も起動していない) は skip。受信の内訳は管理画面の「リレー」で見られる |
 | `webfinger` | **公開 URL 経由**で `acct:instance.actor@<host>` が引けるか |
 | `nodeinfo` | discovery から本体まで辿れるか |
 | `actor` | `application/activity+json` で返るか、`publicKey` / `assertionMethod` が載っているか、`id` の host が `url` と一致するか |

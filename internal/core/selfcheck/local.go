@@ -39,6 +39,8 @@ type LocalDeps struct {
 	// CronJobs reads the registered cron jobs and their last runs (#3050).
 	// nil なら skip。
 	CronJobs cronJobsFunc
+	// Relays reads what each registered relay delivered (#3059). nil なら skip。
+	Relays relaysFunc
 }
 
 // CheckDatabase verifies connectivity and migration state.
@@ -266,6 +268,7 @@ func Run(ctx context.Context, checker *Checker, deps LocalDeps) Report {
 		CheckRootUser(ctx, deps),
 		CheckRedis(ctx, deps),
 		CheckCronJobs(ctx, deps),
+		CheckRelays(ctx, deps),
 		checker.CheckWebFinger(ctx),
 		checker.CheckNodeInfo(ctx),
 		checker.CheckActor(ctx),

@@ -389,6 +389,43 @@ func TestIsRelayActor(t *testing.T) {
 	})
 }
 
+// RelayIDOf はどのリレーかを返す (#3059)。inbox と sharedInbox のどちらで一致しても、
+// 一致したリレーの ID を返す。accepted でないリレーは数えない。
+func TestRelayIDOf(t *testing.T) {
+	svc, repo, _, _ := newService(t)
+	require.NoError(t, repo.Create(&model.Relay{ID: "r1", Inbox: "https://relay1.example/inbox", Status: relay.StatusAccepted}))
+	require.NoError(t, repo.Create(&model.Relay{ID: "r2", Inbox: "https://relay2.example/inbox", Status: relay.StatusAccepted}))
+	require.NoError(t, repo.Create(&model.Relay{ID: "r3", Inbox: "https://relay3.example/inbox", Status: relay.StatusRequesting}))
+	str := func(s string) *string { return &s }
+
+	id, ok := svc.RelayIDOf(&model.User{ID: "u1", Inbox: str("https://relay2.example/inbox")})
+	assert.True(t, ok)
+	assert.Equal(t, "r2", id)
+	id, ok = svc.RelayIDOf(&model.User{ID: "u2", Inbox: str("https://relay1.example/actor/inbox"), SharedInbox: str("https://relay1.example/inbox")})
+	assert.True(t, ok)
+	assert.Equal(t, "r1", id)
+	_, ok = svc.RelayIDOf(&model.User{ID: "u3", Inbox: str("https://relay3.example/inbox")})
+	assert.False(t, ok, "accepted でないリレーは数えない")
+	_, ok = svc.RelayIDOf(nil)
+	assert.False(t, ok)
+}
+
+// 購読が承認されたときだけ、承認の hook を呼ぶ (#3059)。拒否されたときと、
+// requesting でない行への遅れた Accept では呼ばない。
+func TestSetAcceptedHook(t *testing.T) {
+	svc, repo, _, _ := newService(t)
+	var got []string
+	svc.SetAcceptedHook(func(id string) { got = append(got, id) })
+	require.NoError(t, repo.Create(&model.Relay{ID: "r1", Inbox: "https://relay1.example/inbox", Status: relay.StatusRequesting}))
+	require.NoError(t, repo.Create(&model.Relay{ID: "r2", Inbox: "https://relay2.example/inbox", Status: relay.StatusRequesting}))
+	ctx := context.Background()
+
+	require.NoError(t, svc.MarkAccepted(ctx, "r1"))
+	require.NoError(t, svc.MarkAccepted(ctx, "r1"))
+	require.NoError(t, svc.MarkRejected(ctx, "r2"))
+	assert.Equal(t, []string{"r1"}, got)
+}
+
 // stubLdSigner records its inputs and attaches a marker signature.
 type stubLdSigner struct {
 	gotActivity   map[string]any

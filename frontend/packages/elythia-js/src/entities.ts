@@ -719,6 +719,40 @@ export type CronJobsReport = {
 	jobs: CronJob[];
 };
 
+/** What a relay delivered on one UTC day, by activity kind (#3059). */
+export type RelayReceiptDay = {
+	/** YYYY-MM-DD (UTC). */
+	date: string;
+	counts: { kind: string; count: number }[];
+};
+
+/** A registered relay with what it delivered and what failed to reach it (#3059). */
+export type RelayHealth = {
+	id: string;
+	inbox: string;
+	status: 'requesting' | 'accepted' | 'rejected';
+	/** `null` when nothing was received since the counting started. */
+	lastReceivedAt: string | null;
+	/** When the subscription was last accepted, if recorded. */
+	acceptedAt: string | null;
+	/** Today first, then the 7 days before (UTC). */
+	received: RelayReceiptDay[];
+	/** Deliveries from this server to the relay that failed in the same days, by kind and class, the most first. */
+	deliveryFailures: { kind: string; class: DeliveryOutcomeClass; count: number }[];
+	/** An accepted relay that delivered nothing for `staleAfterDays`. */
+	stale: boolean;
+};
+
+/** What `admin/relays/health` returns (#3059). */
+export type RelaysHealthReport = {
+	/** When the counting started, or `null` before any process counted. */
+	trackingSince: string | null;
+	staleAfterDays: number;
+	/** Receipts of the read days dropped over the per-flush cap. */
+	dropped: number;
+	relays: RelayHealth[];
+};
+
 /** A goneSuspended instance and the follow relations left with it. */
 export type GoneInstance = {
 	host: string;
