@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"log/slog"
 	"net"
 	"os"
@@ -70,6 +71,9 @@ type harness struct {
 	cancel         context.CancelFunc
 	// appName は newSupervisor に渡った cfg の DBApplicationName。
 	appName string
+	// loggingOut と loggingOpts は configureLogging に渡った出力先と設定。
+	loggingOut  io.Writer
+	loggingOpts *config.LoggingOptions
 }
 
 // syncBuffer is the log sink of the harness. serve logs a Start error from
@@ -118,6 +122,11 @@ func newHarness() *harness {
 			case &h.stderr:
 				h.steps = append(h.steps, "log:stderr")
 			}
+			return slog.New(slog.NewTextHandler(&h.log, nil))
+		},
+		configureLogging: func(w io.Writer, opts *config.LoggingOptions) *slog.Logger {
+			h.steps = append(h.steps, "logging")
+			h.loggingOut, h.loggingOpts = w, opts
 			return slog.New(slog.NewTextHandler(&h.log, nil))
 		},
 		loadConfig: func(path string) (*config.Config, error) {
@@ -193,7 +202,7 @@ func TestServe_StartsAndShutsDownOnSignal(t *testing.T) {
 	code := h.runServe(t, []string{"-config", "x.yml"})
 	assert.Equal(t, 0, code)
 	assert.Equal(t, []string{
-		"log:stdout", "config:x.yml", "pid:/run/x.pid", "sentry", "redis", "supervisor",
+		"log:stdout", "config:x.yml", "logging", "pid:/run/x.pid", "sentry", "redis", "supervisor",
 		"redis-close", "sentry-flush", "pid-cleanup",
 	}, h.steps)
 	// DB の接続には、このプロセスを表す名前が付く (#3463)。
@@ -258,13 +267,13 @@ func TestServe_StartupFailures(t *testing.T) {
 				h.e.writePidFile = func(string) (func(), error) { return nil, boom }
 			},
 			wantLog:   "failed to write pid file",
-			wantSteps: []string{"log:stdout", "config:.config/default.yml"},
+			wantSteps: []string{"log:stdout", "config:.config/default.yml", "logging"},
 		},
 		{
 			name:      "sentry",
 			break_:    func(h *harness) { h.e.initSentry = func(*config.Config) (func(), error) { return nil, boom } },
 			wantLog:   "failed to init sentry",
-			wantSteps: []string{"log:stdout", "config:.config/default.yml", "pid:/run/x.pid", "pid-cleanup"},
+			wantSteps: []string{"log:stdout", "config:.config/default.yml", "logging", "pid:/run/x.pid", "pid-cleanup"},
 		},
 		{
 			name: "redis",
@@ -272,7 +281,7 @@ func TestServe_StartupFailures(t *testing.T) {
 				h.e.openRedis = func(*config.Config) (*cache.RedisClients, func(), error) { return nil, nil, boom }
 			},
 			wantLog: "failed to connect to Redis",
-			wantSteps: []string{"log:stdout", "config:.config/default.yml", "pid:/run/x.pid", "sentry",
+			wantSteps: []string{"log:stdout", "config:.config/default.yml", "logging", "pid:/run/x.pid", "sentry",
 				"sentry-flush", "pid-cleanup"},
 		},
 		{
@@ -283,7 +292,7 @@ func TestServe_StartupFailures(t *testing.T) {
 				h.e.newSupervisor = func(*config.Config, *cache.RedisClients) (supervisor, error) { return nil, boom }
 			},
 			wantLog: "failed to construct server",
-			wantSteps: []string{"log:stdout", "config:.config/default.yml", "pid:/run/x.pid", "sentry", "redis",
+			wantSteps: []string{"log:stdout", "config:.config/default.yml", "logging", "pid:/run/x.pid", "sentry", "redis",
 				"redis-close", "sentry-flush", "pid-cleanup"},
 		},
 	}
@@ -316,7 +325,7 @@ func TestDumpRoutes_ToStdout(t *testing.T) {
 	assert.Equal(t, 0, dumpRoutes(h.e, []string{"-config", "x.yml"}))
 	assert.Equal(t, `[{"method":"GET","path":"/healthz"}]`, h.stdout.String())
 	// pid file と Sentry には触らない。listener も起動しない。
-	assert.Equal(t, []string{"log:stderr", "config:x.yml", "db", "redis", "server", "redis-close"}, h.steps)
+	assert.Equal(t, []string{"log:stderr", "config:x.yml", "logging", "db", "redis", "server", "redis-close"}, h.steps)
 	select {
 	case <-h.srv.started:
 		t.Fatal("dump-routes must not start the listener")
@@ -498,8 +507,7 @@ func TestSetupLogging_InstallsDefault(t *testing.T) {
 	// slog.Default は戻す。go-redis のロガーは読み戻せないので戻さないが、
 	// 入るのは slog.Default へ流す橋渡しだけで、戻した Default に書くので
 	// 後続のテストの出力先は変わらない。
-	prev := slog.Default()
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	restoreProcessLogging(t)
 	var buf bytes.Buffer
 	logger := setupLogging(&buf)
 	assert.Same(t, logger, slog.Default())
@@ -520,4 +528,63 @@ func TestBuildProcessID(t *testing.T) {
 		app := "elythia/" + role + "/" + id
 		assert.LessOrEqual(t, len(app), 63, "乱数の部分が PostgreSQL に切り詰められる: %s", app)
 	}
+}
+
+// #3089: 設定を読んだらすぐ、その logging の設定でロガーを作り直す。serve は
+// stdout、dump-routes は stderr (stdout は JSON だけにする) に書く。
+func TestServe_ConfiguresLoggingFromTheConfig(t *testing.T) {
+	logging := &config.LoggingOptions{Level: "warn", Format: "json"}
+	withLogging := func(h *harness) {
+		h.e.loadConfig = func(path string) (*config.Config, error) {
+			h.steps = append(h.steps, "config:"+path)
+			return &config.Config{PidFile: "/run/x.pid", Logging: logging}, nil
+		}
+	}
+
+	h := newHarness()
+	withLogging(h)
+	assert.Equal(t, 0, h.runServe(t, nil))
+	assert.Same(t, logging, h.loggingOpts)
+	assert.Equal(t, io.Writer(&h.stdout), h.loggingOut)
+
+	h = newHarness()
+	withLogging(h)
+	assert.Equal(t, 0, dumpRoutes(h.e, nil))
+	assert.Same(t, logging, h.loggingOpts)
+	assert.Equal(t, io.Writer(&h.stderr), h.loggingOut)
+}
+
+// restoreProcessLogging puts slog.Default and the standard log package back.
+//
+// slog.SetDefault は標準の log の出力先と flags も張り替えるが、既定の handler に
+// 戻しても log の側は戻らない。
+func restoreProcessLogging(t *testing.T) {
+	t.Helper()
+	prev, prevOut, prevFlags := slog.Default(), log.Writer(), log.Flags()
+	prevLevel := slog.SetLogLoggerLevel(slog.LevelInfo)
+	slog.SetLogLoggerLevel(prevLevel)
+	t.Cleanup(func() {
+		slog.SetDefault(prev)
+		log.SetOutput(prevOut)
+		log.SetFlags(prevFlags)
+		slog.SetLogLoggerLevel(prevLevel)
+	})
+}
+
+func TestConfigureLogging_InstallsDefaultAndWarns(t *testing.T) {
+	restoreProcessLogging(t)
+	var buf bytes.Buffer
+	logger := configureLogging(&buf, &config.LoggingOptions{
+		Format:  "json",
+		Level:   "warn",
+		Domains: map[string]any{"queue": "debug"},
+	})
+	assert.Same(t, logger, slog.Default())
+	slog.Warn("hello")
+	// 標準の log にしか出ないエラー (net/http など) も、warn のときに消さない。
+	log.Print("from the standard log")
+	out := buf.String()
+	assert.Contains(t, out, `"key":"logging.domains"`)
+	assert.Contains(t, out, `"msg":"hello"`)
+	assert.Contains(t, out, `"msg":"from the standard log"`)
 }

@@ -4,12 +4,14 @@
 package db
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	stdlog "log"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/elythia-network/elythia/internal/config"
@@ -183,7 +185,57 @@ func closeConnPool(pool gorm.ConnPool) error {
 // `logging.sql.enableQueryParamLogging` を真にしたときだけ従来どおり展開する
 // (運用者が明示的に選んだ場合)。既定は偽。
 func newGormLogger(cfg *config.Config) logger.Interface {
-	return newGormLoggerTo(cfg, stdlog.New(os.Stdout, "\r\n", stdlog.LstdFlags))
+	return newGormLoggerTo(cfg, gormLogSink(cfg))
+}
+
+// gormLogSink picks where GORM writes.
+//
+// **`logging.level` か `logging.format` を書いたときは slog を通す (#3089)。** GORM の
+// ロガーは標準出力へ自前の書式で書くので、そのままだと `format: json` のログに
+// JSON でない行が混ざり、`level: off` でも遅いクエリの警告が出続ける。書いて
+// いないときは前と同じ出力にする。
+func gormLogSink(cfg *config.Config) logger.Writer {
+	if cfg.Logging.Configured() {
+		return slogWriter{logger: slog.Default}
+	}
+	return stdlog.New(os.Stdout, "\r\n", stdlog.LstdFlags)
+}
+
+// slogWriter turns each line GORM's logger writes into one slog record.
+//
+// どの枝を通ったか (パラメータを伏せる・not-found を出さない・切り詰める) は GORM の
+// ロガーがそのまま決め、ここは書き出し先だけを変える。level は GORM が使う書式
+// から取る (gormLogLevel)。logger は書くたびに読む。設定を読んだ後に既定の
+// ロガーを作り直すため。
+type slogWriter struct{ logger func() *slog.Logger }
+
+func (w slogWriter) Printf(format string, args ...any) {
+	msg := strings.ReplaceAll(strings.TrimSpace(fmt.Sprintf(format, args...)), "\n", " ")
+	w.logger().Log(context.Background(), gormLogLevel(format, args), msg, "logger", "gorm")
+}
+
+// gormLogLevel maps the format GORM's logger.New (Colorful: false) uses to a
+// slog level.
+//
+// Info / Warn / Error は `[info]` などの接頭辞が付く。Trace は、エラーと遅い
+// クエリが同じ書式 (`%s %s\n[%.3fms] [rows:%v] %s`) で、2 つ目の引数が error か
+// 文字列 ("SLOW SQL >= ...") かで分かれる。それ以外の Trace (パラメータを出す
+// 設定のときだけ書く、全部のクエリ) は info。
+func gormLogLevel(format string, args []any) slog.Level {
+	switch {
+	case strings.Contains(format, "[error]"):
+		return slog.LevelError
+	case strings.Contains(format, "[warn]"):
+		return slog.LevelWarn
+	case strings.HasPrefix(format, "%s %s\n"):
+		if len(args) > 1 {
+			if _, isErr := args[1].(error); isErr {
+				return slog.LevelError
+			}
+		}
+		return slog.LevelWarn
+	}
+	return slog.LevelInfo
 }
 
 // newGormLoggerTo is newGormLogger with an explicit sink, so tests can observe

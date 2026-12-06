@@ -25,6 +25,7 @@ import (
 	"github.com/elythia-network/elythia/internal/cli/cliflag"
 	"github.com/elythia-network/elythia/internal/config"
 	"github.com/elythia-network/elythia/internal/core/cache"
+	"github.com/elythia-network/elythia/internal/logsetup"
 	"github.com/elythia-network/elythia/internal/maintenance"
 	"github.com/elythia-network/elythia/internal/maintmode"
 )
@@ -192,6 +193,10 @@ func run(e env, flagOut io.Writer, args []string) int {
 		logger.Error("failed to load config", "error", err)
 		return 1
 	}
+	// 設定を読めたら、logging の設定でロガーを作り直す (#3089)。
+	logger = logsetup.New(e.stdout, cfg.Logging)
+	e.setLogger(logger)
+	logsetup.WarnUnsupported(logger, cfg.Logging)
 
 	if code := e.checkMaintenance(logger, cfg, *maintenanceOp); code != 0 {
 		return code

@@ -20,6 +20,7 @@ import (
 	"github.com/elythia-network/elythia/internal/backup/daemon"
 	"github.com/elythia-network/elythia/internal/cli/cliflag"
 	"github.com/elythia-network/elythia/internal/config"
+	"github.com/elythia-network/elythia/internal/logsetup"
 	"github.com/elythia-network/elythia/internal/safehttp"
 )
 
@@ -34,7 +35,10 @@ type Deps struct {
 
 // daemonEnv carries the process-level dependencies so tests can replace them.
 type daemonEnv struct {
-	stderr     io.Writer
+	stderr io.Writer
+	// setLogger installs the process-wide slog logger (#3089). Nil leaves it
+	// alone (tests).
+	setLogger  func(*slog.Logger)
 	loadConfig func(string) (*config.Config, error)
 	// openDeps builds the storage, taker and verifier from the config.
 	openDeps func(*config.Config, *slog.Logger) (Deps, error)
@@ -57,6 +61,7 @@ const defaultRestoreRetry = 30 * time.Second
 func defaultDaemonEnv() daemonEnv {
 	return daemonEnv{
 		stderr:     os.Stderr,
+		setLogger:  slog.SetDefault,
 		loadConfig: config.Load,
 		openDeps:   wireDeps(defaultEnv(), defaultVerifyEnv()),
 		signalContext: func() (context.Context, context.CancelFunc) {
@@ -81,12 +86,18 @@ func runDaemon(e daemonEnv, args []string) int {
 	if code, ok := cliflag.Parse(fs, args); !ok {
 		return code
 	}
-	logger := slog.New(slog.NewTextHandler(e.stderr, nil))
 	cfg, err := e.loadConfig(*cfgPath)
 	if err != nil {
 		fmt.Fprintf(e.stderr, "backup daemon: cannot read the config: %v\n", err)
 		return 1
 	}
+	logger := logsetup.New(e.stderr, cfg.Logging) // #3089
+	// 保存先や世代の整理の警告は slog の既定のロガーへ書くので、そちらも替える。
+	// logging を書いていなければ、前と同じく替えない (標準の log の書式のまま)。
+	if e.setLogger != nil && cfg.Logging.Configured() {
+		e.setLogger(logger)
+	}
+	logsetup.WarnUnsupported(logger, cfg.Logging)
 	d, handler, restore, err := build(e, cfg, logger)
 	if err != nil {
 		fmt.Fprintf(e.stderr, "backup daemon: %v\n", err)

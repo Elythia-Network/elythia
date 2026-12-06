@@ -25,8 +25,10 @@
 | `proxies` | 外向きHTTPのプロキシを複数書き、止まったものを30秒避けて次を使う (#4291)。upstreamの`proxy`は1つだけで、止まると外向きの通信がすべて止まる。`proxy`はupstreamと同じ意味のまま残し、両方あれば`proxies`を使う。全部止まっても直接はつながない (docs/configuration.md) |
 | `workersRelay` | Cloudflare Workersで動かす中継を、`proxies`の経路の1つにする (#4304)。upstreamに無い。`proxies`に`workers`と書いたときだけ使い、既定では配送だけを、プロキシが止まったときなどに送る。直接はつながない (docs/configuration.md) |
 | `MK_*` 環境変数オーバーライド | upstream に同等機構なし |
+| `logging.access` を書かないとき | **アクセスログを全部書く** (#3089)。upstream は書かないと何も書かない。Elythia は前から全部の要求を書いていたので、合わせると設定を書いていないインスタンスで急に消える。書いたときの `statusClasses` の意味は upstream と同じ |
+| `logging.format: json` の形 | **キーと形が upstream と違う** (#3089)。一般のログは Go の `log/slog` の JSON (`time` / `level` は大文字 / `msg` / 属性は平ら)、upstream は `timestamp` / `level` は小文字 / `message` / `attributes` の入れ子。アクセスログは名前を upstream に合わせたが、`route` の代わりに秘密を伏せた `uri` を書き、`responseSizeBytes` などのプロセスの情報は書かない。詳細は [configuration.md](../configuration.md#ロギング) |
 
-逆方向 (upstream にあって Elythia に無い): `threadPoolSize`、`logging.format` / `logging.level` / `logging.domains` / `logging.access` (2026.7.0 のログ基盤刷新分。`logging.sql.*` は Elythia にもある)、`sentryForBackend.disabledIntegrations`。
+逆方向 (upstream にあって Elythia に無い): `threadPoolSize`、`logging.domains` と `logging.access.bodies` (2026.7.0 のログ基盤刷新分。`logging.level` / `logging.format` / `logging.access.statusClasses` は #3089 で足した。この 2 つは書かれていれば起動時に警告する)、`sentryForBackend.disabledIntegrations`。
 
 ## 4-1. WebSocket streaming チャンネル
 

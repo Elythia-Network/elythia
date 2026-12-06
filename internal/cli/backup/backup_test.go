@@ -127,6 +127,8 @@ func testEnv(c *tcpostgres.PostgresContainer) (env, *bytes.Buffer, *bytes.Buffer
 	var stdout, stderr bytes.Buffer
 	e := defaultEnv()
 	e.stdout, e.stderr = &stdout, &stderr
+	// プロセス全体の slog.Default を張り替えない (#3089)。
+	e.setLogger = nil
 	if c != nil {
 		e.runner = dockerExecRunner{container: c.GetContainerID()}
 		e.dumpConn = func(*config.Config) (backup.DumpConn, error) {
@@ -146,6 +148,7 @@ func TestDefaultEnv(t *testing.T) {
 	assert.Equal(t, os.Stderr, e.stderr)
 	assert.IsType(t, backup.LocalRunner{}, e.runner)
 	assert.Nil(t, e.dumpConn, "pg_dump connects with the config's db settings")
+	assert.NotNil(t, e.setLogger, "the configured logger must become the default (#3089)")
 }
 
 func TestTakeAndList(t *testing.T) {
