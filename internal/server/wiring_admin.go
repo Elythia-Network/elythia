@@ -256,6 +256,7 @@ func (s *Server) wireAdmin(d adminDeps) (*apiadmin.Handler, *emojiapplication.Se
 	adminHandler.SetMetaResponseInvalidator(metaHandler)
 	adminHandler.SetInstanceRepo(instanceRepo)
 	adminHandler.SetDeliveryHealthProvider(deliveryHealth)
+	adminHandler.SetDeliveryKindProvider(deliveryHealth)
 	if deliveryBreaker != nil {
 		adminHandler.SetDeliveryBreaker(deliveryBreaker)
 	}

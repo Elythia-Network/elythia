@@ -94,6 +94,8 @@ export type ParamDefChecks = [
 	Check<Equal<RequiredKeys<Req<'admin/federation/clean-gone-instance'>>, 'host'>>,
 	Check<Equal<Keys<Req<'admin/federation/close-delivery-breaker'>>, 'host'>>,
 	Check<Equal<RequiredKeys<Req<'admin/federation/close-delivery-breaker'>>, 'host'>>,
+	Check<Equal<Keys<Req<'admin/federation/delivery-activities'>>, never>>,
+	Check<Equal<RequiredKeys<Req<'admin/federation/delivery-activities'>>, never>>,
 	Check<Equal<Keys<Req<'admin/federation/delivery-health'>>, 'windowSeconds'>>,
 	Check<Equal<RequiredKeys<Req<'admin/federation/delivery-health'>>, never>>,
 	Check<Equal<Keys<Req<'admin/federation/gone-instances'>>, never>>,

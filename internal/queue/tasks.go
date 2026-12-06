@@ -284,6 +284,11 @@ type DeliverPayload struct {
 	// 本文のハッシュは 1 回で済む。空 (それより前に積まれた job) なら worker が
 	// 計算する。
 	Digest string `json:"digest,omitempty"`
+	// ActivityKind is the kind of the activity in Body (activitypub.ActivityKind),
+	// taken once per activity when it is enqueued, for the delivery statistics
+	// (#3060). 配送のたびに本文を読み直さないため。空 (それより前に積まれた job)
+	// なら unknown と数える。
+	ActivityKind string `json:"activityKind,omitempty"`
 }
 
 // NewDeliverTask serializes the payload into a driver.Task ready to

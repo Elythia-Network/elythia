@@ -730,6 +730,39 @@ export type FederationHostHealth<C extends DeliveryOutcomeClass | InboxOutcomeCl
 	};
 };
 
+/** Deliveries of one activity kind and class on one day, every host together (#3060). */
+export type DeliveryKindTotal = {
+	/** The activity type, and the object's type after a slash for Create / Update / Delete / Undo / Accept / Reject (`Update/Note`, `Accept/QuoteRequest`). `unknown` for jobs queued before the kind was recorded, `other` when the type could not be read. */
+	kind: string;
+	class: DeliveryOutcomeClass;
+	count: number;
+};
+
+/** Failed deliveries to one host of one activity kind and class on one day (#3060). */
+export type DeliveryKindFailure = DeliveryKindTotal & {
+	host: string;
+};
+
+/** The deliveries of one UTC day by activity kind (#3060). */
+export type DeliveryActivitiesDay = {
+	/** YYYY-MM-DD (UTC). */
+	date: string;
+	/** Every delivery by kind and class, successes included. */
+	totals: DeliveryKindTotal[];
+	/** The failed deliveries by host, kind and class, the most first. */
+	failures: DeliveryKindFailure[];
+	/** Failures left out of `failures` over the caps. `totals` still counts them. */
+	dropped: number;
+	/** Failure rows past the per-day limit (500, the most first) that were not returned. */
+	omittedFailures: number;
+};
+
+/** What `admin/federation/delivery-activities` returns (#3060). */
+export type DeliveryActivitiesReport = {
+	/** Today first, then the 7 days before (UTC). */
+	days: DeliveryActivitiesDay[];
+};
+
 /** A host whose deliveries are stopped by the breaker or spaced out after 429. */
 export type DeliveryBreakerState = {
 	host: string;

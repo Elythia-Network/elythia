@@ -22,6 +22,7 @@ import type {
 	BubbleVersusRecord,
 	BubbleVersusReportReason,
 	DatabaseHealthReport,
+	DeliveryActivitiesReport,
 	DeliveryOutcomeClass,
 	DriveObjectStorageMigrationStatus,
 	DriveUsage,
@@ -288,6 +289,10 @@ export type ElythiaEndpoints = {
 		/** A host or a URL. */
 		req: { host: string };
 		res: undefined;
+	};
+	'admin/federation/delivery-activities': {
+		req: Misskey.entities.EmptyRequest;
+		res: DeliveryActivitiesReport;
 	};
 	'admin/federation/delivery-health': {
 		req: {

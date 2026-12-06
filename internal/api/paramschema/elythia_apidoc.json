@@ -519,6 +519,21 @@
 			},
 			"doc": {}
 		},
+		"admin/federation/delivery-activities": {
+			"meta": {
+				"requireCredential": true,
+				"requireModerator": true,
+				"kind": "read:admin:server-info"
+			},
+			"doc": {
+				"res": {
+					"type": "object",
+					"optional": false,
+					"nullable": false,
+					"ref": "DeliveryActivitiesReport"
+				}
+			}
+		},
 		"admin/federation/delivery-health": {
 			"meta": {
 				"requireCredential": true,
@@ -2969,6 +2984,125 @@
 						"optional": false,
 						"nullable": false,
 						"ref": "DeliveryBreakerState"
+					}
+				}
+			}
+		},
+		"DeliveryKindTotal": {
+			"type": "object",
+			"properties": {
+				"kind": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"class": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"enum": [
+						"success",
+						"gone",
+						"rateLimited",
+						"clientError",
+						"serverError",
+						"transport"
+					]
+				},
+				"count": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				}
+			}
+		},
+		"DeliveryKindFailure": {
+			"type": "object",
+			"properties": {
+				"host": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"kind": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"class": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"enum": [
+						"success",
+						"gone",
+						"rateLimited",
+						"clientError",
+						"serverError",
+						"transport"
+					]
+				},
+				"count": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				}
+			}
+		},
+		"DeliveryActivitiesDay": {
+			"type": "object",
+			"properties": {
+				"date": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"totals": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "DeliveryKindTotal"
+					}
+				},
+				"failures": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "DeliveryKindFailure"
+					}
+				},
+				"dropped": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				},
+				"omittedFailures": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				}
+			}
+		},
+		"DeliveryActivitiesReport": {
+			"type": "object",
+			"properties": {
+				"days": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "DeliveryActivitiesDay"
 					}
 				}
 			}

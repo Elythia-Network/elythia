@@ -48,6 +48,7 @@ test.describe('admin: the Elythia endpoints that read answer as declared', () =>
   test('the health of the federation, and the gone instances', async ({ request }) => {
     const { token } = rootFixture();
     await callWithRows(request, 'admin/federation/delivery-health', { i: token });
+    await callWithRows(request, 'admin/federation/delivery-activities', { i: token });
     await callWithRows(request, 'admin/federation/inbox-health', { i: token });
     await callWithRows(request, 'admin/federation/gone-instances', { i: token });
   });

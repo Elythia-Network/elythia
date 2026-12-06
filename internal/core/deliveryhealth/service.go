@@ -103,11 +103,19 @@ func (s *Service) loop(ctx context.Context) {
 // 選ぶ** (観測データであって、失うと困る記録ではない)。
 func (s *Service) flush(ctx context.Context) {
 	deltas := s.agg.Drain()
-	if len(deltas) == 0 || s.store == nil {
+	kinds, dropped := s.agg.DrainKinds()
+	if s.store == nil {
 		return
 	}
-	if err := s.store.Flush(ctx, deltas); err != nil {
-		slog.Warn("deliveryhealth: flush failed", "hosts", len(deltas), "err", err)
+	if len(deltas) > 0 {
+		if err := s.store.Flush(ctx, deltas); err != nil {
+			slog.Warn("deliveryhealth: flush failed", "hosts", len(deltas), "err", err)
+		}
+	}
+	if len(kinds) > 0 || dropped > 0 {
+		if err := s.store.FlushKinds(ctx, kinds, dropped); err != nil {
+			slog.Warn("deliveryhealth: flush of the per-kind counts failed", "cells", len(kinds), "err", err)
+		}
 	}
 }
 
@@ -117,6 +125,15 @@ func (s *Service) Query(ctx context.Context, window time.Duration) ([]HostHealth
 		return nil, nil
 	}
 	return s.store.Query(ctx, window)
+}
+
+// QueryKinds exposes the per-kind counts of the last days for the admin
+// endpoint (#3060).
+func (s *Service) QueryKinds(ctx context.Context) ([]KindDay, error) {
+	if s == nil || s.store == nil {
+		return nil, nil
+	}
+	return s.store.QueryKinds(ctx)
 }
 
 // EvictedHosts reports how many hosts the in-memory cap dropped.
