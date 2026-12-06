@@ -763,6 +763,21 @@
 				}
 			}
 		},
+		"admin/relays/health": {
+			"meta": {
+				"requireCredential": true,
+				"requireModerator": true,
+				"kind": "read:admin:relays"
+			},
+			"doc": {
+				"res": {
+					"type": "object",
+					"optional": false,
+					"nullable": false,
+					"ref": "RelaysHealthReport"
+				}
+			}
+		},
 		"admin/roles/assignment-show": {
 			"meta": {
 				"requireCredential": true,
@@ -5683,6 +5698,166 @@
 						"optional": false,
 						"nullable": false,
 						"ref": "CronJob"
+					}
+				}
+			}
+		},
+		"RelayReceiptCount": {
+			"type": "object",
+			"properties": {
+				"kind": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"count": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				}
+			}
+		},
+		"RelayReceiptDay": {
+			"type": "object",
+			"properties": {
+				"date": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"counts": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "RelayReceiptCount"
+					}
+				}
+			}
+		},
+		"RelayDeliveryFailure": {
+			"type": "object",
+			"properties": {
+				"kind": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"class": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"enum": [
+						"success",
+						"gone",
+						"rateLimited",
+						"clientError",
+						"serverError",
+						"transport"
+					]
+				},
+				"count": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				}
+			}
+		},
+		"RelayHealth": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"inbox": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"status": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"enum": [
+						"requesting",
+						"accepted",
+						"rejected"
+					]
+				},
+				"lastReceivedAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "date-time"
+				},
+				"acceptedAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "date-time"
+				},
+				"received": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "RelayReceiptDay"
+					}
+				},
+				"deliveryFailures": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "RelayDeliveryFailure"
+					}
+				},
+				"stale": {
+					"type": "boolean",
+					"optional": false,
+					"nullable": false
+				}
+			}
+		},
+		"RelaysHealthReport": {
+			"type": "object",
+			"properties": {
+				"trackingSince": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "date-time"
+				},
+				"staleAfterDays": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				},
+				"dropped": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				},
+				"relays": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "RelayHealth"
 					}
 				}
 			}

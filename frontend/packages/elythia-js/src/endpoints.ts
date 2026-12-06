@@ -22,6 +22,7 @@ import type {
 	BubbleVersusRecord,
 	BubbleVersusReportReason,
 	CronJobsReport,
+	RelaysHealthReport,
 	DatabaseHealthReport,
 	DeliveryActivitiesReport,
 	DeliveryOutcomeClass,
@@ -413,6 +414,10 @@ export type ElythiaEndpoints = {
 	'admin/queue/cron-jobs': {
 		req: Misskey.entities.EmptyRequest;
 		res: CronJobsReport;
+	};
+	'admin/relays/health': {
+		req: Misskey.entities.EmptyRequest;
+		res: RelaysHealthReport;
 	};
 	'admin/roles/assignment-show': {
 		req: {

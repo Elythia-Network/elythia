@@ -1,4 +1,4 @@
-{"misskeyVersion":"2026.11.1","ajv":"8.20.0","paramdefsSha256":"98a895282d57b2f551dded8df738705501b41a2813ce5b2d5842e61ac351acb8","elythiaParamdefsSha256":"a98217f69cfb4aa1f3ea2262fb887ce311d5834d9ba1ac64f8a70a32f3d3cc33","cases":4167}
+{"misskeyVersion":"2026.11.1","ajv":"8.20.0","paramdefsSha256":"98a895282d57b2f551dded8df738705501b41a2813ce5b2d5842e61ac351acb8","elythiaParamdefsSha256":"cefd15531c468a328bd232b0583bcb54cb181c19eb40c655d933e023d5e2c567","cases":4175}
 {"ep":"admin/backup/delete"}
 {"in":{"password":"hello","id":"hello"},"ok":true}
 {"in":{},"ok":false,"path":"#/required","msg":"must have required property 'password'"}
@@ -1917,6 +1917,15 @@
 {"in":1.0,"ok":false,"path":"#/type","msg":"must be object"}
 {"in":{"unknownProperty":1},"ok":true}
 {"ep":"admin/queue/cron-jobs"}
+{"in":{},"ok":true}
+{"in":null,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":[],"ok":false,"path":"#/type","msg":"must be object"}
+{"in":"x","ok":false,"path":"#/type","msg":"must be object"}
+{"in":1,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":true,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":1.0,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":{"unknownProperty":1},"ok":true}
+{"ep":"admin/relays/health"}
 {"in":{},"ok":true}
 {"in":null,"ok":false,"path":"#/type","msg":"must be object"}
 {"in":[],"ok":false,"path":"#/type","msg":"must be object"}

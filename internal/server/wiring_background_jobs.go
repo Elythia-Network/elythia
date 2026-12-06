@@ -253,6 +253,8 @@ func (s *Server) wireBackgroundJobs(d backgroundJobsDeps) (*processors.ReactionF
 		s.addStartStopper(context.Background(), "deliveryHealth", deliveryHealth)
 		inboxProcessor.SetDeliveryTelemetry(inboxHealth)
 		s.addStartStopper(context.Background(), "inboxHealth", inboxHealth)
+		// リレーからの受信の数 (#3059)。数えるのは inbox を処理するこのプロセス。
+		s.addStartStopper(context.Background(), "relayHealth", s.relayHealth)
 	}
 
 	noteCreateService.SetHashtagHook(hashtagService)

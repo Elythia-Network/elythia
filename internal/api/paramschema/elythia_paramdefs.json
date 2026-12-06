@@ -1020,6 +1020,13 @@
 			},
 			"meta": {}
 		},
+		"admin/relays/health": {
+			"paramDef": {
+				"type": "object",
+				"properties": {}
+			},
+			"meta": {}
+		},
 		"admin/roles/assignment-show": {
 			"paramDef": {
 				"type": "object",

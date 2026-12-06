@@ -28,6 +28,7 @@ import (
 	"github.com/elythia-network/elythia/internal/core/pluginaccount"
 	"github.com/elythia-network/elythia/internal/core/pluginsecret"
 	corereaction "github.com/elythia-network/elythia/internal/core/reaction"
+	"github.com/elythia-network/elythia/internal/core/relayhealth"
 	corerole "github.com/elythia-network/elythia/internal/core/role"
 	"github.com/elythia-network/elythia/internal/misc/password"
 	"github.com/elythia-network/elythia/internal/misc/redact"
@@ -79,6 +80,11 @@ type Server struct {
 	// cronRunStore は cron の記録を読む口 (管理 API と self-check)。Redis が無い
 	// 構成では nil。
 	cronRunStore *cronruns.Store
+	// relayHealth はリレーからの受信を数える (#3059)。queue を回すプロセスで
+	// 起動し、inbox の処理が数える。relayHealthStore はその記録を読む口で、Redis
+	// が無い構成では nil。
+	relayHealth      *relayhealth.Service
+	relayHealthStore *relayhealth.Store
 	// queueMetrics は /metrics endpoint と auto-scale controller の双方が
 	// 共有する Prometheus metric bundle (#1122 で declare、#1125 で
 	// controller が ScaleEventsTotal を increment)。EnableMetrics=false でも
@@ -1010,6 +1016,11 @@ func newServer(cfg *config.Config, db *gorm.DB, redis *cache.RedisClients, plugi
 		cronRunStore = cronruns.NewStore(redis.Default, cfg.Redis.KeyPrefix())
 	}
 	cronRuns := queue.NewCronRuns(cronRunStore)
+	// リレーからの受信の記録 (#3059)。
+	var relayHealthStore *relayhealth.Store
+	if redis != nil && redis.Default != nil {
+		relayHealthStore = relayhealth.NewStore(redis.Default, cfg.Redis.KeyPrefix())
+	}
 	queueServer.SetCronRuns(cronRuns)
 	queueScheduler.SetCronRuns(cronRuns)
 
@@ -1047,6 +1058,9 @@ func newServer(cfg *config.Config, db *gorm.DB, redis *cache.RedisClients, plugi
 		background:          bgwork.New(),
 		passwordHasher:      passwordHasher,
 	}
+	// リレーからの受信の記録 (#3059)。上の一覧に並べると全行の桁揃えが変わるので分ける。
+	s.relayHealth = relayhealth.NewService(relayHealthStore, 0)
+	s.relayHealthStore = relayHealthStore
 	for _, fn := range beforeSetup {
 		fn(s)
 	}

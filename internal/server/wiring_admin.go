@@ -37,6 +37,7 @@ import (
 	"github.com/elythia-network/elythia/internal/core/passwordguard"
 	"github.com/elythia-network/elythia/internal/core/procstats"
 	corerelay "github.com/elythia-network/elythia/internal/core/relay"
+	"github.com/elythia-network/elythia/internal/core/relayhealth"
 	corerole "github.com/elythia-network/elythia/internal/core/role"
 	"github.com/elythia-network/elythia/internal/core/selfcheck"
 	"github.com/elythia-network/elythia/internal/core/signup"
@@ -331,6 +332,10 @@ func (s *Server) wireAdmin(d adminDeps) (*apiadmin.Handler, *emojiapplication.Se
 		if s.cronRunStore != nil {
 			deps.CronJobs = s.cronRunStore.List
 		}
+		// リレーからの受信 (#3059)。
+		if s.relayHealthStore != nil {
+			deps.Relays = relayhealth.ReportFor(relaySvc.List, s.relayHealthStore)
+		}
 		s.selfCheckRunner = &selfCheckAdapter{checker: selfcheck.NewChecker(s.config.URL), deps: deps}
 	}
 	adminHandler.SetSelfCheckRunner(s.selfCheckRunner)
@@ -411,6 +416,10 @@ func (s *Server) wireAdmin(d adminDeps) (*apiadmin.Handler, *emojiapplication.Se
 	remoteEmojiMetaFetcher.SetTransport(s.outboundRoundTripperFor(safehttp.PurposeFetch))
 	adminHandler.SetRemoteEmojiMetaFetcher(remoteEmojiMetaFetcher)
 	adminHandler.SetRelayService(relaySvc)
+	// リレーからの受信の記録 (#3059)。Redis が無い構成では渡さず、受信は空で返す。
+	if s.relayHealthStore != nil {
+		adminHandler.SetRelayHealthReader(s.relayHealthStore)
+	}
 	adminHandler.SetSystemWebhookRepo(systemWebhookRepo)
 	// admin/system-webhook/test は webhookService.DispatchSystemTest で real
 	// delivery (queue) を経由する。SSRF-safe transport は配送 processor 側

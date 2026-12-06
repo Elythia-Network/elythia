@@ -195,6 +195,8 @@ type Handler struct {
 	cronJobs CronJobLister
 	// deliveryKinds は admin/federation/delivery-activities の集計元 (#3060)。
 	deliveryKinds DeliveryKindProvider
+	// relayHealth は admin/relays/health の受信の記録の読み出し元 (#3059)。
+	relayHealth RelayHealthReader
 	// inboxHealth は admin/federation/inbox-health の集計元 (#2471)。
 	inboxHealth DeliveryHealthProvider
 	// deliveryBreaker は落ちた配送先へのブレーカー (#3048)。nil なら一覧は空で、

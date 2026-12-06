@@ -1337,6 +1337,10 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	inboxProcessor.SetChartHook(chartHooks)
 	// LD-Signature 検証で解決する著者に「リレー由来」の印を付ける (#2340)。
 	inboxProcessor.SetRelayActorChecker(relaySvc)
+	// リレーからの受信を数える (#3059)。承認された時刻も残し、承認の直後の
+	// リレーを、まだ何も届いていないことで止まったと判定しない。
+	inboxProcessor.SetRelayReceipts(relaySvc, s.relayHealth)
+	relaySvc.SetAcceptedHook(s.markRelayAccepted)
 	inboxProcessor.SetInstanceTracker(instanceTouchBuffer)
 	inboxProcessor.SetSignatureCapabilityRecorder(sigCapBuffer)
 	// LD-Signature verifier (#1164 Phase D)。inbound activity body に signature

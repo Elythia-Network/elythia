@@ -40,6 +40,7 @@ var partsStartedByStartBackground = map[string]bool{
 	"instanceCounterBuffer":       true,
 	"deliveryHealth":              true,
 	"inboxHealth":                 true,
+	"relayHealth":                 true,
 	"retentionAggregateAtStartup": true,
 	"emojiInvalidationQueue":      true,
 	"userCacheLink":               true,
