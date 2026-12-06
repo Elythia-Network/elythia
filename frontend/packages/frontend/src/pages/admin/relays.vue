@@ -73,7 +73,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 					</MkFolder>
 				</SearchMarker>
 
-				<div v-for="relay in relays" :key="relay.inbox" class="relaycxt _panel" style="padding: 16px;">
+				<!-- Elythia: 受信をいつから数えているか (#3059)。数える前に届いていたかは分からない。 -->
+				<div v-if="health?.trackingSince" :class="$style.caption">{{ i18n.tsx._relayHealth.trackingSince({ date: dateString(health.trackingSince) }) }}</div>
+				<div v-for="relay in relays" :key="relay.inbox" class="relaycxt _panel" style="padding: 16px;" data-testid="relay-row">
 					<div>{{ relay.inbox }}</div>
 					<div style="margin: 8px 0;">
 						<i v-if="relay.status === 'accepted'" class="ti ti-check" :class="$style.icon" style="color: var(--MI_THEME-success);"></i>
@@ -81,6 +83,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 						<i v-else class="ti ti-clock" :class="$style.icon"></i>
 						<span>{{ i18n.ts._relayStatus[relay.status] }}</span>
 					</div>
+					<!-- Elythia: リレーごとの受信と、リレーへ送った配送の失敗 (#3059)。 -->
+					<XRelayHealth v-if="healthById.get(relay.id)" :health="healthById.get(relay.id)!" :staleAfterDays="health!.staleAfterDays"/>
 					<MkButton class="button" inline danger @click="remove(relay.inbox)"><i class="ti ti-trash"></i> {{ i18n.ts.remove }}</MkButton>
 				</div>
 			</div>
@@ -101,8 +105,17 @@ import * as os from '@/os.js';
 import { misskeyApi } from '@/utility/misskey-api.js';
 import { i18n } from '@/i18n.js';
 import { definePage } from '@/page.js';
+import XRelayHealth from './relays.health.vue';
+import type * as Elythia from 'elythia-js';
 
 const relays = ref<Misskey.entities.AdminRelaysListResponse>([]);
+// Elythia: リレーごとの受信 (#3059)。純正 backend には無いので、取れなければ null のまま。
+const health = ref<Elythia.RelaysHealthReport | null>(null);
+const healthById = computed(() => new Map((health.value?.relays ?? []).map(r => [r.id, r])));
+
+function dateString(iso: string): string {
+	return new Date(iso).toLocaleString();
+}
 
 // mk-go 独自の meta 列 (#2332)。misskey-js の autogen 型は upstream backend の
 // OpenAPI 由来で mk-go では再生成できないため、any 経由で読む。書き込み (admin/update-meta) の
@@ -170,6 +183,11 @@ function refresh() {
 	misskeyApi('admin/relays/list').then(relayList => {
 		relays.value = relayList;
 	});
+	misskeyApi('admin/relays/health', {}).then(res => {
+		health.value = res;
+	}).catch(() => {
+		health.value = null;
+	});
 }
 
 refresh();
@@ -191,6 +209,11 @@ definePage(() => ({
 </script>
 
 <style lang="scss" module>
+.caption {
+	font-size: 0.85em;
+	opacity: 0.8;
+}
+
 .icon {
 	width: 1em;
 	margin-right: 0.75em;

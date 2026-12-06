@@ -110,6 +110,14 @@ _aboutMkGo:
   sourceCodeOfMkGo: "Elythia本体(バックエンドとフロントエンド)"
   license: "ライセンス"
   elythiaNetworkDescription: "Elythiaの開発はここで行っています。不具合の報告や提案も受け付けています。"
+_relayHealth:
+  trackingSince: "リレーからの受信は{date}から数えています。"
+  stale: "{n}日以上何も届いていません。リレーが止まっているか、購読が切れている可能性があります。"
+  lastReceived: "最後に受け取った日時"
+  neverReceived: "数え始めてから何も届いていません"
+  received: "今日と過去7日の受信"
+  deliveryFailures: "このリレーへの配送の失敗（今日と過去7日）"
+  noDeliveryFailures: "なし"
 _cronJobs:
   title: "定期処理"
   description: "定期的に走る処理（後片付けやチャートの集計など）ごとに、最後の実行と次の予定を表示します。queueを回すプロセスが、走るたびに記録します。"
