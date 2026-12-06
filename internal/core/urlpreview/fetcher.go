@@ -305,6 +305,11 @@ func validateResultSchemes(result *Result) error {
 	// (upstream も画像が壊れているだけで preview 自体は返す)。
 	dropMalformedMedia(&result.Thumbnail)
 	dropMalformedMedia(&result.Icon)
+	// activityPub も取得元が決める URL で、クライアントがリンクに使いうる。
+	// http(s) で host を持つ絶対 URL でなければ値だけ捨てる。
+	if result.ActivityPub != nil && !hasHTTPHost(*result.ActivityPub) {
+		result.ActivityPub = nil
+	}
 	return nil
 }
 
@@ -427,11 +432,63 @@ func (f *Fetcher) fetchViaProxy(ctx context.Context, rawURL string) (*Result, er
 	}
 	defer resp.Body.Close()
 
+	// proxy は管理者が選んだものでも、応答の大きさまでは信頼しない。upstream の
+	// getJson と同じ 256KiB で打ち切り、超えたら失敗にする。
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxProxyResponseBytes+1))
+	if err != nil {
+		return nil, fmt.Errorf("%w: read proxy response: %v", ErrFetchFailed, err)
+	}
+	if len(body) > maxProxyResponseBytes {
+		return nil, fmt.Errorf("%w: proxy response exceeds %d bytes", ErrFetchFailed, maxProxyResponseBytes)
+	}
 	var result Result
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := json.Unmarshal(body, &result); err != nil {
 		return nil, fmt.Errorf("%w: parse proxy response: %v", ErrFetchFailed, err)
 	}
+	clipProxyResult(&result, rawURL)
 	return &result, nil
+}
+
+// maxProxyResponseBytes bounds the summary proxy response (upstream getJson's size).
+const maxProxyResponseBytes = 256 * 1024
+
+// clipProxyResult applies the same length limits as ParseHTML to a result
+// returned by the summary proxy.
+//
+// 直接取得した結果は ParseHTML が切るので、proxy の経路だけ長さが無制限に
+// なっていた。どちらの経路でも同じ形の応答を返すよう、同じ上限を掛ける。
+// url が長すぎるときは、ParseHTML が og:url を捨てるときと同じく、要求された
+// URL に戻す (`/url` は 2048 バイトより長い URL も受け付けるので、失敗にしない)。
+// 空の URL を nil にするのも、ParseHTML と同じ扱い。summaly は activityPub を
+// link の href のまま返すので、ParseHTML と同じく絶対 URL へ直す。基準は
+// (要求された URL に戻した後の) url。
+func clipProxyResult(r *Result, rawURL string) {
+	clipString := func(field **string, n int) {
+		if *field == nil {
+			return
+		}
+		v := clipRunes(**field, n)
+		*field = &v
+	}
+	clipString(&r.Title, maxTitleRunes)
+	clipString(&r.Description, maxDescriptionRunes)
+	clipString(&r.Sitename, maxSitenameRunes)
+	if r.URL != "" && clipURL(r.URL) == "" {
+		r.URL = rawURL
+	}
+	if r.ActivityPub != nil {
+		base, _ := url.Parse(r.URL)
+		if ap := resolveURL(base, *r.ActivityPub); ap != "" {
+			r.ActivityPub = &ap
+		} else {
+			r.ActivityPub = nil
+		}
+	}
+	for _, field := range []**string{&r.Thumbnail, &r.Icon} {
+		if *field != nil && clipURL(**field) == "" {
+			*field = nil
+		}
+	}
 }
 
 func hashURL(u string) string {
