@@ -13857,6 +13857,36 @@ export interface Locale extends ILocale {
          */
         "elythiaNetworkDescription": string;
     };
+    "_relayHealth": {
+        /**
+         * リレーからの受信は{date}から数えています。
+         */
+        "trackingSince": ParameterizedString<"date">;
+        /**
+         * {n}日以上何も届いていません。リレーが止まっているか、購読が切れている可能性があります。
+         */
+        "stale": ParameterizedString<"n">;
+        /**
+         * 最後に受け取った日時
+         */
+        "lastReceived": string;
+        /**
+         * 数え始めてから何も届いていません
+         */
+        "neverReceived": string;
+        /**
+         * 今日と過去7日の受信
+         */
+        "received": string;
+        /**
+         * このリレーへの配送の失敗（今日と過去7日）
+         */
+        "deliveryFailures": string;
+        /**
+         * なし
+         */
+        "noDeliveryFailures": string;
+    };
     "_cronJobs": {
         /**
          * 定期処理
