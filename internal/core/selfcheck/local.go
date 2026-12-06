@@ -36,6 +36,9 @@ type LocalDeps struct {
 	// PgStatStatements は pg_stat_statements の設定と拡張の読み取り (#3909)。
 	// nil なら skip。
 	PgStatStatements func(ctx context.Context) (pgstat.State, error)
+	// CronJobs reads the registered cron jobs and their last runs (#3050).
+	// nil なら skip。
+	CronJobs cronJobsFunc
 }
 
 // CheckDatabase verifies connectivity and migration state.
@@ -262,6 +265,7 @@ func Run(ctx context.Context, checker *Checker, deps LocalDeps) Report {
 		CheckPgStatStatements(ctx, deps),
 		CheckRootUser(ctx, deps),
 		CheckRedis(ctx, deps),
+		CheckCronJobs(ctx, deps),
 		checker.CheckWebFinger(ctx),
 		checker.CheckNodeInfo(ctx),
 		checker.CheckActor(ctx),

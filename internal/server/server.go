@@ -32,6 +32,7 @@ import (
 	"github.com/elythia-network/elythia/internal/misc/password"
 	"github.com/elythia-network/elythia/internal/misc/redact"
 	"github.com/elythia-network/elythia/internal/queue"
+	"github.com/elythia-network/elythia/internal/queue/cronruns"
 	"github.com/elythia-network/elythia/internal/queue/driver"
 	queuemetrics "github.com/elythia-network/elythia/internal/queue/metrics"
 	"github.com/elythia-network/elythia/internal/queue/runtimestats"
@@ -72,6 +73,12 @@ type Server struct {
 	queueServer    *queue.Server
 	queueScheduler *queue.Scheduler
 	queueInspector *queue.Inspector
+	// cronRuns は cron の job の実行の記録 (#3050)。queueServer と queueScheduler
+	// が共有し、registerSchedulerJobs が登録の後に一覧を書く。
+	cronRuns *queue.CronRuns
+	// cronRunStore は cron の記録を読む口 (管理 API と self-check)。Redis が無い
+	// 構成では nil。
+	cronRunStore *cronruns.Store
 	// queueMetrics は /metrics endpoint と auto-scale controller の双方が
 	// 共有する Prometheus metric bundle (#1122 で declare、#1125 で
 	// controller が ScaleEventsTotal を increment)。EnableMetrics=false でも
@@ -996,6 +1003,15 @@ func newServer(cfg *config.Config, db *gorm.DB, redis *cache.RedisClients, plugi
 	queueServer := queue.NewServer(queueDriver)
 	queueScheduler := queue.NewScheduler(queueDriver)
 	queueInspector := queue.NewInspector(queueDriver)
+	// cron の job の実行を記録する (#3050)。cron と handler の登録より前に繋ぐ
+	// (プラグインの cron は下の setupPlugins で登録される)。
+	var cronRunStore *cronruns.Store
+	if redis != nil && redis.Default != nil {
+		cronRunStore = cronruns.NewStore(redis.Default, cfg.Redis.KeyPrefix())
+	}
+	cronRuns := queue.NewCronRuns(cronRunStore)
+	queueServer.SetCronRuns(cronRuns)
+	queueScheduler.SetCronRuns(cronRuns)
 
 	s := &Server{
 		echo:           e,
@@ -1011,6 +1027,8 @@ func newServer(cfg *config.Config, db *gorm.DB, redis *cache.RedisClients, plugi
 		queueServer:    queueServer,
 		queueScheduler: queueScheduler,
 		queueInspector: queueInspector,
+		cronRuns:       cronRuns,
+		cronRunStore:   cronRunStore,
 		queueMetrics:   newQueueMetrics(queueDriver),
 		noteDelivery:   notedelivery.NewForServer(cfg.URL),
 
@@ -1260,6 +1278,10 @@ func (s *Server) registerSchedulerJobs() {
 	}
 	if err != nil {
 		slog.Warn("scheduler prune failed", "err", err)
+	}
+	// 登録した cron の一覧を書き、外した cron の記録を消す (#3050)。
+	if err := s.cronRuns.Publish(context.Background()); err != nil {
+		slog.Warn("cron runs: publish schedules failed", "err", err)
 	}
 	if err := s.queueScheduler.Start(); err != nil {
 		slog.Warn("scheduler start failed", "err", err)

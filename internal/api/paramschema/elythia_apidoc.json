@@ -748,6 +748,21 @@
 				}
 			}
 		},
+		"admin/queue/cron-jobs": {
+			"meta": {
+				"requireCredential": true,
+				"requireModerator": true,
+				"kind": "read:admin:queue"
+			},
+			"doc": {
+				"res": {
+					"type": "object",
+					"optional": false,
+					"nullable": false,
+					"ref": "CronJobsReport"
+				}
+			}
+		},
 		"admin/roles/assignment-show": {
 			"meta": {
 				"requireCredential": true,
@@ -5544,6 +5559,130 @@
 						"optional": false,
 						"nullable": false,
 						"ref": "OutboundDay"
+					}
+				}
+			}
+		},
+		"CronJobRun": {
+			"type": "object",
+			"properties": {
+				"startedAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"format": "date-time"
+				},
+				"finishedAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "date-time"
+				},
+				"durationMs": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				},
+				"result": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"enum": [
+						"running",
+						"success",
+						"failure",
+						"aborted"
+					]
+				},
+				"error": {
+					"type": "string",
+					"optional": false,
+					"nullable": true
+				},
+				"processed": {
+					"type": "integer",
+					"optional": false,
+					"nullable": true
+				},
+				"lastSuccessAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "date-time"
+				},
+				"lastActiveAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "date-time"
+				}
+			}
+		},
+		"CronJob": {
+			"type": "object",
+			"properties": {
+				"taskType": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"plugin": {
+					"type": "string",
+					"optional": false,
+					"nullable": true
+				},
+				"cron": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"registeredAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"format": "date-time"
+				},
+				"nextRunAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "date-time"
+				},
+				"stale": {
+					"type": "boolean",
+					"optional": false,
+					"nullable": false
+				},
+				"failed": {
+					"type": "boolean",
+					"optional": false,
+					"nullable": false
+				},
+				"last": {
+					"type": "object",
+					"optional": false,
+					"nullable": true,
+					"ref": "CronJobRun"
+				}
+			}
+		},
+		"CronJobsReport": {
+			"type": "object",
+			"properties": {
+				"timeZone": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"jobs": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "CronJob"
 					}
 				}
 			}

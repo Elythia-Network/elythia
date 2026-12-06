@@ -14,6 +14,7 @@ import (
 	"github.com/elythia-network/elythia/internal/core/dbhealth"
 	"github.com/elythia-network/elythia/internal/core/selfcheck"
 	"github.com/elythia-network/elythia/internal/db/pgstat"
+	"github.com/elythia-network/elythia/internal/queue/cronruns"
 )
 
 // doctorTimeout bounds the whole run so a hung dependency does not leave the
@@ -69,6 +70,8 @@ func doctor(e env, args []string) int {
 	}
 	if rdb := openDoctorRedis(cfg); rdb != nil {
 		deps.Redis = rdb
+		// 定期処理の記録 (#3050)。queue を回すプロセスが Redis に書いたものを読む。
+		deps.CronJobs = cronruns.NewStore(rdb, cfg.Redis.KeyPrefix()).List
 		defer func() { _ = rdb.Close() }()
 	}
 

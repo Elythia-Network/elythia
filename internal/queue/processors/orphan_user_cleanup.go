@@ -90,7 +90,7 @@ func (p *OrphanUserCleanupProcessor) Handle(ctx context.Context, _ driver.Task) 
 		}
 		p.nowSlow(orphanUserBatchPause)
 	}
-	if total > 0 {
+	if counted(ctx, total) {
 		slog.Info("orphanUserCleanup: completed", "deleted", total, "graceDays", grace)
 	}
 	return nil

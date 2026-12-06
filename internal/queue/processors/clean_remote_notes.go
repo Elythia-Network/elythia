@@ -189,7 +189,7 @@ func (p *CleanRemoteNotesProcessor) Handle(ctx context.Context, _ driver.Task) e
 	if timedOut {
 		driver.JobLog(ctx, fmt.Sprintf("Reached maximum duration of %dms, stopping... (last cursor: %s)", maxDuration.Milliseconds(), cursor))
 	}
-	if totalDeleted > 0 {
+	if counted(ctx, totalDeleted) {
 		slog.Info("clean-remote-notes: completed", "deleted", totalDeleted)
 	}
 	return nil

@@ -201,7 +201,7 @@ func (p *CleanProcessor) Handle(ctx context.Context, _ driver.Task) error {
 	if p.userIP != nil {
 		if n, err := p.userIP.DeleteLastSeenBefore(now.Add(-userIPRetention)); err != nil {
 			slog.Warn("clean: prune user_ip failed", "err", err)
-		} else if n > 0 {
+		} else if counted(ctx, n) {
 			slog.Info("clean: pruned user_ip", "count", n)
 		}
 	}
@@ -209,7 +209,7 @@ func (p *CleanProcessor) Handle(ctx context.Context, _ driver.Task) error {
 	if p.roleAssign != nil {
 		if n, err := p.roleAssign.DeleteExpired(now); err != nil {
 			slog.Warn("clean: delete expired role assignments failed", "err", err)
-		} else if n > 0 {
+		} else if counted(ctx, n) {
 			slog.Info("clean: deleted expired role assignments", "count", n)
 		}
 	}
@@ -221,7 +221,7 @@ func (p *CleanProcessor) Handle(ctx context.Context, _ driver.Task) error {
 		p.cancelOutdatedFederatedGames(ctx, threshold)
 		if n, err := p.reversi.DeleteOutdatedGames(threshold); err != nil {
 			slog.Warn("clean: delete outdated reversi games failed", "err", err)
-		} else if n > 0 {
+		} else if counted(ctx, n) {
 			slog.Info("clean: deleted outdated reversi games", "count", n)
 		}
 	}
@@ -229,7 +229,7 @@ func (p *CleanProcessor) Handle(ctx context.Context, _ driver.Task) error {
 	if p.ipLookupLog != nil {
 		if n, err := p.ipLookupLog.DeleteOlderThan(now.Add(-ipLookupLogRetention)); err != nil {
 			slog.Warn("clean: prune ip lookup log failed", "err", err)
-		} else if n > 0 {
+		} else if counted(ctx, n) {
 			slog.Info("clean: pruned ip lookup log", "count", n)
 		}
 	}
@@ -237,7 +237,7 @@ func (p *CleanProcessor) Handle(ctx context.Context, _ driver.Task) error {
 	if p.bubbleVersus != nil {
 		if n, err := p.bubbleVersus.DeleteExpired(now.Add(-bubbleVersusRecordRetention)); err != nil {
 			slog.Warn("clean: prune bubble game versus records failed", "err", err)
-		} else if n > 0 {
+		} else if counted(ctx, n) {
 			slog.Info("clean: pruned bubble game versus records", "count", n)
 		}
 	}
@@ -245,7 +245,7 @@ func (p *CleanProcessor) Handle(ctx context.Context, _ driver.Task) error {
 	if p.inboundIP != nil {
 		if n, err := p.inboundIP.DeleteLastSeenBefore(now.Add(-federationInboundIPRetention)); err != nil {
 			slog.Warn("clean: prune federation inbound IPs failed", "err", err)
-		} else if n > 0 {
+		} else if counted(ctx, n) {
 			slog.Info("clean: pruned federation inbound IPs", "count", n)
 		}
 	}
@@ -256,7 +256,7 @@ func (p *CleanProcessor) Handle(ctx context.Context, _ driver.Task) error {
 		if err != nil {
 			slog.Warn("clean: purge per-user charts of deleted users failed", "err", err)
 		}
-		if n > 0 {
+		if counted(ctx, n) {
 			slog.Info("clean: purged per-user charts of deleted users", "count", n)
 		}
 	}
@@ -265,7 +265,7 @@ func (p *CleanProcessor) Handle(ctx context.Context, _ driver.Task) error {
 		threshold := p.idGen.Generate(now.Add(-pendingSignupRetention))
 		if n, err := p.pending.DeleteOlderThan(threshold); err != nil {
 			slog.Warn("clean: delete expired pending signups failed", "err", err)
-		} else if n > 0 {
+		} else if counted(ctx, n) {
 			slog.Info("clean: deleted expired pending signups", "count", n)
 		}
 	}
@@ -273,7 +273,7 @@ func (p *CleanProcessor) Handle(ctx context.Context, _ driver.Task) error {
 	if p.antenna != nil && p.antennaThreshold > 0 {
 		if n, err := p.antenna.DeactivateUnusedSince(now.Add(-p.antennaThreshold)); err != nil {
 			slog.Warn("clean: deactivate unused antennas failed", "err", err)
-		} else if n > 0 {
+		} else if counted(ctx, n) {
 			slog.Info("clean: deactivated unused antennas", "count", n)
 		}
 	}
@@ -289,7 +289,7 @@ func (p *CleanProcessor) cancelOutdatedFederatedGames(ctx context.Context, thres
 	}
 	total := 0
 	defer func() {
-		if total > 0 {
+		if counted(ctx, total) {
 			slog.Info("clean: canceled outdated federated reversi games", "count", total)
 		}
 	}()

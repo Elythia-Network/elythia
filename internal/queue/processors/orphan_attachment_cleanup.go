@@ -166,7 +166,7 @@ func (p *OrphanAttachmentCleanupProcessor) Handle(ctx context.Context, _ driver.
 		}
 		p.nowSlow(orphanAttachmentBatchPause)
 	}
-	if total > 0 {
+	if counted(ctx, total) {
 		slog.Info("orphanAttachmentCleanup: completed", "deleted", total, "grace", grace)
 	}
 	return nil

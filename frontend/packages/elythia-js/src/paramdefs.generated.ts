@@ -127,6 +127,8 @@ export type ParamDefChecks = [
 	Check<Equal<RequiredKeys<Req<'admin/outbound/relay/update'>>, 'disabled'>>,
 	Check<Equal<Keys<Req<'admin/outbound/status'>>, never>>,
 	Check<Equal<RequiredKeys<Req<'admin/outbound/status'>>, never>>,
+	Check<Equal<Keys<Req<'admin/queue/cron-jobs'>>, never>>,
+	Check<Equal<RequiredKeys<Req<'admin/queue/cron-jobs'>>, never>>,
 	Check<Equal<Keys<Req<'admin/roles/assignment-show'>>, 'roleId' | 'userId'>>,
 	Check<Equal<RequiredKeys<Req<'admin/roles/assignment-show'>>, 'roleId' | 'userId'>>,
 	Check<Equal<Keys<Req<'admin/self-check'>>, never>>,

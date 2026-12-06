@@ -191,6 +191,8 @@ type Handler struct {
 	// deliveryHealth は admin/federation/delivery-health の集計元 (#2461)。
 	// 未配線なら空の結果を返す (機能が無効なだけで、エラーではない)。
 	deliveryHealth DeliveryHealthProvider
+	// cronJobs は admin/queue/cron-jobs の読み出し元 (#3050)。
+	cronJobs CronJobLister
 	// deliveryKinds は admin/federation/delivery-activities の集計元 (#3060)。
 	deliveryKinds DeliveryKindProvider
 	// inboxHealth は admin/federation/inbox-health の集計元 (#2471)。
