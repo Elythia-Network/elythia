@@ -108,4 +108,65 @@ test.describe('UI: /admin/federation delivery health tabs', () => {
       { timeout: 20_000 },
     );
   });
+
+  // 配送の結果を activity の種別ごとに出す表 (#3060)。テスト環境では連合が起きない
+  // ので、本物の応答の形 (days が配列) を確かめてから、中身のある応答に差し替えて
+  // 描画を見る。種別は失敗の多い順、失敗は相手ごとに出る。受信 (Inbox) のタブには出ない。
+  test('Deliver tab shows the deliveries by activity kind', coversRoutes('/admin/federation'), async ({
+    page,
+    baseURL,
+  }) => {
+    await uiSigninAsRoot(page, baseURL, root);
+    await page.goto(`${baseURL}/admin/federation`, { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => (document.body.textContent ?? '').includes('Deliver'), { timeout: 20_000 });
+
+    const isActivities = (r: { url(): string }) => new URL(r.url()).pathname === '/api/admin/federation/delivery-activities';
+    const [real] = await Promise.all([
+      page.waitForResponse(isActivities, { timeout: 20_000 }),
+      page.getByText('Deliver', { exact: true }).first().click(),
+    ]);
+    expect(real.status()).toBe(200);
+    expect(Array.isArray((await real.json()).days), 'catchall の {} ではなく本物の endpoint').toBe(true);
+
+    await page.route('**/api/admin/federation/delivery-activities', (route) => route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        days: [
+          {
+            date: '2026-12-06',
+            dropped: 0,
+            omittedFailures: 0,
+            totals: [
+              { kind: 'Create/Note', class: 'success', count: 40 },
+              { kind: 'Update/Note', class: 'success', count: 5 },
+              { kind: 'Update/Note', class: 'clientError', count: 3 },
+            ],
+            failures: [{ host: 'remote.example', kind: 'Update/Note', class: 'clientError', count: 3 }],
+          },
+          { date: '2026-12-05', dropped: 2, omittedFailures: 3, totals: [{ kind: 'Create/Note', class: 'transport', count: 1 }], failures: [] },
+        ],
+      }),
+    }));
+    // タブを切り替え直して、差し替えた応答で描き直させる。
+    await page.getByText('Inbox', { exact: true }).first().click();
+    await expect(page.getByTestId('delivery-activities')).toHaveCount(0);
+    await Promise.all([
+      page.waitForResponse(isActivities, { timeout: 20_000 }),
+      page.getByText('Deliver', { exact: true }).first().click(),
+    ]);
+
+    const kindRows = page.getByTestId('delivery-activities-kind-row');
+    await expect(kindRows).toHaveCount(2);
+    await expect(kindRows.nth(0)).toContainText('Update/Note');
+    await expect(kindRows.nth(0)).toContainText('clientError');
+    await expect(kindRows.nth(1)).toContainText('Create/Note');
+    const failureRows = page.getByTestId('delivery-activities-failure-row');
+    await expect(failureRows).toHaveCount(1);
+    await expect(failureRows.first()).toContainText('remote.example');
+    // 2 日の合計のうち、2026-12-05 の分で捨てた数がある。
+    await expect(page.getByTestId('delivery-activities')).toContainText('2 failures could not be listed by host');
+    // 2026-12-05 に 1 日の上限を超えて省いた行がある。
+    await expect(page.getByTestId('delivery-activities')).toContainText('the order and counts of the list are not exact');
+  });
 });
