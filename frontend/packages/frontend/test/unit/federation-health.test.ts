@@ -123,6 +123,9 @@ vi.mock('@/components/global/MkLoading.vue', () => ({ default: { template: '<div
 vi.mock('@/components/global/MkTime.vue', () => ({ default: { template: '<div><slot></slot></div>' } }));
 vi.mock('@/components/form/split.vue', () => ({ default: { template: '<div><slot></slot></div>' } }));
 vi.mock('@/utility/misskey-api.js', () => ({ misskeyApi }));
+// 種別ごとの配送の表 (#3060) は自分で別の endpoint を読む。ここでは置き場所だけを見て、
+// 中身は Playwright (federation_health_render.spec.ts) で確かめる。
+vi.mock('@/pages/admin/federation.health.activities.vue', () => ({ default: { template: '<div data-testid="delivery-activities-stub"></div>' } }));
 vi.mock('@/os.js', () => ({ confirm, apiWithDialog }));
 
 const MkFolderStub = defineComponent({
@@ -399,5 +402,17 @@ describe('federation health large lists', () => {
 		await waitFor(() => assert.strictEqual(misskeyApi.mock.calls.length, 2));
 		await waitFor(() => assert.lengthOf(hostFolders(view), 50));
 		await waitFor(() => assert.lengthOf(view.container.querySelectorAll('.ti-player-play'), 10));
+	});
+});
+
+describe('federation health delivery activities', () => {
+	test.each([['deliver', 1], ['inbox', 0]] as const)('the %s tab shows the table by activity kind %i time(s)', async (direction, count) => {
+		misskeyApi.mockResolvedValue(healthResponse(1, 0));
+		const view = render(XFederationHealth, {
+			props: { direction },
+			global,
+		});
+		await waitFor(() => assert.lengthOf(hostFolders(view), 1));
+		assert.lengthOf(view.queryAllByTestId('delivery-activities-stub'), count);
 	});
 });

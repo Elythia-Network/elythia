@@ -13857,6 +13857,72 @@ export interface Locale extends ILocale {
          */
         "elythiaNetworkDescription": string;
     };
+    "_deliveryActivities": {
+        /**
+         * activityの種別ごとの配送（UTC）
+         */
+        "title": string;
+        /**
+         * 今日と過去7日の配送の結果を、activityの種別（Update/Noteなど）ごとに数えています。上の一覧と違い、UTCの日ごとに残ります。
+         */
+        "description": string;
+        /**
+         * 種別ごとの配送を取得できませんでした。
+         */
+        "unavailable": string;
+        /**
+         * 期間
+         */
+        "period": string;
+        /**
+         * 今日と過去7日の合計
+         */
+        "allDays": string;
+        /**
+         * 失敗 {n}
+         */
+        "failedSuffix": ParameterizedString<"n">;
+        /**
+         * {n}件の失敗は、相手ごとの一覧に数えきれませんでした。種別ごとの数には含まれています。
+         */
+        "dropped": ParameterizedString<"n">;
+        /**
+         * 相手ごとの一覧は、1日あたり失敗の多い500行までです。省いた行がある日を含むので、一覧の順位と件数は厳密ではありません。
+         */
+        "omitted": string;
+        /**
+         * この期間の配送はありません。
+         */
+        "noDeliveries": string;
+        /**
+         * 種別
+         */
+        "kind": string;
+        /**
+         * 失敗の内訳
+         */
+        "breakdown": string;
+        /**
+         * 失敗した配送（相手ごと）
+         */
+        "failuresByHost": string;
+        /**
+         * この期間に失敗した配送はありません。
+         */
+        "noFailures": string;
+        /**
+         * 分類
+         */
+        "class": string;
+        /**
+         * 件数
+         */
+        "count": string;
+        /**
+         * 数えているのは送った回数で、送り直した配送は送り直すたびに1件と数えます。日付は、各プロセスが30秒ごとに書き込んだ時刻のUTCの日付です。clientErrorは送り直さずに捨てた配送です。特定の種別だけが落ちる相手は、その種別を受け付けていない可能性があります。unknownは種別を記録する前に積まれた配送です。
+         */
+        "note": string;
+    };
     "_federationHealth": {
         /**
          * 配送の健全性を取得できませんでした。この backend が対応していないか、権限がありません。

@@ -68,6 +68,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 			</div>
 		</MkFolder>
 
+		<!-- Elythia: 配送の結果を activity の種別ごとに、日ごとで出す (#3060)。受信側には無い。 -->
+		<XDeliveryActivities v-if="direction === 'deliver'"/>
+
 		<div>
 			<MkInput v-model="hostQuery" :debounce="true">
 				<template #prefix><i class="ti ti-search"></i></template>
@@ -173,6 +176,7 @@ import FormSplit from '@/components/form/split.vue';
 import { i18n } from '@/i18n.js';
 import { misskeyApi } from '@/utility/misskey-api.js';
 import { useMkSelect } from '@/composables/use-mkselect.js';
+import XDeliveryActivities from './federation.health.activities.vue';
 
 // **送信側と受信側で class は完全に別物。** 重なるものは 1 つも無い。
 // 送信は internal/core/deliveryhealth/outcome.go の 6 種、受信は
