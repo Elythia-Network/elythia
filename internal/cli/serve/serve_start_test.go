@@ -43,7 +43,7 @@ func TestServe_StartFailureExitsWithoutSignal(t *testing.T) {
 	assert.Equal(t, 1, code)
 	assert.True(t, h.srv.shutdown, "Shutdown was not called after the start failure")
 	assert.Equal(t, []string{
-		"log:stdout", "config:.config/default.yml", "pid:/run/x.pid", "sentry", "redis", "supervisor",
+		"log:stdout", "config:.config/default.yml", "logging", "pid:/run/x.pid", "sentry", "redis", "supervisor",
 		"redis-close", "sentry-flush", "pid-cleanup",
 	}, h.steps)
 	assert.Contains(t, h.log.String(), "server error")

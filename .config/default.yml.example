@@ -598,6 +598,14 @@ proxyBypassHosts:
 
 # Log settings
 #logging:
+#  # Log output format: "pretty" (default) or "json" (one JSON object per line).
+#  format: pretty
+#  # Minimum level: debug, info (default), warn, error, fatal, or off.
+#  level: info
+#  # Status classes to record in the access log. When `access` is omitted,
+#  # Elythia records every request (upstream records nothing).
+#  access:
+#    statusClasses: ['2xx', '3xx', '4xx', '5xx']
 #  sql:
 #    enableQueryParamLogging: false
 #    disableQueryTruncation: false

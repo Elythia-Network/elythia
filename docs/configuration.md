@@ -316,8 +316,17 @@ Elythia 側のマイグレーションには含めていない。pgroonga 拡張
 
 | キー | 型 | 説明 |
 |---|---|---|
+| `logging.level` | string | 全体の閾値。`debug` / `info` / `warn` / `error` / `fatal` / `off`(何も書かない)。既定は`info`。`MK_LOGGING_LEVEL`で上書きできる (#3089) |
+| `logging.format` | string | `pretty`(既定。1行の`key=value`のテキスト)か`json`(1行1件のJSON)。アクセスログにも掛かる。`MK_LOGGING_FORMAT`で上書きできる (#3089) |
+| `logging.access.statusClasses` | []string | アクセスログに書くstatusの分類(`2xx` / `3xx` / `4xx` / `5xx`)。**`logging.access`を書かないときは全部書く**(本家は何も書かない。[docs/divergence/config.md](divergence/config.md))。書いたとき(`access: {}`や`access: ~`も含む)は本家と同じく、挙げた分類だけを書き、空なら何も書かない。`logging.level`は見ない。環境変数`MK_LOGGING_ACCESS_STATUSCLASSES`(カンマ区切り)は、設定ファイルに`statusClasses`を書いたときだけ効く (#3089) |
 | `logging.sql.disableQueryTruncation` | bool | SQLログのクエリ切り詰めを無効化 |
 | `logging.sql.enableQueryParamLogging` | bool | SQLログにパラメータ値を含める |
+
+`serve`・`dump-routes`・`migrate`・`backup take`・`backup daemon`が読む。値が不正なら起動しない(本家と同じ)。設定を読む前のログ(起動の1行目と、設定を読めなかったとき)は既定(`pretty`・`info`)で書く。本家にある`logging.domains`(ロガーごとの閾値)と`logging.access.bodies`(要求と応答の本文の採取)は効かず、書かれていれば起動時に警告を出す。`domains`はElythiaのロガーに名前が無いため、`bodies`は本文にパスワードやトークンが入るため。ただし本家なら起動を止める値(`domains`の不正なレベル、範囲外の`bodies.maxBytes`、配列でない`statusClasses`)では、Elythiaも起動を止める。同じ設定ファイルをTSへ戻したときに初めて起動しない、ということを避けるため。
+
+**JSONの形は本家と違う。** 一般のログは、Goの`log/slog`のJSONの形(`{"time":…,"level":"INFO","msg":…,<属性を平らに並べる>}`)で書く。本家は`{"timestamp":…,"level":"info","message":…,"loggerName":…,"attributes":{…},…}`で、キーの名前・levelの大文字小文字・属性の入れ子が違う。TSのMisskeyから移ったときは、収集のクエリを直す必要がある。アクセスログは`{"type":"access","timestamp":…,"method":…,"uri":…,"statusCode":…,"durationMs":…}`の形で、名前と時刻の形(UTCのミリ秒)は本家に合わせた。違いは、本家の`route`(ルートの型)の代わりに`uri`(テキストと同じく秘密のパラメータの値を伏せる)を書くことと、本家にある`responseSizeBytes`・`processId`・`isPrimary`・`workerId`が無いこと。
+
+`logging.level`か`logging.format`を書いたときは、GORMのログ(遅いクエリとSQLのエラー)もslogを通して同じ形式と閾値で書く。書かないときは前と同じく、GORMの書式で標準出力へ書く。`backup take`・`backup daemon`も、書いたときだけ、保存先などの警告を同じ形式と閾値で書く(書かないときは前と同じく標準のlogの書式)。`serve`と`dump-routes`では、標準のlogにしか出ないエラー(net/httpの`http: TLS handshake error`など)を、閾値がinfoより上ならその閾値で書く(`warn`で消えないようにするため。`fatal`ではerrorとして流れるので書かない)。
 
 ### バックアップ (`backup.*`)
 
@@ -401,11 +410,11 @@ Elythia 側のマイグレーションには含めていない。pgroonga 拡張
 
 用途別Redisも同様 (例: `MK_REDISFORPUBSUB_HOST`)。
 
-**上表は一部。** `internal/config/config.go` の `bindEnvKeys()` は **96 キー**を
-登録している。内訳は用途別 Redis 5 系統 (`redis` / `redisForPubsub` /
-`redisForJobQueue` / `redisForTimelines` / `redisForReactions`) が各 9、`db.*` が 10、
-`logging.sql.*` が 2、`sentryForBackend.options.{dsn,environment}` が 2、
-`maintenance.*` が 2、残り 35 がトップレベル。全量はその関数を見ること。
+**上表は一部。** `internal/config/config.go` の `bindEnvKeys()` は **100 キー**を
+登録している (関数の中の文字列の数)。内訳は用途別 Redis 5 系統 (`redis` / `redisForPubsub` /
+`redisForJobQueue` / `redisForTimelines` / `redisForReactions`) が各 9、`db.*` が 11、
+`logging.*` が 4 (`level` / `format` / `sql.*` の 2)、`sentryForBackend.options.{dsn,environment}` が 2、
+`maintenance.*` が 2、`workersRelay.*` が 3、残り 33 がトップレベル。全量はその関数を見ること。
 
 **登録の有無で「作れるか」だけが変わる。** Viper は `AutomaticEnv` を有効にしている
 ので、**設定ファイルにそのキーが書かれていれば `MK_` で上書きできる**。`bindEnvKeys()`

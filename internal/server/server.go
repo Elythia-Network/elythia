@@ -701,7 +701,12 @@ func corsMiddleware() echo.MiddlewareFunc {
 // 出力先を引数に取るのはテストと共有するため。`gzipConfig` と同じ意図だが、
 // `RequestLoggerConfig` は `Output` を持たず `LogValuesFunc` の中で自分で書くので
 // writer を渡す形になる。
-func accessLogConfig(out io.Writer) echomw.RequestLoggerConfig {
+//
+// opts は `logging` の設定 (#3089)。`logging.access.statusClasses` で書く応答を絞り、
+// `logging.format: json` なら 1 行 1 件の JSON で書く。`logging.level` は見ない
+// (本家もアクセスログは level と別に statusClasses だけで決める)。
+func accessLogConfig(out io.Writer, opts *config.LoggingOptions) echomw.RequestLoggerConfig {
+	asJSON := opts.LogJSON()
 	return echomw.RequestLoggerConfig{
 		LogMethod:  true,
 		LogStatus:  true,
@@ -716,6 +721,12 @@ func accessLogConfig(out io.Writer) echomw.RequestLoggerConfig {
 		// `c.Request().RequestURI` を読んでも同じだが、フラグと使う値を対応させておく。
 		LogURI: true,
 		LogValuesFunc: func(_ *echo.Context, v echomw.RequestLoggerValues) error {
+			if !opts.AccessLogged(v.Status) {
+				return nil
+			}
+			if asJSON {
+				return writeJSONAccessLog(out, v)
+			}
 			// 旧 `LoggerWithConfig` の
 			// `${time_rfc3339} ${method} ${custom} ${status} ${latency_human}` と
 			// 同じ並び・同じ書式。**時刻は `v.StartTime` ではなく `time.Now()`** —
@@ -731,6 +742,64 @@ func accessLogConfig(out io.Writer) echomw.RequestLoggerConfig {
 			return err
 		},
 	}
+}
+
+// accessLogMiddleware writes the access log to out as cfg's `logging`
+// settings ask (#3089).
+//
+// 設定は accessLogConfig() に集約してテストと共有する (gzipConfig と同じ形)。
+//
+// **エラーを上位へ返さない。** 旧 `LoggerWithConfig` は名前付き戻り値が後続の
+// 代入で上書きされる副作用で handler のエラーを飲んでいた。
+// `RequestLoggerWithConfig` は `return err` するので、そのままだと外側の Sentry
+// middleware が 404 / 405 まで capture し始める — **未認証で誰でも叩ける経路**
+// なので、存在しないパスへ POST を投げるだけで quota を焼ける (`sampleRate` の
+// 既定は 1.0 で全部送る)。`HandleError: true` でレスポンスは確定させたうえで、
+// ここで握って旧挙動に揃える。**飲むこと自体の是非は別途** — 直すなら
+// Sentry 側を「5xx だけ capture」にするのが筋で、この移行の範囲ではない。
+func accessLogMiddleware(out io.Writer, cfg *config.Config) echo.MiddlewareFunc {
+	accessLog := echomw.RequestLoggerWithConfig(accessLogConfig(out, cfg.Logging))
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		logged := accessLog(next)
+		return func(c *echo.Context) error {
+			_ = logged(c)
+			return nil
+		}
+	}
+}
+
+// jsonAccessLog is one access log line in `logging.format: json`.
+//
+// 名前は本家の JSON のアクセスログ (JsonConsoleBackend) に合わせる。本家の route は
+// ルートの型 (`/notes/:id` の形) だが、Elythia はテキストの形式と同じく、秘密を
+// 伏せた URI を書く。
+type jsonAccessLog struct {
+	Type       string  `json:"type"`
+	Timestamp  string  `json:"timestamp"`
+	Method     string  `json:"method"`
+	URI        string  `json:"uri"`
+	StatusCode int     `json:"statusCode"`
+	DurationMs float64 `json:"durationMs"`
+}
+
+// jsonAccessLogTime is the form of JavaScript's toISOString, which upstream
+// uses (UTC, milliseconds).
+const jsonAccessLogTime = "2006-01-02T15:04:05.000Z"
+
+func writeJSONAccessLog(out io.Writer, v echomw.RequestLoggerValues) error {
+	line, err := json.Marshal(jsonAccessLog{
+		Type:       "access",
+		Timestamp:  time.Now().UTC().Format(jsonAccessLogTime),
+		Method:     v.Method,
+		URI:        redact.URI(v.URI),
+		StatusCode: v.Status,
+		DurationMs: float64(v.Latency.Microseconds()) / 1000,
+	})
+	if err != nil {
+		return err
+	}
+	_, err = out.Write(append(line, '\n'))
+	return err
 }
 
 // selfEncodedRoutes are the routes whose handlers negotiate Content-Encoding
@@ -913,24 +982,7 @@ func newServer(cfg *config.Config, db *gorm.DB, redis *cache.RedisClients, plugi
 	// Recover に巻き戻し、5xx の最終整形は echo に任せる。
 	e.Use(mksentry.Middleware(cfg))
 	e.Use(echomw.RequestID())
-	// 設定は accessLogConfig() に集約してテストと共有する (gzipConfig と同じ形)。
-	//
-	// **エラーを上位へ返さない。** 旧 `LoggerWithConfig` は名前付き戻り値が後続の
-	// 代入で上書きされる副作用で handler のエラーを飲んでいた。
-	// `RequestLoggerWithConfig` は `return err` するので、そのままだと外側の Sentry
-	// middleware が 404 / 405 まで capture し始める — **未認証で誰でも叩ける経路**
-	// なので、存在しないパスへ POST を投げるだけで quota を焼ける (`sampleRate` の
-	// 既定は 1.0 で全部送る)。`HandleError: true` でレスポンスは確定させたうえで、
-	// ここで握って旧挙動に揃える。**飲むこと自体の是非は別途** — 直すなら
-	// Sentry 側を「5xx だけ capture」にするのが筋で、この移行の範囲ではない。
-	accessLog := echomw.RequestLoggerWithConfig(accessLogConfig(os.Stdout))
-	e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
-		logged := accessLog(next)
-		return func(c *echo.Context) error {
-			_ = logged(c)
-			return nil
-		}
-	})
+	e.Use(accessLogMiddleware(os.Stdout, cfg))
 	// ここから内側では、GET のルートへ振り分けた HEAD を GET として見せる
 	// (#3925)。アクセスログより内側に置くので、ログには HEAD と出る。
 	e.Use(headRouting.presentAsGET)

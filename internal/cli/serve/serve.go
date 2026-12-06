@@ -24,6 +24,7 @@ import (
 	"github.com/elythia-network/elythia/internal/core/cache"
 	mkdb "github.com/elythia-network/elythia/internal/db"
 	"github.com/elythia-network/elythia/internal/db/pgstat"
+	"github.com/elythia-network/elythia/internal/logsetup"
 	"github.com/elythia-network/elythia/internal/maintenance"
 	"github.com/elythia-network/elythia/internal/maintmode"
 	"github.com/elythia-network/elythia/internal/model"
@@ -62,10 +63,13 @@ type env struct {
 	// setupLogging installs the process-wide slog logger writing to w, routes
 	// go-redis's internal log into it, and returns it.
 	setupLogging func(w io.Writer) *slog.Logger
-	loadConfig   func(path string) (*config.Config, error)
-	writePidFile func(path string) (func(), error)
-	initSentry   func(cfg *config.Config) (func(), error)
-	openDB       func(cfg *config.Config) (*gorm.DB, error)
+	// configureLogging rebuilds the process-wide logger from the loaded
+	// `logging` settings and returns it (#3089).
+	configureLogging func(w io.Writer, opts *config.LoggingOptions) *slog.Logger
+	loadConfig       func(path string) (*config.Config, error)
+	writePidFile     func(path string) (func(), error)
+	initSentry       func(cfg *config.Config) (func(), error)
+	openDB           func(cfg *config.Config) (*gorm.DB, error)
 	// openRedis returns the clients and the function that closes them.
 	openRedis func(cfg *config.Config) (*cache.RedisClients, func(), error)
 	newServer func(cfg *config.Config, db *gorm.DB, redis *cache.RedisClients) (httpServer, error)
@@ -81,13 +85,14 @@ type env struct {
 
 func defaultEnv() env {
 	return env{
-		stdout:       os.Stdout,
-		stderr:       os.Stderr,
-		setupLogging: setupLogging,
-		loadConfig:   config.Load,
-		writePidFile: server.WritePidFile,
-		initSentry:   mksentry.Init,
-		openDB:       model.NewDatabase,
+		stdout:           os.Stdout,
+		stderr:           os.Stderr,
+		setupLogging:     setupLogging,
+		configureLogging: configureLogging,
+		loadConfig:       config.Load,
+		writePidFile:     server.WritePidFile,
+		initSentry:       mksentry.Init,
+		openDB:           model.NewDatabase,
 		openRedis: func(cfg *config.Config) (*cache.RedisClients, func(), error) {
 			c, err := cache.NewRedisClients(cfg)
 			if err != nil {
@@ -209,6 +214,20 @@ func setupLogging(w io.Writer) *slog.Logger {
 	return logger
 }
 
+// configureLogging installs the logger the `logging` settings ask for (#3089)
+// and warns about the upstream keys that have no effect.
+//
+// 設定を読む前のログ (起動の 1 行目と、設定を読めなかったとき) は setupLogging の
+// 既定のロガーで書くしかない。読めたらすぐに作り直す。go-redis の橋渡しは
+// slog.Default へ書くので、作り直した後もそのまま効く。
+func configureLogging(w io.Writer, opts *config.LoggingOptions) *slog.Logger {
+	logger := logsetup.New(w, opts)
+	slog.SetDefault(logger)
+	slog.SetLogLoggerLevel(logsetup.StdlibLevel(opts))
+	logsetup.WarnUnsupported(logger, opts)
+	return logger
+}
+
 // Serve implements "elythia serve": it starts the server and blocks until
 // SIGINT / SIGTERM, then shuts down gracefully. It returns the process exit
 // code: 0 after a signal, non-zero when the server failed to start or stopped
@@ -237,6 +256,7 @@ func serve(e env, args []string) int {
 		log.Error("failed to load config", "error", err)
 		return 1
 	}
+	log = e.configureLogging(e.stdout, cfg.Logging)
 
 	// pidFile が設定されていれば PID を書き込み、終了時に削除する。
 	// 既存ファイルが生存中の他プロセスを指す場合は ErrAlreadyRunning で
@@ -394,6 +414,7 @@ func dumpRoutes(e env, args []string) int {
 		log.Error("failed to load config", "error", err)
 		return 1
 	}
+	log = e.configureLogging(e.stderr, cfg.Logging)
 
 	// pid file と Sentry は初期化しない。同じ config を共有する稼働中の
 	// インスタンスと pid file が衝突するうえ、dump したらすぐ終わるので

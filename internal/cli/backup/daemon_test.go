@@ -350,6 +350,7 @@ func TestNewTakerPingsTheDatabase(t *testing.T) {
 func TestDefaultDaemonEnv(t *testing.T) {
 	e := defaultDaemonEnv()
 	require.NotNil(t, e.openDeps)
+	assert.NotNil(t, e.setLogger, "the configured logger must become the default (#3089)")
 	assert.Equal(t, time.Local, e.location)
 	ctx, cancel := e.signalContext()
 	cancel()

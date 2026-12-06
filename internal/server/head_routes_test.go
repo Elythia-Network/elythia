@@ -109,7 +109,7 @@ func newHeadRoutesFixture(t *testing.T) (*headRoutesFixture, string) {
 	t.Helper()
 	f := &headRoutesFixture{e: echo.New(), log: &lockedBuffer{}, seen: map[string]seenRequest{}}
 	h := installHeadRoutes(f.e)
-	f.e.Use(echomw.RequestLoggerWithConfig(accessLogConfig(f.log)))
+	f.e.Use(echomw.RequestLoggerWithConfig(accessLogConfig(f.log, nil)))
 	f.e.Use(h.presentAsGET)
 
 	e := f.e

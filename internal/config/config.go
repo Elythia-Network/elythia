@@ -173,7 +173,13 @@ type SentryBackendOptions struct {
 
 // LoggingOptions represents logging configuration.
 type LoggingOptions struct {
-	SQL *SQLLoggingOptions `mapstructure:"sql"`
+	// Level and Format mirror upstream `logging.level` / `logging.format`.
+	Level  string `mapstructure:"level"`
+	Format string `mapstructure:"format"`
+	// Domains is read only to warn that per-logger levels are not supported yet.
+	Domains map[string]any     `mapstructure:"domains"`
+	Access  *AccessLogOptions  `mapstructure:"access"`
+	SQL     *SQLLoggingOptions `mapstructure:"sql"`
 }
 
 // SQLLoggingOptions represents SQL logging configuration.
@@ -661,6 +667,12 @@ func Load(configPath string) (*Config, error) {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
 
+	// 環境変数を有効にする前に読む。設定ファイルの値だけを見るため。
+	if err := validateLoggingShape(v); err != nil {
+		return nil, err
+	}
+	accessWritten := loggingAccessWritten(v)
+
 	// 環境変数によるオーバーライド
 	v.SetEnvPrefix("MK")
 	v.SetEnvKeyReplacer(strings.NewReplacer(".", "_"))
@@ -674,6 +686,7 @@ func Load(configPath string) (*Config, error) {
 		return nil, fmt.Errorf("failed to unmarshal config: %w", err)
 	}
 
+	keepWrittenLoggingAccess(&src, accessWritten)
 	return resolve(&src)
 }
 
@@ -722,6 +735,7 @@ func bindEnvKeys(v *viper.Viper) {
 		"enableIpRateLimit",
 		"disableEndpointRateLimits",
 		"mediaProxy",
+		"logging.level", "logging.format",
 		"logging.sql.disableQueryTruncation",
 		"logging.sql.enableQueryParamLogging",
 		"enablePprof",
@@ -904,6 +918,9 @@ func resolve(src *Source) (*Config, error) {
 		return nil, err
 	}
 	if err := validateJobConcurrency(src); err != nil {
+		return nil, err
+	}
+	if err := validateLogging(src.Logging); err != nil {
 		return nil, err
 	}
 

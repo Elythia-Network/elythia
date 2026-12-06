@@ -3484,6 +3484,7 @@ CLAUDE.md の Section 1 / 2 にあった表とツリーを、#3248 でここへ�
 │   ├── bgwork/             # 世代ごとに、投げっぱなしで起動する goroutine を数える箱。世代の停止で上限付きで待ち、待ちの 3/4 で ctx を切る (#3661)
 │   ├── sentry/             # sentry-go の配線
 │   ├── redislog/           # go-redis の内部ロガーを slog へ流す配線
+│   ├── logsetup/           # `logging` の設定 (レベル・形式) からプロセス全体の slog のロガーを作る (#3089)
 │   ├── misc/               # ユーティリティ（ID生成 等。既定は`aidx`、Section 6 参照）
 │   └── testutil/           # テスト用ヘルパー（testcontainers、モック）
 ├── plugin/                 # プラグインが import する公開パッケージ（docs/plugins/）

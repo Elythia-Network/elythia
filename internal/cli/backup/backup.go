@@ -21,6 +21,7 @@ import (
 	"github.com/elythia-network/elythia/internal/backup"
 	"github.com/elythia-network/elythia/internal/cli/cliflag"
 	"github.com/elythia-network/elythia/internal/config"
+	"github.com/elythia-network/elythia/internal/logsetup"
 )
 
 const defaultConfigPath = ".config/default.yml"
@@ -33,6 +34,9 @@ type env struct {
 	runner backup.Runner
 	// dumpConn overrides how pg_dump connects. nil derives it from the config.
 	dumpConn func(*config.Config) (backup.DumpConn, error)
+	// setLogger installs the process-wide slog logger (#3089). Nil leaves it
+	// alone (tests).
+	setLogger func(*slog.Logger)
 }
 
 func defaultEnv() env {
@@ -41,6 +45,7 @@ func defaultEnv() env {
 		stderr:      os.Stderr,
 		openStorage: backup.OpenStorage,
 		runner:      backup.LocalRunner{},
+		setLogger:   slog.SetDefault,
 	}
 }
 
@@ -118,6 +123,15 @@ func take(ctx context.Context, e env, args []string) int {
 	if err != nil {
 		return fail("failed to load config", err)
 	}
+	// 設定を読めたら、logging の設定でロガーを作り直す (#3089)。fail は logger を
+	// 読み直すので、作り直した後の失敗も新しいロガーに書く。
+	logger = logsetup.New(e.stderr, cfg.Logging)
+	// 保存先やサンドボックスの警告は slog の既定のロガーへ書くので、そちらも替える。
+	// logging を書いていなければ、前と同じく替えない (標準の log の書式のまま)。
+	if e.setLogger != nil && cfg.Logging.Configured() {
+		e.setLogger(logger)
+	}
+	logsetup.WarnUnsupported(logger, cfg.Logging)
 	st, err := setup(e, cfg)
 	if err != nil {
 		return fail("failed to open storage", err)
