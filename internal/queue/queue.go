@@ -772,6 +772,8 @@ func (c *Client) Close() error { return c.inner.Close() }
 // task type and starts/stops the worker loop.
 type Server struct {
 	inner driver.Server
+	// cronRuns は cron の job の実行を記録する (#3050)。nil なら記録しない。
+	cronRuns *CronRuns
 }
 
 // ServerConfig is kept for backward compatibility with callers that
@@ -788,9 +790,16 @@ func NewServer(d driver.Driver) *Server {
 }
 
 // Handle registers a handler for the given task type.
+//
+// cron の job は、ここで包んで実行を記録する (#3050)。本体の handler も
+// プラグインの handler もここを通る。
 func (s *Server) Handle(taskType string, handler driver.HandlerFunc) {
-	s.inner.Handle(taskType, handler)
+	s.inner.Handle(taskType, s.cronRuns.wrap(taskType, handler))
 }
+
+// SetCronRuns wires the recorder of the cron job runs (#3050). Call it before
+// any Handle.
+func (s *Server) SetCronRuns(c *CronRuns) { s.cronRuns = c }
 
 // Start launches the worker in the background.
 func (s *Server) Start() error { return s.inner.Start() }

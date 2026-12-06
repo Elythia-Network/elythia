@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elythia-network/elythia/internal/queue"
 	"github.com/elythia-network/elythia/internal/queue/driver"
 	"github.com/elythia-network/elythia/internal/queue/processors"
 	"github.com/stretchr/testify/assert"
@@ -267,4 +268,14 @@ func TestOrphanAttachmentCleanup_DeletesInCandidateOrder(t *testing.T) {
 		Handle(context.Background(), driver.RawTask{}))
 
 	assert.True(t, sort.StringsAreSorted(repo.deleted))
+}
+
+// 消した件数を cron の記録へ報告する (#3050)。
+func TestOrphanAttachmentCleanup_ReportsProcessed(t *testing.T) {
+	repo := &fakeAttachmentCleaner{candidates: []string{"f1", "f2", "f3"}}
+	var asked time.Time
+	ctx, processed := queue.WithProcessedCount(context.Background())
+	require.NoError(t, newAttachmentProcessor(repo, &fakeEphemeral{}, time.Hour, &asked).Handle(ctx, driver.RawTask{}))
+	require.NotNil(t, processed())
+	assert.Equal(t, int64(3), *processed())
 }

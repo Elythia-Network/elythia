@@ -1013,6 +1013,13 @@
 			},
 			"meta": {}
 		},
+		"admin/queue/cron-jobs": {
+			"paramDef": {
+				"type": "object",
+				"properties": {}
+			},
+			"meta": {}
+		},
 		"admin/roles/assignment-show": {
 			"paramDef": {
 				"type": "object",

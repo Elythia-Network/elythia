@@ -47,7 +47,7 @@ func (p *ChunkedUploadGCProcessor) Handle(ctx context.Context, _ driver.Task) er
 		slog.Warn("chunkedUploadGc: reclaim failed", "err", err)
 		return err
 	}
-	if n > 0 {
+	if counted(ctx, n) {
 		slog.Info("chunkedUploadGc: reclaimed expired sessions", "count", n)
 	}
 	return nil

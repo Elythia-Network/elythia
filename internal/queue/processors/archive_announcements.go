@@ -64,7 +64,7 @@ func (p *ArchiveAnnouncementsProcessor) Handle(ctx context.Context, t driver.Tas
 	if atStartup(t) {
 		return p.RunAtStartup(ctx)
 	}
-	return p.archive(p.clock())
+	return p.archive(ctx, p.clock())
 }
 
 // atStartup reports whether t is the job put at startup (payload
@@ -80,12 +80,12 @@ func atStartup(t driver.Task) bool {
 	return json.Unmarshal(t.Payload(), &p) == nil && p.AtStartup
 }
 
-func (p *ArchiveAnnouncementsProcessor) archive(now time.Time) error {
+func (p *ArchiveAnnouncementsProcessor) archive(ctx context.Context, now time.Time) error {
 	n, err := p.repo.ArchiveExpired(now)
 	if err != nil {
 		return fmt.Errorf("archiveAnnouncements: archive: %w", err)
 	}
-	if n > 0 {
+	if counted(ctx, n) {
 		slog.Info("archiveAnnouncements: archived announcements", "count", n)
 	}
 	return nil
@@ -98,12 +98,12 @@ func (p *ArchiveAnnouncementsProcessor) archive(now time.Time) error {
 // 本家 AnnouncementService.onModuleInit (Redis のジョブが失われても予約を復元
 // する) と同じ役目。複数のプロセスが同時に流しても、落とす UPDATE は一度しか
 // 効かず、積むジョブは queue 側で重ならない。
-func (p *ArchiveAnnouncementsProcessor) RunAtStartup(_ context.Context) error {
+func (p *ArchiveAnnouncementsProcessor) RunAtStartup(ctx context.Context) error {
 	if p.repo == nil {
 		return nil
 	}
 	now := p.clock()
-	if err := p.archive(now); err != nil {
+	if err := p.archive(ctx, now); err != nil {
 		return err
 	}
 	if p.scheduler == nil {

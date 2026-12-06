@@ -54,7 +54,7 @@ func (p *CheckExpiredMutingsProcessor) SetRelationReloadPublisher(pub RelationRe
 }
 
 // Handle implements the driver handler contract.
-func (p *CheckExpiredMutingsProcessor) Handle(_ context.Context, _ driver.Task) error {
+func (p *CheckExpiredMutingsProcessor) Handle(ctx context.Context, _ driver.Task) error {
 	now := time.Now()
 	// 失敗しても nil を返して success 扱い。MaxRetry(0) で retry させない方針で、
 	// 次回 cron (5 分後) を待てば自然に再 prune される。
@@ -73,7 +73,7 @@ func (p *CheckExpiredMutingsProcessor) Handle(_ context.Context, _ driver.Task) 
 			slog.Warn("checkExpiredMutings: prune failed", "kind", kind, "err", err)
 			return
 		}
-		if len(owners) > 0 {
+		if counted(ctx, len(owners)) {
 			slog.Info("checkExpiredMutings: pruned expired mutings", "kind", kind, "count", len(owners))
 		}
 		for _, id := range owners {

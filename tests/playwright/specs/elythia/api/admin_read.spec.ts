@@ -65,6 +65,15 @@ test.describe('admin: the Elythia endpoints that read answer as declared', () =>
     expect(((await both.json()) as { error: { code: string } }).error.code).toBe('BOTH_HOST_AND_IP');
   });
 
+  // 定期処理の一覧と最後の実行 (#3050)。このスタックは spec の準備で Redis を FLUSHDB するので、
+  // cron の一覧 (と mkq の cron の登録) が消えて空のことが多い。宣言との照合だけを見る
+  test('the periodic jobs', async ({ request }) => {
+    const { token } = rootFixture();
+    const report = await callWithRows<{ timeZone: string; jobs: unknown[] }>(request, 'admin/queue/cron-jobs', { i: token });
+    expect(typeof report.timeZone).toBe('string');
+    expect(Array.isArray(report.jobs)).toBe(true);
+  });
+
   // 外向きの通信の経路の状態と件数 (#4358)。件数はほかの spec の外向きの要求で増え減りする
   // ので、宣言で照合する。このスタックは中継 Worker を使っていない
   test('the outbound routes and request counts', async ({ request }) => {

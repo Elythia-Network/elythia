@@ -674,6 +674,51 @@ export type OutboundStatus = {
 	days: OutboundDay[];
 };
 
+/** The last run of a cron job (#3050). */
+export type CronJobRun = {
+	startedAt: string;
+	/** `null` while the run is in progress (or when the process stopped during it). */
+	finishedAt: string | null;
+	/** 0 while the run is in progress. */
+	durationMs: number;
+	/** `aborted` is a run whose context was canceled (the process stopped, the workers were scaled down, or the job lost its lock); not counted as a failure. */
+	result: 'running' | 'success' | 'failure' | 'aborted';
+	/** The error of a failed run, shortened. */
+	error: string | null;
+	/** What the job reported it did (rows deleted, items sent). `null` when the job does not report a count. */
+	processed: number | null;
+	/** When the last successful run finished. */
+	lastSuccessAt: string | null;
+	/** When the last run that reported a positive count finished. */
+	lastActiveAt: string | null;
+};
+
+/** A registered cron job (#3050). */
+export type CronJob = {
+	taskType: string;
+	/** The plugin that registered the job, or `null` for a built-in job. */
+	plugin: string | null;
+	/** The cron expression, read in `timeZone`. */
+	cron: string;
+	/** When this expression was first registered. */
+	registeredAt: string;
+	/** `null` when the expression cannot be read. */
+	nextRunAt: string | null;
+	/** The job has not started for two scheduled runs since it last started (or since it was registered). */
+	stale: boolean;
+	/** The last finished run failed. */
+	failed: boolean;
+	/** `null` when the job has not run since it was registered. */
+	last: CronJobRun | null;
+};
+
+/** What `admin/queue/cron-jobs` returns (#3050). */
+export type CronJobsReport = {
+	/** The time zone the cron expressions are read in. */
+	timeZone: string;
+	jobs: CronJob[];
+};
+
 /** A goneSuspended instance and the follow relations left with it. */
 export type GoneInstance = {
 	host: string;

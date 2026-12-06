@@ -8,13 +8,13 @@
 - mk-go implemented (TS の subset): **446**
 - mk-go coverage of TS: **100.0%**
 - TS only (mk-go 未実装): **0**
-- mk-go only (TS spec 外): **124**
+- mk-go only (TS spec 外): **125**
 
 ## TS 側に存在するが mk-go で未実装 (0)
 
 (なし)
 
-## mk-go 側にしかない endpoint (124)
+## mk-go 側にしかない endpoint (125)
 
 ### GET variant 追加 (25)
 
@@ -70,7 +70,7 @@ yojo-art/cherrypick 由来の federated chat 拡張 endpoint。Misskey TS 本家
 | POST | `/api/chat/rooms/unmute` |
 | POST | `/api/chat/unread-count` |
 
-### その他 mk-go 独自 / alias (84)
+### その他 mk-go 独自 / alias (85)
 
 上記カテゴリに当てはまらない mk-go 独自 endpoint。backward-compat shim や alias を含む。
 
@@ -121,6 +121,7 @@ yojo-art/cherrypick 由来の federated chat 拡張 endpoint。Misskey TS 本家
 | POST | `/api/admin/ip/related-accounts` |
 | POST | `/api/admin/outbound/relay/update` |
 | POST | `/api/admin/outbound/status` |
+| POST | `/api/admin/queue/cron-jobs` |
 | POST | `/api/admin/roles/assignment-show` |
 | POST | `/api/admin/self-check` |
 | POST | `/api/admin/server-metrics` |

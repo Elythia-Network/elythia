@@ -324,14 +324,20 @@ func (s *Server) wireAdmin(d adminDeps) (*apiadmin.Handler, *emojiapplication.Se
 	// `elythia doctor` の担当で、あちらは同梱ファイルを数えられる)。
 	adminHandler.SetDatabaseHealth(dbHealth)
 	if s.selfCheckRunner == nil {
-		s.selfCheckRunner = &selfCheckAdapter{
-			checker: selfcheck.NewChecker(s.config.URL),
-			deps: selfcheck.LocalDeps{DB: s.db, Redis: s.redis.Default, DBHealth: dbHealth.Report,
-				// doctor と同じく pg_stat_statements の食い違いを見る (#3909)。
-				PgStatStatements: func(ctx context.Context) (pgstat.State, error) { return pgstat.Inspect(ctx, s.db) }},
+		deps := selfcheck.LocalDeps{DB: s.db, Redis: s.redis.Default, DBHealth: dbHealth.Report,
+			// doctor と同じく pg_stat_statements の食い違いを見る (#3909)。
+			PgStatStatements: func(ctx context.Context) (pgstat.State, error) { return pgstat.Inspect(ctx, s.db) }}
+		// 定期処理の記録 (#3050)。Redis が無い構成では skip になる。
+		if s.cronRunStore != nil {
+			deps.CronJobs = s.cronRunStore.List
 		}
+		s.selfCheckRunner = &selfCheckAdapter{checker: selfcheck.NewChecker(s.config.URL), deps: deps}
 	}
 	adminHandler.SetSelfCheckRunner(s.selfCheckRunner)
+	// 定期処理の記録 (#3050)。Redis が無い構成では渡さず、空の一覧を返す。
+	if s.cronRunStore != nil {
+		adminHandler.SetCronJobLister(s.cronRunStore)
+	}
 	// 連合先との疎通の診断 (#3055)。**通信は SSRF-safe な outboundClient だけ**で、
 	// 上の self-check の client (ガード無し) とは繋がない。自ホストは断る。
 	if s.remoteChecker == nil {

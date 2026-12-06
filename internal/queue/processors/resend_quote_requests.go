@@ -60,7 +60,7 @@ func (p *ResendQuoteRequestsProcessor) Handle(ctx context.Context, t driver.Task
 		return p.RunAtStartup(ctx)
 	}
 	p.requeueIfEarly(t)
-	return p.resendDue()
+	return p.resendDue(ctx)
 }
 
 // requeueIfEarly puts the job of the slot again at its due time when t ran
@@ -95,12 +95,12 @@ func (p *ResendQuoteRequestsProcessor) requeueIfEarly(t driver.Task) {
 	}
 }
 
-func (p *ResendQuoteRequestsProcessor) resendDue() error {
+func (p *ResendQuoteRequestsProcessor) resendDue(ctx context.Context) error {
 	n, err := p.resender.ResendPending(p.now())
 	if err != nil {
 		return fmt.Errorf("resendQuoteRequests: %w", err)
 	}
-	if n > 0 {
+	if counted(ctx, n) {
 		slog.Info("resendQuoteRequests: sent", "count", n)
 	}
 	return nil
@@ -116,8 +116,8 @@ func (p *ResendQuoteRequestsProcessor) resendDue() error {
 // 期限の来た分が失敗しても、まだ来ていない予定の積み直しは流す (#3994 の敵対的
 // レビュー)。毎回取り分けに失敗する行が 1 つあるだけで積み直しが止まらないように、
 // 両方を流してから両方の失敗を返す。
-func (p *ResendQuoteRequestsProcessor) RunAtStartup(_ context.Context) error {
-	dueErr := p.resendDue()
+func (p *ResendQuoteRequestsProcessor) RunAtStartup(ctx context.Context) error {
+	dueErr := p.resendDue(ctx)
 	var upErr error
 	if _, err := p.resender.ScheduleUpcomingResends(p.now()); err != nil {
 		upErr = fmt.Errorf("resendQuoteRequests: %w", err)
