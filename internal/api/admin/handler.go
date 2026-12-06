@@ -191,6 +191,8 @@ type Handler struct {
 	// deliveryHealth は admin/federation/delivery-health の集計元 (#2461)。
 	// 未配線なら空の結果を返す (機能が無効なだけで、エラーではない)。
 	deliveryHealth DeliveryHealthProvider
+	// deliveryKinds は admin/federation/delivery-activities の集計元 (#3060)。
+	deliveryKinds DeliveryKindProvider
 	// inboxHealth は admin/federation/inbox-health の集計元 (#2471)。
 	inboxHealth DeliveryHealthProvider
 	// deliveryBreaker は落ちた配送先へのブレーカー (#3048)。nil なら一覧は空で、

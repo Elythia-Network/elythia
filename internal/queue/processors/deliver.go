@@ -531,6 +531,8 @@ type attempt struct {
 	ctx     context.Context
 	host    string
 	started time.Time
+	// kind は配送した activity の種別 (#3060)。
+	kind string
 	// breakerState は Check の時点でこのホストにブレーカーの状態があったか。
 	// 無ければ成功のたびに Redis を叩かずに済む。
 	breakerState bool
@@ -566,6 +568,7 @@ func (p *DeliverProcessor) recordAttempt(a attempt, class deliveryhealth.Outcome
 			Status:  status,
 			Latency: time.Since(a.started),
 			Err:     errMsg,
+			Kind:    a.kind,
 		})
 	}
 	if p.breaker == nil {
@@ -637,7 +640,11 @@ func (p *DeliverProcessor) Handle(ctx context.Context, t driver.Task) error {
 	// 状態なので、生成側で止めると閉じたときに配送が復活しない。ジョブは作り、
 	// 取り出したときに判断する。Delete も同じ扱いにする (相手が落ちている間は、
 	// 迂回させても届かない)。
-	a := attempt{ctx: ctx, host: host}
+	kind := payload.ActivityKind
+	if kind == "" {
+		kind = activitypub.ActivityKindUnknown
+	}
+	a := attempt{ctx: ctx, host: host, kind: kind}
 	if p.breaker != nil && host != "" {
 		// Ed25519 の degrade の印は、ブレーカーの判定と同じ 1 往復で読む (#4221。
 		// 以前は別々に Redis へ聞いていた)。印を書くのは SetRedis の client なので、

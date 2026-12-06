@@ -91,6 +91,7 @@ func TestDeliverProcessor_JobKeyCoversEveryField(t *testing.T) {
 		"Body":           "Digest が本文を表す",
 		"KeyPEM":         "新しい job には詰めない (鍵は SignerUserID から引く)",
 		"Ed25519PrivPEM": "新しい job には詰めない (鍵は SignerUserID から引く)",
+		"ActivityKind":   "本文から決まる (Digest が本文を表す)。集計にだけ使う (#3060)",
 	}
 	base := makePayload(t)
 	base.KeyPEM = ""

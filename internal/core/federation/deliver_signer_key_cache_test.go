@@ -113,3 +113,17 @@ func TestDeliverActivity_JobsCarryBodyDigest(t *testing.T) {
 		assert.Equal(t, activitypub.SHA256Digest(body), p.Digest, p.Inbox)
 	}
 }
+
+// TestDeliverActivity_JobsCarryActivityKind pins #3060: every job of one
+// activity carries the kind of its body, so the worker does not parse it.
+func TestDeliverActivity_JobsCarryActivityKind(t *testing.T) {
+	svc, enq, userRepo, _, keypairRepo := newDeliverService(t)
+	installLocalSigner(t, userRepo, keypairRepo)
+	body := []byte(`{"type":"Update","id":"https://example.com/notes/1/u","object":{"type":"Note"}}`)
+
+	require.NoError(t, svc.DeliverActivity("alice", body, []string{"https://a.example/inbox", "https://b.example/inbox"}))
+	require.Len(t, enq.calls, 2)
+	for _, p := range enq.calls {
+		assert.Equal(t, "Update/Note", p.ActivityKind, p.Inbox)
+	}
+}

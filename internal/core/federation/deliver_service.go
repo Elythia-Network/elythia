@@ -317,6 +317,9 @@ func (s *DeliverService) deliverUsable(signerUserID string, body []byte, inboxes
 	// 一度ブロックを照合していた)。
 	// 本文の Digest は activity ごとに 1 回だけ計算し、job に持たせる (#4221)。
 	digest := activitypub.SHA256Digest(body)
+	// 配送の結果を activity の種別ごとに数える (#3060)。種別も activity ごとに
+	// 1 回だけ取り、job に持たせる。
+	kind := activitypub.ActivityKind(body)
 	payloads := make([]queue.DeliverPayload, 0, len(inboxes))
 	for _, inbox := range inboxes {
 		isShared := sharedInboxes[inbox] ||
@@ -336,6 +339,7 @@ func (s *DeliverService) deliverUsable(signerUserID string, body []byte, inboxes
 			IsSharedInbox: isShared,
 			SignerUserID:  signerUserID,
 			Digest:        digest,
+			ActivityKind:  kind,
 		}
 		if !notAfter.IsZero() {
 			payload.NotAfter = notAfter.UnixMilli()

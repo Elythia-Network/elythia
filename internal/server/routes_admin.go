@@ -210,6 +210,9 @@ func registerAdminRoutes(api apiRoutes, adminHandler *apiadmin.Handler, announce
 	// mk-go 独自 (#2471)。送信側と同じ scope を再利用する。
 	api.POST("/admin/federation/inbox-health", adminHandler.FederationInboxHealth, middleware.RequireModerator(roleService), middleware.RequireScope("read:admin:server-info"))
 	api.POST("/admin/federation/delivery-health", adminHandler.FederationDeliveryHealth, middleware.RequireModerator(roleService), middleware.RequireScope("read:admin:server-info"))
+	// Elythia 独自 (#3060)。配送の結果を activity の種別ごとに日ごとで返す。
+	// delivery-health と同じ観測なので、同じ権限と scope にする。
+	api.POST("/admin/federation/delivery-activities", adminHandler.FederationDeliveryActivities, middleware.RequireModerator(roleService), middleware.RequireScope("read:admin:server-info"))
 	// mk-go 独自 (#3055)。指定したホストとの疎通を 1 回だけ検査する。相手へ GET を
 	// 送るだけで状態を変えないので、観測系と同じ scope。
 	api.POST("/admin/federation/check-host", adminHandler.FederationCheckHost, middleware.RequireModerator(roleService), middleware.RequireScope("read:admin:server-info"))

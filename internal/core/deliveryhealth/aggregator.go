@@ -64,7 +64,30 @@ type Aggregator struct {
 	// evicted は上限超過で捨てたホスト数の累計。運用者が上限の妥当性を
 	// 判断できるよう外へ出す。
 	evicted int64
+	// kinds は種別ごとの数 (#3060)。Drain とは別に DrainKinds で取り出す。
+	kinds map[KindKey]int64
+	// hostKindCells は kinds のうち相手ごとの行の数。
+	hostKindCells int
+	// kindsDropped は前回の DrainKinds の後に、相手ごとの行が maxKindCells に
+	// 達して内訳に数えられなかった失敗の数。
+	kindsDropped int64
 }
+
+// KindKey is one cell of the per-kind delivery counts (#3060). Host is empty
+// for the totals of every host.
+type KindKey struct {
+	Host  string
+	Kind  string
+	Class OutcomeClass
+}
+
+// maxKindCells bounds the per-host failure cells kept between two flushes.
+//
+// 失敗はホスト x 種別 x 分類、全体は種別 x 分類で持つ。全体は種別 (十数個) x
+// 分類 (6) で 100 に満たないので上限を置かない。失敗のホストは通常は少ないが、
+// 上限が無いと、多数のホストへの配送が一斉に失敗したときに 1 回の書き込みが
+// 大きくなる。超えた分は相手ごとの内訳から捨てて数を残す (全体には数える)。
+const maxKindCells = 4096
 
 // DefaultMaxHosts bounds the in-memory host table.
 const DefaultMaxHosts = 2048
@@ -105,6 +128,17 @@ func (a *Aggregator) Record(host string, o Outcome) {
 	}
 	c.byClass[o.Class]++
 	c.latency[latencyBucketIndex(o.Latency)]++
+	if o.Kind != "" {
+		if a.kinds == nil {
+			a.kinds = make(map[KindKey]int64)
+		}
+		// 全体の行は種別 x 分類で、もともと数が限られるので上限の外に置く。
+		// 上限に当たったときに欠けるのは、相手ごとの内訳だけにする。
+		a.kinds[KindKey{Kind: o.Kind, Class: o.Class}]++
+		if !a.succeeded(o.Class) {
+			a.addHostKindLocked(KindKey{Host: host, Kind: o.Kind, Class: o.Class})
+		}
+	}
 	if !a.succeeded(o.Class) {
 		c.last = &LastError{
 			At:      jsdate.NewTime(a.clock().UTC()),
@@ -147,6 +181,31 @@ func (a *Aggregator) Drain() []Delta {
 	}
 	a.hosts.Purge()
 	return out
+}
+
+func (a *Aggregator) addHostKindLocked(k KindKey) {
+	if _, ok := a.kinds[k]; !ok {
+		if a.hostKindCells >= maxKindCells {
+			a.kindsDropped++
+			return
+		}
+		a.hostKindCells++
+	}
+	a.kinds[k]++
+}
+
+// DrainKinds returns the per-kind counts since the previous call, and how
+// many counts were dropped for exceeding maxKindCells, and resets both
+// (#3060). The returned map belongs to the caller.
+//
+// 捨てた数もここで渡して Redis に書く。プロセスのメモリに置くと、Web と queue
+// を分けた構成 (#2459) では、画面を返す Web ノードからは常に 0 に見える。
+func (a *Aggregator) DrainKinds() (map[KindKey]int64, int64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	m, dropped := a.kinds, a.kindsDropped
+	a.kinds, a.kindsDropped, a.hostKindCells = nil, 0, 0
+	return m, dropped
 }
 
 // SetSucceeded overrides the success predicate (受信側で使う、#2471)。

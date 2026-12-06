@@ -84,8 +84,8 @@ var cacheEntries = map[string]cacheEntry{
 		[]string{"cached", "clock", "db", "gen", "group", "mu", "readFn", "replicas"}, map[string]string{
 			"group": "実行中の読み込みをまとめるsingleflight。鍵に世代の番号を含める(4.4)",
 		}},
-	"internal/core/deliveryhealth.Aggregator": {kindWriteBuffer, "配送の結果の集計を溜め、DrainでRedisへまとめて出す。捨てると集計を失う",
-		[]string{"clock", "evicted", "hosts", "mu", "succeeded"}, nil},
+	"internal/core/deliveryhealth.Aggregator": {kindWriteBuffer, "配送の結果の集計を溜め、DrainでRedisへまとめて出す。activityの種別ごとの数(#3060)もDrainKindsで出す。捨てると集計を失う",
+		[]string{"clock", "evicted", "hostKindCells", "hosts", "kinds", "kindsDropped", "mu", "succeeded"}, nil},
 	"internal/core/deliveryhealth.Service": {kindNotCache, "Redisへ出すgoroutineの起動と停止を守るlock",
 		[]string{"agg", "cancel", "interval", "mu", "store", "wg"}, nil},
 	"internal/core/drive.MetaStorage": {kindFollowsRegistered, "使うたびにmeta(登録済みのcachedMeta)を読み、オブジェクトストレージの設定から作った鍵が変わったときだけbackendを作り直すので、metaを捨てれば追従する(4.4)",

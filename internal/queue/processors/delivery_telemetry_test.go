@@ -96,3 +96,30 @@ func TestDeliverTelemetry_UnwiredDoesNotBreakDelivery(t *testing.T) {
 
 	require.NoError(t, p.Handle(context.Background(), makeTask(t, makePayload(t))))
 }
+
+// 配送の結果に、job が持つ activity の種別を添える。種別を持たない古い job は
+// unknown と数える (#3060)。
+func TestDeliverTelemetry_RecordsActivityKind(t *testing.T) {
+	cases := map[string]struct {
+		kind string
+		want string
+	}{
+		"kind from the job":   {"Update/Note", "Update/Note"},
+		"job before the kind": {"", "unknown"},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			signer := &stubSigner{resp: okResponse(http.StatusBadRequest)}
+			p := processors.NewDeliverProcessor(signer, nil, nil, nil, nil, nil)
+			tel := &recordingTelemetry{}
+			p.SetDeliveryTelemetry(tel)
+			payload := makePayload(t)
+			payload.ActivityKind = tc.kind
+
+			_ = p.Handle(context.Background(), makeTask(t, payload))
+
+			require.Len(t, tel.outcomes, 1)
+			assert.Equal(t, tc.want, tel.outcomes[0].Kind)
+		})
+	}
+}

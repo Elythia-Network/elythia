@@ -606,6 +606,13 @@
 			},
 			"meta": {}
 		},
+		"admin/federation/delivery-activities": {
+			"paramDef": {
+				"type": "object",
+				"properties": {}
+			},
+			"meta": {}
+		},
 		"admin/federation/delivery-health": {
 			"paramDef": {
 				"type": "object",

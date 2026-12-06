@@ -59,6 +59,9 @@ type Outcome struct {
 	// Err は transport 失敗時の要約。任意長の文字列がそのまま Redis と
 	// admin API へ流れるので、記録側で切り詰める。
 	Err string
+	// Kind is the kind of the delivered activity (activitypub.ActivityKind),
+	// counted per day by kind (#3060). 空なら種別ごとには数えない (受信側)。
+	Kind string
 }
 
 // maxErrMessageLen bounds the stored error string. エラー文字列には相手の
