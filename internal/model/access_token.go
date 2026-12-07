@@ -27,3 +27,14 @@ type AccessToken struct {
 }
 
 func (AccessToken) TableName() string { return "access_token" }
+
+// AccessTokenAppGroup is one row of repository.AccessTokenRepository.SummarizeByApp (#3065). It is not a table.
+type AccessTokenAppGroup struct {
+	// AppID is nil for the tokens without an app, grouped by Name.
+	AppID *string `gorm:"column:appId"`
+	// Name is the app's name, or the token name for the tokens without an app.
+	Name       *string    `gorm:"column:name"`
+	Tokens     int64      `gorm:"column:tokens"`
+	Users      int64      `gorm:"column:users"`
+	LastUsedAt *time.Time `gorm:"column:lastUsedAt"`
+}

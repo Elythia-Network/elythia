@@ -51,7 +51,20 @@ type AccessTokenRepository interface {
 	// TouchLastUsedAt sets lastUsedAt of each token id to the given time, in
 	// one statement. A newer value already stored is kept (#3065).
 	TouchLastUsedAt(at map[string]time.Time) error
+	// SummarizeByApp counts tokens per app for admin/access-tokens/apps
+	// (#3065): per appId, and per token name for tokens without an app (MiAuth
+	// and OAuth). It returns at most limit groups, most tokens first, and the
+	// number of all groups and tokens.
+	SummarizeByApp(limit int) (groups []AccessTokenAppGroup, totalGroups, totalTokens int64, err error)
+	// ListAdminScoped lists the tokens holding a read:admin:* or write:admin:*
+	// permission, newest first, before untilID when it is not empty (#3065).
+	ListAdminScoped(limit int, untilID string) ([]*model.AccessToken, error)
 }
+
+// AccessTokenAppGroup is one row of AccessTokenRepository.SummarizeByApp.
+// 型は model に置く (testutil のモックが repository を import すると、repository の
+// テストと循環する)。
+type AccessTokenAppGroup = model.AccessTokenAppGroup
 
 type accessTokenRepository struct {
 	db *gorm.DB
@@ -197,4 +210,49 @@ FROM (
   FOR UPDATE OF a SKIP LOCKED
 ) AS s
 WHERE t."id" = s."id"`, pgarray.StringArray(ids), times).Error
+}
+
+// accessTokenGroupSQL groups access_token by app, and by token name for the
+// tokens without an app. app の行が消えていても appId でまとめる (名前は null)。
+const accessTokenGroupSQL = `SELECT t."appId" AS "appId",
+  CASE WHEN t."appId" IS NULL THEN t."name" ELSE a."name" END AS "name",
+  count(*) AS "tokens", count(DISTINCT t."userId") AS "users", max(t."lastUsedAt") AS "lastUsedAt"
+FROM "access_token" AS t LEFT JOIN "app" AS a ON a."id" = t."appId"
+GROUP BY 1, 2`
+
+func (r *accessTokenRepository) SummarizeByApp(limit int) ([]AccessTokenAppGroup, int64, int64, error) {
+	var rows []struct {
+		model.AccessTokenAppGroup
+		TotalGroups int64 `gorm:"column:totalGroups"`
+		TotalTokens int64 `gorm:"column:totalTokens"`
+	}
+	// 全体の数は window 関数で同じ文の中で数える。別の文で数えると、間に発行や削除が
+	// あったときに、一覧と全体の数がずれる (window は LIMIT より前に評価される)。
+	err := r.db.Raw(`SELECT g.*, count(*) OVER () AS "totalGroups", sum(g."tokens") OVER () AS "totalTokens"
+FROM (`+accessTokenGroupSQL+`) AS g
+ORDER BY g."tokens" DESC, g."name" NULLS LAST, g."appId" NULLS LAST
+LIMIT ?`, limit).Scan(&rows).Error
+	if err != nil {
+		return nil, 0, 0, err
+	}
+	groups := make([]AccessTokenAppGroup, 0, len(rows))
+	var totalGroups, totalTokens int64
+	for _, row := range rows {
+		groups = append(groups, row.AccessTokenAppGroup)
+		totalGroups, totalTokens = row.TotalGroups, row.TotalTokens
+	}
+	return groups, totalGroups, totalTokens, nil
+}
+
+func (r *accessTokenRepository) ListAdminScoped(limit int, untilID string) ([]*model.AccessToken, error) {
+	var tokens []*model.AccessToken
+	// 権限で絞る index は無いので全件を見る。管理者が開いたときだけ走る読み出しで、
+	// access_token は利用者あたり数件の表なので、そのまま読む。
+	q := r.db.Preload("App").
+		Where(`EXISTS (SELECT 1 FROM unnest("access_token"."permission") AS p WHERE p LIKE 'read:admin:%' OR p LIKE 'write:admin:%')`)
+	if untilID != "" {
+		q = q.Where(`"access_token"."id" < ?`, untilID)
+	}
+	err := q.Order(`"access_token"."id" DESC`).Limit(limit).Find(&tokens).Error
+	return tokens, err
 }

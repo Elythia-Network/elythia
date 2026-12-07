@@ -1,6 +1,8 @@
 package repository
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -172,4 +174,154 @@ func TestAccessTokenRepository_TouchLastUsedAtSkipsLockedRows(t *testing.T) {
 	locked, err := repo.FindByID("at_touch_locked")
 	require.NoError(t, err)
 	assert.Nil(t, locked.LastUsedAt)
+}
+
+// アプリごとに数え、appId の無いトークンは名前ごとにまとめる (#3065)。
+func TestAccessTokenRepository_SummarizeByApp(t *testing.T) {
+	repo := NewAccessTokenRepository(testDB)
+	u1 := insertTestUser(t, "u_atsum_1", "tokensum1")
+	defer cleanupUser(t, u1.ID)
+	u2 := insertTestUser(t, "u_atsum_2", "tokensum2")
+	defer cleanupUser(t, u2.ID)
+	require.NoError(t, testDB.Create(&model.App{ID: "app_atsum", Secret: "secret_atsum", Name: "SumApp", Permission: model.StringArray{}}).Error)
+	t.Cleanup(func() { testDB.Exec(`DELETE FROM "app" WHERE id = ?`, "app_atsum") })
+	older := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	newer := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
+	appID := "app_atsum"
+	miauth := "SumMiAuthTool"
+	mk := func(id string, user *model.User, app, name *string, lastUsed *time.Time) {
+		t.Helper()
+		require.NoError(t, testDB.Create(&model.AccessToken{ID: id, Token: "raw_" + id, Hash: "hash_" + id, UserID: user.ID, AppID: app, Name: name, LastUsedAt: lastUsed}).Error)
+		t.Cleanup(func() { testDB.Exec(`DELETE FROM "access_token" WHERE id = ?`, id) })
+	}
+	before, beforeGroups, beforeTokens, err := repo.SummarizeByApp(10000)
+	require.NoError(t, err)
+	mk("at_sum_a1", u1, &appID, nil, &older)
+	mk("at_sum_a2", u1, &appID, nil, &newer)
+	mk("at_sum_a3", u2, &appID, nil, nil)
+	mk("at_sum_m1", u1, nil, &miauth, nil)
+	mk("at_sum_m2", u2, nil, &miauth, &older)
+
+	groups, totalGroups, totalTokens, err := repo.SummarizeByApp(10000)
+	require.NoError(t, err)
+	assert.Equal(t, beforeGroups+2, totalGroups)
+	assert.Equal(t, beforeTokens+5, totalTokens)
+	assert.Len(t, groups, len(before)+2)
+	var app, mi *AccessTokenAppGroup
+	for i := range groups {
+		g := &groups[i]
+		if g.AppID != nil && *g.AppID == appID {
+			app = g
+		}
+		if g.AppID == nil && g.Name != nil && *g.Name == miauth {
+			mi = g
+		}
+	}
+	require.NotNil(t, app)
+	require.NotNil(t, mi)
+	assert.Equal(t, "SumApp", *app.Name, "the app's name, not the token's")
+	assert.EqualValues(t, 3, app.Tokens)
+	assert.EqualValues(t, 2, app.Users)
+	require.NotNil(t, app.LastUsedAt)
+	assert.True(t, newer.Equal(*app.LastUsedAt))
+	assert.EqualValues(t, 2, mi.Tokens)
+	assert.EqualValues(t, 2, mi.Users)
+	require.NotNil(t, mi.LastUsedAt)
+	assert.True(t, older.Equal(*mi.LastUsedAt))
+
+	// 多い順に limit まで。
+	top, topGroups, topTokens, err := repo.SummarizeByApp(1)
+	require.NoError(t, err)
+	require.Len(t, top, 1)
+	assert.Equal(t, totalGroups, topGroups, "the totals count every group, not only the returned ones")
+	assert.Equal(t, totalTokens, topTokens)
+}
+
+// 数の多い順に並べ、同じ数なら名前の順 (名前の無いものは後ろ)、次に appId の順にする (#3065)。
+func TestAccessTokenRepository_SummarizeByAppOrder(t *testing.T) {
+	repo := NewAccessTokenRepository(testDB)
+	user := insertTestUser(t, "u_atord_1", "tokenord")
+	defer cleanupUser(t, user.ID)
+	n := 0
+	mk := func(app, name *string) {
+		t.Helper()
+		n++
+		id := fmt.Sprintf("at_ord_%02d", n)
+		require.NoError(t, testDB.Create(&model.AccessToken{ID: id, Token: "raw_" + id, Hash: "hash_" + id, UserID: user.ID, AppID: app, Name: name}).Error)
+		t.Cleanup(func() { testDB.Exec(`DELETE FROM "access_token" WHERE id = ?`, id) })
+	}
+	s := func(v string) *string { return &v }
+	// 期待する順と逆に作る (並びの条件が欠けたときに、作った順で偶然そろわないように)。
+	// app の行が無い appId は、名前が null のまとまりになる。
+	for _, c := range "fedcba" {
+		mk(s("zzord_app_"+string(c)), nil)
+	}
+	for _, c := range "edcba" {
+		mk(nil, s("zzord-name-"+string(c)))
+	}
+	// 3 個のまとまり (先頭に来る)。
+	mk(nil, s("zzord-name-c"))
+	mk(nil, s("zzord-name-c"))
+
+	groups, _, _, err := repo.SummarizeByApp(10000)
+	require.NoError(t, err)
+	var got []string
+	for _, g := range groups {
+		switch {
+		case g.AppID != nil && strings.HasPrefix(*g.AppID, "zzord_"):
+			got = append(got, "app:"+*g.AppID)
+		case g.AppID == nil && g.Name != nil && strings.HasPrefix(*g.Name, "zzord-"):
+			got = append(got, fmt.Sprintf("name:%s:%d", *g.Name, g.Tokens))
+		}
+	}
+	assert.Equal(t, []string{
+		"name:zzord-name-c:3",
+		"name:zzord-name-a:1",
+		"name:zzord-name-b:1",
+		"name:zzord-name-d:1",
+		"name:zzord-name-e:1",
+		"app:zzord_app_a",
+		"app:zzord_app_b",
+		"app:zzord_app_c",
+		"app:zzord_app_d",
+		"app:zzord_app_e",
+		"app:zzord_app_f",
+	}, got)
+}
+
+// 管理の権限を持つトークンだけを、新しい順に返す (#3065)。
+func TestAccessTokenRepository_ListAdminScoped(t *testing.T) {
+	repo := NewAccessTokenRepository(testDB)
+	user := insertTestUser(t, "u_atadm_1", "tokenadm")
+	defer cleanupUser(t, user.ID)
+	mk := func(id string, perm ...string) {
+		t.Helper()
+		require.NoError(t, testDB.Create(&model.AccessToken{ID: id, Token: "raw_" + id, Hash: "hash_" + id, UserID: user.ID, Permission: model.StringArray(perm)}).Error)
+		t.Cleanup(func() { testDB.Exec(`DELETE FROM "access_token" WHERE id = ?`, id) })
+	}
+	mk("zzat_adm_1", "read:account", "read:admin:meta")
+	mk("zzat_adm_2", "write:admin:roles")
+	mk("zzat_adm_3", "read:account", "write:notes")
+	mk("zzat_adm_4")
+	// admin を名前の途中に含むだけのものは当たらない。
+	mk("zzat_adm_5", "read:administrator")
+
+	ours := func(tokens []*model.AccessToken) []string {
+		var ids []string
+		for _, tok := range tokens {
+			if len(tok.ID) > 8 && tok.ID[:8] == "zzat_adm" {
+				ids = append(ids, tok.ID)
+			}
+		}
+		return ids
+	}
+	got, err := repo.ListAdminScoped(100, "")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"zzat_adm_2", "zzat_adm_1"}, ours(got))
+	got, err = repo.ListAdminScoped(100, "zzat_adm_2")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"zzat_adm_1"}, ours(got))
+	got, err = repo.ListAdminScoped(1, "")
+	require.NoError(t, err)
+	require.Len(t, got, 1)
 }

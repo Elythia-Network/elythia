@@ -1,4 +1,58 @@
-{"misskeyVersion":"2026.11.1","ajv":"8.20.0","paramdefsSha256":"98a895282d57b2f551dded8df738705501b41a2813ce5b2d5842e61ac351acb8","elythiaParamdefsSha256":"cefd15531c468a328bd232b0583bcb54cb181c19eb40c655d933e023d5e2c567","cases":4175}
+{"misskeyVersion":"2026.11.1","ajv":"8.20.0","paramdefsSha256":"98a895282d57b2f551dded8df738705501b41a2813ce5b2d5842e61ac351acb8","elythiaParamdefsSha256":"9c3249f519b4ac6fe1bde478d208190ce194e63e28a973869b260f8c1485aa2b","cases":4227}
+{"ep":"admin/access-tokens/admin-scoped"}
+{"in":{},"ok":true}
+{"in":null,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":[],"ok":false,"path":"#/type","msg":"must be object"}
+{"in":"x","ok":false,"path":"#/type","msg":"must be object"}
+{"in":1,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":true,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":1.0,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":{"unknownProperty":1},"ok":true}
+{"in":{"limit":null},"ok":false,"path":"#/properties/limit/type","msg":"must be integer"}
+{"in":{"limit":1.5},"ok":false,"path":"#/properties/limit/type","msg":"must be integer"}
+{"in":{"limit":10.0},"ok":true}
+{"in":{"limit":1e1},"ok":true}
+{"in":{"limit":1e400},"ok":false,"path":"#/properties/limit/type","msg":"must be integer"}
+{"in":{"limit":-0},"ok":false,"path":"#/properties/limit/minimum","msg":"must be >= 1"}
+{"in":{"limit":"1"},"ok":false,"path":"#/properties/limit/type","msg":"must be integer"}
+{"in":{"limit":true},"ok":false,"path":"#/properties/limit/type","msg":"must be integer"}
+{"in":{"limit":1},"ok":true}
+{"in":{"limit":0},"ok":false,"path":"#/properties/limit/minimum","msg":"must be >= 1"}
+{"in":{"limit":0.5},"ok":false,"path":"#/properties/limit/type","msg":"must be integer"}
+{"in":{"limit":1.0},"ok":true}
+{"in":{"limit":100},"ok":true}
+{"in":{"limit":101},"ok":false,"path":"#/properties/limit/maximum","msg":"must be <= 100"}
+{"in":{"limit":100.5},"ok":false,"path":"#/properties/limit/type","msg":"must be integer"}
+{"in":{"limit":100e0},"ok":true}
+{"in":{"limit":-1},"ok":false,"path":"#/properties/limit/minimum","msg":"must be >= 1"}
+{"in":{"untilId":null},"ok":true}
+{"in":{"untilId":123},"ok":false,"path":"#/properties/untilId/type","msg":"must be string"}
+{"in":{"untilId":true},"ok":false,"path":"#/properties/untilId/type","msg":"must be string"}
+{"in":{"untilId":[]},"ok":false,"path":"#/properties/untilId/type","msg":"must be string"}
+{"in":{"untilId":""},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"untilId":"x-y"},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"untilId":"abc123"},"ok":true}
+{"in":{"untilId":"ABC"},"ok":true}
+{"in":{"untilId":"0"},"ok":true}
+{"in":{"untilId":"a_b"},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"untilId":"a-b"},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"untilId":"a b"},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"untilId":" abc"},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"untilId":"abc\n"},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"untilId":"日本"},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"untilId":"ａｂｃ"},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"untilId":"abc\u0000"},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"limit":{"bad":1},"untilId":{"bad":1}},"ok":false,"path":"#/properties/limit/type","msg":"must be integer"}
+{"in":{"untilId":{"bad":1},"limit":{"bad":1}},"ok":false,"path":"#/properties/limit/type","msg":"must be integer"}
+{"ep":"admin/access-tokens/apps"}
+{"in":{},"ok":true}
+{"in":null,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":[],"ok":false,"path":"#/type","msg":"must be object"}
+{"in":"x","ok":false,"path":"#/type","msg":"must be object"}
+{"in":1,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":true,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":1.0,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":{"unknownProperty":1},"ok":true}
 {"ep":"admin/backup/delete"}
 {"in":{"password":"hello","id":"hello"},"ok":true}
 {"in":{},"ok":false,"path":"#/required","msg":"must have required property 'password'"}

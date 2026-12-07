@@ -600,6 +600,44 @@ export type FederationInboundIP = {
 	count: number;
 };
 
+/** One group of access tokens in `admin/access-tokens/apps` (#3065). */
+export type AccessTokenAppGroup = {
+	/** null for the tokens without an app (MiAuth and OAuth), which are grouped by name. */
+	appId: string | null;
+	/** The app's name, or the token name for the tokens without an app. null when neither is known. */
+	name: string | null;
+	tokens: number;
+	/** How many users hold a token of the group. */
+	users: number;
+	/** The latest lastUsedAt of the group's tokens. */
+	lastUsedAt: string | null;
+};
+
+/** What `admin/access-tokens/apps` returns (#3065). */
+export type AccessTokenAppSummary = {
+	totalGroups: number;
+	totalTokens: number;
+	/** Most tokens first, at most 200 groups. */
+	groups: AccessTokenAppGroup[];
+};
+
+/** An access token holding a read:admin:* or write:admin:* permission, in `admin/access-tokens/admin-scoped` (#3065). The token itself is not returned. */
+export type AdminScopedAccessToken = {
+	id: string;
+	userId: string;
+	/** null when the user cannot be found. */
+	user: Misskey.entities.UserLite | null;
+	appId: string | null;
+	/** The token name, or the app's name when the token has none. */
+	name: string | null;
+	/** Every permission the token has. */
+	permission: string[];
+	/** The read:admin:* and write:admin:* part of permission, sorted. */
+	adminPermission: string[];
+	createdAt: string | null;
+	lastUsedAt: string | null;
+};
+
 /** What `admin/federation/inbound-ips` returns. */
 export type FederationInboundIPs = {
 	/** Days a record is kept after it was last seen. Older deliveries are not listed. */

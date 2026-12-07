@@ -1,5 +1,31 @@
 {
 	"endpoints": {
+		"admin/access-tokens/admin-scoped": {
+			"paramDef": {
+				"type": "object",
+				"properties": {
+					"limit": {
+						"type": "integer",
+						"minimum": 1,
+						"maximum": 100
+					},
+					"untilId": {
+						"type": "string",
+						"format": "misskey:id",
+						"nullable": true
+					}
+				},
+				"required": []
+			},
+			"meta": {}
+		},
+		"admin/access-tokens/apps": {
+			"paramDef": {
+				"type": "object",
+				"properties": {}
+			},
+			"meta": {}
+		},
 		"admin/backup/delete": {
 			"paramDef": {
 				"type": "object",

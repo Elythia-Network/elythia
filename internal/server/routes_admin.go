@@ -222,6 +222,12 @@ func registerAdminRoutes(api apiRoutes, adminHandler *apiadmin.Handler, announce
 	// サーバーでは個人の自宅を指すことがあるので、モデレーターには開かない。scope は
 	// 連合の読み取りの既存のもの (`internal/misc/permissions` は misskey-js と一致させる契約)。
 	api.POST("/admin/federation/inbound-ips", adminHandler.FederationInboundIPs, middleware.RequireAdmin(roleService), middleware.RequireScope("read:admin:server-info"))
+	// アクセストークンの棚卸し (#3065、Elythia 独自)。**管理者だけ** — どの利用者が
+	// 管理の権限を持つトークンを持っているかは、アカウントの機微に当たる。scope は本家で
+	// 管理者だけのアカウントの読み取り (admin/accounts/find-by-email) と同じものを使う
+	// (`internal/misc/permissions` は misskey-js と一致させる契約で、新しい scope を足さない)。
+	api.POST("/admin/access-tokens/apps", adminHandler.AccessTokenApps, middleware.RequireAdmin(roleService), middleware.RequireScope("read:admin:account"))
+	api.POST("/admin/access-tokens/admin-scoped", adminHandler.AccessTokensAdminScoped, middleware.RequireAdmin(roleService), middleware.RequireScope("read:admin:account"))
 	// 外向きの通信の経路の状態と件数 (#4358、Elythia 独自)。**管理者だけ** — プロキシの
 	// ホストを返すので、モデレーターには開かない。中継 Worker を止める・戻す操作も同じ。
 	api.POST("/admin/outbound/status", adminHandler.OutboundStatus, middleware.RequireAdmin(roleService), middleware.RequireScope("read:admin:server-info"))
