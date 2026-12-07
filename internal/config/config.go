@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -605,6 +606,9 @@ type Config struct {
 	// PluginSecretKey is the decoded pluginSecretKey (#3470), or nil when it is
 	// not configured. 長さは resolve で PluginSecretKeySize に揃えてある。
 	PluginSecretKey []byte
+
+	// warnings are the settings Load found to have no effect (#3056).
+	warnings []Warning
 }
 
 // ProvidesTarball reports whether this server serves a source tarball at
@@ -687,7 +691,12 @@ func Load(configPath string) (*Config, error) {
 	}
 
 	keepWrittenLoggingAccess(&src, accessWritten)
-	return resolve(&src)
+	cfg, err := resolve(&src)
+	if err != nil {
+		return nil, err
+	}
+	cfg.warnings = append(unusedEnvWarnings(v, os.Environ()), settingWarnings(cfg)...)
+	return cfg, nil
 }
 
 // bindEnvKeys binds environment variables to known configuration keys.

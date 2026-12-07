@@ -61,6 +61,7 @@ func doctor(e env, args []string) int {
 	deps := selfcheck.LocalDeps{
 		MigrationCount:       countMigrations(e.migrationsDir),
 		LocalMigrationLatest: latestLocalMigration(e.localMigrationsDir),
+		ConfigWarnings:       cfg.Warnings, // #3056
 	}
 	db, dbErr := e.openDB(cfg)
 	if dbErr != nil {

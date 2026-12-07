@@ -387,3 +387,20 @@ func TestFsck_FixFlagReachesTheCheck(t *testing.T) {
 		})
 	}
 }
+
+// #3056: 効いていない設定を config.consistency として出す。警告なので、それだけ
+// では終了コードを 1 にしない (ほかの項目は繋がらないので FAIL になる)。
+func TestDoctor_ReportsSettingsWithNoEffect(t *testing.T) {
+	e, stdout, _ := testEnv()
+	t.Setenv("MK_NOT_A_CONFIG_KEY", "1")
+	path := writeConfig(t, 3000, "")
+	doctor(e, []string{"-config", path})
+	var line string
+	for l := range strings.SplitSeq(stdout.String(), "\n") {
+		if strings.Contains(l, "config.consistency") {
+			line = l
+		}
+	}
+	assert.Contains(t, line, "MK_NOT_A_CONFIG_KEY", stdout.String())
+	assert.Contains(t, line, statusMark(selfcheck.StatusWarn))
+}

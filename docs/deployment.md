@@ -867,6 +867,7 @@ worker 数は既定値がキューごとに違い、`stuck 検出` は**キュ�
 
 ```
   ok    config.url   https://example.com
+  ok    config.consistency 効いていない設定は無い
   ok    database     接続 ok / migration version 195
   ok    database-health dead tuple と VACUUM に問題なし (122 テーブル)
   ok    pg-stat-statements 使っていない (shared_preload_libraries に無い)
@@ -890,6 +891,7 @@ warn は「見ておくべき」であって「壊れている」ではないた
 | 検査 | 内容 |
 |---|---|
 | `config.url` | 絶対 URL か、https か |
+| `config.consistency` | 起動はするが効いていない設定が無いか (警告だけ、#3056)。効いていない `MK_*`、`meilisearch.host` の無い `meilisearch`、不明な `fulltextSearch.provider`、ループバック以外の `http` の `url` を見る。判定は[効いていない設定の警告](configuration.md#効いていない設定の警告-3056)。doctor は doctor を実行した環境の変数を見る (サーバーと同じコンテナで実行する) |
 | `database` | 接続と、`schema_migrations` が同梱マイグレーションに追いついているか。fork の系列 (`migration/local/`) を同梱しているときは `schema_migrations_local` も見る ([fork の独自 migration](fork-migrations.md#doctor)) |
 | `database-health` | dead tuple が溜まった表や、VACUUM されていない表が無いか (警告だけ) |
 | `pg-stat-statements` | `pg_stat_statements` の読み込みと拡張が食い違っていないか (警告だけ。[pg_stat_statements](#pg_stat_statements-重い-sql-を測る)) |

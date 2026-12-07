@@ -588,3 +588,27 @@ func TestConfigureLogging_InstallsDefaultAndWarns(t *testing.T) {
 	assert.Contains(t, out, `"msg":"hello"`)
 	assert.Contains(t, out, `"msg":"from the standard log"`)
 }
+
+// #3056: 効いていない設定は、設定に従って作り直したロガーで Warn に出す。
+// 起動は止めない。
+func TestServe_WarnsSettingsWithNoEffect(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "default.yml")
+	require.NoError(t, os.WriteFile(path, []byte("url: http://remote.example\nport: 3000\nid: aidx\n"), 0o600))
+	t.Setenv("MK_NOT_A_CONFIG_KEY", "secret-value")
+	cfg, err := config.Load(path)
+	require.NoError(t, err)
+
+	h := newHarness()
+	var configured bytes.Buffer
+	h.e.loadConfig = func(string) (*config.Config, error) { return cfg, nil }
+	h.e.configureLogging = func(io.Writer, *config.LoggingOptions) *slog.Logger {
+		return slog.New(slog.NewTextHandler(&configured, nil))
+	}
+	assert.Equal(t, 0, h.runServe(t, nil))
+	out := configured.String()
+	assert.Contains(t, out, "level=WARN")
+	assert.Contains(t, out, "key=url")
+	assert.Contains(t, out, "key=MK_NOT_A_CONFIG_KEY")
+	assert.NotContains(t, out, "secret-value")
+	assert.NotContains(t, h.log.String(), "key=url", "warn after the logger follows the config")
+}

@@ -41,6 +41,9 @@ type LocalDeps struct {
 	CronJobs cronJobsFunc
 	// Relays reads what each registered relay delivered (#3059). nil なら skip。
 	Relays relaysFunc
+	// ConfigWarnings returns the settings that have no effect (#3056).
+	// nil なら skip。
+	ConfigWarnings configWarningsFunc
 }
 
 // CheckDatabase verifies connectivity and migration state.
@@ -260,7 +263,7 @@ func CheckPgStatStatements(ctx context.Context, deps LocalDeps) Result {
 // 検査は**止めずに全部走らせる**。最初の失敗で打ち切ると、運用者は直しては
 // 走らせ直すのを繰り返すことになる。
 func Run(ctx context.Context, checker *Checker, deps LocalDeps) Report {
-	results := []Result{checker.CheckConfig()}
+	results := []Result{checker.CheckConfig(), CheckConfigConsistency(deps)}
 	results = append(results,
 		CheckDatabase(ctx, deps),
 		CheckDatabaseHealth(ctx, deps),
