@@ -1,6 +1,8 @@
 package testutil
 
 import (
+	"maps"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -16,6 +18,11 @@ type MockAccessTokenRepository struct {
 	// Apps は ListByUserIDPreloadApp 用の App map。テスト側で SetApp 経由で
 	// 埋めると、AppID 経由で Token に Preload された状態のコピーが返る。
 	Apps map[string]*model.App
+
+	touchMu sync.Mutex
+	// touched は TouchLastUsedAt に渡された値を順に持つ。書くのは認証の記録の
+	// flush の goroutine なので、Tokens は書き換えずに別に持つ。
+	touched []map[string]time.Time
 }
 
 func NewMockAccessTokenRepository() *MockAccessTokenRepository {
@@ -181,6 +188,21 @@ func (m *MockAccessTokenRepository) DeleteByID(id string) error {
 		}
 	}
 	return nil
+}
+
+// TouchLastUsedAt records the call. It does not change Tokens.
+func (m *MockAccessTokenRepository) TouchLastUsedAt(at map[string]time.Time) error {
+	m.touchMu.Lock()
+	defer m.touchMu.Unlock()
+	m.touched = append(m.touched, maps.Clone(at))
+	return nil
+}
+
+// Touched returns the values passed to TouchLastUsedAt, in call order.
+func (m *MockAccessTokenRepository) Touched() []map[string]time.Time {
+	m.touchMu.Lock()
+	defer m.touchMu.Unlock()
+	return slices.Clone(m.touched)
 }
 
 // MockPasswordResetRequestRepository is a test double for repository.PasswordResetRequestRepository.

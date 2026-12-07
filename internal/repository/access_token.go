@@ -1,9 +1,14 @@
 package repository
 
 import (
-	"github.com/elythia-network/elythia/internal/model"
-	"gorm.io/gorm"
+	"maps"
+	"slices"
 	"strings"
+	"time"
+
+	"github.com/elythia-network/elythia/internal/model"
+	"github.com/elythia-network/elythia/internal/pgarray"
+	"gorm.io/gorm"
 )
 
 // AccessTokenRepository provides data access for access tokens.
@@ -43,6 +48,9 @@ type AccessTokenRepository interface {
 	// Create inserts a new access token. Used by the OAuth2 provider to mint a
 	// token after a successful authorization-code exchange (#1899)。
 	Create(token *model.AccessToken) error
+	// TouchLastUsedAt sets lastUsedAt of each token id to the given time, in
+	// one statement. A newer value already stored is kept (#3065).
+	TouchLastUsedAt(at map[string]time.Time) error
 }
 
 type accessTokenRepository struct {
@@ -161,4 +169,32 @@ func (r *accessTokenRepository) DeleteByID(id string) error {
 		return nil
 	}
 	return r.db.Where(`"id" = ?`, id).Delete(&model.AccessToken{}).Error
+}
+
+func (r *accessTokenRepository) TouchLastUsedAt(at map[string]time.Time) error {
+	if len(at) == 0 {
+		return nil
+	}
+	// 複数の行を 1 文で書くので、行の鍵を取る順によっては、同じ行を消している
+	// トランザクション (利用者の削除のカスケードなど) と deadlock になり、相手の側が
+	// 落ちうる。鍵の取れない行は待たずに飛ばす (SKIP LOCKED)。飛ばした行は再試行
+	// しない。次にそのトークンが interval の後に使われたときに書き直される (使われ
+	// なければ古い値のまま残る)。SKIP LOCKED があるので、id の順は deadlock の回避には
+	// 要らない。並べるのは、同じ入力で同じ文になるようにするためだけ。
+	ids := slices.Sorted(maps.Keys(at))
+	times := make(pgarray.StringArray, len(ids))
+	for i, id := range ids {
+		// 時刻の配列の型が無いので、文字列で渡して SQL の側で timestamptz にする。
+		times[i] = at[id].UTC().Format(time.RFC3339Nano)
+	}
+	// 他のプロセスが書いた新しい値を、古い観測で戻さない。
+	return r.db.Exec(`UPDATE "access_token" AS t SET "lastUsedAt" = s.at
+FROM (
+  SELECT a."id", x.at FROM unnest(?::varchar[], ?::timestamptz[]) AS x(id, at)
+  JOIN "access_token" AS a ON a."id" = x.id
+  WHERE a."lastUsedAt" IS NULL OR a."lastUsedAt" < x.at
+  ORDER BY a."id"
+  FOR UPDATE OF a SKIP LOCKED
+) AS s
+WHERE t."id" = s."id"`, pgarray.StringArray(ids), times).Error
 }
