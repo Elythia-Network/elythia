@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elythia-network/elythia/internal/config"
+	coreaccesstoken "github.com/elythia-network/elythia/internal/core/accesstoken"
 	corehashtag "github.com/elythia-network/elythia/internal/core/hashtag"
 	coreinstance "github.com/elythia-network/elythia/internal/core/instance"
 	"github.com/elythia-network/elythia/internal/misc/id"
@@ -164,6 +165,7 @@ var lifecyclePartTypes = map[string]string{
 	"fedRuleHits":                 "*fedrule.HitStore",
 	"metadataRefresher":           "*instance.MetadataRefresher",
 	"instanceTouchBuffer":         "*instance.TouchBuffer",
+	"tokenLastUsed":               "*accesstoken.LastUsedBuffer",
 	"sigCapBuffer":                "*instance.CapabilityBuffer",
 	"reactionFlushWorker":         "<nil>",
 	"outboundRequestLog":          "<nil>",
@@ -203,10 +205,10 @@ func assertPartTypes(t *testing.T, s *Server) {
 // partsNotFromValue has to see across the combinations. It is the lower
 // bound of the check: a check that inspects nothing reports nothing as well.
 //
-// 値を持つ部品の名前のすべて。両方のroleの組の12個と、プラグインの組が開く2つの
+// 値を持つ部品の名前のすべて。両方のroleの組の13個と、プラグインの組が開く2つの
 // store。
 var valuePartsInspected = []string{
-	"fedRuleHits", "metadataRefresher", "instanceTouchBuffer", "sigCapBuffer", "instanceCounterBuffer",
+	"fedRuleHits", "metadataRefresher", "instanceTouchBuffer", "tokenLastUsed", "sigCapBuffer", "instanceCounterBuffer",
 	"deliveryHealth", "inboxHealth", "relayHealth", "hashtagService", "emojiInvalidationQueue",
 	"serverStatsPub", "queueStatsPub", "pluginStorage:lifecyclea", "pluginStorage:lifecycleb",
 }
@@ -343,7 +345,7 @@ func TestNewServer_ShutdownStopsThePartsInTheirOrder(t *testing.T) {
 			name: "both roles",
 			role: config.RoleBoth,
 			want: []string{
-				"pollExpiryWorker", "fedRuleHits", "metadataRefresher", "instanceTouchBuffer",
+				"pollExpiryWorker", "fedRuleHits", "metadataRefresher", "instanceTouchBuffer", "tokenLastUsed",
 				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "outboundRouteCounts", "outboundRouteStatus", "instanceCounterBuffer", "deliveryHealth",
 				"inboxHealth", "relayHealth", "hashtagService", "retentionAggregateAtStartup",
 				"emojiInvalidationQueue", "userCacheLink", "serverStatsPub", "queueStatsPub",
@@ -353,7 +355,7 @@ func TestNewServer_ShutdownStopsThePartsInTheirOrder(t *testing.T) {
 			name: "server role",
 			role: config.RoleServer,
 			want: []string{
-				"fedRuleHits", "metadataRefresher", "instanceTouchBuffer",
+				"fedRuleHits", "metadataRefresher", "instanceTouchBuffer", "tokenLastUsed",
 				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "outboundRouteCounts", "outboundRouteStatus", "instanceCounterBuffer",
 				"hashtagService",
 				"emojiInvalidationQueue", "userCacheLink", "serverStatsPub", "queueStatsPub",
@@ -363,7 +365,7 @@ func TestNewServer_ShutdownStopsThePartsInTheirOrder(t *testing.T) {
 			name: "queue role",
 			role: config.RoleQueue,
 			want: []string{
-				"pollExpiryWorker", "fedRuleHits", "metadataRefresher", "instanceTouchBuffer",
+				"pollExpiryWorker", "fedRuleHits", "metadataRefresher", "instanceTouchBuffer", "tokenLastUsed",
 				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "outboundRouteCounts", "outboundRouteStatus", "instanceCounterBuffer", "deliveryHealth",
 				"inboxHealth", "relayHealth", "hashtagService", "retentionAggregateAtStartup",
 				"emojiInvalidationQueue", "userCacheLink",
@@ -374,7 +376,7 @@ func TestNewServer_ShutdownStopsThePartsInTheirOrder(t *testing.T) {
 			role:        config.RoleServer,
 			noInspector: true,
 			want: []string{
-				"fedRuleHits", "metadataRefresher", "instanceTouchBuffer",
+				"fedRuleHits", "metadataRefresher", "instanceTouchBuffer", "tokenLastUsed",
 				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "outboundRouteCounts", "outboundRouteStatus", "instanceCounterBuffer",
 				"hashtagService",
 				"emojiInvalidationQueue", "userCacheLink", "serverStatsPub",
@@ -385,7 +387,7 @@ func TestNewServer_ShutdownStopsThePartsInTheirOrder(t *testing.T) {
 			role:    config.RoleBoth,
 			plugins: []string{"lifecyclea", "lifecycleb"},
 			want: []string{
-				"pollExpiryWorker", "fedRuleHits", "metadataRefresher", "instanceTouchBuffer",
+				"pollExpiryWorker", "fedRuleHits", "metadataRefresher", "instanceTouchBuffer", "tokenLastUsed",
 				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "outboundRouteCounts", "outboundRouteStatus", "instanceCounterBuffer", "deliveryHealth",
 				"inboxHealth", "relayHealth", "hashtagService", "retentionAggregateAtStartup",
 				"emojiInvalidationQueue", "userCacheLink", "serverStatsPub", "queueStatsPub",
@@ -397,7 +399,7 @@ func TestNewServer_ShutdownStopsThePartsInTheirOrder(t *testing.T) {
 			role:    config.RoleQueue,
 			plugins: []string{"lifecyclea"},
 			want: []string{
-				"pollExpiryWorker", "fedRuleHits", "metadataRefresher", "instanceTouchBuffer",
+				"pollExpiryWorker", "fedRuleHits", "metadataRefresher", "instanceTouchBuffer", "tokenLastUsed",
 				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "outboundRouteCounts", "outboundRouteStatus", "instanceCounterBuffer", "deliveryHealth",
 				"inboxHealth", "relayHealth", "hashtagService", "retentionAggregateAtStartup",
 				"emojiInvalidationQueue", "userCacheLink", "pluginStorage:lifecyclea",
@@ -622,13 +624,19 @@ func TestNewServer_ShutdownStopsTheNamedParts(t *testing.T) {
 	require.NoError(t, db.Create(&model.Instance{
 		ID: idGen.Generate(time.Now()), Host: host, FirstRetrievedAt: time.Now(),
 	}).Error)
+	tokenUserID, tokenID := idGen.Generate(time.Now()), idGen.Generate(time.Now())
+	require.NoError(t, db.Create(&model.User{ID: tokenUserID, Username: "u" + tokenUserID, UsernameLower: "u" + tokenUserID}).Error)
+	require.NoError(t, db.Create(&model.AccessToken{ID: tokenID, Token: "t" + tokenID, Hash: "h" + tokenID, UserID: tokenUserID}).Error)
 	t.Cleanup(func() {
 		db.Where("host = ?", host).Delete(&model.Instance{})
 		db.Where("host = ?", host).Delete(&model.InstanceSignatureCapability{})
 		db.Exec(`DELETE FROM hashtag WHERE name = ?`, tag)
+		db.Where("id = ?", tokenID).Delete(&model.AccessToken{})
+		db.Where("id = ?", tokenUserID).Delete(&model.User{})
 	})
 
 	touch := partOf[*coreinstance.TouchBuffer](t, srv, "instanceTouchBuffer")
+	tokenLastUsed := partOf[*coreaccesstoken.LastUsedBuffer](t, srv, "tokenLastUsed")
 	sigCap := partOf[*coreinstance.CapabilityBuffer](t, srv, "sigCapBuffer")
 	counter := partOf[*coreinstance.CounterBuffer](t, srv, "instanceCounterBuffer")
 	hashtags := partOf[*corehashtag.Service](t, srv, "hashtagService")
@@ -685,6 +693,10 @@ func TestNewServer_ShutdownStopsTheNamedParts(t *testing.T) {
 	var caps int64
 	require.NoError(t, db.Model(&model.InstanceSignatureCapability{}).Where("host = ?", host).Count(&caps).Error)
 	assert.EqualValues(t, 1, caps, "sigCapBuffer was not closed")
+	tokenLastUsed.Touch(tokenID)
+	var token model.AccessToken
+	require.NoError(t, db.Where("id = ?", tokenID).First(&token).Error)
+	assert.NotNil(t, token.LastUsedAt, "tokenLastUsed was not closed")
 
 	assert.Error(t, store.DB().PingContext(context.Background()), "the plugin storage was not closed")
 }

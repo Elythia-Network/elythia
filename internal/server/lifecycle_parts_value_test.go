@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	coreaccesstoken "github.com/elythia-network/elythia/internal/core/accesstoken"
 	"github.com/elythia-network/elythia/internal/core/deliveryhealth"
 	"github.com/elythia-network/elythia/internal/core/fedrule"
 	corehashtag "github.com/elythia-network/elythia/internal/core/hashtag"
@@ -437,11 +438,12 @@ func TestValueShape_ClassifiesThePartTypes(t *testing.T) {
 		{name: "fake Close(ctx)", part: fakeCtxCloser{}, use: "addCloser"},
 		{name: "fake Close() error", part: fakeErrCloser{}, use: "addErrCloser"},
 
-		// 値から作る登録で足す13個の部品の型(12。deliveryHealthとinboxHealthは同じ型)。
+		// 値から作る登録で足す14個の部品の型(13。deliveryHealthとinboxHealthは同じ型)。
 		// pluginstore.Store だけは setupRoutes ではなく dbBackedStorage が登録する。
 		// 最後の2つは#3717で停止の口を足し、closureの登録から移した(もう1つの
 		// paramshadow.Recorderは#4172で消した)。
 		{name: "TouchBuffer", part: (*coreinstance.TouchBuffer)(nil), use: "addStartCloser"},
+		{name: "accesstoken.LastUsedBuffer", part: (*coreaccesstoken.LastUsedBuffer)(nil), use: "addStartCloser"},
 		{name: "CapabilityBuffer", part: (*coreinstance.CapabilityBuffer)(nil), use: "addStartCloser"},
 		{name: "CounterBuffer", part: (*coreinstance.CounterBuffer)(nil), use: "addStartCloser"},
 		{name: "deliveryhealth.Service", part: (*deliveryhealth.Service)(nil), use: "addStartStopper"},

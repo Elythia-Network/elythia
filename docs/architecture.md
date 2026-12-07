@@ -746,7 +746,7 @@ setupRoutes()
 | setter の引数や、別の部品の構築の引数の中で作る (20 回) | `corechannel.NewNoteCreateHook(channelService)`、`coretwofactor.NewRedisPendingGuard(...)` など。setter の行そのものなので動かさない |
 | `if` の中で作る (3 回) | `pollExpiryWorker` (queue role だけで登録する worker。#3703の前は構築の途中で動いていた)、sensitive media の detector (meta を読んだ分岐の中) |
 | 作るときに副作用がある | `urlPreviewFetcher` (中の LRU cache が goroutine を起動する)、`proxyService` (transport を作るときに、設定によってはログを出す)、`exporter` (引数の `s.outboundClient()` が共有の transport を初めて作りうる)、`searchService` (4.1)、`reactionCountWriter` と `captchaSvc` (meta を読んだ値で作る)、`webauthnSvc` (作れなかったときの分岐がある) |
-| `Start` と shutdown hook を対で持つ | `instanceTouchBuffer`・`sigCapBuffer`・`instanceCounterBuffer`、`metadataRefresher` |
+| `Start` と shutdown hook を対で持つ | `instanceTouchBuffer`・`tokenLastUsed`・`sigCapBuffer`・`instanceCounterBuffer`、`metadataRefresher` |
 | stream・連合・`setupRoutes()` で作る部品に依存する | `abuseCreatedNotifier`・`reversiService`・`bubbleVersusService`・`modActivitySvc` (stream)、`relaySvc`・`accountMover`・`ephemeralMaterializer`・`metadataFetcher` (連合)、`emojiImporter` (`emojiDecorationResolver`) |
 | setter の依存が後の領域で、先に作ると後から入れる辺が増える | `chatService` (stream・連合・`sharedUserPacker`)、`pluginAccountSvc` (`adminHandler`)。2 つとも移すと、後から入れる辺が 104 から 107 に増えた |
 | ゲートが同じファイルを要求する | `webPushCache` (`TestPushSubscriptionCacheIsShared` が、生成と配送・無効化への受け渡しを同じファイルに置くことを要求する) |
@@ -2248,7 +2248,7 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 
 | 登録 | 受ける形 | 起動 | 停止 | 部品 |
 |---|---|---|---|---|
-| `s.addStartCloser(ctx, name, part)` | `Start(ctx)` + `Close()` | `StartBackground`で`Start(ctx)`(ctxは登録で渡したもの) | `Close()`。停止の ctx は捨てる | `instanceTouchBuffer`・`sigCapBuffer`・`instanceCounterBuffer` |
+| `s.addStartCloser(ctx, name, part)` | `Start(ctx)` + `Close()` | `StartBackground`で`Start(ctx)`(ctxは登録で渡したもの) | `Close()`。停止の ctx は捨てる | `instanceTouchBuffer`・`tokenLastUsed`・`sigCapBuffer`・`instanceCounterBuffer` |
 | `s.addStartStopper(ctx, name, part)` | `Start(ctx)` + `Stop(ctx)` | `StartBackground`で`Start(ctx)`(ctxは登録で渡したもの) | 停止の ctx を渡して `Stop(ctx)` | `fedRuleHits`・`deliveryHealth`・`inboxHealth`・`relayHealth`・`emojiInvalidationQueue` |
 | `s.addPlainStartStopper(name, part)` | `Start()` + `Stop()` | `StartBackground`で`Start()` | `Stop()`。停止の ctx は捨てる | `serverStatsPub`・`queueStatsPub` |
 | `s.addCloser(name, part)` | `Close(ctx)` | しない | 停止の ctx を渡して `Close(ctx)` | `metadataRefresher`・`hashtagService` |
@@ -2297,14 +2297,14 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 形の判定(テストの`valueShape`)で、その値を受ける登録の名前を添える。形を満たさない値も落とす
 (停止の口を足して、値から作る登録へ移す)。
 違反が0件なのが正常な検査なので、下限を置く。検査が値を持つ部品を見たことを、名前の一覧
-(`valuePartsInspected`。両方のroleの組の12個と、プラグインの組の2つのstoreで14個)で、どれかの組で
+(`valuePartsInspected`。両方のroleの組の13個と、プラグインの組の2つのstoreで15個)で、どれかの組で
 見たことを確かめる。一覧に無い名前で値を持つ部品が出ても落とす(下限が古くならないように)。
 組をまたぐこの検査は、6つの組が全部走ったときだけ行う
 (`-run`で組を絞ったときは、関係の無い失敗を出さないように省く)。
 #3717の前は、`addPart`で登録した部品のうち形を満たすものだけを落とす検査で、理由付きの許可リスト
 (`addPartShapeAllowlist`。#3717の時点で空)を持っていた。形を満たさない値をclosureで登録しても落ちなかった。
 形の判定は、`TestValueShape_ClassifiesThePartTypes`が型の名前を並べて固定する。
-値から作る13個の部品の型は12(`deliveryHealth`と`inboxHealth`は同じ型)で、どれも形を満たす。
+値から作る14個の部品の型は13(`deliveryHealth`と`inboxHealth`は同じ型)で、どれも形を満たす。
 値の無いworkerは満たさない。部品の型にメソッドを足して形が変わると、ここが落ちる。
 判定が知る形の一覧 (`valueShapes`) は、`TestValueShapes_CoverEveryRegistrationFromValue` が
 `internal/server` の非テストの全ファイル (`git ls-files` で列挙) を構文木で読み、`addFromValue` を呼ぶ
@@ -2341,7 +2341,7 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
   観測している`hashtagService`のほかは落とせなかった
 
 起動と停止の順と、登録の条件は次のとおり(上から順に起動し、上から順に止める。どちらも登録した順と同じ)。
-「起動」が○の17個は`StartBackground`が起動し、構築だけでは動かない(#3703。`emojiInvalidationQueue`は#3705。`relayHealth`は#3059)。
+「起動」が○の18個は`StartBackground`が起動し、構築だけでは動かない(#3703。`emojiInvalidationQueue`は#3705。`relayHealth`は#3059。`tokenLastUsed`は#3065)。
 
 | 順 | 名前 | 登録 | 起動 | 止め方 | 登録の条件 |
 |---|---|---|---|---|---|
@@ -2349,25 +2349,26 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 | 2 | `fedRuleHits` | `addStartStopper` | ○ | `Stop(ctx)`。`Start`の中で作ったctxを切る(待たない) | 常に |
 | 3 | `metadataRefresher` | `addCloser` | | `Close(ctx)`。新しい取り直しを止め、走っているものを短く待つ | 常に |
 | 4 | `instanceTouchBuffer` | `addStartCloser` | ○ | `Close()`。残りを flush する | 常に |
-| 5 | `sigCapBuffer` | `addStartCloser` | ○ | `Close()`。残りを flush する | 常に |
-| 6 | `reactionFlushWorker` | `addWorker` | ○ | 1 と同じ | 常に |
-| 7 | `outboundRequestLog` | `addWorker` | ○ | 1 と同じ。止めるときに、最後の行の後の件数をログへ出す | 常に |
-| 8 | `outboundRouteCounts` | `addWorker` | ○ | 1 と同じ。止めるときに、Redis へ足していない経路ごとの件数を足す (#4358) | 常に (Redis が無ければ何もしない) |
-| 9 | `outboundRouteStatus` | `addWorker` | ○ | 1 と同じ。止めるときに、このプロセスの経路の状態を Redis から消す (#4358) | 常に (Redis が無ければ何もしない) |
-| 10 | `instanceCounterBuffer` | `addStartCloser` | ○ | `Close()`。残りを flush する | 常に |
-| 11 | `deliveryHealth` | `addStartStopper` | ○ | `Stop(ctx)` | queue role |
-| 12 | `inboxHealth` | `addStartStopper` | ○ | `Stop(ctx)` | queue role |
-| 13 | `relayHealth` | `addStartStopper` | ○ | `Stop(ctx)`。残りの受信の数を Redis へ足す (#3059) | queue role |
-| 14 | `hashtagService` | `addCloser` | | `Close(ctx)`。`Shutdown(ctx)`で in-flight の集計を待ち (#727)、時間切れなら警告を出す | 常に |
-| 15 | `retentionAggregateAtStartup` | `addWorker` | ○ | 1 と同じ | queue role |
-| 16 | `emojiInvalidationQueue` | `addStartStopper` | ○ | `Stop(ctx)`。ctxを切り、`Run`が溜まった分を送って返るのを待つ | 常に |
-| 17 | `userCacheLink` | `addWorker` | ○ | 1 と同じ | 常に |
-| 18 | `serverStatsPub` | `addPlainStartStopper` | ○ | `Stop()` | server role |
-| 19 | `queueStatsPub` | `addPlainStartStopper` | ○ | `Stop()` | server role で、queueInspector があるとき |
-| 20〜 | `pluginStorage:<名前>` | `addErrCloser` | | `Close()` (DB のプールを閉じる) | 有効なプラグインごと (`newServer` が DB の store を開くとき。本番の経路)。プラグインの順 |
+| 5 | `tokenLastUsed` | `addStartCloser` | ○ | `Close()`。残りを flush する (#3065) | 常に |
+| 6 | `sigCapBuffer` | `addStartCloser` | ○ | `Close()`。残りを flush する | 常に |
+| 7 | `reactionFlushWorker` | `addWorker` | ○ | 1 と同じ | 常に |
+| 8 | `outboundRequestLog` | `addWorker` | ○ | 1 と同じ。止めるときに、最後の行の後の件数をログへ出す | 常に |
+| 9 | `outboundRouteCounts` | `addWorker` | ○ | 1 と同じ。止めるときに、Redis へ足していない経路ごとの件数を足す (#4358) | 常に (Redis が無ければ何もしない) |
+| 10 | `outboundRouteStatus` | `addWorker` | ○ | 1 と同じ。止めるときに、このプロセスの経路の状態を Redis から消す (#4358) | 常に (Redis が無ければ何もしない) |
+| 11 | `instanceCounterBuffer` | `addStartCloser` | ○ | `Close()`。残りを flush する | 常に |
+| 12 | `deliveryHealth` | `addStartStopper` | ○ | `Stop(ctx)` | queue role |
+| 13 | `inboxHealth` | `addStartStopper` | ○ | `Stop(ctx)` | queue role |
+| 14 | `relayHealth` | `addStartStopper` | ○ | `Stop(ctx)`。残りの受信の数を Redis へ足す (#3059) | queue role |
+| 15 | `hashtagService` | `addCloser` | | `Close(ctx)`。`Shutdown(ctx)`で in-flight の集計を待ち (#727)、時間切れなら警告を出す | 常に |
+| 16 | `retentionAggregateAtStartup` | `addWorker` | ○ | 1 と同じ | queue role |
+| 17 | `emojiInvalidationQueue` | `addStartStopper` | ○ | `Stop(ctx)`。ctxを切り、`Run`が溜まった分を送って返るのを待つ | 常に |
+| 18 | `userCacheLink` | `addWorker` | ○ | 1 と同じ | 常に |
+| 19 | `serverStatsPub` | `addPlainStartStopper` | ○ | `Stop()` | server role |
+| 20 | `queueStatsPub` | `addPlainStartStopper` | ○ | `Stop()` | server role で、queueInspector があるとき |
+| 21〜 | `pluginStorage:<名前>` | `addErrCloser` | | `Close()` (DB のプールを閉じる) | 有効なプラグインごと (`newServer` が DB の store を開くとき。本番の経路)。プラグインの順 |
 
-「常に」は role と設定に関係なく登録するもの。両方の role (既定) では 1〜19 がすべて、server role
-では 2〜10・14・16〜19、queue role では 1〜17 が並ぶ。`deliveryBreaker` は停止を持たないので、
+「常に」は role と設定に関係なく登録するもの。両方の role (既定) では 1〜20 がすべて、server role
+では 2〜11・15・17〜20、queue role では 1〜18 が並ぶ。`deliveryBreaker` は停止を持たないので、
 有無で並びは変わらない。
 
 **起動(#3703)。** `StartBackground`は次の順に起動する。本番の経路(Supervisor)は「構築 →
@@ -2431,7 +2432,7 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 
 | 部品 | 起動していないときの停止 |
 |---|---|
-| `instanceTouchBuffer`・`sigCapBuffer`・`instanceCounterBuffer` | `Close()`は`started`の印が無ければ、loopを待たずに残りを同期でflushして返る(`doneCh`を待たない) |
+| `instanceTouchBuffer`・`tokenLastUsed`・`sigCapBuffer`・`instanceCounterBuffer` | `Close()`は`started`の印が無ければ、loopを待たずに残りを同期でflushして返る(`doneCh`を待たない) |
 | `deliveryHealth`・`inboxHealth`・`relayHealth` | `Stop(ctx)`は`cancel`がnilなら何もせずに返る |
 | `serverStatsPub`・`queueStatsPub` | `Stop()`は`started`がfalseなら何もせずに返る |
 | `emojiInvalidationQueue` | `Stop(ctx)`は起動していなければ`Run`を待たずに、溜まった分を同期で送って返る(#3705。バッファの`Close()`と同じ扱い)。送るのは締め切り(`drainTimeout`、2秒)と停止のctxの期限の早いほうまでで、1件ごとに送る前に見る。送信中の1件はpublishの側のtimeout(2秒)まで待つので、最悪で約4秒かかる(`router.go`のコメントの「最悪約4秒」と同じ) |
@@ -2679,7 +2680,7 @@ Supervisorの側は変えていない。停止のエラーの使われ方は次�
   ほかでは捨てること。`Close() error` のエラーを一覧のエラーにしないこと。同じ型の部品を 2 つ登録し、
   それぞれが自分の値を止めることも見る
 - **名前どおりの値を止めたこと。** `TestNewServer_ShutdownStopsTheNamedParts` が、`StartBackground`で起動してから
-  (#3703)、`StopBackground` の後に、次の部品が実際に止まったことを観測する。`instanceTouchBuffer`・`sigCapBuffer`・
+  (#3703)、`StopBackground` の後に、次の部品が実際に止まったことを観測する。`instanceTouchBuffer`・`tokenLastUsed`・`sigCapBuffer`・
   `instanceCounterBuffer` (閉じた後の書き込みは、溜めずにその場で DB へ書く)、`hashtagService`
   (書き込み中の worker を表の lock で止めておくと、`Shutdown(ctx)` が期限まで待って警告を出す)、
   `pluginStorage:<名前>` (閉じた後は DB のプールに Ping できない)。停止が ctx を無視する退行が
@@ -3077,7 +3078,7 @@ setupRoutes()
 - ドライブのストレージの backend (`coredrive.MetaStorage`) は、どの系統にも入れない。使うたびに meta
   (`cachedMeta`) を読み、オブジェクトストレージの設定から作った鍵が変わったときだけ作り直すので、meta を
   捨てれば追従する (meta が読めないときは、前の backend を使い続ける)
-- `instance` の書き込みのバッファ (`TouchBuffer`・`CapabilityBuffer`・`CounterBuffer` の保留) は値のキャッシュではなく
+- `instance` の書き込みのバッファ (`TouchBuffer`・`CapabilityBuffer`・`CounterBuffer` の保留) と、アクセストークンの最終使用日時のバッファ (`accesstoken.LastUsedBuffer`、#3065) は値のキャッシュではなく
   書き込みの保留で、捨ててはいけない。メンテナンスに入ると世代を止め、`StopBackground` の中の `Close` が
   保留の分を書き出してから閉じる (DB を戻すのはその後)。段階 (6) で別に決める予定だったが、#3802 で範囲を
   狭めないと決め、決めることは無くなった

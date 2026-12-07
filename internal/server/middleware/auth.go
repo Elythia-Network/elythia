@@ -91,6 +91,22 @@ type AuthMiddleware struct {
 	// 他のプロセスへ伝える配線 (core/cachebus) が入る。構築時に 1 回だけ設定する。
 	// **token を渡さない。** 他のプロセスは利用者単位で捨てる。
 	onInvalidate func(userID string)
+
+	// lastUsed は app access token が使われたことを記録する (#3065)。nil なら
+	// 記録しない。構築時に 1 回だけ設定する。
+	lastUsed LastUsedRecorder
+}
+
+// LastUsedRecorder records that an app access token was used. Touch must not
+// wait for the write (core/accesstoken.LastUsedBuffer).
+type LastUsedRecorder interface {
+	Touch(tokenID string)
+}
+
+// SetLastUsedRecorder sets where uses of app access tokens are recorded
+// (#3065). Call it once, before serving.
+func (a *AuthMiddleware) SetLastUsedRecorder(r LastUsedRecorder) {
+	a.lastUsed = r
 }
 
 // NewAuthMiddleware creates a new AuthMiddleware.
@@ -233,6 +249,13 @@ func (a *AuthMiddleware) Authenticate() echo.MiddlewareFunc {
 			// 外から使わせない)。
 			if user.IsPluginManaged() && !IsInternalCall(c.Request().Context()) {
 				return c.JSON(http.StatusUnauthorized, apierr.AuthenticationFailed())
+			}
+
+			// app access token の最終使用日時を記録する (#3065)。本家は認証のたびに
+			// 書く (凍結・削除済みの利用者でも)。キャッシュに当たったリクエストも
+			// 記録する。書き込みは LastUsedRecorder が間引いてまとめる。
+			if isApp && a.lastUsed != nil {
+				a.lastUsed.Touch(tokenID)
 			}
 
 			// 論理削除された user は anonymous request 扱いに落とす (#962 P2)。

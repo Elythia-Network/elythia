@@ -34,6 +34,7 @@ import (
 	apiurl "github.com/elythia-network/elythia/internal/api/url"
 	"github.com/elythia-network/elythia/internal/api/userrelation"
 	"github.com/elythia-network/elythia/internal/config"
+	coreaccesstoken "github.com/elythia-network/elythia/internal/core/accesstoken"
 	coreannouncement "github.com/elythia-network/elythia/internal/core/announcement"
 	coreantenna "github.com/elythia-network/elythia/internal/core/antenna"
 	"github.com/elythia-network/elythia/internal/core/avatardecoration"
@@ -1182,6 +1183,12 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// 縮退する (#569)。
 	instanceTouchBuffer := coreinstance.NewTouchBuffer(instanceService, time.Second)
 	s.addStartCloser(context.Background(), "instanceTouchBuffer", instanceTouchBuffer)
+
+	// app access token の最終使用日時 (#3065)。認証はすべてのリクエストで走るので、
+	// 同じトークンは 1 分に 1 回までにし、1 秒ためて 1 文でまとめて書く。
+	tokenLastUsed := coreaccesstoken.NewLastUsedBuffer(accessTokenRepo, coreaccesstoken.DefaultTouchInterval, coreaccesstoken.DefaultFlushInterval)
+	s.addStartCloser(context.Background(), "tokenLastUsed", tokenLastUsed)
+	s.auth.SetLastUsedRecorder(tokenLastUsed)
 
 	// 署名方式の観測 (#2393)。inbound は同一 host から高頻度に来るので、
 	// TouchBuffer と同じ縮退方式で per-host per系統 1 UPDATE にまとめる。

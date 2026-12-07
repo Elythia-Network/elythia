@@ -2,6 +2,7 @@ package repository
 
 import (
 	"testing"
+	"time"
 
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/stretchr/testify/assert"
@@ -91,4 +92,84 @@ func TestAccessTokenRepository_FindByHashOrToken(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, appToken.ID, found.ID)
 	})
+}
+
+// 1 文で複数のトークンの lastUsedAt を書き、より新しい値は戻さない (#3065)。
+func TestAccessTokenRepository_TouchLastUsedAt(t *testing.T) {
+	repo := NewAccessTokenRepository(testDB)
+	user := insertTestUser(t, "u_attouch_1", "tokentouch")
+	defer cleanupUser(t, user.ID)
+	base := time.Date(2026, 12, 8, 1, 2, 3, 456000000, time.UTC)
+	later := base.Add(time.Hour)
+	mk := func(id string, lastUsed *time.Time) {
+		t.Helper()
+		require.NoError(t, testDB.Create(&model.AccessToken{ID: id, Token: "raw_" + id, Hash: "hash_" + id, UserID: user.ID, LastUsedAt: lastUsed}).Error)
+		t.Cleanup(func() { testDB.Exec(`DELETE FROM "access_token" WHERE id = ?`, id) })
+	}
+	mk("at_touch_null", nil)
+	mk("at_touch_old", &base)
+	mk("at_touch_newer", &later)
+	mk("at_touch_other", &base)
+
+	require.NoError(t, repo.TouchLastUsedAt(nil))
+	require.NoError(t, repo.TouchLastUsedAt(map[string]time.Time{
+		"at_touch_null":    base.Add(time.Minute),
+		"at_touch_old":     base.Add(2 * time.Minute),
+		"at_touch_newer":   base.Add(3 * time.Minute),
+		"at_touch_missing": base,
+	}))
+	got := func(id string) *time.Time {
+		t.Helper()
+		tok, err := repo.FindByID(id)
+		require.NoError(t, err)
+		return tok.LastUsedAt
+	}
+	for id, want := range map[string]time.Time{
+		"at_touch_null":  base.Add(time.Minute),
+		"at_touch_old":   base.Add(2 * time.Minute),
+		"at_touch_newer": later,
+		"at_touch_other": base,
+	} {
+		v := got(id)
+		require.NotNil(t, v, id)
+		assert.True(t, want.Equal(*v), "%s: want %v, got %v", id, want, *v)
+	}
+}
+
+// 別のトランザクションが鍵を持つ行は、待たずに飛ばし、ほかの行は書く (#3065)。
+// 待つと、行を消しているトランザクションと deadlock になりうる。
+func TestAccessTokenRepository_TouchLastUsedAtSkipsLockedRows(t *testing.T) {
+	repo := NewAccessTokenRepository(testDB)
+	user := insertTestUser(t, "u_attouch_2", "tokentouch2")
+	defer cleanupUser(t, user.ID)
+	for _, id := range []string{"at_touch_locked", "at_touch_free"} {
+		require.NoError(t, testDB.Create(&model.AccessToken{ID: id, Token: "raw_" + id, Hash: "hash_" + id, UserID: user.ID}).Error)
+		t.Cleanup(func() { testDB.Exec(`DELETE FROM "access_token" WHERE id = ?`, id) })
+	}
+	tx := testDB.Begin()
+	require.NoError(t, tx.Error)
+	defer tx.Rollback()
+	require.NoError(t, tx.Exec(`SELECT 1 FROM "access_token" WHERE id = ? FOR UPDATE`, "at_touch_locked").Error)
+
+	at := time.Date(2026, 12, 8, 1, 0, 0, 0, time.UTC)
+	done := make(chan error, 1)
+	go func() {
+		done <- repo.TouchLastUsedAt(map[string]time.Time{"at_touch_locked": at, "at_touch_free": at})
+	}()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(10 * time.Second):
+		tx.Rollback()
+		<-done
+		t.Fatal("TouchLastUsedAt waited for a locked row")
+	}
+	free, err := repo.FindByID("at_touch_free")
+	require.NoError(t, err)
+	require.NotNil(t, free.LastUsedAt)
+	assert.True(t, at.Equal(*free.LastUsedAt))
+	require.NoError(t, tx.Rollback().Error)
+	locked, err := repo.FindByID("at_touch_locked")
+	require.NoError(t, err)
+	assert.Nil(t, locked.LastUsedAt)
 }
