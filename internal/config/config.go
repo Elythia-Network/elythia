@@ -1,6 +1,7 @@
 package config
 
 import (
+	"bytes"
 	"encoding/base64"
 	"fmt"
 	"log/slog"
@@ -177,8 +178,9 @@ type LoggingOptions struct {
 	// Level and Format mirror upstream `logging.level` / `logging.format`.
 	Level  string `mapstructure:"level"`
 	Format string `mapstructure:"format"`
-	// Domains is read only to warn that per-logger levels are not supported yet.
-	Domains map[string]any     `mapstructure:"domains"`
+	// Domains maps a logger name (as written, dots included) to its level. It
+	// is read from the file directly (readLogDomains), not through Viper.
+	Domains map[string]any     `mapstructure:"-"`
 	Access  *AccessLogOptions  `mapstructure:"access"`
 	SQL     *SQLLoggingOptions `mapstructure:"sql"`
 }
@@ -667,7 +669,13 @@ func Load(configPath string) (*Config, error) {
 	v.SetConfigFile(configPath)
 	v.SetConfigType("yaml")
 
-	if err := v.ReadInConfig(); err != nil {
+	// 中身は1回だけ読み、viper と logging.domains (readLogDomains) の両方に渡す。
+	// 2回読むと、パイプ (プロセス置換など) では2回目が空になる。
+	body, err := os.ReadFile(configPath)
+	if err != nil {
+		return nil, fmt.Errorf("failed to read config file: %w", err)
+	}
+	if err := v.ReadConfig(bytes.NewReader(body)); err != nil {
 		return nil, fmt.Errorf("failed to read config file: %w", err)
 	}
 
@@ -676,6 +684,10 @@ func Load(configPath string) (*Config, error) {
 		return nil, err
 	}
 	accessWritten := loggingAccessWritten(v)
+	domains, err := readLogDomains(body)
+	if err != nil {
+		return nil, err
+	}
 
 	// 環境変数によるオーバーライド
 	v.SetEnvPrefix("MK")
@@ -691,6 +703,12 @@ func Load(configPath string) (*Config, error) {
 	}
 
 	keepWrittenLoggingAccess(&src, accessWritten)
+	if len(domains) > 0 {
+		if src.Logging == nil {
+			src.Logging = &LoggingOptions{}
+		}
+		src.Logging.Domains = domains
+	}
 	cfg, err := resolve(&src)
 	if err != nil {
 		return nil, err

@@ -1,9 +1,16 @@
 package config
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"slices"
+	"strings"
+	"unicode"
+
+	"go.yaml.in/yaml/v3"
 )
 
 // Log formats accepted in `logging.format` (upstream LogFormat).
@@ -56,9 +63,7 @@ func validateLogging(o *LoggingOptions) error {
 	if !validLogLevel(o.Level) {
 		return fmt.Errorf("logging.level must be one of debug, info, warn, error, fatal, or off (got %q)", o.Level)
 	}
-	// domains は効かないが、本家なら起動を止める値では同じく止める。同じ設定
-	// ファイルを TS に戻したときに初めて起動しない、ということを避ける。
-	if err := validateLogDomains("logging.domains", o.Domains); err != nil {
+	if err := validateLogDomains(o.Domains); err != nil {
 		return err
 	}
 	if o.Format != "" && o.Format != LogFormatPretty && o.Format != LogFormatJSON {
@@ -82,27 +87,117 @@ func validLogLevel(level string) bool {
 	return ok || level == "" || level == "off"
 }
 
-// validateLogDomains checks every level under `logging.domains`.
+// validateLogDomains checks every name and level under `logging.domains`.
 //
-// viper はキーの `.` を階層として読むので、`queue.deliver: debug` は
-// `{queue: {deliver: debug}}` の形で来る。入れ子をたどって葉を確かめる。
-func validateLogDomains(key string, domains map[string]any) error {
-	for name, v := range domains {
-		k := key + "." + name
-		switch v := v.(type) {
-		case map[string]any:
-			if err := validateLogDomains(k, v); err != nil {
-				return err
-			}
-		case string:
-			if v == "" || !validLogLevel(v) {
-				return fmt.Errorf("%s must be one of debug, info, warn, error, fatal, or off (got %q)", k, v)
-			}
-		default:
-			return fmt.Errorf("%s must be one of debug, info, warn, error, fatal, or off (got %v)", k, v)
+// 名前の規則は本家 (LogManager の validateDomainName) と同じ。null の値も、本家と
+// 同じく止める。
+func validateLogDomains(domains map[string]any) error {
+	for _, name := range slices.Sorted(maps.Keys(domains)) {
+		if name == "" || trimJSSpace(name) != name || slices.Contains(strings.Split(name, "."), "") {
+			return fmt.Errorf("logging.domains contains an invalid domain name: %q", name)
+		}
+		k := "logging.domains." + name
+		level, ok := domains[name].(string)
+		if !ok || level == "" || !validLogLevel(level) {
+			return fmt.Errorf("%s must be one of debug, info, warn, error, fatal, or off (got %v)", k, domains[name])
 		}
 	}
 	return nil
+}
+
+// trimJSSpace trims what JavaScript's String.prototype.trim does: Unicode
+// white space and line terminators, U+FEFF included and U+0085 not.
+func trimJSSpace(s string) string {
+	return strings.TrimFunc(s, func(r rune) bool {
+		return (unicode.IsSpace(r) && r != '\u0085') || r == '\ufeff'
+	})
+}
+
+// readLogDomains reads `logging.domains` from the config file body as written.
+//
+// **viper を通さない。** viper はキーの `.` を階層として読むので、本家の例の
+// `queue: error` と `queue.deliver: debug` を並べると、`queue` が値と表のどちらにも
+// なり、どちらか一方を (実行ごとに違う方を) 黙って落とす。名前は書いたとおり
+// (大文字も) に保つ。viper と同じ YAML のライブラリで同じく map へ読む (別名と
+// `<<` のマージも同じく解ける)。`logging` と `domains` のキーは、ほかのキーと同じく
+// 大文字と小文字を区別せずに探す (viper と読み方をずらさないため)。
+func readLogDomains(body []byte) (map[string]any, error) {
+	var doc any
+	if err := yaml.Unmarshal(body, &doc); err != nil {
+		return nil, fmt.Errorf("failed to read config file: %w", err)
+	}
+	logging, _ := lookupFold(doc, "logging")
+	domains, ok := lookupFold(logging, "domains")
+	if !ok || domains == nil {
+		return nil, nil
+	}
+	switch m := domains.(type) {
+	case map[string]any:
+		return m, nil
+	case map[any]any:
+		// キーに数などが混ざった表。本家 (JS) では名前はすべて文字列になる。
+		out := make(map[string]any, len(m))
+		for k, v := range m {
+			out[fmt.Sprint(k)] = v
+		}
+		return out, nil
+	}
+	return nil, errors.New("logging.domains must be an object")
+}
+
+// lookupFold returns the value under key in the map m, matching key
+// case-insensitively. The last match in key order wins when several do.
+func lookupFold(m any, key string) (any, bool) {
+	var (
+		v     any
+		found bool
+		name  string
+	)
+	visit := func(k string, val any) {
+		// 同じ綴りの違うキーが複数あるときに、毎回同じものを選ぶ。
+		if strings.EqualFold(k, key) && (!found || k > name) {
+			v, found, name = val, true, k
+		}
+	}
+	switch m := m.(type) {
+	case map[string]any:
+		for k, val := range m {
+			visit(k, val)
+		}
+	case map[any]any:
+		for k, val := range m {
+			visit(fmt.Sprint(k), val)
+		}
+	}
+	return v, found
+}
+
+// DomainLevel is one `logging.domains` entry.
+type DomainLevel struct {
+	Name  string
+	Level slog.Level
+	// Off is true for `off`: nothing from the domain is written.
+	Off bool
+}
+
+// DomainLevels returns the `logging.domains` entries, longest name first (the
+// order in which they are matched).
+func (o *LoggingOptions) DomainLevels() []DomainLevel {
+	if o == nil {
+		return nil
+	}
+	out := make([]DomainLevel, 0, len(o.Domains))
+	for name, v := range o.Domains {
+		level, _ := v.(string)
+		out = append(out, DomainLevel{Name: name, Level: logLevels[level], Off: level == "off"})
+	}
+	slices.SortFunc(out, func(a, b DomainLevel) int {
+		if c := cmp.Compare(len(b.Name), len(a.Name)); c != 0 {
+			return c
+		}
+		return strings.Compare(a.Name, b.Name)
+	})
+	return out
 }
 
 // validateLoggingShape rejects `logging.access.statusClasses` written in the
@@ -140,12 +235,14 @@ func (o *LoggingOptions) LogLevel() (level slog.Level, off bool) {
 	return logLevels[o.Level], false
 }
 
-// Configured reports whether `logging.level` or `logging.format` is set.
+// Configured reports whether `logging.level`, `logging.format`, or
+// `logging.domains` is set.
 //
 // 書いていないときは、ロガーを替える前の出力 (GORM の書式、backup の標準の log
-// の書式) をそのまま残すために使う。
+// の書式) をそのまま残すために使う。domains だけを書いたときも替える。替えないと
+// domains が効かない (GORM の行は slog を通らず、名前で絞れない)。
 func (o *LoggingOptions) Configured() bool {
-	return o != nil && (o.Level != "" || o.Format != "")
+	return o != nil && (o.Level != "" || o.Format != "" || len(o.Domains) > 0)
 }
 
 // LogJSON reports whether `logging.format` is json.
@@ -199,9 +296,6 @@ func (o *LoggingOptions) UnsupportedLoggingKeys() []string {
 		return nil
 	}
 	var keys []string
-	if len(o.Domains) > 0 {
-		keys = append(keys, "logging.domains")
-	}
 	// 要求の本文にはパスワードやトークンが入るので、本文は書かない。
 	if b := o.Access; b != nil && b.Bodies != nil && (b.Bodies.Request || b.Bodies.Response) {
 		keys = append(keys, "logging.access.bodies")

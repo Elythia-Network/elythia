@@ -575,16 +575,16 @@ func TestConfigureLogging_InstallsDefaultAndWarns(t *testing.T) {
 	restoreProcessLogging(t)
 	var buf bytes.Buffer
 	logger := configureLogging(&buf, &config.LoggingOptions{
-		Format:  "json",
-		Level:   "warn",
-		Domains: map[string]any{"queue": "debug"},
+		Format: "json",
+		Level:  "warn",
+		Access: &config.AccessLogOptions{Bodies: &config.AccessLogBodyOptions{Request: true}},
 	})
 	assert.Same(t, logger, slog.Default())
 	slog.Warn("hello")
 	// 標準の log にしか出ないエラー (net/http など) も、warn のときに消さない。
 	log.Print("from the standard log")
 	out := buf.String()
-	assert.Contains(t, out, `"key":"logging.domains"`)
+	assert.Contains(t, out, `"key":"logging.access.bodies"`)
 	assert.Contains(t, out, `"msg":"hello"`)
 	assert.Contains(t, out, `"msg":"from the standard log"`)
 }

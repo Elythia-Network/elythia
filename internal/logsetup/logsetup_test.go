@@ -87,8 +87,8 @@ func TestWarnUnsupported(t *testing.T) {
 		Access:  &config.AccessLogOptions{Bodies: &config.AccessLogBodyOptions{Request: true}},
 	})
 	out := buf.String()
-	assert.Equal(t, 2, strings.Count(out, "level=WARN"), out)
-	assert.Contains(t, out, "key=logging.domains")
+	assert.Equal(t, 1, strings.Count(out, "level=WARN"), out)
+	assert.NotContains(t, out, "key=logging.domains", "domains work since #4371")
 	assert.Contains(t, out, "key=logging.access.bodies")
 }
 

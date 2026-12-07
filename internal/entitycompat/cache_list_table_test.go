@@ -219,6 +219,8 @@ var cacheEntries = map[string]cacheEntry{
 		[]string{"var:embeddedGolden", "var:embeddedUnions", "var:embeddedUnionsOnce"}, nil},
 	"internal/entitycompat.embeddedUnionsOnce": {kindNotCache, "埋め込んだgoldenを1回だけ解析する(ゲートの道具で、サーバーは使わない)",
 		[]string{"var:embeddedGolden", "var:embeddedGoldenOnce", "var:embeddedUnions"}, nil},
+	"internal/logsetup.domainHandler": {kindContentKeyed, "ログの呼び出し元のPCを鍵にして、実行バイナリのシンボルから決めたロガーの名前に当たる閾値を覚える(#4371)。同じPCは同じ関数で、閾値はハンドラーを作るときの設定(logging.domains)から決まるので古くならない。設定が変わればハンドラーごと作り直す",
+		[]string{"byPC", "domains", "global", "inner", "min"}, nil},
 	"internal/misc/id.aidGen": {kindNotCache, "IDの採番のcounterを守るlock",
 		[]string{"counter", "mu"}, nil},
 	"internal/misc/id.aidxGen": {kindNotCache, "IDの採番のcounterを守るlock",

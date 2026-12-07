@@ -15,6 +15,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/elythia-network/elythia/internal/config"
+	"github.com/elythia-network/elythia/internal/logsetup"
 )
 
 // #3089: logging.level か logging.format を書いたときだけ、GORM のログを slog へ流す。
@@ -23,7 +24,7 @@ func TestGormLogSink(t *testing.T) {
 		_, isStd := gormLogSink(&config.Config{Logging: l}).(*stdlog.Logger)
 		assert.True(t, isStd, "%+v keeps the previous output", l)
 	}
-	for _, l := range []*config.LoggingOptions{{Level: "warn"}, {Format: "json"}} {
+	for _, l := range []*config.LoggingOptions{{Level: "warn"}, {Format: "json"}, {Domains: map[string]any{"db": "error"}}} {
 		_, isSlog := gormLogSink(&config.Config{Logging: l}).(slogWriter)
 		assert.True(t, isSlog, "%+v", l)
 	}
@@ -108,4 +109,15 @@ func TestSlogWriter_ReadsTheLoggerEachTime(t *testing.T) {
 	assert.Contains(t, a.String(), "one")
 	assert.NotContains(t, a.String(), "two")
 	assert.Contains(t, b.String(), "two")
+}
+
+// #4371: GORM の行は internal/db から書くので、logging.domains の `db` で絞れる。
+func TestSlogWriter_NamedDB(t *testing.T) {
+	var buf bytes.Buffer
+	lg := slog.New(logsetup.Handler(&buf, &config.LoggingOptions{Domains: map[string]any{"db": "error"}}))
+	w := slogWriter{logger: func() *slog.Logger { return lg }}
+	w.Printf("%s\n[warn] hidden", "x.go:1")
+	w.Printf("%s\n[error] shown", "x.go:2")
+	assert.NotContains(t, buf.String(), "hidden")
+	assert.Contains(t, buf.String(), "shown")
 }
