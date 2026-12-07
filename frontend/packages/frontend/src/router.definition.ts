@@ -489,6 +489,11 @@ export const ROUTE_DEF = [{
 		name: 'outbound',
 		component: page(() => import('@/pages/admin/outbound.vue')),
 	}, {
+		// Elythia: アクセストークンの棚卸し (#3065)。管理者だけ
+		path: '/access-tokens',
+		name: 'access-tokens',
+		component: page(() => import('@/pages/admin/access-tokens.vue')),
+	}, {
 		// mk-go: 承認制の登録の審査 (#2555)
 		path: '/signup-applications',
 		name: 'signup-applications',

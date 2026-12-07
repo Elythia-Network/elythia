@@ -17900,4 +17900,90 @@ export interface Locale extends ILocale {
          */
         "noCounts": string;
     };
+    "_accessTokens": {
+        /**
+         * アクセストークン
+         */
+        "title": string;
+        /**
+         * このサーバーで発行したアクセストークンを、アプリごとの数と、管理の権限を持つものの一覧で表示します。トークンそのものは表示しません。
+         */
+        "description": string;
+        /**
+         * 再読み込み
+         */
+        "reload": string;
+        /**
+         * 取得できませんでした。
+         */
+        "unavailable": string;
+        /**
+         * アプリごとの数
+         */
+        "apps": string;
+        /**
+         * アプリを持たないトークン（MiAuthとOAuthで発行したもの）は、トークンの名前ごとにまとめています。トークンの多い順に、最大200件を表示します。
+         */
+        "appsCaption": string;
+        /**
+         * {groups}件のまとまり、{tokens}個のトークン
+         */
+        "totals": ParameterizedString<"groups" | "tokens">;
+        /**
+         * アクセストークンはありません。
+         */
+        "noTokens": string;
+        /**
+         * （名前なし）
+         */
+        "noName": string;
+        /**
+         * アプリ
+         */
+        "columnApp": string;
+        /**
+         * トークン
+         */
+        "columnTokens": string;
+        /**
+         * 利用者
+         */
+        "columnUsers": string;
+        /**
+         * 最終使用
+         */
+        "columnLastUsed": string;
+        /**
+         * 記録なし
+         */
+        "neverUsed": string;
+        /**
+         * 管理の権限を持つトークン
+         */
+        "adminScoped": string;
+        /**
+         * read:admin:* または write:admin:* の権限を持つトークンを、新しい順に表示します。心当たりのないものは、持ち主に確認してください。
+         */
+        "adminScopedCaption": string;
+        /**
+         * 管理の権限を持つトークンはありません。
+         */
+        "noAdminScoped": string;
+        /**
+         * （見つからない利用者）
+         */
+        "missingUser": string;
+        /**
+         * もっと見る
+         */
+        "loadMore": string;
+        /**
+         * Elythia 2.3.0までは、最終使用日時をトークンを発行したときにしか記録していませんでした。それより前から使っているトークンは、実際より古い日時が出ることがあります。
+         */
+        "lastUsedNote": string;
+        /**
+         * {days}日以上、使った記録がありません
+         */
+        "unusedFor": ParameterizedString<"days">;
+    };
 }

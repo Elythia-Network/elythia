@@ -361,6 +361,13 @@ const menuDef = computed<SuperMenuDef[]>(() => [{
 		text: i18n.ts._outbound.title,
 		to: '/admin/outbound',
 		active: currentPage.value?.route.name === 'outbound',
+	}, {
+		// Elythia: アクセストークンの棚卸し (#3065)。誰が管理の権限を持つトークンを
+		// 持っているかを出すので、管理者だけに出す (API も管理者だけ)。
+		icon: 'ti ti-key',
+		text: i18n.ts._accessTokens.title,
+		to: '/admin/access-tokens',
+		active: currentPage.value?.route.name === 'access-tokens',
 	}] : [])],
 }, {
 	// サーバープラグインの節 (mk-go #2477 / #2497)。
