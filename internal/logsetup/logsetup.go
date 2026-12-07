@@ -12,16 +12,17 @@ import (
 // Handler returns the slog handler that writes to w as opts asks: text
 // (`pretty`, the default) or JSON, at the configured threshold. A nil opts
 // gives the defaults (text, info).
+//
+// `logging.domains` sets the threshold of the loggers it names (LoggerName),
+// the longest matching name first, as upstream does.
 func Handler(w io.Writer, opts *config.LoggingOptions) slog.Handler {
-	level, off := opts.LogLevel()
-	if off {
-		return slog.DiscardHandler
-	}
-	ho := &slog.HandlerOptions{Level: level, ReplaceAttr: replaceLevel}
-	if opts.LogJSON() {
-		return slog.NewJSONHandler(w, ho)
-	}
-	return slog.NewTextHandler(w, ho)
+	return withDomains(opts, func(level slog.Level) slog.Handler {
+		ho := &slog.HandlerOptions{Level: level, ReplaceAttr: replaceLevel}
+		if opts.LogJSON() {
+			return slog.NewJSONHandler(w, ho)
+		}
+		return slog.NewTextHandler(w, ho)
+	})
 }
 
 // New returns a logger built with Handler.

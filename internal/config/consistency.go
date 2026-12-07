@@ -57,6 +57,10 @@ func envName(key string) string {
 func unusedEnvWarnings(v *viper.Viper, environ []string) []Warning {
 	effective := map[string]bool{}
 	for _, k := range v.AllKeys() {
+		// logging.domains はファイルから直接読む (readLogDomains)。viper の値は使わない。
+		if k == "logging.domains" || strings.HasPrefix(k, "logging.domains.") {
+			continue
+		}
 		effective[envName(k)] = true
 	}
 	var names []string
@@ -71,6 +75,16 @@ func unusedEnvWarnings(v *viper.Viper, environ []string) []Warning {
 	slices.Sort(names)
 	out := make([]Warning, 0, len(names))
 	for _, name := range names {
+		if name == "MK_LOGGING_DOMAINS" || strings.HasPrefix(name, "MK_LOGGING_DOMAINS_") {
+			// ファイルにキーを書いても効かないので、ほかの変数と同じ案内をしない。
+			out = append(out, Warning{
+				Key:     name,
+				Message: "config: environment variable has no effect; logging.domains is read only from the config file",
+				Detail:  "環境変数 " + name + " は効いていない (logging.domains は環境変数では変えられない)",
+				Hint:    "logging.domains は設定ファイルに書く。docs/configuration.md の「ロギング」を参照",
+			})
+			continue
+		}
 		out = append(out, Warning{
 			Key:     name,
 			Message: "config: environment variable has no effect; the key is neither in the config file nor in bindEnvKeys",

@@ -17,11 +17,12 @@ func TestRun_LogsWithTheConfiguredFormat(t *testing.T) {
 db: {host: db.example, port: 5432, db: misskey, user: mk, pass: secret}
 logging:
   format: json
-  domains:
-    queue: debug
+  access:
+    bodies:
+      request: true
 `), 0o600))
 	e, out, _ := testEnv(t, &fakeMigrator{}, nil)
 	assert.Equal(t, 0, run(e, &bytes.Buffer{}, []string{"-config", path, "-track", "core"}))
-	assert.Contains(t, out.String(), `"key":"logging.domains"`)
+	assert.Contains(t, out.String(), `"key":"logging.access.bodies"`)
 	assert.Contains(t, out.String(), `"msg":"migration completed"`)
 }

@@ -319,14 +319,25 @@ Elythia 側のマイグレーションには含めていない。pgroonga 拡張
 | `logging.level` | string | 全体の閾値。`debug` / `info` / `warn` / `error` / `fatal` / `off`(何も書かない)。既定は`info`。`MK_LOGGING_LEVEL`で上書きできる (#3089) |
 | `logging.format` | string | `pretty`(既定。1行の`key=value`のテキスト)か`json`(1行1件のJSON)。アクセスログにも掛かる。`MK_LOGGING_FORMAT`で上書きできる (#3089) |
 | `logging.access.statusClasses` | []string | アクセスログに書くstatusの分類(`2xx` / `3xx` / `4xx` / `5xx`)。**`logging.access`を書かないときは全部書く**(本家は何も書かない。[docs/divergence/config.md](divergence/config.md))。書いたとき(`access: {}`や`access: ~`も含む)は本家と同じく、挙げた分類だけを書き、空なら何も書かない。`logging.level`は見ない。環境変数`MK_LOGGING_ACCESS_STATUSCLASSES`(カンマ区切り)は、設定ファイルに`statusClasses`を書いたときだけ効く (#3089) |
+| `logging.domains` | map | ロガーの名前ごとの閾値。値は`logging.level`と同じ。名前が等しいか「名前.」で始まるロガーに効き、最も長く一致したものを使う(本家と同じ)。名前の決め方は下にある。環境変数では変えられない (#4371) |
 | `logging.sql.disableQueryTruncation` | bool | SQLログのクエリ切り詰めを無効化 |
 | `logging.sql.enableQueryParamLogging` | bool | SQLログにパラメータ値を含める |
 
-`serve`・`dump-routes`・`migrate`・`backup take`・`backup daemon`が読む。値が不正なら起動しない(本家と同じ)。設定を読む前のログ(起動の1行目と、設定を読めなかったとき)は既定(`pretty`・`info`)で書く。本家にある`logging.domains`(ロガーごとの閾値)と`logging.access.bodies`(要求と応答の本文の採取)は効かず、書かれていれば起動時に警告を出す。`domains`はElythiaのロガーに名前が無いため、`bodies`は本文にパスワードやトークンが入るため。ただし本家なら起動を止める値(`domains`の不正なレベル、範囲外の`bodies.maxBytes`、配列でない`statusClasses`)では、Elythiaも起動を止める。同じ設定ファイルをTSへ戻したときに初めて起動しない、ということを避けるため。
+`serve`・`dump-routes`・`migrate`・`backup take`・`backup daemon`が読む。値が不正なら起動しない(本家と同じ)。設定を読む前のログ(起動の1行目と、設定を読めなかったとき)は既定(`pretty`・`info`)で書く。本家にある`logging.access.bodies`(要求と応答の本文の採取)は効かず、書かれていれば起動時に警告を出す。本文にパスワードやトークンが入るため。ただし本家なら起動を止める値(範囲外の`bodies.maxBytes`、配列でない`statusClasses`)では、Elythiaも起動を止める。同じ設定ファイルをTSへ戻したときに初めて起動しない、ということを避けるため。
+
+**`logging.domains`の名前は、ログを書いたGoのパッケージから決まる (#4371)。** Elythiaのロガーには名前が無いので、記録の呼び出し元のパッケージのimport pathを使う。このモジュールのパッケージは、モジュールのパスと`internal/`を外し、`/`を`.`に変える(`internal/activitypub` → `activitypub`、`internal/queue/processors` → `queue.processors`、`plugin` → `plugin`)。モジュールの外のパッケージは、import pathの`/`を`.`に変えた名前になる。`cmd/elythia`(mainパッケージ)から書いたログは`main`になる。プラグインは同梱のものも別のモジュールなので、たとえば`plugins/status`は`github.com.elythia-network.elythia-plugin-status`になる。
+
+- **本家のドメイン名とは一致しない。** 本家の例の`core.boot`や`queue.deliver`は、Elythiaでは何にも当たらない。同じ設定ファイルを使い回すときは、Elythiaの名前で書き直す
+- GORMのログ(遅いクエリとSQLのエラー)は`db`の名前になる。go-redisのログは`redislog`
+- ログを書く補助関数を挟むと、補助関数のパッケージの名前になる
+- 既定のロガー経由で標準のlogから流れる行(`serve`のnet/httpの`http: TLS handshake error`など)は名前が無く、全体の閾値で絞る。`slog.NewLogLogger`で受ける行(`backup daemon`のAPIのhttp.Serverのエラー)は、書いた側の`net.http`になる
+- 値の検査は本家と同じ。名前が空・前後に空白がある(空白の範囲はJavaScriptの`trim()`と同じ)・`.`が続く、または値が不正か空(`queue:`だけの行)なら起動しない。`domains`が表でなくても起動しない
+- 名前は書いたとおりに読む(大文字と小文字を区別する)。viperはキーの`.`を階層として読み、`queue: error`と`queue.deliver: debug`を並べるとどちらか一方を(実行ごとに違う方を)落とすので、`domains`だけは設定ファイルを直接読む。`logging`と`domains`のキー自体は、ほかのキーと同じく大文字と小文字を区別しない。別名(`*name`)とマージ(`<<:`)は、ほかのキーと同じく解く
+- `domains`に全体より低い閾値があると、その閾値までの記録を組み立ててから名前で絞るので、その分の費用がかかる。書かないときは前と同じ処理になる
 
 **JSONの形は本家と違う。** 一般のログは、Goの`log/slog`のJSONの形(`{"time":…,"level":"INFO","msg":…,<属性を平らに並べる>}`)で書く。本家は`{"timestamp":…,"level":"info","message":…,"loggerName":…,"attributes":{…},…}`で、キーの名前・levelの大文字小文字・属性の入れ子が違う。TSのMisskeyから移ったときは、収集のクエリを直す必要がある。アクセスログは`{"type":"access","timestamp":…,"method":…,"uri":…,"statusCode":…,"durationMs":…}`の形で、名前と時刻の形(UTCのミリ秒)は本家に合わせた。違いは、本家の`route`(ルートの型)の代わりに`uri`(テキストと同じく秘密のパラメータの値を伏せる)を書くことと、本家にある`responseSizeBytes`・`processId`・`isPrimary`・`workerId`が無いこと。
 
-`logging.level`か`logging.format`を書いたときは、GORMのログ(遅いクエリとSQLのエラー)もslogを通して同じ形式と閾値で書く。書かないときは前と同じく、GORMの書式で標準出力へ書く。`backup take`・`backup daemon`も、書いたときだけ、保存先などの警告を同じ形式と閾値で書く(書かないときは前と同じく標準のlogの書式)。`serve`と`dump-routes`では、標準のlogにしか出ないエラー(net/httpの`http: TLS handshake error`など)を、閾値がinfoより上ならその閾値で書く(`warn`で消えないようにするため。`fatal`ではerrorとして流れるので書かない)。
+`logging.level`・`logging.format`・`logging.domains`のどれかを書いたときは、GORMのログ(遅いクエリとSQLのエラー)もslogを通して同じ形式と閾値で書く。書かないときは前と同じく、GORMの書式で標準出力へ書く。`backup take`・`backup daemon`も、書いたときだけ、保存先などの警告を同じ形式と閾値で書く(書かないときは前と同じく標準のlogの書式)。`serve`と`dump-routes`では、標準のlogにしか出ないエラー(net/httpの`http: TLS handshake error`など)を、閾値がinfoより上ならその閾値で書く(`warn`で消えないようにするため。`fatal`ではerrorとして流れるので書かない)。
 
 ### バックアップ (`backup.*`)
 

@@ -284,6 +284,12 @@ proxyBypassHosts:
 #  format: pretty
 #  # Minimum level: debug, info (default), warn, error, fatal, or off.
 #  level: info
+#  # Per-logger thresholds; the longest matching name wins. A name comes from
+#  # the Go package that logs (internal/queue/processors -> queue.processors,
+#  # GORM -> db), so upstream's domain names do not match.
+#  domains:
+#    activitypub: debug
+#    db: error
 #  # Status classes to record in the access log. When `access` is omitted,
 #  # Elythia records every request (upstream records nothing).
 #  access:

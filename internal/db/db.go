@@ -190,10 +190,11 @@ func newGormLogger(cfg *config.Config) logger.Interface {
 
 // gormLogSink picks where GORM writes.
 //
-// **`logging.level` か `logging.format` を書いたときは slog を通す (#3089)。** GORM の
-// ロガーは標準出力へ自前の書式で書くので、そのままだと `format: json` のログに
-// JSON でない行が混ざり、`level: off` でも遅いクエリの警告が出続ける。書いて
-// いないときは前と同じ出力にする。
+// **`logging.level`・`logging.format`・`logging.domains` のどれかを書いたときは
+// slog を通す (#3089、#4371)。** GORM のロガーは標準出力へ自前の書式で書くので、
+// そのままだと `format: json` のログに JSON でない行が混ざり、`level: off` でも
+// 遅いクエリの警告が出続ける (domains の `db` でも絞れない)。書いていないときは
+// 前と同じ出力にする。
 func gormLogSink(cfg *config.Config) logger.Writer {
 	if cfg.Logging.Configured() {
 		return slogWriter{logger: slog.Default}
