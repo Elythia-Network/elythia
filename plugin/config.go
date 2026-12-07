@@ -22,7 +22,9 @@ package plugin
 //
 // 環境変数によるオーバーライドは無い。Viper は既知のキーにしか環境変数を
 // 適用できず、プラグインのキーは事前に列挙できないため。設定ファイルに書け
-// ない値は、プラグイン自身が `os.Getenv` で読むこと。
+// ない値は、プラグイン自身が `os.Getenv` で読むこと。その名前は `MK_` で
+// 始めない。`MK_` で始まり設定のキーに当たらない変数は、本体が「効いていない
+// 環境変数」として起動のたびに警告する (#3056)。
 type Config interface {
 	// Unmarshal decodes this plugin's settings into v, which should be a
 	// pointer to a struct with `json` tags.

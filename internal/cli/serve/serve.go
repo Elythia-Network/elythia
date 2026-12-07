@@ -228,6 +228,13 @@ func configureLogging(w io.Writer, opts *config.LoggingOptions) *slog.Logger {
 	return logger
 }
 
+// warnConfig logs the settings that have no effect (#3056). 起動は止めない。
+func warnConfig(log *slog.Logger, cfg *config.Config) {
+	for _, w := range cfg.Warnings() {
+		log.Warn(w.Message, "key", w.Key)
+	}
+}
+
 // Serve implements "elythia serve": it starts the server and blocks until
 // SIGINT / SIGTERM, then shuts down gracefully. It returns the process exit
 // code: 0 after a signal, non-zero when the server failed to start or stopped
@@ -257,6 +264,7 @@ func serve(e env, args []string) int {
 		return 1
 	}
 	log = e.configureLogging(e.stdout, cfg.Logging)
+	warnConfig(log, cfg)
 
 	// pidFile が設定されていれば PID を書き込み、終了時に削除する。
 	// 既存ファイルが生存中の他プロセスを指す場合は ErrAlreadyRunning で

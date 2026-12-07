@@ -325,18 +325,7 @@ func (s *Server) wireAdmin(d adminDeps) (*apiadmin.Handler, *emojiapplication.Se
 	// `elythia doctor` の担当で、あちらは同梱ファイルを数えられる)。
 	adminHandler.SetDatabaseHealth(dbHealth)
 	if s.selfCheckRunner == nil {
-		deps := selfcheck.LocalDeps{DB: s.db, Redis: s.redis.Default, DBHealth: dbHealth.Report,
-			// doctor と同じく pg_stat_statements の食い違いを見る (#3909)。
-			PgStatStatements: func(ctx context.Context) (pgstat.State, error) { return pgstat.Inspect(ctx, s.db) }}
-		// 定期処理の記録 (#3050)。Redis が無い構成では skip になる。
-		if s.cronRunStore != nil {
-			deps.CronJobs = s.cronRunStore.List
-		}
-		// リレーからの受信 (#3059)。
-		if s.relayHealthStore != nil {
-			deps.Relays = relayhealth.ReportFor(relaySvc.List, s.relayHealthStore)
-		}
-		s.selfCheckRunner = &selfCheckAdapter{checker: selfcheck.NewChecker(s.config.URL), deps: deps}
+		s.selfCheckRunner = s.newSelfCheckRunner(dbHealth, relaySvc)
 	}
 	adminHandler.SetSelfCheckRunner(s.selfCheckRunner)
 	// 定期処理の記録 (#3050)。Redis が無い構成では渡さず、空の一覧を返す。
@@ -498,4 +487,22 @@ func (s *Server) wireAdmin(d adminDeps) (*apiadmin.Handler, *emojiapplication.Se
 	// 残りうる (伏せる手段が無い。有効なのは 5 分)。
 	s.echo.GET("/backup-download", backupHandler.ServeDownload)
 	return adminHandler, emojiApplicationService, emojiApplicationHandler, backupHandler
+}
+
+// newSelfCheckRunner wires the local checks of admin/self-check (#2463).
+func (s *Server) newSelfCheckRunner(dbHealth *dbhealth.Service, relaySvc *corerelay.Service) *selfCheckAdapter {
+	deps := selfcheck.LocalDeps{DB: s.db, Redis: s.redis.Default, DBHealth: dbHealth.Report,
+		// doctor と同じく pg_stat_statements の食い違いを見る (#3909)。
+		PgStatStatements: func(ctx context.Context) (pgstat.State, error) { return pgstat.Inspect(ctx, s.db) }}
+	// 定期処理の記録 (#3050)。Redis が無い構成では skip になる。
+	if s.cronRunStore != nil {
+		deps.CronJobs = s.cronRunStore.List
+	}
+	// 効いていない設定 (#3056)。読み込んだときに集めたものを返すだけ。
+	deps.ConfigWarnings = s.config.Warnings
+	// リレーからの受信 (#3059)。
+	if s.relayHealthStore != nil {
+		deps.Relays = relayhealth.ReportFor(relaySvc.List, s.relayHealthStore)
+	}
+	return &selfCheckAdapter{checker: selfcheck.NewChecker(s.config.URL), deps: deps}
 }

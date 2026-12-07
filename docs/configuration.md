@@ -32,7 +32,7 @@ cp .config/docker.yml.example .config/docker.yml
 
 | キー | 型 | デフォルト | 説明 |
 |---|---|---|---|
-| `url` | string | (必須) | サーバーの公開URL (例: `https://misskey.example.com`) |
+| `url` | string | (必須) | サーバーの公開URL (例: `https://misskey.example.com`)。`http`だと、`https`を前提にする相手との連合が壊れる。ホストがlocalhostかループバックのアドレスでなければ、起動時に警告する([効いていない設定の警告](#効いていない設定の警告-3056)) |
 | `port` | int | - | HTTPポート。**既定値は無い** (`SetDefault` していないので未指定だと `:0` を listen し、OS が空きポートを割り当てる)。`socket` を使うときを除いて必ず指定する |
 | `socket` | string | - | UNIXドメインソケットパス (設定するとTCPの代わりにUDSでリッスン) |
 | `chmodSocket` | string | - | UDSファイルのパーミッション (例: `"770"`) |
@@ -282,7 +282,7 @@ provider 別の挙動:
 
 - `sqlLike` (デフォルト) — `lower(text) LIKE '%q%'` で部分一致検索する。**ILIKE ではない** — pg_bigm の GIN index (`gin (lower(text) gin_bigm_ops)`) は LIKE しか加速せず、ILIKE だと拡張を入れても index が効かないため。追加の DB 拡張は不要だが、index が無ければ note 行数に対して線形スキャンになる。
 - `sqlPgroonga` — PGroonga の `&@~` 演算子で全文検索する。日本語を含む高速な転置 index 検索が利用可能。**事前に PostgreSQL 側で pgroonga 拡張のインストールと note.text への index 作成が必要** (下記)。
-- `meilisearch` — 別プロセスの Meilisearch にノートを index する。`meilisearch.host` 必須。未設定時は自動的に `sqlLike` にフォールバックする。
+- `meilisearch` — 別プロセスの Meilisearch にノートを index する。`meilisearch.host` 必須。未設定時は自動的に `sqlLike` にフォールバックする(起動時に警告する。`fulltextSearch.provider`が`sqlLike` / `sqlPgroonga` / `meilisearch` / `none`のどれでもない値のときも同じ。[効いていない設定の警告](#効いていない設定の警告-3056))。
 
 #### PGroonga セットアップ
 
@@ -436,6 +436,21 @@ Elythia 側のマイグレーションには含めていない。pgroonga 拡張
 `MK_MEILISEARCH_APIKEY` は効きません。
 
 ファイルに書かずに環境変数だけで設定したいものは `bindEnvKeys()` への追加が要ります。
+
+効かない`MK_*`は、起動時に警告します(次の節)。
+
+### 効いていない設定の警告 (#3056)
+
+起動はするが黙って効かない設定を、`serve`の起動時にWarnで出し、`admin/self-check`と`elythia doctor`の`config.consistency`にも出す。**起動は止めない**(開発の構成や、今動いている構成を起動できなくしないため)。`doctor`でも警告なので、終了コードは変えない。値は出さず、キーの名前だけを出す。環境変数はプロセスごとに見る。`admin/self-check`に出るのは応答したプロセスの分だけで、ロールを分けた構成のqueue側の分は、そのプロセスの起動ログで見る。`migrate`や`backup`のサブコマンドは警告を出さない。
+
+| 警告 | 条件 |
+|---|---|
+| 効いていない`MK_*`(`key`は変数の名前) | `MK_`で始まる、空でない環境変数のうち、viperが読まないもの。読む名前は、viperが値を組み立てるときに使うキーの一覧(`AllKeys()`。設定ファイルにあるキーと`bindEnvKeys()`のキー)から作るので、上の表と同じ判定になる(ファイルに`host:`とだけ書いたnullのキーも、キーはあるので効く)。設定ではない変数(`MK_ONLY_SERVER` / `MK_ONLY_QUEUE`と、開発用の`MK_UPSTREAM_DIR` / `MK_UPSTREAM_REQUIRE`)は除く。名前は大文字だけを見る(viperが大文字の名前しか読まないため、小文字の`mk_db_host`は警告もしない)。本家だけが読む変数(`MK_DISABLE_CLUSTERING`など)も、Elythiaでは効かないので警告する。**制限**: 設定ファイルにキーはあるが、Elythiaが使わないキー(TS版から引き継いだ設定にある本家だけのキーなど)に当たる変数は、viperは読むので警告しない(値はどこにも使われない)。プラグインが自分で読む変数は`MK_`で始めない(`plugin.Config`のGoDoc) |
+| `fulltextSearch.provider` | `sqlLike` / `sqlPgroonga` / `meilisearch` / `none`(大文字小文字は問わない)のどれでもない。`sqlLike`で検索する |
+| `meilisearch.host` | `fulltextSearch.provider`が`meilisearch`なのに`meilisearch.host`が無い。`sqlLike`で検索する |
+| `url` | `http`で、ホストがlocalhost(`*.localhost`を含む)でもループバックのアドレスでもない |
+
+設定ではない`MK_*`の一覧(`internal/config/consistency.go`の`nonConfigEnv`)は、Goのコード(テストを除く)が文字列で読む`"MK_..."`のうち、設定のキーではないもの全部と一致するかをテスト(`TestNonConfigEnvMatchesSources`)が確かめる。
 
 **`MK_*` は設定ファイルより優先されます。** 手元で export したまま
 `internal/config` のテストを走らせると、ファイルの値を期待するケースが落ちます。
