@@ -65,7 +65,7 @@ func (h *Handler) QueueCronJobs(c *echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return apierr.JSONInvalidParam(c)
 	}
-	out := cronJobsResponse{TimeZone: localZoneName(time.Now()), Jobs: []cronJobJSON{}}
+	out := cronJobsResponse{TimeZone: localZoneName(time.Now(), time.Local), Jobs: []cronJobJSON{}}
 	if h.cronJobs == nil {
 		// Redis が無い構成では記録が無い。
 		return c.JSON(http.StatusOK, out)
@@ -109,12 +109,14 @@ func (h *Handler) QueueCronJobs(c *echo.Context) error {
 	return c.JSON(http.StatusOK, out)
 }
 
-// localZoneName names the process time zone. TZ を設定せず /etc/localtime で
-// 動かすと time.Local の名前は "Local" になり意味を持たないので、そのときは
-// 略称とオフセット ("JST +09:00") を返す。
-func localZoneName(now time.Time) string {
-	if name := time.Local.String(); name != "Local" {
+// localZoneName names loc, which the handler passes as the process time zone.
+// TZ を設定せず /etc/localtime で動かすと time.Local の名前は "Local" になり
+// 意味を持たないので、そのときは略称とオフセット ("JST +09:00") を返す。
+// zone を引数で受けるのは、テストが time.Local を書き換えずに済むようにするため
+// (書き換えると database/sql の後片付けの goroutine と競合する。#4368)。
+func localZoneName(now time.Time, loc *time.Location) string {
+	if name := loc.String(); name != "Local" {
 		return name
 	}
-	return now.In(time.Local).Format("MST -07:00")
+	return now.In(loc).Format("MST -07:00")
 }
