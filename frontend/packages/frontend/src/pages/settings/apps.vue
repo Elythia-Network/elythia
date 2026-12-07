@@ -5,6 +5,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <template>
 <div class="_gaps_m">
+	<!-- Elythia: 最終使用日時は #3065 (2.3.0 の次の版) から認証のたびに記録する。それより前は発行した日時のまま -->
+	<MkInfo>{{ i18n.ts._accessTokens.lastUsedNote }}</MkInfo>
 	<MkPagination :paginator="paginator">
 		<template #empty><MkResult type="empty"/></template>
 		<template #default="{items}">
@@ -22,6 +24,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 					</template>
 
 					<div class="_gaps_s">
+						<!-- Elythia: 長く使われていないトークンを目立たせる (#3065) -->
+						<MkInfo v-if="isStaleToken(token.lastUsedAt, token.createdAt)" warn data-testid="app-token-stale">{{ i18n.tsx._accessTokens.unusedFor({ days: STALE_TOKEN_DAYS }) }}</MkInfo>
 						<div v-if="token.description">{{ token.description }}</div>
 						<div>
 							<MkKeyValue oneline>
@@ -59,6 +63,9 @@ import MkKeyValue from '@/components/MkKeyValue.vue';
 import MkButton from '@/components/MkButton.vue';
 import MkFolder from '@/components/MkFolder.vue';
 import { Paginator } from '@/utility/paginator.js';
+// Elythia: 長く使われていないトークンの判定 (#3065)
+import MkInfo from '@/components/MkInfo.vue';
+import { isStaleToken, STALE_TOKEN_DAYS } from '@/utility/token-staleness.js';
 
 const paginator = markRaw(new Paginator('i/apps', {
 	limit: 100,
