@@ -6,7 +6,9 @@
 
 import type * as Misskey from 'misskey-js';
 import type {
+	AccessTokenAppSummary,
 	AdminEmojiApplication,
+	AdminScopedAccessToken,
 	AdminSignupApplication,
 	AccountFederationState,
 	FederationStatus,
@@ -88,6 +90,19 @@ export type ElythiaEndpoints = {
 		 */
 		req: { federationStatus: 'on' | 'off' };
 		res: AccountFederationState;
+	};
+	'admin/access-tokens/admin-scoped': {
+		req: {
+			/** Defaults to 30. Outside 1-100 is rejected. */
+			limit?: number;
+			/** Tokens with an id before this one (newest first). */
+			untilId?: string | null;
+		};
+		res: AdminScopedAccessToken[];
+	};
+	'admin/access-tokens/apps': {
+		req: Misskey.entities.EmptyRequest;
+		res: AccessTokenAppSummary;
 	};
 	'admin/backup/delete': {
 		req: BackupReauth & { id: string };

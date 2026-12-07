@@ -1,5 +1,40 @@
 {
 	"endpoints": {
+		"admin/access-tokens/admin-scoped": {
+			"meta": {
+				"requireCredential": true,
+				"requireAdmin": true,
+				"kind": "read:admin:account"
+			},
+			"doc": {
+				"res": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "AdminScopedAccessToken"
+					}
+				}
+			}
+		},
+		"admin/access-tokens/apps": {
+			"meta": {
+				"requireCredential": true,
+				"requireAdmin": true,
+				"kind": "read:admin:account"
+			},
+			"doc": {
+				"res": {
+					"type": "object",
+					"optional": false,
+					"nullable": false,
+					"ref": "AccessTokenAppSummary"
+				}
+			}
+		},
 		"admin/backup/delete": {
 			"meta": {
 				"requireCredential": true,
@@ -5859,6 +5894,130 @@
 						"nullable": false,
 						"ref": "RelayHealth"
 					}
+				}
+			}
+		},
+		"AccessTokenAppGroup": {
+			"type": "object",
+			"properties": {
+				"appId": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "id"
+				},
+				"name": {
+					"type": "string",
+					"optional": false,
+					"nullable": true
+				},
+				"tokens": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				},
+				"users": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				},
+				"lastUsedAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "date-time"
+				}
+			}
+		},
+		"AccessTokenAppSummary": {
+			"type": "object",
+			"properties": {
+				"totalGroups": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				},
+				"totalTokens": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				},
+				"groups": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "AccessTokenAppGroup"
+					}
+				}
+			}
+		},
+		"AdminScopedAccessToken": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"format": "id"
+				},
+				"userId": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"format": "id"
+				},
+				"user": {
+					"type": "object",
+					"optional": false,
+					"nullable": true,
+					"ref": "UserLite"
+				},
+				"appId": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "id"
+				},
+				"name": {
+					"type": "string",
+					"optional": false,
+					"nullable": true
+				},
+				"permission": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "string",
+						"optional": false,
+						"nullable": false
+					}
+				},
+				"adminPermission": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "string",
+						"optional": false,
+						"nullable": false
+					}
+				},
+				"createdAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "date-time"
+				},
+				"lastUsedAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "date-time"
 				}
 			}
 		}

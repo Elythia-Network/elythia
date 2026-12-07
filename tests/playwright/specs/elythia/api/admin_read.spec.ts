@@ -7,6 +7,7 @@
 // (健康状態・連合・IP・サーバーの情報・バックアップの一覧) を叩き、応答を /api.json の
 // 宣言で照合する (#4093)。
 
+import { randomUUID } from 'node:crypto';
 import { expect, test } from '@playwright/test';
 import { callApi } from '../../../fixtures/api';
 import { callChecked, expectApiResponse } from '../../../fixtures/api_schema';
@@ -51,6 +52,34 @@ test.describe('admin: the Elythia endpoints that read answer as declared', () =>
     await callWithRows(request, 'admin/federation/delivery-activities', { i: token });
     await callWithRows(request, 'admin/federation/inbox-health', { i: token });
     await callWithRows(request, 'admin/federation/gone-instances', { i: token });
+  });
+
+  // アクセストークンの棚卸し (#3065)。管理者だけ。管理の権限を持つトークンを 1 つ発行して
+  // から読み、一覧の要素の宣言も実際の値で照合する (発行したトークンは最後に失効させる)
+  test('the inventory of access tokens', async ({ request }) => {
+    const { token } = rootFixture();
+    const name = `pw-admin-scoped-${randomUUID().slice(0, 8)}`;
+    const gen = await callApi(request, 'miauth/gen-token', { i: token, session: randomUUID(), name, permission: ['read:account', 'write:admin:meta'] });
+    expect(gen.status()).toBe(200);
+    const issuedToken = ((await gen.json()) as { token: string }).token;
+    try {
+      const apps = await callWithRows<{ totalGroups: number; groups: { name: string | null; tokens: number }[] }>(request, 'admin/access-tokens/apps', { i: token });
+      // 返すのは多い順に 200 まで。全部が入っているときだけ、名前のまとまりがあることを見る
+      if (apps.totalGroups <= apps.groups.length) {
+        expect(apps.groups.some((g) => g.name === name && g.tokens === 1), `totalGroups=${apps.totalGroups}`).toBe(true);
+      }
+      const scoped = await callWithRows<{ id: string; name: string | null; user: { id: string } | null; adminPermission: string[] }[]>(request, 'admin/access-tokens/admin-scoped', { i: token, limit: 100 });
+      const issued = scoped.find((t) => t.name === name);
+      expect(issued, '発行したトークンが一覧に無い').toBeDefined();
+      expect(issued!.user).not.toBeNull();
+      expect(issued!.adminPermission).toEqual(['write:admin:meta']);
+      expect(JSON.stringify(scoped)).not.toContain(issuedToken);
+      await callWithRows(request, 'admin/access-tokens/admin-scoped', { i: token, limit: 5, untilId: null });
+    } finally {
+      // 途中で落ちても失効させる (id でなく、発行で受け取った値で指す)
+      const revoked = await callApi(request, 'i/revoke-token', { i: token, token: issuedToken });
+      expect(revoked.status()).toBe(204);
+    }
   });
 
   // 連合の配送元の IP (#4339)。署名を確かめた受信を処理するたびに記録されるので、ほかの spec の

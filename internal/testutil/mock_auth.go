@@ -205,6 +205,81 @@ func (m *MockAccessTokenRepository) Touched() []map[string]time.Time {
 	return slices.Clone(m.touched)
 }
 
+// SummarizeByApp groups Tokens like the repository: by AppID, and by Name
+// for the tokens without an app.
+func (m *MockAccessTokenRepository) SummarizeByApp(limit int) ([]model.AccessTokenAppGroup, int64, int64, error) {
+	// SQL と同じく、名前が null のものと "" のものは別のまとまりにする。
+	type key struct {
+		app, name string
+		noName    bool
+	}
+	groups := map[key]*model.AccessTokenAppGroup{}
+	users := map[key]map[string]bool{}
+	var order []key
+	for _, t := range m.Tokens {
+		k := key{}
+		g := &model.AccessTokenAppGroup{}
+		if t.AppID != nil {
+			k.app = *t.AppID
+			g.AppID = t.AppID
+			if a := m.Apps[*t.AppID]; a != nil {
+				name := a.Name
+				g.Name = &name
+			}
+		} else if t.Name != nil {
+			k.name = *t.Name
+			g.Name = t.Name
+		} else {
+			k.noName = true
+		}
+		if existing, ok := groups[k]; ok {
+			g = existing
+		} else {
+			groups[k] = g
+			users[k] = map[string]bool{}
+			order = append(order, k)
+		}
+		g.Tokens++
+		users[k][t.UserID] = true
+		g.Users = int64(len(users[k]))
+		if t.LastUsedAt != nil && (g.LastUsedAt == nil || t.LastUsedAt.After(*g.LastUsedAt)) {
+			g.LastUsedAt = t.LastUsedAt
+		}
+	}
+	out := make([]model.AccessTokenAppGroup, 0, len(order))
+	for _, k := range order {
+		out = append(out, *groups[k])
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Tokens > out[j].Tokens })
+	total := int64(len(out))
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, total, int64(len(m.Tokens)), nil
+}
+
+// ListAdminScoped returns the tokens with a read:admin:* or write:admin:*
+// permission, id descending, before untilID.
+func (m *MockAccessTokenRepository) ListAdminScoped(limit int, untilID string) ([]*model.AccessToken, error) {
+	var out []*model.AccessToken
+	for _, t := range m.Tokens {
+		if untilID != "" && t.ID >= untilID {
+			continue
+		}
+		for _, p := range t.Permission {
+			if strings.HasPrefix(p, "read:admin:") || strings.HasPrefix(p, "write:admin:") {
+				out = append(out, t)
+				break
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID > out[j].ID })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
 // MockPasswordResetRequestRepository is a test double for repository.PasswordResetRequestRepository.
 type MockPasswordResetRequestRepository struct {
 	Requests map[string]*model.PasswordResetRequest // keyed by ID

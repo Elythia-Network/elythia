@@ -28,6 +28,10 @@ type RequiredKeys<T> = T extends unknown ? { [K in Keys<T>]-?: Partial<Pick<T, K
 type Member<T, K extends PropertyKey> = Extract<T, Record<K, unknown>>;
 
 export type ParamDefChecks = [
+	Check<Equal<Keys<Req<'admin/access-tokens/admin-scoped'>>, 'limit' | 'untilId'>>,
+	Check<Equal<RequiredKeys<Req<'admin/access-tokens/admin-scoped'>>, never>>,
+	Check<Equal<Keys<Req<'admin/access-tokens/apps'>>, never>>,
+	Check<Equal<RequiredKeys<Req<'admin/access-tokens/apps'>>, never>>,
 	Check<Equal<Keys<Req<'admin/backup/delete'>>, 'credential' | 'id' | 'password' | 'token'>>,
 	Check<Equal<RequiredKeys<Req<'admin/backup/delete'>>, 'id' | 'password'>>,
 	Check<Equal<Keys<Req<'admin/backup/download'>>, 'credential' | 'id' | 'password' | 'token'>>,

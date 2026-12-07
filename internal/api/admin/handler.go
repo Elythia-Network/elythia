@@ -231,6 +231,8 @@ type Handler struct {
 	goneCleaner GoneInstanceCleaner
 	// inboundIPReader は連合の配送元の IP の読み出し元 (#4339)。**未配線なら 500 を返す**。
 	inboundIPReader FederationInboundIPReader
+	// accessTokenReader はアクセストークンの棚卸しの読み出し元 (#3065)。**未配線なら 500 を返す**。
+	accessTokenReader AccessTokenReader
 	// fedRules は連合のルール (#3090)。
 	fedRules FederationRuleManager
 	// dbHealth は DB の健全性 (#3095)。

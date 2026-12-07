@@ -153,6 +153,7 @@ var serializableSecretLike = map[string]string{
 
 	// 名前が引っかかるだけで秘密ではない。
 	"NoteDraft.Hashtag":                    "ハッシュタグ。`Hash` に部分一致するだけ",
+	"AccessTokenAppGroup.Tokens":           "トークンの数 (#3065)。`Token` に部分一致するだけ",
 	"UserProfile.UsePasswordLessLogin":     "真偽値であって秘密ではない",
 	"UserSecurityKey.CredentialDeviceType": "WebAuthn の種別。秘密ではない",
 	"UserSecurityKey.CredentialBackedUp":   "真偽値であって秘密ではない",

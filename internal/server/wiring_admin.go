@@ -268,6 +268,8 @@ func (s *Server) wireAdmin(d adminDeps) (*apiadmin.Handler, *emojiapplication.Se
 	adminHandler.SetIPSearchRepo(repository.NewUserIPSearchRepository(s.db))
 	// 連合の配送元の IP の照会 (#4339)。未配線なら admin/federation/inbound-ips が 500 を返す。
 	adminHandler.SetFederationInboundIPReader(repository.NewFederationInboundIPRepository(s.db))
+	// アクセストークンの棚卸し (#3065)。未配線なら admin/access-tokens/* が 500 を返す。
+	adminHandler.SetAccessTokenReader(repository.NewAccessTokenRepository(s.db))
 	// 外向きの通信の経路の状態と件数 (#4358)。Redis が無ければ配線しない
 	// (admin/outbound/status は 500)。
 	if s.redis != nil && s.redis.Default != nil {
