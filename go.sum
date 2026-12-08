@@ -94,6 +94,8 @@ github.com/ebitengine/purego v0.10.0 h1:QIw4xfpWT6GWTzaW5XEKy3HXoqrJGx1ijYHzTF0/
 github.com/ebitengine/purego v0.10.0/go.mod h1:iIjxzd6CiRiOG0UyXP+V1+jWqUXVjPKLAI0mRfJZTmQ=
 github.com/elythia-network/mfm v0.1.0 h1:gXtktNtTe/73oB0kCaEg76E6zoUTtzliUV1dF7MRDzA=
 github.com/elythia-network/mfm v0.1.0/go.mod h1:8w2i3qqq6u6uvIDX5nLmRdiwyvnWqqTMkmaYs5QLmx0=
+github.com/elythia-network/mfm v0.1.1 h1:ROT2yqGKcnQzjJbXCfdWmEus0MZJEfDeTZxWcjYODFM=
+github.com/elythia-network/mfm v0.1.1/go.mod h1:8w2i3qqq6u6uvIDX5nLmRdiwyvnWqqTMkmaYs5QLmx0=
 github.com/elythia-network/mkq v1.5.1 h1:ptBcspskZ7HvgiECvIYM2SpPtE4QV/+NMHgm3OOKam8=
 github.com/elythia-network/mkq v1.5.1/go.mod h1:Fm8qyewEpiLC21bzVhJNirvP0RWxe93JnkrWIzKqmGM=
 github.com/elythia-network/mkq v1.5.2 h1:F3sU598jCfrSVuWxbwpHzNSdu7TQmjhMStpuLxuaWIA=
