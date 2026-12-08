@@ -77,11 +77,13 @@ overrides:
   # glob は medium の advisory の修正版へ上げる(Dependabot alerts)。@vue/test-utils が使う
   # js-beautify 1.15.4 が CLI の globSync にだけ使い、14 にも同じ名前がある。10 系と 13 系に修正版は無い。
   # ws も advisory の修正版へ上げる(Dependabot alerts)。happy-dom と @vitest/browser がテストで使うだけ。
+  # cross-spawn も advisory の修正版へ上げる(Dependabot alerts)。eslint と cross-env が使うだけ。
   '@xmldom/xmldom@0.9.10': 0.9.12
   axios@<1.20.0: 1.20.0
   brace-expansion@<1.1.20: 1.1.21
   brace-expansion@>=2.0.0 <2.1.6: 2.1.7
   brace-expansion@>=4.0.0 <5.0.11: 5.0.12
+  cross-spawn@>=7.0.0 <7.1.2: 7.1.2
   fast-uri@<3.1.9: 3.1.9
   fast-uri@>=4.0.0 <4.2.3: 4.2.3
   fastify@<5.12.6: 5.12.6
