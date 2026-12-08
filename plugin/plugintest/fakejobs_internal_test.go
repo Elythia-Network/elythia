@@ -58,7 +58,7 @@ func TestFakeJobs_ScheduleRefusesWhatTheHostRefuses(t *testing.T) {
 
 // 写した規則が、本体 (internal/queue) の規則と一致すること。
 func TestValidJobNameMatchesTheHost(t *testing.T) {
-	for _, name := range []string{"a", "A1", "a-b", "a_b", "1", "_peer", "_notification", "_x", "-a", "", "a:b", "a b", "あ", "a.b",
+	for _, name := range []string{"a", "A1", "a-b", "a_b", "1", "_peer", "_notification", "_abuseReport", "_x", "-a", "", "a:b", "a b", "あ", "a.b",
 		strings.Repeat("a", 64), strings.Repeat("a", 256), strings.Repeat("a", 1024)} {
 		assert.Equal(t, queue.ValidPluginJobName(name), validJobName(name), name)
 	}

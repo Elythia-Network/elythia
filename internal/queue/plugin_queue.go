@@ -50,7 +50,7 @@ var pluginJobNamePattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]*$`)
 
 // ValidPluginJobName reports whether a plugin may use job as a job name. It
 // refuses the names starting with `_`, which the host reserves
-// (PluginPeerJobName, PluginNotificationJobName).
+// (PluginPeerJobName, PluginNotificationJobName, PluginAbuseReportJobName).
 func ValidPluginJobName(job string) bool { return pluginJobNamePattern.MatchString(job) }
 
 // **AllQueueNames には入れない。** あちらは mk-go が常に持つキューの一覧で、
@@ -200,4 +200,35 @@ func (c *Client) EnqueuePluginNotification(ctx context.Context, plugin string, b
 	// retention は他のプラグインの経路と同じく付ける (#1193 の再発防止)。
 	opts = append(opts, c.retentionOpts(PluginQueueName(plugin))...)
 	return c.inner.Enqueue(ctx, PluginNotificationTaskType(plugin), body, opts...)
+}
+
+// PluginAbuseReportJobName is the reserved job name the host uses to hand an
+// abuse report event to a plugin's handler (#3182).
+//
+// 通知 (PluginNotificationJobName) と同じく `_` 始まりにして、プラグインが
+// [Client.EnqueuePlugin] から偽の通報のイベントを積めないようにする。
+const PluginAbuseReportJobName = "_abuseReport"
+
+// PluginAbuseReportTaskType is the task type for one abuse report event.
+func PluginAbuseReportTaskType(plugin string) string {
+	return PluginTaskType(plugin, PluginAbuseReportJobName)
+}
+
+// EnqueuePluginAbuseReport schedules one abuse report event onto the plugin's
+// own queue.
+//
+// 再試行の回数と間隔は通知 (EnqueuePluginNotification) と同じにする。handler は
+// at-least-once を前提に冪等に書く約束で (docs/plugins/authoring.md)、通報の
+// 一次整理のように外部の API を呼ぶ handler は一時的な失敗が起きやすいため。
+func (c *Client) EnqueuePluginAbuseReport(ctx context.Context, plugin string, body []byte) error {
+	if !pluginNamePattern.MatchString(plugin) {
+		return fmt.Errorf("queue: プラグイン名 %q が不正です", plugin)
+	}
+	opts := []driver.EnqueueOption{
+		driver.WithQueue(PluginQueueName(plugin)),
+		driver.WithMaxRetry(PluginNotificationMaxAttempts - 1),
+		driver.WithBackoff(driver.BackoffExponential, PluginNotificationBackoffBase),
+	}
+	opts = append(opts, c.retentionOpts(PluginQueueName(plugin))...)
+	return c.inner.Enqueue(ctx, PluginAbuseReportTaskType(plugin), body, opts...)
 }

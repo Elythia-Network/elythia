@@ -143,6 +143,9 @@ type Handler struct {
 	// abuseReportResolved system webhook を発火するための dispatcher
 	// (*core/webhook.Service)。nil なら発火しない (#1723)。
 	systemWebhookDispatcher SystemWebhookDispatcher
+	// abuseResolvedPlugins は通報の解決を、通報のイベントを受け取るプラグインへ
+	// 積む口 (#3182)。受け取るプラグインが居なければ nil。
+	abuseResolvedPlugins    AbuseReportResolvedObserver
 	adRepo                  repository.AdRepository
 	metaResponseInvalidator MetaResponseCacheInvalidator
 	avatarDecoRepo          repository.AvatarDecorationRepository
@@ -485,6 +488,19 @@ type SystemWebhookDispatcher interface {
 // abuseReportResolved. nil disables firing (DB update still happens).
 func (h *Handler) SetSystemWebhookDispatcher(d SystemWebhookDispatcher) {
 	h.systemWebhookDispatcher = d
+}
+
+// AbuseReportResolvedObserver hands a resolved report to the plugins that
+// take abuse report events (#3182). Implemented by
+// *core/pluginabuse.Dispatcher. 積む処理の失敗と panic は実装の側で握る。
+type AbuseReportResolvedObserver interface {
+	ReportResolved(ctx context.Context, report *model.AbuseUserReport, resolvedAs *string, moderatorID string)
+}
+
+// SetAbuseReportResolvedObserver wires the plugins that take abuse report
+// events (#3182). nil disables it (the report is still resolved).
+func (h *Handler) SetAbuseReportResolvedObserver(o AbuseReportResolvedObserver) {
+	h.abuseResolvedPlugins = o
 }
 
 // SetAdRepo attaches an AdRepository for admin/ad/*.

@@ -214,6 +214,14 @@ func TestClient_EnqueuePlugin_RetentionAppliedViaPrefix(t *testing.T) {
 	assert.Equal(t, 30, rec.lastOpts.KeepCompleted)
 	assert.True(t, rec.lastOpts.KeepFailedSet)
 	assert.Equal(t, 100, rec.lastOpts.KeepFailed)
+
+	// 通報のイベント (#3182) も同じ。
+	rec.lastOpts = driver.EnqueueOptions{}
+	require.NoError(t, c.EnqueuePluginAbuseReport(context.Background(), "genshin", []byte(`{}`)))
+	assert.True(t, rec.lastOpts.KeepCompletedSet, "通報のイベントに retention が付いていない")
+	assert.Equal(t, 30, rec.lastOpts.KeepCompleted)
+	assert.True(t, rec.lastOpts.KeepFailedSet)
+	assert.Equal(t, 100, rec.lastOpts.KeepFailed)
 }
 
 // **名前ごとの登録があればそちらが優先されること** (接頭辞が上書きしない)。

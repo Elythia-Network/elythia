@@ -405,6 +405,7 @@ var queueHandleCallers = map[string]string{
 	"(*Server).registerQueueHandlers":       "builtinQueueHandlers の一覧を setupRoutes から 1 回登録する (#3690)",
 	"(*Server).setupPlugins":                "Peered なプラグインの peer の job を queue ロールで登録する (plugin_wiring.go、#2819)",
 	"(*Server).registerPluginNotifications": "プラグインの通知の job を登録する (plugin_notifications.go、#3469)",
+	"(*Server).registerPluginAbuseReports":  "プラグインの通報のイベントの job を登録する (plugin_abuse_reports.go、#3182)",
 	"(*pluginJobs).Handle":                  "プラグインが Jobs で宣言した job を、プラグインの接頭辞付きの種別で登録する (plugin_wiring.go)",
 }
 

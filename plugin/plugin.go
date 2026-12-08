@@ -80,6 +80,15 @@ type Definition struct {
 	// handler はプラグインの専用キューの worker から呼ばれる。
 	Notifications func(Context, Notifications) error
 
+	// AbuseReports registers the handler for abuse report events: a report
+	// was created or resolved (#3182). Called only in processes that run the
+	// job queue, like Jobs. May be nil.
+	//
+	// **観測専用。** handler は通報の受け付けや解決を止められない。宣言した
+	// プラグインにだけ、プラグインの専用キューを通して届ける。宣言が無ければ
+	// 積まない。
+	AbuseReports func(Context, AbuseReports) error
+
 	// Peered opts this plugin into [Peer] — the private channel to the same
 	// plugin on other mk-go instances.
 	//
@@ -175,8 +184,8 @@ func (d Definition) Validate() error {
 		}
 		seen[sp.Name] = struct{}{}
 	}
-	if d.Routes == nil && d.Jobs == nil && d.EffectivePolicies == nil && d.Peer == nil && d.Notifications == nil && d.NoteDelivery == nil {
-		return fmt.Errorf("plugin %q: Routes も Jobs も EffectivePolicies も Peer も Notifications も NoteDelivery も設定されていません", d.Name)
+	if d.Routes == nil && d.Jobs == nil && d.EffectivePolicies == nil && d.Peer == nil && d.Notifications == nil && d.AbuseReports == nil && d.NoteDelivery == nil {
+		return fmt.Errorf("plugin %q: Routes も Jobs も EffectivePolicies も Peer も Notifications も AbuseReports も NoteDelivery も設定されていません", d.Name)
 	}
 	return nil
 }

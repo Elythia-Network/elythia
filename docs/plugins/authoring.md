@@ -447,6 +447,68 @@ func onReversi(c context.Context, ctx plugin.Context, ev plugin.Notification) er
 - **ランダムマッチ (`reversi/match` を `userId` 無しで呼ぶ) は、組まれるまで 10 秒ごとに呼び直す。** 待機列は呼び直し (heartbeat) が 15 秒途切れると消え、個々の待機は 30 秒で古いとみなされる。組まれると、待っていた側に `NotificationReversiInvited` が届く
 - **ランダムマッチの相手はミュート・ブロックを見ない** (本家と同じ)。ミュート・ブロックした相手と組まれると、招待の通知は届かないが、対局の進みの通知は届く
 
+## 通報のイベント
+
+通報が作られたこと・解決されたことを、プラグインの handler で受け取れる (#3182)。`admin/abuse-user-reports` を定期的に読みに行かなくて済む。通報の一次整理・外部の窓口への転送・統計などに使う。
+
+```go
+type config struct {
+	// 通報を読みに行くモデレーター (管理画面の API を呼べるアカウント) の ID
+	ModeratorID string `mapstructure:"moderatorId"`
+}
+
+func abuseReports(ctx plugin.Context, a plugin.AbuseReports) error {
+	var cfg config
+	if err := ctx.Config().Unmarshal(&cfg); err != nil {
+		return err
+	}
+	a.Handle(func(c context.Context, ev plugin.AbuseReportEvent) error {
+		if ev.Type != plugin.AbuseReportCreated {
+			return nil // 知らない種類と、ここで扱わない解決は無視する
+		}
+		// 同じイベントがもう一度届いても、二重に処理しない
+		if alreadyTriaged(c, ev.ID) {
+			return nil
+		}
+		// 本文は載っていないので、モデレーターとして読みに行く
+		// (fetchReport は admin/abuse-user-reports を呼んで ev.ReportID を探す)
+		report, err := fetchReport(c, ctx.API().AsUser(cfg.ModeratorID), ev.ReportID)
+		if err != nil {
+			// 一時的な失敗は再試行される。見つからないときも NoRetry にしない
+			// (読み取り用のレプリカの遅れで、作られた直後はまだ見えないことがある)
+			return err
+		}
+		return triage(c, ev, report)
+	})
+	return nil
+}
+```
+
+`Definition.AbuseReports` に渡す (`AbuseReports: abuseReports`)。`Jobs` と同じく、queue を担うプロセスでだけ呼ばれる。宣言したのに `Handle` を呼ばないと、起動に失敗する。
+
+届くもの:
+
+| `ev.Type` | いつ | 入る値 |
+|---|---|---|
+| `AbuseReportCreated` | 通報が作られた。このサーバーの利用者の通報 (`users/report-abuse`) と、他のサーバーから届いた通報 (ActivityPub の `Flag`) の両方 | `ReportID`、`TargetUserID`、`ReporterID`、`Remote` |
+| `AbuseReportResolved` | モデレーターが通報を解決した (`admin/resolve-abuse-user-report`) | 上に加えて `ResolvedAs` (`accept` / `reject`。選ばなかったときは空)、`ResolvedBy` (解決したモデレーター) |
+
+`Remote` は、他のサーバーから届いた通報なら `true`。そのときの `ReporterID` は `Flag` を送ってきた actor で、個人とは限らない。
+
+決まっていること:
+
+- **観測専用。** handler は通報の受け付けや解決を止められず、内容も書き換えられない。凍結や解決などの操作をしたいなら、API で行う
+- **本文や対象の投稿は載せない。** 要るなら、管理画面の API (`admin/abuse-user-reports` など) をモデレーターの権限を持つアカウントとして `AsUser` で呼ぶ。プラグインが管理するアカウント ([管理するアカウント](#管理するアカウント-bot)) はモデレーターではないので、どのアカウントを使うかは運営者に設定してもらう。返るのは呼んだ時点の状態で、イベントの後に解決されていればそれが見える
+- **宣言したプラグインのすべてに届く。** 通知と違って宛先は無く、`AbuseReports` を宣言して有効になっているプラグインのそれぞれに同じイベント (同じ `ev.ID`) を積む
+- **解決し直すと、そのたびに届く。** 同じ通報でも、作成・解決・解決のし直しは別の `ev.ID` になる
+- **handler は通報の処理から切り離して呼ぶ。** 本体は通報を保存した後 (解決を書いた後) にプラグインの専用キュー `plugin:<name>` へ積むだけで、handler はキューの worker が呼ぶ。handler が遅くても失敗しても、通報の API・連合の受信・解決の API は待たないし失敗もしない。ただし**積む処理そのものは同期**で、これらの処理の中で行う。Redis が応答しないと、プラグインごとに最大 5 秒待ってから諦める。諦めたイベントは届かない (ログに残る)
+- **handler はプラグインのジョブと同じキューで動く** (通知と同じ。[管理するアカウントへの通知](#管理するアカウントへの通知)を参照)
+- **at-least-once で届く。** 再試行は通知と同じで、初回を含めて 5 回まで、10 秒起点の指数バックオフ。繰り返しても直らない失敗は `plugin.NoRetry(err)` で包んで返す。成功した後でも同じイベントがもう一度届くことがあるので、**`ev.ID` を見て冪等に書くこと**
+- **順序は保証しない。** 作成より先に解決が届くこともある。順序に頼らず、要るなら API で読み直す
+- **今後種類が増えることがある。** 知らない `ev.Type` は無視すること
+
+テストは `plugintest` の `AbuseReports` と `ReportAbuse` で、handler へ直接届けられる ([テスト](#テスト))。
+
 ## ジョブ
 
 ```go
@@ -459,7 +521,7 @@ func jobs(ctx plugin.Context, j plugin.Jobs) error {
 }
 ```
 
-**ジョブ名は `^[A-Za-z0-9][A-Za-z0-9_-]*$` に合うこと** (英数字で始まり、英数字・ハイフン・アンダースコアだけ)。`_` で始まる名前 (`_peer`・`_notification` など) は本体が peer と通知の受け渡しに使う予約名で、プラグインは使えない。**規則に合わない名前を `Handle` や `Schedule` に渡すと、プラグインの設定の失敗として起動が失敗する** (#3369。以前は `daily.sync` のような名前でも `Handle` と `Schedule` は通り、`ctx.Queue()` で積むときだけ失敗していた)。同じ名前を `Handle` に 2 回渡しても、同じく起動が失敗する。
+**ジョブ名は `^[A-Za-z0-9][A-Za-z0-9_-]*$` に合うこと** (英数字で始まり、英数字・ハイフン・アンダースコアだけ)。`_` で始まる名前 (`_peer`・`_notification`・`_abuseReport` など) は本体が peer・通知・通報のイベントの受け渡しに使う予約名で、プラグインは使えない。**規則に合わない名前を `Handle` や `Schedule` に渡すと、プラグインの設定の失敗として起動が失敗する** (#3369。以前は `daily.sync` のような名前でも `Handle` と `Schedule` は通り、`ctx.Queue()` で積むときだけ失敗していた)。同じ名前を `Handle` に 2 回渡しても、同じく起動が失敗する。
 
 task type は `plugin:<name>:<job>` として名前空間が付き、**プラグインごとの専用キュー
 `plugin:<name>`** で動く。遅い処理が連合の配送を止めることはないし、他のプラグインの
@@ -1419,6 +1481,16 @@ require.NoError(t, h.Notify(n))
 require.NoError(t, h.Notify(n)) // 2 回目は返事を二重にしないこと
 ```
 
+通報のイベントの handler (#3182) は `AbuseReports` で登録させ、`ReportAbuse` で届ける。`Type` と `ReportID` は必須 (本番では必ず入る)。`ID` を省くと連番が入る。同じ `ID` で 2 回呼ぶと、再試行で同じイベントがもう一度届いた場合を試せる。
+
+```go
+h := plugintest.New(t).WithName("triage").WithAPI(&stubAPI{})
+h.AbuseReports(Plugin)
+ev := plugin.AbuseReportEvent{ID: "e1", Type: plugin.AbuseReportCreated, ReportID: "r1", TargetUserID: "u2", ReporterID: "u1"}
+require.NoError(t, h.ReportAbuse(ev))
+require.NoError(t, h.ReportAbuse(ev)) // 2 回目は二重に処理しないこと
+```
+
 ## 公開面の一覧
 
 以下が「壊さないと約束する範囲」のすべて。`plugin` パッケージの分は**手で書いているが、`internal/entitycompat/testdata/golden_plugin_surface.txt` の `plugin:` 行と突き合わせる gate が CI で回る** (`TestPluginDoc_*`)。見るのは識別子の有無・宣言の有無・interface の method の署名・トップレベル func / const の行・struct のフィールドの型。**`type X func(...)` の署名だけは対象外** — golden が `type Handler func` としか出さず、照合する相手が無いため。
@@ -1479,6 +1551,7 @@ type Definition struct
   Routes     func(Context, Router) error
   Jobs       func(Context, Jobs) error
   Notifications func(Context, Notifications) error
+  AbuseReports func(Context, AbuseReports) error
   EffectivePolicies func(Context, EffectivePolicyInvalidator) (EffectivePolicyRegistration, error)
   Secrets    []SecretSpec
   NoteDelivery func(Context) (NoteDeliveryRegistration, error)
@@ -1682,6 +1755,27 @@ type Notification struct
   GameID        string
   GameEvent     string
   CreatedAt     time.Time
+
+type AbuseReports interface
+  Handle(AbuseReportHandler)
+
+type AbuseReportHandler func(context.Context, AbuseReportEvent) error
+
+type AbuseReportEventType string
+
+const AbuseReportCreated
+const AbuseReportResolved
+
+type AbuseReportEvent struct
+  ID           string
+  Type         AbuseReportEventType
+  ReportID     string
+  TargetUserID string
+  ReporterID   string
+  Remote       bool
+  ResolvedAs   string
+  ResolvedBy   string
+  CreatedAt    time.Time
 
 type Handler func(Request) (any, error)
 type JobHandler func(context.Context, json.RawMessage) error

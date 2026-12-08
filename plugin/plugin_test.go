@@ -69,6 +69,10 @@ func TestDefinition_Validate_Accepts(t *testing.T) {
 	notifOnly := Definition{Name: "x", APIVersion: APIVersion, Notifications: func(Context, Notifications) error { return nil }}
 	require.NoError(t, notifOnly.Validate())
 
+	// 通報のイベントの handler だけでもよい (#3182。通報の一次整理だけをするプラグイン)。
+	abuseOnly := Definition{Name: "x", APIVersion: APIVersion, AbuseReports: func(Context, AbuseReports) error { return nil }}
+	require.NoError(t, abuseOnly.Validate())
+
 	// 配送先の絞り込みだけでもよい (ルートもジョブも持たないプラグイン)。
 	deliveryOnly := Definition{Name: "x", APIVersion: APIVersion, NoteDelivery: func(Context) (NoteDeliveryRegistration, error) {
 		return NoteDeliveryRegistration{}, nil

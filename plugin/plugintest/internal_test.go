@@ -122,3 +122,33 @@ func TestHarness_PrepareNotify(t *testing.T) {
 	_, _, err = h.prepareNotify(plugin.Notification{Type: plugin.NotificationMention, AccountID: "anything"})
 	assert.NoError(t, err)
 }
+
+// ReportAbuse の前処理 (#3182)。未登録・型や通報 ID の無いイベントはテストを
+// 落とす。Fatal を通る経路は外からテストできないので、判定だけを分けて見る。
+func TestHarness_PrepareReportAbuse(t *testing.T) {
+	h := New(t).WithName("triage")
+	_, _, err := h.prepareReportAbuse(plugin.AbuseReportEvent{Type: plugin.AbuseReportCreated, ReportID: "r1"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "Handle が登録されていません")
+
+	h.AbuseReports(plugin.Definition{
+		Name: "triage", APIVersion: plugin.APIVersion,
+		AbuseReports: func(_ plugin.Context, a plugin.AbuseReports) error {
+			a.Handle(func(context.Context, plugin.AbuseReportEvent) error { return nil })
+			return nil
+		},
+	})
+	for name, ev := range map[string]plugin.AbuseReportEvent{
+		"empty type":      {ReportID: "r1"},
+		"empty report ID": {Type: plugin.AbuseReportCreated},
+	} {
+		_, _, err := h.prepareReportAbuse(ev)
+		assert.Error(t, err, name)
+	}
+	fn, got, err := h.prepareReportAbuse(plugin.AbuseReportEvent{Type: plugin.AbuseReportCreated, ReportID: "r1"})
+	require.NoError(t, err)
+	assert.NotNil(t, fn)
+	_, again, err := h.prepareReportAbuse(plugin.AbuseReportEvent{Type: plugin.AbuseReportCreated, ReportID: "r1"})
+	require.NoError(t, err)
+	assert.NotEqual(t, got.ID, again.ID, "連番は呼ぶたびに変わる")
+}

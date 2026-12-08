@@ -337,3 +337,29 @@ func TestCreatedNotifier_MailRunsInTheBackgroundGroup(t *testing.T) {
 	assert.Empty(t, mail.snapshot(), "世代を止めた後にメールを送った")
 	assert.EqualValues(t, 1, g.Dropped())
 }
+
+type cnPlugins struct{ reports []*model.AbuseUserReport }
+
+func (p *cnPlugins) ReportCreated(_ context.Context, report *model.AbuseUserReport) {
+	p.reports = append(p.reports, report)
+}
+
+// 通報のイベントを受け取るプラグインへも渡す (#3182)。ローカルの report-abuse と
+// 連合の Flag はどちらもこの notifier を通るので、ここで渡せば両方に効く。
+func TestCreatedNotifier_HandsReportToPlugins(t *testing.T) {
+	idGen, err := id.NewGenerator("aidx")
+	require.NoError(t, err)
+	report := cnReport(t, idGen)
+
+	plugins := &cnPlugins{}
+	n := abuse.NewCreatedNotifier(nil, nil, nil, nil, nil)
+	n.SetPluginObserver(plugins)
+	n.NotifyCreated(context.Background(), report, nil, nil)
+	require.Len(t, plugins.reports, 1)
+	assert.Same(t, report, plugins.reports[0])
+
+	// 未配線 (受け取るプラグインが居ない構成) でも、他の経路はそのまま動く。
+	inApp := &cnInApp{}
+	abuse.NewCreatedNotifier(inApp, nil, nil, nil, nil).NotifyCreated(context.Background(), report, nil, nil)
+	assert.Len(t, inApp.reports, 1)
+}
