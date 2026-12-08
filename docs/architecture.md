@@ -281,7 +281,7 @@ driver は `mkq`（BullMQ wire 互換）のみ。legacy の `asynq` は #2985 �
 
 組み込みの job 種別と、それを受ける processor のメソッドの対応は、
 `internal/server/wiring_queue.go` の `builtinQueueHandlers()` の一覧にだけある (#3690、4.2)。
-プラグインの job 種別は、プラグインの配線 (`plugin_wiring.go`・`plugin_notifications.go`) が登録する。
+プラグインの job 種別は、プラグインの配線 (`plugin_wiring.go`・`plugin_notifications.go`・`plugin_abuse_reports.go`) が登録する。
 
 ### 3.8 `internal/stream/` — WebSocket
 
@@ -901,7 +901,7 @@ setupRoutes()
 - **登録の位置は、最後の登録 (moderator の活動) があった位置。** processor への setter は
   すべてこれより前にある。`setupRoutes()` はプラグインの準備に失敗すると途中で return
   するが、前の 30 か所はすべてその return より前にあり、今の 1 か所も前にある。
-  プラグインの登録 (`plugin_wiring.go`・`plugin_notifications.go`。job 種別の接頭辞が別) は
+  プラグインの登録 (`plugin_wiring.go`・`plugin_notifications.go`・`plugin_abuse_reports.go`。job 種別の接頭辞が別) は
   これより後のままで、変えていない
 - **登録する processor は、setter を呼ぶのと同じ `setupRoutes()` の名前から渡す
   (`queueHandlerProcs`)。** 一覧の欄名は job 種別に合わせ (`clean: cleanGenericProcessor`
@@ -928,8 +928,8 @@ setupRoutes()
 関数リテラルの中を含めて `s.queueServer.Handle` を直接呼ばないこと、`queueHandlerProcs` の
 欄の値がどれも `setupRoutes()` の本文で `:=` で 1 回だけ定義し、`=` で書き換えていない変数で、
 欄の書き忘れが無いこと、パッケージの中で queue の server の `Handle` を呼ぶ関数が
-`registerQueueHandlers()` とプラグインの登録の 3 つ (`setupPlugins()`・
-`registerPluginNotifications()`・`(*pluginJobs).Handle`) に限られること。許す関数の一覧には、
+`registerQueueHandlers()` とプラグインの登録の 4 つ (`setupPlugins()`・
+`registerPluginNotifications()`・`registerPluginAbuseReports()`・`(*pluginJobs).Handle`) に限られること。許す関数の一覧には、
 使われていない項目を落とす検査も付けた)。`setupRoutes()` は `router.go` を名指しせず、
 `git ls-files` で列挙したファイルから探す。
 

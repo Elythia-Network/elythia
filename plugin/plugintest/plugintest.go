@@ -87,6 +87,10 @@ type Harness struct {
 	// 通知の handler (#3469)。Notifications が記録し、Notify から叩く。
 	notificationHandler plugin.NotificationHandler
 	notifySeq           int
+
+	// 通報のイベントの handler (#3182)。AbuseReports が記録し、ReportAbuse から叩く。
+	abuseReportHandler plugin.AbuseReportHandler
+	abuseReportSeq     int
 }
 
 // New starts a harness. The plugin name defaults to "test".

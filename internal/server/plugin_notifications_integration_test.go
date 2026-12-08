@@ -37,6 +37,9 @@ type pluginJobRecorder struct {
 	handlers map[string]driver.HandlerFunc
 	// enqueueErr を入れると、プラグインのキューへの enqueue を失敗させる。
 	enqueueErr error
+	// enqueueStall を立てると、プラグインのキューへの enqueue が ctx の終わりまで
+	// 返らない (Redis が応答しないときの再現、#3182)。
+	enqueueStall bool
 }
 
 type pluginRecordingDriver struct {
@@ -63,6 +66,13 @@ func (c *pluginRecordingClient) Enqueue(ctx context.Context, taskType string, pa
 	}
 	// プラグインのキューへは実際には積まない (miniredis は mkq の Lua が使う
 	// cmsgpack を持たないので、積もうとすると必ず失敗する)。
+	c.rec.mu.Lock()
+	stall := c.rec.enqueueStall
+	c.rec.mu.Unlock()
+	if stall {
+		<-ctx.Done()
+		return ctx.Err()
+	}
 	c.rec.mu.Lock()
 	defer c.rec.mu.Unlock()
 	if c.rec.enqueueErr != nil {

@@ -45,6 +45,12 @@ type MetaFetcher interface {
 	Fetch() (*model.Meta, error)
 }
 
+// PluginObserver hands a created report to the plugins that take abuse
+// report events (#3182). 実装は core/pluginabuse.Dispatcher。
+type PluginObserver interface {
+	ReportCreated(ctx context.Context, report *model.AbuseUserReport)
+}
+
 // MailSender sends a plain-text email. 実装は smtp.SubjectBodySenderFromMeta
 // で、SMTP が未設定なら何もしない。
 type MailSender func(to, subject, body string)
@@ -76,6 +82,10 @@ type CreatedNotifier struct {
 	mailRecipients RecipientLister
 	profiles       ProfileFinder
 	meta           MetaFetcher
+
+	// plugins は通報のイベントを受け取るプラグインへ積む口 (#3182)。受け取る
+	// プラグインが居なければ nil。
+	plugins PluginObserver
 
 	// background はメールの送信を起動する箱 (#3661)。世代の停止で待つ。nil なら
 	// 素の goroutine で起動する (テスト)。
@@ -121,6 +131,13 @@ func (n *CreatedNotifier) SetMail(send MailSender, recipients RecipientLister, p
 	n.meta = meta
 }
 
+// SetPluginObserver wires the plugins that take abuse report events (#3182).
+//
+// ここに足すのは、ローカルの `users/report-abuse` と連合の `Flag` がどちらも
+// この notifier を通るため。入口ごとに配線すると、片方だけ届かなくなる
+// (#3256 で Webhook と admin stream に起きたこと)。
+func (n *CreatedNotifier) SetPluginObserver(o PluginObserver) { n.plugins = o }
+
 // NotifyCreated notifies about report. reporter and target are the users of
 // the report as already resolved by the caller (nil when unknown).
 func (n *CreatedNotifier) NotifyCreated(ctx context.Context, report *model.AbuseUserReport, reporter, target *model.User) {
@@ -132,6 +149,11 @@ func (n *CreatedNotifier) NotifyCreated(ctx context.Context, report *model.Abuse
 	}
 	n.publishAdminStream(report)
 	n.dispatchWebhook(report, reporter, target)
+	if n.plugins != nil {
+		// 積む処理は期限付きで、失敗も panic も呼び出し元へ返さない
+		// (pluginabuse.Dispatcher)。handler はキューの worker が呼ぶ。
+		n.plugins.ReportCreated(ctx, report)
+	}
 	if n.mail != nil {
 		// SMTP は数秒かかりうるので、通報の API や inbox の処理を待たせない。
 		n.background.Go(func(context.Context) { n.sendMail(report) })

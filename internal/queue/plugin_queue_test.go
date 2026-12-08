@@ -169,3 +169,33 @@ func TestPluginJobName_CannotClaimNotificationSlot(t *testing.T) {
 	c := queue.NewClient(newFakeDriver())
 	assert.Error(t, c.EnqueuePlugin(context.Background(), "demo", queue.PluginNotificationJobName, nil))
 }
+
+// 通報のイベント (#3182) も通知と同じく、**専用キュー**へ**再試行と backoff を
+// 付けて**積む。
+func TestClient_EnqueuePluginAbuseReport(t *testing.T) {
+	d := newFakeDriver()
+	c := queue.NewClient(d)
+
+	require.NoError(t, c.EnqueuePluginAbuseReport(context.Background(), "demo", []byte(`{"id":"e1"}`)))
+
+	require.Len(t, d.client.calls, 1)
+	got := d.client.calls[0]
+	assert.Equal(t, "plugin:demo:_abuseReport", got.taskType)
+	assert.Equal(t, queue.PluginAbuseReportTaskType("demo"), got.taskType)
+	assert.JSONEq(t, `{"id":"e1"}`, string(got.payload))
+	o := driver.ApplyEnqueueOptions(got.opts)
+	assert.Equal(t, "plugin:demo", o.Queue)
+	assert.True(t, o.MaxRetrySet)
+	assert.Equal(t, queue.PluginNotificationMaxAttempts-1, o.MaxRetry)
+	assert.Equal(t, driver.BackoffExponential, o.BackoffType)
+	assert.Equal(t, queue.PluginNotificationBackoffBase, o.BackoffDelay)
+
+	assert.Error(t, c.EnqueuePluginAbuseReport(context.Background(), "Bad Name", nil))
+}
+
+// **プラグインは `_abuseReport` を名乗れない。** 名乗れると、偽の通報の
+// イベントを自分の handler へ積めてしまう。
+func TestPluginJobName_CannotClaimAbuseReportSlot(t *testing.T) {
+	c := queue.NewClient(newFakeDriver())
+	assert.Error(t, c.EnqueuePlugin(context.Background(), "demo", queue.PluginAbuseReportJobName, nil))
+}

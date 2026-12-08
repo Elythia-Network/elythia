@@ -260,6 +260,13 @@ func (s *Server) setupPlugins(api *echo.Group, plugins []plugin.Definition, open
 				return fmt.Errorf("plugin %q: 通知の handler の登録に失敗しました: %w", def.Name, err)
 			}
 		}
+		// 通報のイベントの handler (#3182) も同じく queue ロールでだけ登録する。
+		// 積むのはどのロールでも行う (router の pluginabuse.Dispatcher)。
+		if def.AbuseReports != nil && s.role.RunsQueue() {
+			if err := s.registerPluginAbuseReports(def, pctx); err != nil {
+				return fmt.Errorf("plugin %q: 通報のイベントの handler の登録に失敗しました: %w", def.Name, err)
+			}
+		}
 
 		// schema も出す。プラグインのデータがどこにあるかを、運営者が
 		// ログだけで辿れるようにする (消したあとの残存データの説明に要る)。
@@ -292,6 +299,7 @@ func (s *Server) setupPlugins(api *echo.Group, plugins []plugin.Definition, open
 			"secrets", len(def.Secrets),
 			"jobs", def.Jobs != nil && s.role.RunsQueue(),
 			"notifications", def.Notifications != nil && s.role.RunsQueue(),
+			"abuseReports", def.AbuseReports != nil && s.role.RunsQueue(),
 			"noteDelivery", def.NoteDelivery != nil,
 			"migrations", len(def.Migrations),
 			"schema", schema)
@@ -1159,8 +1167,9 @@ func (j *pluginJobs) Handle(name string, h plugin.JobHandler) {
 		j.err = fmt.Errorf("ジョブ %q を登録できません (queue server が未配線です)", name)
 		return
 	}
-	// **`_` で始まる名前は本体の予約 (#3369)。** `_peer` と `_notification` は、
-	// 本体が同じプラグインの peer と通知の handler を登録する種別と同じになり、
+	// **`_` で始まる名前は本体の予約 (#3369)。** `_peer`・`_notification`・
+	// `_abuseReport` (#3182) は、本体が同じプラグインの peer・通知・通報の
+	// イベントの handler を登録する種別と同じになり、
 	// queue の登録が同じ種別の 2 回目で panic して組み立てが落ちる。積む側
 	// (EnqueuePlugin) と同じ規則で、プラグインの誤りとしてエラーで返す。
 	if !queue.ValidPluginJobName(name) {

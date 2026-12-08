@@ -2824,6 +2824,14 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 		reversiHandler.SetInviteObserver(d)
 		federationProcessor.SetReversiInviteObserver(d)
 	}
+	// 通報の作成と解決をプラグインへ届ける (#3182)。通知と同じく**ロールを問わず
+	// 配線する** — 通報は API (ローカルの通報と解決) でも連合の受信 (Flag) でも
+	// 作られる。作成は abuseCreatedNotifier (ローカルと Flag が合流する地点) に、
+	// 解決は admin の handler に足す。受け取るプラグインが居なければ nil。
+	if d := newPluginAbuseReportDispatcher(registeredPlugins, s.config.Plugins, s.queueClient, idGen); d != nil {
+		abuseCreatedNotifier.SetPluginObserver(d)
+		adminHandler.SetAbuseReportResolvedObserver(d)
+	}
 	// 消したプラグインのデータが残っていないかを知らせる (#2479)。
 	// 自動では消さないので、残っていること自体を見えるようにする。
 	s.warnOrphanPluginData(context.Background(), registeredPlugins)

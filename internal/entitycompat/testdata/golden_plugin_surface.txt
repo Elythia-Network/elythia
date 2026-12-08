@@ -44,6 +44,7 @@ plugin/plugintest:   field Request.UserID string
 plugin/plugintest:   field Schedule.Cron string
 plugin/plugintest:   field Schedule.Name string
 plugin/plugintest:   field Schedule.Payload any
+plugin/plugintest: func (*Harness) AbuseReports(plugin.Definition)
 plugin/plugintest: func (*Harness) Context() plugin.Context
 plugin/plugintest: func (*Harness) DeliverPeer(string, any) (any, error)
 plugin/plugintest: func (*Harness) DeliverPeerReply(string, string, any) error
@@ -56,6 +57,7 @@ plugin/plugintest: func (*Harness) Notifications(plugin.Definition)
 plugin/plugintest: func (*Harness) Notify(plugin.Notification) error
 plugin/plugintest: func (*Harness) Peer(plugin.Definition)
 plugin/plugintest: func (*Harness) PeerSends() []PeerSend
+plugin/plugintest: func (*Harness) ReportAbuse(plugin.AbuseReportEvent) error
 plugin/plugintest: func (*Harness) Routes(plugin.Definition) Handlers
 plugin/plugintest: func (*Harness) Secret(string) (string, bool)
 plugin/plugintest: func (*Harness) SecretNames() []string
@@ -86,6 +88,15 @@ plugin/plugintest: type Schedule struct
 plugin:   field APIError.Body json.RawMessage
 plugin:   field APIError.Endpoint string
 plugin:   field APIError.Status int
+plugin:   field AbuseReportEvent.CreatedAt time.Time
+plugin:   field AbuseReportEvent.ID string
+plugin:   field AbuseReportEvent.Remote bool
+plugin:   field AbuseReportEvent.ReportID string
+plugin:   field AbuseReportEvent.ReporterID string
+plugin:   field AbuseReportEvent.ResolvedAs string
+plugin:   field AbuseReportEvent.ResolvedBy string
+plugin:   field AbuseReportEvent.TargetUserID string
+plugin:   field AbuseReportEvent.Type AbuseReportEventType
 plugin:   field Account.ID string
 plugin:   field Account.Username string
 plugin:   field ActiveRoleAssignment.AssignmentID string
@@ -95,6 +106,7 @@ plugin:   field Blob.CacheControl string
 plugin:   field Blob.ContentType string
 plugin:   field Blob.WriteTimeout time.Duration
 plugin:   field Definition.APIVersion int
+plugin:   field Definition.AbuseReports func(Context, AbuseReports) error
 plugin:   field Definition.EffectivePolicies func(Context, EffectivePolicyInvalidator) (EffectivePolicyRegistration, error)
 plugin:   field Definition.Jobs func(Context, Jobs) error
 plugin:   field Definition.Migrations []Migration
@@ -155,6 +167,7 @@ plugin:   field StatusError.Message string
 plugin:   field StatusError.Status int
 plugin:   method API.Anonymous() Caller
 plugin:   method API.AsUser(string) Caller
+plugin:   method AbuseReports.Handle(AbuseReportHandler)
 plugin:   method Accounts.Create(context.Context, string) (Account, error)
 plugin:   method Accounts.Delete(context.Context, string) error
 plugin:   method Accounts.List(context.Context) ([]Account, error)
@@ -200,6 +213,8 @@ plugin:   method Secrets.Set(context.Context, string, string) error
 plugin:   method Storage.DB() *sql.DB
 plugin:   method Storage.Migrate(context.Context, []Migration) error
 plugin: const APIVersion
+plugin: const AbuseReportCreated
+plugin: const AbuseReportResolved
 plugin: const DeliveryTargetsExclude
 plugin: const DeliveryTargetsInclude
 plugin: const NotificationChatMessage
@@ -234,6 +249,10 @@ plugin: func WithDelay(time.Duration) EnqueueOption
 plugin: func WithMaxAttempts(int) EnqueueOption
 plugin: type API interface
 plugin: type APIError struct
+plugin: type AbuseReportEvent struct
+plugin: type AbuseReportEventType other
+plugin: type AbuseReportHandler func
+plugin: type AbuseReports interface
 plugin: type Account struct
 plugin: type Accounts interface
 plugin: type ActiveRoleAssignment struct

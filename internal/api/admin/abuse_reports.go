@@ -346,6 +346,17 @@ func (h *Handler) ResolveAbuseReport(c *echo.Context) error {
 	// upstream AbuseReportService.resolve は notifySystemWebhook('abuseReportResolved')
 	// を呼ぶ。best-effort: DB 更新は済んでいるので発火失敗は握り潰す (#1723)。
 	h.notifyAbuseReportResolved(c.Request().Context(), req.ReportID)
+	if h.abuseResolvedPlugins != nil {
+		// 通報のイベントを受け取るプラグインへ (#3182)。解決は書き終えているので、
+		// 積めなくても 204 を返す (失敗は実装の側でログに残す)。report は
+		// 解決を書く前の行だが、載せる ID と出どころは解決では変わらない。
+		var resolvedAs *string
+		if v, ok := fields["resolvedAs"].(string); ok {
+			resolvedAs = &v
+		}
+		moderatorID, _ := fields["assigneeId"].(string)
+		h.abuseResolvedPlugins.ReportResolved(c.Request().Context(), report, resolvedAs, moderatorID)
+	}
 	return c.NoContent(http.StatusNoContent)
 }
 

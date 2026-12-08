@@ -47,8 +47,9 @@ type Jobs interface {
 // docs/plugins/authoring.md。
 type JobHandler func(ctx context.Context, payload json.RawMessage) error
 
-// ErrNoRetry marks an error from a [JobHandler] or a [NotificationHandler] as
-// permanent: the host does not retry the job, even if attempts remain.
+// ErrNoRetry marks an error from a [JobHandler], a [NotificationHandler] or an
+// [AbuseReportHandler] as permanent: the host does not retry the job, even if
+// attempts remain.
 //
 // errors.Is で判定するので、`fmt.Errorf("...: %w", plugin.ErrNoRetry)` の
 // ように包んでもよい。通常は [NoRetry] を使う。
