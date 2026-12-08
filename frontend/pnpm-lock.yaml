@@ -322,8 +322,8 @@ importers:
         specifier: 1.1.0
         version: 1.1.0
       '@elythia-network/mfm':
-        specifier: 0.1.1
-        version: 0.1.1
+        specifier: 0.1.2
+        version: 0.1.2
       '@mcaptcha/core-glue':
         specifier: 0.1.0-alpha-5
         version: 0.1.0-alpha-5
@@ -639,8 +639,8 @@ importers:
   packages/frontend-embed:
     dependencies:
       '@elythia-network/mfm':
-        specifier: 0.1.1
-        version: 0.1.1
+        specifier: 0.1.2
+        version: 0.1.2
       buraha:
         specifier: 0.0.1
         version: 0.0.1
@@ -757,8 +757,8 @@ importers:
   packages/frontend-shared:
     dependencies:
       '@elythia-network/mfm':
-        specifier: 0.1.1
-        version: 0.1.1
+        specifier: 0.1.2
+        version: 0.1.2
       '@misskey-dev/emoji-data':
         specifier: 17.0.3
         version: 17.0.3
@@ -1147,8 +1147,8 @@ packages:
   '@cropper/utils@2.3.1':
     resolution: {integrity: sha512-b5qFTwws/osx0asIGLK1V//hdL08frGvfpi6s+p6zj5XH05ofVcz0Xl+Tot7sUx12pbfhhAlsquQTOJ1IsOoFw==}
 
-  '@elythia-network/mfm@0.1.1':
-    resolution: {integrity: sha512-EEgOc6+ImfoN3lCvuAyQT6+F34YUjSANGzvv1IF1i4bJ9CYq+W1l/F3KDBPBu/eMhu7GOI5QlOOe7ueu5BTcrg==}
+  '@elythia-network/mfm@0.1.2':
+    resolution: {integrity: sha512-Qd8SILy0HIO+0VlEAllgeV1bNaAd2Fulh2QpEuPbKABK7JsYhx/BrzQGEh+bAKIx+mCDCxV2lVHOJ0h1shZ+hQ==}
     engines: {node: '>=20'}
 
   '@emnapi/core@1.9.2':
@@ -5848,7 +5848,7 @@ snapshots:
 
   '@cropper/utils@2.3.1': {}
 
-  '@elythia-network/mfm@0.1.1': {}
+  '@elythia-network/mfm@0.1.2': {}
 
   '@emnapi/core@1.9.2':
     dependencies:
