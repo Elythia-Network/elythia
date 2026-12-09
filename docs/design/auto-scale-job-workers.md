@@ -423,7 +423,8 @@ inbox で 4 本すべてがこの状態になり、`len(workers)` を返して�
 という帰還ループになり、**scale-up 要求のたびに roster が縮んで最終的に 0 になる**
 (`desired=16` / 隔離 20 で 3 tick、実測)。
 
-隔離された Worker は `awaitMarker` に戻って BZPopMin 接続を握り続けるので、その分の
+隔離された Worker は、handler から戻ればまたジョブを取り、その間は Redis の接続を使う
+(アイドルの間の BZPopMin は、同じキューの Worker で 1 本に共有する。#4392)。その分の
 Redis 接続を見込んでおかないと、接続が張れずに
 `resource temporarily unavailable` を踏む余地を自分で作ることになる
 (#2657 の直前にも同じエラーが出ていた。ただし **それが詰まりの原因だという

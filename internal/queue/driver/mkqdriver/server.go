@@ -436,8 +436,9 @@ func (s *Server) Start() error {
 			// ミリ秒で起きる (interval 30 秒でも取得 18.9ms を実測)。この値で
 			// 延びるものは config の defaultQueueIdlePollSeconds に書いた。
 			//
-			// **停止も遅くならない。** mkq v1.0.4 から、Stop が worker 専用の
-			// wake key を突いて待機中の dispatcher を起こす
+			// **停止も遅くならない。** 待ち受けを共有している間 (#4392) は、
+			// 待っている dispatcher は Stop ですぐ抜け、共有の BZPOPMIN は最後の
+			// Worker の Stop が専用の wake key を突いて起こす
 			// (TestShutdown_DoesNotScaleWithWorkerCount)。
 			//
 			// **Redis の瞬断の後の再開は延びるが、最大約 5 秒。** mkq v1.5.2 から、
@@ -451,6 +452,13 @@ func (s *Server) Start() error {
 		// 式を再現して drop-in 一致させる (#1406, mkq#67)。built-in backoff
 		// (fixed / exponential) の job には影響しない。
 		optsBase = append(optsBase, mkq.WithBackoffStrategy(federationBackoffStrategy))
+		// pool の Worker は marker の待ち受けを 1 本に共有する (#4392)。
+		// 並行数を実行中に変えるため、キューを WithConcurrency(1) の Worker N 本で
+		// 動かしており、共有しないとアイドルの Worker がそれぞれ BZPOPMIN で
+		// 接続を 1 本ずつ握る (既定の合計 52 本)。共有すればキューごとに 1 本になる。
+		// 待ち受けは最初の Worker とともに始まり、最後の Worker の Stop が終わると止まるので、
+		// Resize で 0 本にしてから増やしても、そのまま使い回せる。
+		optsBase = append(optsBase, mkq.WithSharedWaiter(mkq.NewSharedWaiter(s.driver.queues[name])))
 
 		pool := &workerPool{
 			queue:           s.driver.queues[name],
@@ -1246,11 +1254,13 @@ func (p *workerPool) shutdownLocked() {
 
 // stopWorkerTimeout bounds how long stopWorker waits for one Worker.
 //
-// **上限が無いと、起こしを取りこぼした 1 本が起動全体を止める。** dispatcher は
-// BZPOPMIN で最大 30 秒 park するが、発行済みの読み取りは ctx キャンセルで
-// 中断できない。mkq は Stop で専用 key を突いて起こすので通常は ms で返る。
-// ここはその起こしが届かなかった場合の保険で、30 秒は park の上限に合わせて
-// ある (それを過ぎれば dispatcher は自力で目を覚ます)。
+// **上限が無いと、起こしを取りこぼした 1 本が起動全体を止める。** 発行済みの
+// BZPOPMIN は ctx キャンセルで中断できない。待ち受けを共有している間 (#4392) は、
+// 待っている dispatcher は Stop ですぐ抜け、共有の BZPOPMIN は最後の Worker の
+// Stop が専用の wake key を突いて起こすので、通常は ms で返る。ここはその起こしが
+// 届かなかった場合 (wake key の ZADD が失敗したなど) の保険。30 秒は mkq の既定の
+// 待ちの上限に合わせた値で、queueIdlePollSeconds を延ばしている (既定 120 秒)
+// ときは、この上限で諦めて Warn を出す。
 //
 // 実際に無制限で踏んだ: Resize が inbox を 16 → 4 に縮める過程で Stop が
 // 返らず、Server.Start が完了せず HTTP の listen まで到達しなかった。

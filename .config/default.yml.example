@@ -178,8 +178,10 @@ port: 3000
 # Workers wake within milliseconds of a job landing (the Lua scripts push to a
 # marker key that the worker blocks on), so raising this does NOT delay job
 # pickup — measured 18.9ms pickup even with a 30s interval. Shutdown is not
-# affected either: Stop pokes the marker key to wake blocked workers, so
-# stopping takes single-digit milliseconds at any interval.
+# affected either: a waiting worker leaves as soon as it is stopped, and the
+# last worker of a queue pokes a dedicated wake key to end the BZPOPMIN the
+# queue's workers share (#4392), so stopping takes single-digit milliseconds
+# at any interval.
 #
 # It lengthens two things: (1) noticing a *missed* marker push (e.g. a
 # failover); (2) resuming after a Redis outage. Since mkq v1.5.2 the sleep

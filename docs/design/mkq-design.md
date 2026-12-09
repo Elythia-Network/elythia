@@ -96,6 +96,18 @@ mkq.Process(DeliverQueue, func(ctx context.Context, job *mkq.Job[DeliverPayload]
 
 ハンドラ内で panic すると mkq が recover → stack trace を job.stacktrace に保存 (BullMQ 互換)。
 
+#### mkqdriver の Worker の持ち方 (#2657 / #4392)
+
+mkqdriver は、1 つのキューを `WithConcurrency(N)` の Worker 1 本ではなく、`WithConcurrency(1)` の Worker N 本で動かす。並行数を実行中に変える (Resize / autoscale) ためと、handler から戻らなくなった Worker を 1 本単位で隔離して代わりを立てる (quarantine、#2657) ため。
+
+mkq の Worker は、アイドルの dispatcher ごとに marker を `BZPOPMIN` で待つ。Worker を N 本に分けると、アイドルのときに N 本の接続がそれぞれ待つことになる (既定の並行数の合計は 52 本)。そこで、キュー (`workerPool`) ごとに `mkq.NewSharedWaiter` を 1 つ作り、そのキューの Worker すべてに `mkq.WithSharedWaiter` で渡す (mkq v1.7.0、mkq#153)。
+
+- 共有した待ち受けは `BZPOPMIN` を 1 本だけ持ち、marker を待っている dispatcher の 1 つに渡す。アイドルのときの待ちの接続は、キューごとに 1 本になる
+- 待ち受けは、最初の Worker とともに始まり、最後の Worker の Stop が終わると止まる (handler から戻らずに Stop を待ちきれなかった Worker がいれば、その Worker が戻るまで待ち受けの goroutine は残る。すでに撃った BZPOPMIN が時間切れになった後は、接続は握らない)。Resize で 0 本にしてから増やしても、同じものを使い回せる
+- ジョブを処理している間は、Worker ごとに script の往復で接続を使う。そのため Redis の接続プールの大きさ (`workerPoolSize`) は、Worker の総数をもとに決めたままにしている
+
+`TestServer_IdleWorkersShareOneMarkerWait` が、アイドルのときに `BZPOPMIN` で待つ接続がキューの数と一致することと、Resize の後も共有が戻ることを確かめる。
+
 ### 4.4 Scheduler / repeat
 
 ```go
