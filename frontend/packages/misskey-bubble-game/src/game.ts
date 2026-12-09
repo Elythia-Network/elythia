@@ -107,7 +107,13 @@ export const VERSUS_RULES = {
 	// 盤面はこれよりずっと少ない数で埋まるので、遊びには影響しない。
 	maxPendingGarbage: 200,
 	// 消した石 N 個で 1 個を相手に送る (端数は持ち越す)。
-	stonesPerAttack: 2,
+	stonesPerAttack: 3,
+	// コンボ攻撃は (コンボ - 1) をこの数で割って切り捨てる。コンボは前の合体から
+	// 1 秒以内で続くので、1 秒前後の間隔で落とすとほぼ切れず、割らないと合体の
+	// たびにコンボ数ぶん送ってしまう (#3257 の試算)。
+	comboAttackDivisor: 2,
+	// 1 回の合体で送る石の上限。コンボが伸びても 1 回の攻撃で勝負が決まらないように。
+	maxAttackPerFusion: 2,
 	// おじゃま石の大きさ (この Lv の玉と同じ)。
 	stoneLevel: 2,
 	// 合体した玉と石の間がこの距離 (px) 以内なら「触れている」とみなす。玉は積み
@@ -149,11 +155,12 @@ export class DropAndFusionGame extends EventEmitter<{
 }> {
 	private PHYSICS_QUALITY_FACTOR = 16; // 低いほどパフォーマンスが高いがガタガタして安定しなくなる、逆に高すぎても何故か不安定になる
 	private COMBO_INTERVAL = 60; // frame
-	// mk-go: 4 = はみ出しの判定を「判定領域に 2 秒とどまったら」に変えた (#3193)。
+	// mk-go: 5 = 対戦の攻撃の量を減らした (#3257)。4 = はみ出しの判定を「判定領域に
+	// 2 秒とどまったら」に変えた (#3193)。
 	// 同じ操作の記録でも結果が変わるので、版を分けないと古いリプレイや途中保存が
 	// 別の結末になる。**static も持つ** — 途中保存 (#3192) の版をゲームを作る前に
 	// 比べるため。
-	public static readonly VERSION = 4;
+	public static readonly VERSION = 5;
 	public readonly GAME_VERSION = DropAndFusionGame.VERSION;
 	public readonly GAME_WIDTH = 450;
 	public readonly GAME_HEIGHT = 600;
@@ -1094,16 +1101,20 @@ export class DropAndFusionGame extends EventEmitter<{
 	/**
 	 * Sends the attack of one fusion (versus mode).
 	 *
-	 * 攻撃はコンボ (2 コンボ目から 1 コンボごとに +1) + 消した石 (stonesPerAttack 個で
-	 * 1 個、端数は持ち越す)。**合体した玉の大きさは数えない** — 数えると合体のたびに
-	 * 送ることになり、試算で 1 人あたり毎分 100 個を超えて相手がすぐ埋まった (#3231)。
+	 * 攻撃はコンボ ((コンボ - 1) / comboAttackDivisor、切り捨て) + 消した石
+	 * (stonesPerAttack 個で 1 個、端数は持ち越す) で、1 回の合体では
+	 * maxAttackPerFusion 個まで。**合体した玉の大きさは数えない** — 数えると合体の
+	 * たびに送ることになり、試算で 1 人あたり毎分 100 個を超えて相手がすぐ埋まった
+	 * (#3231)。コンボを割らずに数えた版も、1 秒前後の間隔で落とす bot 同士の試算で
+	 * 毎分 70 個前後を送り、試合が 80 秒前後で終わった (#3257)。
 	 */
 	private fusionAttack(clearedCount: number) {
 		if (!this.versus) return;
 		this.versus.clearedCarry += clearedCount;
 		const fromStones = Math.floor(this.versus.clearedCarry / VERSUS_RULES.stonesPerAttack);
 		this.versus.clearedCarry %= VERSUS_RULES.stonesPerAttack;
-		const attack = Math.max(0, this.combo - 1) + fromStones;
+		const fromCombo = Math.floor(Math.max(0, this.combo - 1) / VERSUS_RULES.comboAttackDivisor);
+		const attack = Math.min(VERSUS_RULES.maxAttackPerFusion, fromCombo + fromStones);
 		if (attack > 0) this.emit('attack', attack);
 	}
 
