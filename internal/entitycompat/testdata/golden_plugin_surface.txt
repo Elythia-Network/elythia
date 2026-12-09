@@ -199,6 +199,7 @@ plugin:   method Peer.OnReply(PeerReplyHandler)
 plugin:   method Peer.Send(context.Context, string, any) (string, error)
 plugin:   method Queue.Enqueue(context.Context, string, any, ...EnqueueOption) error
 plugin:   method Request.Bind(any) error
+plugin:   method Request.BindStrict(any) error
 plugin:   method Request.Context() context.Context
 plugin:   method Request.IsAdministrator() bool
 plugin:   method Request.IsModerator() bool
@@ -237,6 +238,7 @@ plugin: func (*StatusError) Error() string
 plugin: func (Definition) Validate() error
 plugin: func (DeliveryTargets) Allows(string) bool
 plugin: func (EffectivePolicyRegistration) Validate() error
+plugin: func BindStrict(Request, any) error
 plugin: func ErrNotFound(string, ...any) *StatusError
 plugin: func Errorf(int, string, ...any) *StatusError
 plugin: func ExtractStatusError(error) (*StatusError, string)

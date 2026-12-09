@@ -88,6 +88,9 @@ type Request interface {
 	// Bind decodes the JSON request body into v.
 	Bind(v any) error
 
+	// BindStrict decodes one JSON value, rejecting unknown fields and trailing values.
+	BindStrict(v any) error
+
 	// Param returns a path parameter (e.g. ":id").
 	Param(name string) string
 
@@ -111,6 +114,12 @@ type Request interface {
 
 	// IsAdministrator reports whether the caller is an administrator.
 	IsAdministrator() bool
+}
+
+// BindStrict decodes exactly one JSON value from req's body, rejecting unknown
+// fields and trailing values. It is the function form of [Request.BindStrict].
+func BindStrict(req Request, v any) error {
+	return req.BindStrict(v)
 }
 
 // CheckedRolePolicyRequest is an optional request extension for plugins whose
