@@ -469,8 +469,7 @@ func (s *Store) Reports(ctx context.Context) ([]ProcReport, error) {
 	prefix := s.ProcKey("")
 	var out []ProcReport
 	iter := s.rdb.Scan(ctx, 0, prefix+"*", 100).Iterator()
-	for iter.Next(ctx) {
-		key := iter.Val()
+	for key := range iter.Vals(ctx) {
 		m, err := s.rdb.HGetAll(ctx, key).Result()
 		if err != nil {
 			return nil, fmt.Errorf("maintmode: read report: %w", err)
