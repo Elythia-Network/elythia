@@ -88,7 +88,9 @@ type Request interface {
 	// Bind decodes the JSON request body into v.
 	Bind(v any) error
 
-	// BindStrict decodes one JSON value, rejecting unknown fields and trailing values.
+	// BindStrict decodes one JSON value, rejecting unknown fields and trailing
+	// values. An empty body is an error. The top-level access token "i" that
+	// the frontend puts in every request body is ignored.
 	BindStrict(v any) error
 
 	// Param returns a path parameter (e.g. ":id").
@@ -117,7 +119,8 @@ type Request interface {
 }
 
 // BindStrict decodes exactly one JSON value from req's body, rejecting unknown
-// fields and trailing values. It is the function form of [Request.BindStrict].
+// fields and trailing values. The top-level access token "i" is ignored. It is
+// the function form of [Request.BindStrict].
 func BindStrict(req Request, v any) error {
 	return req.BindStrict(v)
 }

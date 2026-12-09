@@ -3472,6 +3472,7 @@ CLAUDE.md の Section 1 / 2 にあった表とツリーを、#3248 でここへ�
 │   ├── entitycompat/       # 静的な shape drift 検出と doc gate（Section 8 / docs/shape-drift.md）
 │   ├── pluginspec/         # 公開プラグインAPIの面を抽出（entitycompat が使う）
 │   ├── pluginstore/        # プラグインごとの専用 PostgreSQL schema (#2481)
+│   ├── pluginjson/         # プラグインの request body を厳しく読む判定 (本体と plugintest で共有)
 │   ├── safehttp/           # 外向きHTTPの共通ヘルパー（SSRFガード等）
 │   ├── charttick/          # チャートの絶対時刻を再導出する TickFunc 群
 │   ├── effectivepolicy/    # ロールポリシーの host schema (本番の解決とプラグイン検証で共有)
