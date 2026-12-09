@@ -1185,9 +1185,11 @@ describe('versus rules are pinned per engine version (mk-go #3232)', () => {
 	// 形と物理が一通り出るモード。物理 (BOUNCY / FRICTION / SPACE) や玉の定義を
 	// 版を上げずに変えたときも落ちるように、normal だけにしない。
 	const MODES = ['normal', 'bouncy', 'square-friction', 'yen', 'sweets-bouncy', 'space'] as const;
-	// 古い版の行には、その版に無かった定数が無いので Partial にする。今の版の行が
-	// 定数の全体と一致することは下のテストで確かめる。
-	const RULES_BY_VERSION: Record<number, { rules: Partial<typeof VERSUS_RULES>; outcomes: Record<typeof MODES[number], Outcome> }> = {
+	// 古い版の行には、その版に無かった定数が無く、値も今と違うので、定数の名前
+	// だけを借りて値は number にする。今の版の行が定数の全体と一致することは
+	// 下のテストで確かめる。
+	type RulesRow = { [K in keyof typeof VERSUS_RULES]?: number };
+	const RULES_BY_VERSION: Record<number, { rules: RulesRow; outcomes: Record<typeof MODES[number], Outcome> }> = {
 		4: {
 			rules: { maxGarbagePerDrop: 5, maxPendingGarbage: 200, stonesPerAttack: 2, stoneLevel: 2, touchMargin: 2 },
 			outcomes: {
