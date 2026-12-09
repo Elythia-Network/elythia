@@ -1,6 +1,7 @@
 package pluginjson
 
 import (
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -68,4 +69,46 @@ func TestDecodeStrict_NonObjectValues(t *testing.T) {
 	var m map[string]string
 	require.NoError(t, DecodeStrict(strings.NewReader(`{"i":"tok","k":"v"}`), &m))
 	assert.Equal(t, map[string]string{"k": "v"}, m, "the token never reaches a map target either")
+}
+
+// Dropping the access token rewrites the object, so the numbers in the other
+// fields must keep their exact values through the rewrite.
+//
+// i を外すときは object を読み直して書き戻すので、その途中で数の値が変わらない
+// ことを固定する。map[string]any で読み直すと、大きな整数は float64 に丸められ、
+// 2.50 は 2.5 になる。書き戻しは空白を詰めるので、raw のバイト列は空白を含まない
+// 形で比べる。
+func TestDecodeStrict_DropKeepsNumbers(t *testing.T) {
+	type values struct {
+		ID  json.Number     `json:"id"`
+		Raw json.RawMessage `json:"raw"`
+	}
+	var got values
+	body := `{"i":"tok","id":12345678901234567891,"raw":{"b":[1,2.50,null]}}`
+	require.NoError(t, DecodeStrict(strings.NewReader(body), &got))
+	assert.Equal(t, json.Number("12345678901234567891"), got.ID)
+	assert.Equal(t, `{"b":[1,2.50,null]}`, string(got.Raw))
+}
+
+// Every top-level "i" is dropped whatever its value is, including a
+// duplicated one, and a target that declares its own top-level "i" never
+// receives the token.
+func TestDecodeStrict_DropsEveryTopLevelI(t *testing.T) {
+	for _, body := range []string{
+		`{"i":"a","value":"ok","i":"b"}`,
+		`{"i":{"x":1},"value":"ok"}`,
+		`{"i":null,"value":"ok"}`,
+	} {
+		var got target
+		require.NoError(t, DecodeStrict(strings.NewReader(body), &got), body)
+		assert.Equal(t, target{Value: "ok"}, got, body)
+	}
+
+	var own struct {
+		I     string `json:"i"`
+		Value string `json:"value"`
+	}
+	require.NoError(t, DecodeStrict(strings.NewReader(`{"i":"tok","value":"ok"}`), &own))
+	assert.Empty(t, own.I, "the access token must not reach a plugin field named i")
+	assert.Equal(t, "ok", own.Value)
 }
