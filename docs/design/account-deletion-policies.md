@@ -110,6 +110,7 @@ backup code である。2FA・パスキー・passwordless login の有効フラ�
 | リアクション・お気に入り・クリップへの追加・投票・スレッドのミュート | `NO_SUCH_NOTE` | `NO_SUCH_NOTE` |
 | `notes/create` のリノート・返信の対象 | `NO_SUCH_RENOTE_TARGET` / `NO_SUCH_REPLY_TARGET` | 同じ |
 | 投票の終了の通知 (`pollEnded`) | 送らない | 送らない |
+| 返信先・引用元が退会した利用者のノートの通知 (返信・引用・メンションなど) | 出さない | 出さない |
 | ストリーミングでのノートの購読 (`subNote`) | 購読させない | 購読させない |
 | `/notes/:id` / `/notes/:id/activity` と、利用者の outbox / featured / followers / following (ActivityPub) | 404 | 404 |
 | `/@user.rss` などのフィード | 404 | 404 |

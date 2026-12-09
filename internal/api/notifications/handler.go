@@ -13,6 +13,7 @@ import (
 	"github.com/elythia-network/elythia/internal/api/notehide"
 	"github.com/elythia-network/elythia/internal/api/pagination"
 	corenote "github.com/elythia-network/elythia/internal/core/note"
+	"github.com/elythia-network/elythia/internal/core/notesfilter"
 	"github.com/elythia-network/elythia/internal/core/notification"
 	"github.com/elythia-network/elythia/internal/core/role"
 	"github.com/elythia-network/elythia/internal/entity"
@@ -771,6 +772,13 @@ func (h *Handler) collectNotificationsWithDropped(c *echo.Context, user *model.U
 		if notes, err := h.noteRepo.FindManyByIDsWithKnownUsers(ids, knownUsers); err == nil {
 			visible := h.queryService.FilterVisible(user, notes)
 			for _, nn := range visible {
+				// 退会したローカルの利用者のノートを返信先・引用元に持つノートは
+				// 出さない (#4385)。差出人の判定は送り手しか見ないので、活動中の
+				// 利用者の引用や返信の中に、残したノートの本文が埋め込まれて出る。
+				// 物理削除なら、返信と引用は FK の cascade で一緒に消えていた。
+				if notesfilter.HasDeletedLocalAuthor(nn) {
+					continue
+				}
 				noteByID[nn.ID] = nn
 			}
 		}
