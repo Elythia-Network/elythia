@@ -194,11 +194,12 @@ func New(ctx context.Context, cfg Config) (*Driver, error) {
 	}
 
 	// worker client の Redis pool を per-queue concurrency 合計で自動サイジング
-	// する。mkq は worker 毎に BZPopMin で blocking 接続を 1 つ保持するため、
-	// operator が poolSize を明示していない (= 0) ままだと go-redis default
-	// (10×GOMAXPROCS) が小コア機で worker 総数を下回り、接続待ちで dispatch が
-	// 詰まる (worker.go が "pool < concurrency+8" を warn する)。明示設定があれば
-	// 尊重する。side-channel rdb は低頻度なので default pool のままにする。
+	// する。アイドルの間は、同じキューの Worker が marker の待ち受け (BZPopMin) を
+	// 1 本に共有する (#4392) が、ジョブを処理している間は Worker ごとに script の
+	// 往復で接続を使う。operator が poolSize を明示していない (= 0) ままだと
+	// go-redis default (10×GOMAXPROCS) が小コア機で worker 総数を下回り、全 Worker が
+	// 忙しいときに接続待ちで詰まる。明示設定があれば尊重する。side-channel rdb は
+	// 低頻度なので default pool のままにする。
 	workerRedis := cfg.Redis
 	if workerRedis.PoolSize == 0 {
 		workerRedis.PoolSize = workerPoolSize(names, cfg.QueueConcurrency, cfg.StuckWorkerAfter)
@@ -297,10 +298,11 @@ func (d *Driver) Client() driver.Client {
 // drain が明確に劣ることを確認したため、Misskey TS QueueProcessorService の
 // per-queue default を基準に hot queue を厚く、低頻度 queue を薄く配分する。
 //
-// worker 数 ≒ Redis 接続数 (mkq は worker 毎に BZPopMin で blocking 接続を 1 つ
-// 保持し、worker.go が "recommended pool = concurrency + 8" を warn する) なので、
-// 接続数を抑えるため deliver は upstream の 128 ではなく 16 に留める (outbound
-// bench で 2 worker でも BullMQ の 6.6x スループットがあり Go 側は余力十分)。
+// 全 Worker が忙しいときの Redis 接続数は worker 数に比例する (Worker ごとに
+// script の往復で接続を使う) ので、接続数を抑えるため deliver は upstream の
+// 128 ではなく 16 に留める (outbound bench で 2 worker でも BullMQ の 6.6x
+// スループットがあり Go 側は余力十分)。アイドルの間は、同じキューの Worker が
+// marker の待ち受けを 1 本に共有するので、キューごとに 1 本になる (#4392)。
 // 合計 16+16+4+4+4+4+2+2 = 52 worker。worker Redis pool は New() が
 // workerPoolSize() で自動的にこの合計 + poolHeadroom に合わせる。operator は
 // <queue>JobConcurrency でいつでも上書きできる (pool も追従する)。
@@ -332,22 +334,23 @@ const unknownQueueConcurrency = 2
 
 // poolHeadroom is the spare Redis connection budget added on top of the
 // per-queue worker total so enqueue / Inspector-via-Client ops are not
-// starved while every BZPopMin worker holds a connection. Matches mkq's
+// starved while every busy worker holds a connection. Matches mkq's
 // own per-worker "concurrency + 8" recommendation applied once to the
 // shared pool.
 const poolHeadroom = 8
 
 // workerPoolSize sizes the worker Redis connection pool for the resolved
-// per-queue concurrency. mkq holds one blocking BZPopMin connection per
-// worker, so the pool must cover every worker simultaneously or dispatch
-// stalls on connection acquisition. The headroom / floor policy lives in
+// per-queue concurrency. Every busy worker runs its scripts on a pool
+// connection, so the pool must cover every worker simultaneously or
+// dispatch stalls on connection acquisition. Idle workers of one queue
+// share a single BZPopMin wait (#4392). The headroom / floor policy lives in
 // poolSizeForWorkers; the floor is go-redis' own default (10 × GOMAXPROCS).
 //
 // stuckAfter is Config.StuckWorkerAfter and decides which queues track
 // worker liveness. **追跡するキューは許容ぶんの接続を先に確保しておく。**
-// 隔離された Worker は awaitMarker に戻って BZPopMin 接続を握り続けるので、
-// 代わりを立てた分だけ実接続が増える。あとから足せない (pool サイズは
-// 起動時に決まる) ので、上限ぶんをここで見込む。go-redis の PoolSize は
+// 隔離された Worker は、handler から戻ればまたジョブを取り、その間は接続を
+// 使うので、代わりを立てた分だけ、全 Worker が忙しいときの実接続が増える。
+// あとから足せない (pool サイズは起動時に決まる) ので、上限ぶんをここで見込む。go-redis の PoolSize は
 // 上限であって事前確保ではない (MinIdleConns=0) ため、広げても普段の
 // コストは無い。
 func workerPoolSize(queues []string, override map[string]int, stuckAfter time.Duration) int {
@@ -374,8 +377,8 @@ func stuckAfterForQueue(qname string, configured time.Duration) time.Duration {
 	return defaultStuckAfterForQueue(qname)
 }
 
-// poolSizeForWorkers returns the Redis pool size for workerSum BZPopMin
-// workers: workerSum + poolHeadroom, floored at floor.
+// poolSizeForWorkers returns the Redis pool size for workerSum workers:
+// workerSum + poolHeadroom, floored at floor.
 //
 // floor is go-redis' own default (10 × GOMAXPROCS) so auto-sizing never
 // shrinks the pool below what an unset PoolSize would have produced. That
