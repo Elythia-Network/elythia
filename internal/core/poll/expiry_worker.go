@@ -130,6 +130,13 @@ func (w *ExpiryWorker) notifyOne(ctx context.Context, p *model.Poll, now time.Ti
 	if p == nil {
 		return
 	}
+	// 退会したローカルの利用者の投票は、誰にも通知しない (#4385)。行は残って
+	// いるので、通知から消えたはずのノートが見えてしまう。通知済みの印だけ付けて、
+	// 次の周期で拾い直さないようにする。
+	if w.authorDeletedLocally(p.UserID) {
+		w.markNotified(ctx, p.NoteID, now)
+		return
+	}
 	// Collect target user IDs (author + voters) and dedup to avoid double
 	// notifications when the author also voted on their own poll.
 	targets := map[string]struct{}{p.UserID: {}}
@@ -177,8 +184,23 @@ func (w *ExpiryWorker) notifyOne(ctx context.Context, p *model.Poll, now time.Ti
 				"noteId", p.NoteID, "userId", uid, "err", err)
 		}
 	}
-	if err := w.pollRepo.MarkNotified(p.NoteID, now); err != nil {
+	w.markNotified(ctx, p.NoteID, now)
+}
+
+func (w *ExpiryWorker) markNotified(ctx context.Context, noteID string, now time.Time) {
+	if err := w.pollRepo.MarkNotified(noteID, now); err != nil {
 		slog.WarnContext(ctx, "poll expiry worker: mark notified failed",
-			"noteId", p.NoteID, "err", err)
+			"noteId", noteID, "err", err)
 	}
+}
+
+// authorDeletedLocally reports whether the poll's author is a local user who
+// deleted their account (#4385). A lookup failure is treated as "not deleted"
+// so a transient error does not drop notifications.
+func (w *ExpiryWorker) authorDeletedLocally(userID string) bool {
+	if w.userRepo == nil {
+		return false
+	}
+	u, err := w.userRepo.FindByID(userID)
+	return err == nil && u != nil && u.IsDeleted && u.IsLocal()
 }

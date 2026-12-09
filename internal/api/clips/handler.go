@@ -429,6 +429,10 @@ func (h *Handler) AddNote(c *echo.Context) error {
 	// AddNote が FK 相当のエラーで NO_SUCH_NOTE を返す。
 	if h.queryService != nil {
 		if _, verr := h.queryService.RequireVisible(user, req.NoteID); verr != nil {
+			// 退会したローカルの利用者のノートは、無いノートと同じに扱う (#4385)。
+			if errors.Is(verr, corenote.ErrNoteAuthorDeleted) {
+				return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_NOTE", "No such note.", "fc8c0b49-c7a3-4664-a0a6-b418d386bb8b"))
+			}
 			h.materializeIfMissing(req.NoteID, verr)
 		}
 	}

@@ -2,6 +2,7 @@ package note
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"github.com/elythia-network/elythia/internal/bgwork"
@@ -13,6 +14,11 @@ import (
 var (
 	// ErrNoteNotFound is returned when the target note does not exist.
 	ErrNoteNotFound = errors.New("note not found")
+	// ErrNoteAuthorDeleted is returned when the note was written by a local
+	// user who deleted their account and whose row was kept (#4385). It wraps
+	// ErrNoteNotFound so callers that only check for a missing note treat it
+	// the same.
+	ErrNoteAuthorDeleted = fmt.Errorf("%w: the author deleted their account", ErrNoteNotFound)
 	// ErrNoteAccessDenied is returned when the user is not allowed to delete the note.
 	ErrNoteAccessDenied = errors.New("not the author of this note")
 )

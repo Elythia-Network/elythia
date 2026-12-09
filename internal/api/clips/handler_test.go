@@ -854,3 +854,17 @@ func TestNotes_RepoError(t *testing.T) {
 	require.NoError(t, h.Notes(c))
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 }
+
+// Adding a note kept after its local author deleted their account answers as
+// for a missing note and writes nothing (#4385).
+func TestAddNote_DeletedLocalAuthor(t *testing.T) {
+	h, repo, noteRepo, notes := newHandler(t)
+	repo.Clips["c1"] = &model.Clip{ID: "c1", UserID: "alice"}
+	notes.Notes["n1"] = &model.Note{ID: "n1", UserID: "gone", Visibility: model.NoteVisibilityPublic, User: &model.User{ID: "gone", IsDeleted: true}}
+	c, rec := newReq(t, `{"clipId":"c1","noteId":"n1"}`)
+	setUser(c, "alice")
+	require.NoError(t, h.AddNote(c))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "fc8c0b49-c7a3-4664-a0a6-b418d386bb8b")
+	assert.Empty(t, noteRepo.Entries)
+}

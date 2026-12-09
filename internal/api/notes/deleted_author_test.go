@@ -222,3 +222,24 @@ func TestTranslate_DeletedLocalAuthorIsInvisible(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Contains(t, rec.Body.String(), "CANNOT_TRANSLATE_INVISIBLE_NOTE")
 }
+
+// Muting the thread of a note kept after its local author deleted their
+// account answers as for a missing note, so the answer doesn't tell whether
+// the note is still stored (#4385).
+func TestThreadMutingCreate_DeletedLocalAuthor(t *testing.T) {
+	h, noteRepo, _ := newThreadMuteHandler()
+	noteRepo.Notes["n1"] = &model.Note{ID: "n1", UserID: "gone", User: &model.User{ID: "gone", IsDeleted: true}}
+	rec := postDraft(h.ThreadMutingCreate, `{"noteId":"n1"}`, &model.User{ID: "u1"})
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "5ff67ada-ed3b-2e71-8e87-a1a421e177d2")
+}
+
+// Favoriting such a note answers NO_SUCH_NOTE for every viewer.
+func TestFavoritesCreate_DeletedLocalAuthor(t *testing.T) {
+	h, noteRepo, favRepo := newExtraHandler(t)
+	noteRepo.Notes["n1"] = &model.Note{ID: "n1", UserID: "gone", Visibility: model.NoteVisibilityPublic, User: &model.User{ID: "gone", IsDeleted: true}}
+	rec := postExtra(h.FavoritesCreate, `{"noteId":"n1"}`, &model.User{ID: "u1"})
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "6dd26674-e060-4816-909a-45ba3f4da458")
+	assert.Empty(t, favRepo.Favorites)
+}
