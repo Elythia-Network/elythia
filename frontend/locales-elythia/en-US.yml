@@ -729,7 +729,7 @@ _mkgoBubbleGame:
   _versus:
     title: "Bubble Game Versus"
     section: "Versus"
-    description: "Invite someone on this server and play one on one. Merging in a row (a chain of 2 or more) drops garbage stones on your opponent. Whoever stacks up first loses, and after 5 minutes the higher score wins."
+    description: "Invite someone on this server and play one on one. Merging in a row (a chain of 3 or more) drops garbage stones on your opponent. Whoever stacks up first loses, and after 5 minutes the higher score wins."
     inviteButton: "Invite to a match"
     inviteHint: "You play with the mode and physics chosen above ({mode})."
     invitations: "Invitations received"

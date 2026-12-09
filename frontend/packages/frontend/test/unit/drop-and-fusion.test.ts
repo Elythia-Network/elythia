@@ -96,9 +96,9 @@ function replay(mode: Mode, seed: string, serialized: number[][]) {
  * 0 になり、終わったときの警告の長さも 0 になるので、どちらのアサーションでも落ちる。
  */
 describe('bubble game overflow grace (#3193)', () => {
-	test('版は 4', () => {
-		expect(DropAndFusionGame.VERSION).toBe(4);
-		expect(newGame('normal', 's').GAME_VERSION).toBe(4);
+	test('版は 5', () => {
+		expect(DropAndFusionGame.VERSION).toBe(5);
+		expect(newGame('normal', 's').GAME_VERSION).toBe(5);
 	});
 
 	// 終わったときに警告が 2 秒以上続いていること。**即時判定に戻すと 0 で終わる。**
@@ -876,21 +876,21 @@ describe('bubble game versus (#3229)', () => {
 		expect(got).toEqual(want);
 	});
 
-	// コンボは 2 コンボ目から 1 コンボごとに +1。
-	test('2 コンボ目から 1 つずつ増える', () => {
+	// コンボ攻撃は (コンボ - 1) / 2 の切り捨てで、1 回の合体では 2 個まで (#3257)。
+	test('コンボ攻撃は半分に切り捨てられ、1 回では 2 個まで', () => {
 		const g = newVersus('normal', 's');
 		g.start();
 		const got = attacks(g);
-		for (const x of [80, 200, 320]) {
+		for (const x of [50, 120, 190, 260, 330]) {
 			const r = radiusOf(g, 3);
 			internals(g).fusion(place(g, 3, x, 300), place(g, 3, x + (2 * r), 300));
 		}
-		// 1 コンボ目は送らず、2 コンボ目が 1、3 コンボ目が 2。
-		expect(got).toEqual([1, 2]);
+		// 1・2 コンボ目は送らず、3 コンボ目と 4 コンボ目が 1、5 コンボ目が 2。
+		expect(got).toEqual([1, 1, 2]);
 	});
 
-	// 合体した玉に触れている石は消え、2 個で 1 個を送る。端数は持ち越す。
-	test('触れた石を消し、2 個で 1 個を送る (端数は持ち越す)', () => {
+	// 合体した玉に触れている石は消え、3 個で 1 個を送る。端数は持ち越す。
+	test('触れた石を消し、3 個で 1 個を送る (端数は持ち越す)', () => {
 		const g = newVersus('normal', 's');
 		g.start();
 		const got = attacks(g);
@@ -910,13 +910,22 @@ describe('bubble game versus (#3229)', () => {
 		expect(got).toEqual([]);
 		expect(stones(g)).toEqual([far]);
 
-		// 2 回目: もう 1 個消すと、持ち越した 1 個と合わせて 1 個を送る。
+		// 2 回目: もう 1 個消しても、持ち越しと合わせて 2 個ではまだ送らない。
 		const c = place(g, 1, 300, 450);
 		const d = place(g, 1, 300 + (2 * r1), 450);
 		placeStone(g, 300 + (2 * r1) + r1 + rs, 450);
 		g.frame += 1000; // コンボにしない
 		internals(g).fusion(c, d);
 		expect(cleared).toEqual([1, 1]);
+		expect(got).toEqual([]);
+
+		// 3 回目: 3 個目を消すと 1 個を送る。
+		const e = place(g, 1, 100, 520);
+		const f = place(g, 1, 100 + (2 * r1), 520);
+		placeStone(g, 100 - r1 - rs, 520);
+		g.frame += 1000;
+		internals(g).fusion(e, f);
+		expect(cleared).toEqual([1, 1, 1]);
 		expect(got).toEqual([1]);
 	});
 
@@ -1176,7 +1185,9 @@ describe('versus rules are pinned per engine version (mk-go #3232)', () => {
 	// 形と物理が一通り出るモード。物理 (BOUNCY / FRICTION / SPACE) や玉の定義を
 	// 版を上げずに変えたときも落ちるように、normal だけにしない。
 	const MODES = ['normal', 'bouncy', 'square-friction', 'yen', 'sweets-bouncy', 'space'] as const;
-	const RULES_BY_VERSION: Record<number, { rules: typeof VERSUS_RULES; outcomes: Record<typeof MODES[number], Outcome> }> = {
+	// 古い版の行には、その版に無かった定数が無いので Partial にする。今の版の行が
+	// 定数の全体と一致することは下のテストで確かめる。
+	const RULES_BY_VERSION: Record<number, { rules: Partial<typeof VERSUS_RULES>; outcomes: Record<typeof MODES[number], Outcome> }> = {
 		4: {
 			rules: { maxGarbagePerDrop: 5, maxPendingGarbage: 200, stonesPerAttack: 2, stoneLevel: 2, touchMargin: 2 },
 			outcomes: {
@@ -1186,6 +1197,17 @@ describe('versus rules are pinned per engine version (mk-go #3232)', () => {
 				'yen': { attackTotal: 173, score: 3409, frame: 3352 },
 				'sweets-bouncy': { attackTotal: 853, score: 23500, frame: 6642 },
 				'space': { attackTotal: 28, score: 242, frame: 1687 },
+			},
+		},
+		5: {
+			rules: { maxGarbagePerDrop: 5, maxPendingGarbage: 200, stonesPerAttack: 3, comboAttackDivisor: 2, maxAttackPerFusion: 2, stoneLevel: 2, touchMargin: 2 },
+			outcomes: {
+				'normal': { attackTotal: 65, score: 755, frame: 3209 },
+				'bouncy': { attackTotal: 97, score: 1772, frame: 4636 },
+				'square-friction': { attackTotal: 40, score: 602, frame: 2962 },
+				'yen': { attackTotal: 58, score: 3409, frame: 3352 },
+				'sweets-bouncy': { attackTotal: 217, score: 23500, frame: 6642 },
+				'space': { attackTotal: 13, score: 242, frame: 1687 },
 			},
 		},
 	};
