@@ -10,9 +10,13 @@ actor の削除、ノート・ドライブの個別削除 API の挙動は変更
 
 - `canDeleteAccount`: 本人退会を許可する。明示的な `bool true` の場合だけ許可し、
   `false`、欠落、bool 以外は 403 にする。管理者にも bypass はない。
-- `canPurgeAccount`: cleanup 後に `user` と `user_profile` を物理削除してよいかを
-  決める。明示的な `bool true` だけが物理削除を許可する。`false`、欠落、bool
-  以外は行を保持する。
+- `canPurgeAccount`: 退会したアカウントを物理削除してよいかを決める。物理削除
+  では、ノート・ページ・ドライブファイルを消してから `user` と `user_profile` を
+  消す。明示的な `bool true` だけが物理削除を許可する。`false`、欠落、bool 以外は、
+  アカウントの行もノート・ページ・ドライブファイルも残す (論理削除)。
+
+残したアカウントは、後から管理者が `admin/delete-account` で削除できる。この経路は
+`canPurgeAccount` を見ないので、残したノートなども含めて消える。
 
 両ポリシーの既定値は `true` で、未設定の instance は従来の本人退会・物理削除
 動作を維持する。
@@ -39,13 +43,12 @@ plugin provider も呼ぶ。checked consumer だけが meta の失敗を fail-cl
 ## worker の動作
 
 `preserveAccount` は既存の `soft` とは独立している。`soft=false` かつ
-`preserveAccount=true` の場合、worker はコンテンツの cleanup より先に資格情報を
-削除する。対象は `access_token`、`auth_session`、`user_security_key`（パスキーを含む）、
+`preserveAccount=true` の場合、worker は最初に資格情報を削除する。対象は `access_token`、`auth_session`、`user_security_key`（パスキーを含む）、
 `password_reset_request`、`sw_subscription`、secret を含む `webhook` の行と、
 `user.token`、`user_profile` の password・メール確認コード・TOTP secret・一時 secret・
 backup code である。2FA・パスキー・passwordless login の有効フラグも解除する。
 削除済みローカルユーザーだけを対象に、トランザクション内で実行する。
-失敗や未配線時にはジョブを再試行し、コンテンツの cleanup に進まない。
+失敗や未配線時にはジョブを再試行し、次の段階に進まない。
 再試行は冪等で、他ユーザーの資格情報や remote soft delete は変更しない。
 
 続いて、follow/follower 行を削除する。配送を止めるためで、保持するかどうかに
@@ -77,32 +80,61 @@ backup code である。2FA・パスキー・passwordless login の有効フラ�
 
 上記の保持対象は匿名化・削除しない。
 
-### 保持したノートの見え方
+### 保持したコンテンツの見え方
 
-保持したノートは、モデレーター以外には見せない。退会の処理は `isDeleted` と一緒に
-`isSuspended` も立てるので、凍結した利用者のノートを除く経路 (タイムライン、
-チャンネル、ハッシュタグ、検索、注目のノート、返信・子のノート、通知、ストリーミング)
-では、もとから出ない。凍結した利用者のノートを本家と同じく返す経路には、退会の判定
+保持したノート・ページ・ギャラリーの投稿は、モデレーター以外には見せない (#4385)。
+
+ノートの判定は、凍結した利用者のノートを除く判定に相乗りする。凍結の判定
+(`model.User.HiddenFromNonModerators`、SQL では `repository.hiddenAuthorSQL`) は、
+`isSuspended` に加えて「`isDeleted` かつローカル」も真にする。退会の処理は
+`isSuspended` も立てるが、そこに頼らない。これで、凍結した利用者のノートを除く
+経路 (タイムライン、チャンネル、ハッシュタグ、検索、注目のノート、ロールのノート、
+アンテナ、返信・子のノート、通知、ストリーミング、RSS) は、もとから出さなくなる。
+凍結した利用者のノートを本家と同じく返す経路には、退会の判定
 (`notesfilter.IsDeletedLocalAuthor`: `isDeleted` かつローカル) を別に掛ける。
 
 | 経路 | モデレーター以外 | モデレーター |
 |---|---|---|
-| `notes/show` とノートのページの HTML | `NO_SUCH_NOTE` | 返す |
+| `notes/show` | `NO_SUCH_NOTE` | 返す |
 | `notes/show` で、返信先・引用元が退会した利用者のノート | 埋め込みの本文を伏せる (`isHidden`) | 返す |
 | `notes` (`noteIds` 指定) / `notes/show-partial-bulk` | 除く | 返す |
 | `notes/conversation` の祖先 | 本文を伏せる (`isHidden`) | 返す |
 | `notes/translate` | `CANNOT_TRANSLATE_INVISIBLE_NOTE` | 翻訳する |
-| `notes/reactions` (誰がリアクションしたか) | 退会した利用者のリアクションを除く | 返す |
-| `notes/renotes` / `notes/replies` / `notes/children` / `notes/mentions` ほか、ミュートとブロックを後から掛ける一覧 | 除く | 返す |
+| `notes/reactions` (誰がリアクションしたか) | 退会した利用者のリアクションを除く | 除く |
 | `users/notes` | 空配列 | 返す |
 | `users/reactions` | `NO_SUCH_USER` | 返す |
 | `ap/show` の自ホストの `/notes/<id>` | `NO_SUCH_OBJECT` | 返す |
-| `clips/notes` / `i/favorites` | 閲覧者を問わず除く | 除く |
-| `/notes/:id` / `/notes/:id/activity` (ActivityPub) | 404 | 404 |
+| ノートの一覧 (タイムライン、`notes/renotes` / `notes/replies` / `notes/children` / `notes/mentions`、アンテナ、チャンネル、ロールなど) | 除く | 除く |
+| 引用の引用・リノート先の返信先 (2 段目の埋め込み) | 外す (ID だけ残る) | 外す |
+| `clips/notes` / `i/favorites` | 除く | 除く |
+| リアクション・お気に入り・クリップへの追加・投票・スレッドのミュート | `NO_SUCH_NOTE` | `NO_SUCH_NOTE` |
+| `notes/create` のリノート・返信の対象 | `NO_SUCH_RENOTE_TARGET` / `NO_SUCH_REPLY_TARGET` | 同じ |
+| 投票の終了の通知 (`pollEnded`) | 送らない | 送らない |
+| ストリーミングでのノートの購読 (`subNote`) | 購読させない | 購読させない |
+| `/notes/:id` / `/notes/:id/activity` と、利用者の outbox / featured / followers / following (ActivityPub) | 404 | 404 |
+| `/@user.rss` などのフィード | 404 | 404 |
+| ノートと利用者のページの HTML の OGP | 出さない | 出さない |
 | `/embed/notes/:note` | 文脈なしのシェル | 文脈なしのシェル |
+| `pages/show` | `NO_SUCH_PAGE` | 返す |
+| `users/pages` | 空配列 | 返す |
+| `pages/featured` | 除く | 除く |
+| `pages/like` / `page-push` | `NO_SUCH_PAGE` | `NO_SUCH_PAGE` |
+| `gallery/posts/show` | `NO_SUCH_POST` | 返す |
+| `users/gallery/posts` | 空配列 | 返す |
+| `gallery/posts` / `gallery/featured` / `gallery/popular` / `i/gallery/likes` | 除く | 除く |
+| `gallery/posts/like` | `NO_SUCH_POST` | `NO_SUCH_POST` |
 
-クリップとお気に入りは、物理削除なら `clip_note` / `note_favorite` ごと消えていた
-行なので、モデレーターにも出さない。連合には `Delete(actor)` を配った後なので出さない。
+一覧と操作は、モデレーターにも出さない。物理削除なら行ごと消えていたもので、
+モデレーターが一覧から確かめる必要は無い (個別の `notes/show`・`pages/show`・
+`gallery/posts/show` と、利用者ごとの一覧で確かめられる)。一覧は SQL で LIMIT の前に除くので、
+ページが欠けない。`pages/featured` は件数が固定 (10 件) の一覧で、取得の後で除く
+ので、10 件に満たないことがある。操作は、成功させると消えたはずのものが残って
+いるかを外から探れるので、無いものと同じ応答にする。連合には `Delete(actor)` を
+配った後なので出さない。
+
+チャットのメッセージ (添付を含む) は変えない。物理削除なら `user` 行の FK cascade
+で一緒に消えるが、宛先の利用者が既に受け取ったもので、会話の相手から隠すかどうかは
+別に決める。
 
 ドライブファイルは今の URL のまま残る。URL を知っていれば、オブジェクトストレージ
 からそのまま読める。オブジェクトの移動 (URL の再発行や、別のバケットへの移動) は
@@ -112,8 +144,8 @@ backup code である。2FA・パスキー・passwordless login の有効フラ�
 保持した local user は
 admin unsuspend で復活できないが、moderator は管理目的の `users/show` で参照できる。
 非 moderator の `users/show` と ActivityPub actor / WebFinger では local user を隠す一方、
-remote user の表示と ActivityPub redirect は upstream 互換の挙動を維持する。gallery / flash /
-chat などの retained content は残し、この差分では公開停止を追加しない。
+remote user の表示と ActivityPub redirect は upstream 互換の挙動を維持する。flash /
+chat などの、上の表に無い retained content は残し、公開停止を追加しない。
 webhook / push 登録は資格情報の cleanup で削除するが、既に送信中の処理や別キューの
 payload を取り消すものではない。worker の cleanup が完了するまでは登録が残りうる。
 push 登録を消したときは、Web Push の配送が読む購読キャッシュ (Redis の

@@ -240,9 +240,10 @@ func (h *Handler) DeleteAccount(c *echo.Context) error {
 		h.streamRevoker.RevokeUserStreams(u.ID)
 	}
 
-	// #2230: 論理削除フラグを立てるだけでは notes / drive / following が purge されず、user 行も
-	// 残るので「凍結状態のまま消えない」。admin/delete-account と同様に (1) sharedInbox へ
-	// Delete(actor) を配信し、(2) cascade 削除 job を enqueue する。Delete(actor) deliver は
+	// #2230: 論理削除フラグを立てるだけでは following が消えず配送が続く。admin/delete-account
+	// と同様に (1) sharedInbox へ Delete(actor) を配信し、(2) cascade 削除 job を enqueue する。
+	// ノート・ページ・ドライブと user 行を消すのは canPurgeAccount が true のときだけで、
+	// false なら残す (#3207 / #4385)。Delete(actor) deliver は
 	// cascade より先に enqueue し、cascade も note purge を先に行うため実運用では署名鍵が生存した
 	// 状態で配信される (別 queue ゆえ厳密な順序保証は無い best-effort、upstream も同構造)。
 	if h.accountDeletionFed != nil {
@@ -265,8 +266,10 @@ func (h *Handler) DeleteAccount(c *echo.Context) error {
 	return c.NoContent(http.StatusNoContent)
 }
 
-// DeleteAccountEnqueuer schedules the background cascade deletion of an account
-// (notes / drive / following purge), mirroring admin/delete-account (#2230).
+// DeleteAccountEnqueuer schedules the background cascade deletion of an account,
+// mirroring admin/delete-account (#2230). The job always removes the follow rows;
+// notes, pages, drive files and the user row are removed only when the payload
+// does not preserve the account (#3207 / #4385).
 type DeleteAccountEnqueuer interface {
 	EnqueueDeleteAccount(payload queue.DeleteAccountPayload) error
 }

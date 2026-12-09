@@ -262,7 +262,8 @@ func (p *DeleteAccountProcessor) Handle(ctx context.Context, t driver.Task) erro
 
 	// **アカウントを残す退会では、ノート・ページ・ドライブを消さない** (#3207)。
 	// canPurgeAccount=false は DB から物理削除せずに残すための指定で、残した
-	// ノートはモデレーター以外には見せない (core/notesfilter.IsDeletedLocalAuthor)。
+	// ノート・ページ・ギャラリーの投稿はモデレーター以外には見せない (#4385。経路ごとの
+	// 扱いは docs/design/account-deletion-policies.md)。
 	// フォロー関係は配送を止めるために消す。ドライブのファイルは今の URL のまま
 	// 残る (オブジェクトの移動は別の作業)。
 	if payload.Soft || !payload.PreserveAccount {
