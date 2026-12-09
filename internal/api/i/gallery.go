@@ -5,6 +5,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/api/apierr"
 	"github.com/elythia-network/elythia/internal/api/jsnum"
+	"github.com/elythia-network/elythia/internal/core/notesfilter"
 	"github.com/elythia-network/elythia/internal/entity"
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/model"
@@ -97,7 +98,9 @@ func (h *Handler) GalleryLikes(c *echo.Context) error {
 		// + pack の null フィルタで弾く。frontend の MkGalleryPostPreview
 		// も it.post 必須なので、ここで skip して整合させる。
 		p, ok := postByID[l.PostID]
-		if !ok {
+		// 退会したローカルの利用者の投稿 (#3207 で行が残る) は、お気に入りと
+		// 同じく項目ごと落とす (#4385)。物理削除なら like の行ごと消えていた。
+		if !ok || notesfilter.IsDeletedLocalAuthor(p.User) {
 			continue
 		}
 		out = append(out, map[string]any{

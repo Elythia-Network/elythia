@@ -2261,6 +2261,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 
 	// Pages endpoints (Phase 4.5)
 	pagesHandler.SetMainStreamPublisher(mainStreamPublisher)
+	pagesHandler.SetModeratorChecker(roleService) // #4385: 退会した利用者の Page をモデレーターにだけ見せる
 
 	// Flash endpoints (Phase 4.5)
 	flashHandler.SetRoleChecker(roleService) // #1548: flash/delete モデレータ削除

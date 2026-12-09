@@ -123,3 +123,26 @@ func TestGalleryLikes_WithRepo(t *testing.T) {
 	assert.Equal(t, "p1", post["id"])
 	shapetest.Assert(t, "GalleryPost", post) // L3 (#1324)
 }
+
+// A liked post kept after its local author deleted their account is dropped
+// from i/gallery/likes, as a favorite of such a note is (#4385).
+func TestGalleryLikes_DropsDeletedLocalAuthor(t *testing.T) {
+	h, _ := newExtraHandler(t)
+	gone := &model.User{ID: "gone", Username: "gone", IsDeleted: true}
+	h.SetGalleryRepo(&stubGalleryRepo{
+		likes: []*model.GalleryLike{
+			{ID: "l1", PostID: "p1", UserID: stubUser.ID},
+			{ID: "l2", PostID: "p2", UserID: stubUser.ID},
+		},
+		posts: []*model.GalleryPost{
+			{ID: "p1", Title: "t", UserID: "gone", User: gone},
+			{ID: "p2", Title: "t", UserID: stubUser.ID, User: stubUser},
+		},
+	})
+	rec := postExtra(h.GalleryLikes, `{}`, stubUser)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var got []map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Len(t, got, 1)
+	assert.Equal(t, "l2", got[0]["id"])
+}

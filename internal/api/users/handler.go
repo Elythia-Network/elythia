@@ -865,7 +865,7 @@ func (h *Handler) Notes(c *echo.Context) error {
 	// 退会したローカルの利用者のノート (#3207 で行もノートも残る) は、モデレーター
 	// 以外には居ない利用者と同じく空配列にする。凍結した利用者は本家と同じく
 	// ノートを返すので、凍結ではなく退会で見る。
-	if notesfilter.IsDeletedLocalAuthor(target.User) && !(viewer != nil && h.moderatorChecker != nil && h.moderatorChecker.IsModerator(viewer.ID)) {
+	if h.hidesDeletedUser(viewer, target.User) {
 		return c.JSON(http.StatusOK, []any{})
 	}
 
@@ -1416,4 +1416,14 @@ func pinnedPageVisibleTo(p *model.Page, viewer *model.User) bool {
 // filter (#3607). nil keeps reading the repositories.
 func (h *Handler) SetRelationCache(rc *repository.RelationCache) {
 	h.relationCache = rc
+}
+
+// hidesDeletedUser reports whether target is a local user who deleted their
+// account and viewer is not a moderator (#3207 / #4385). Their notes, pages and
+// gallery posts are kept but shown only to moderators.
+func (h *Handler) hidesDeletedUser(viewer, target *model.User) bool {
+	if !notesfilter.IsDeletedLocalAuthor(target) {
+		return false
+	}
+	return viewer == nil || h.moderatorChecker == nil || !h.moderatorChecker.IsModerator(viewer.ID)
 }

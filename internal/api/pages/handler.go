@@ -11,6 +11,7 @@ import (
 	"github.com/elythia-network/elythia/internal/api/meself"
 	"github.com/elythia-network/elythia/internal/api/optional"
 	"github.com/elythia-network/elythia/internal/api/pagination"
+	"github.com/elythia-network/elythia/internal/core/notesfilter"
 	corepage "github.com/elythia-network/elythia/internal/core/page"
 	coreuser "github.com/elythia-network/elythia/internal/core/user"
 	"github.com/elythia-network/elythia/internal/entity"
@@ -62,6 +63,38 @@ type Handler struct {
 	// entityPacker は利用者や投稿を包むときの依存 (role 由来の値、メディアのプロキシ等) を
 	// 持つ (#3792)。組み立てで渡す。
 	entityPacker *entity.Packer
+	// moderatorChecker は、退会したローカルの利用者の Page をモデレーターに
+	// だけ見せるのに使う (#4385)。未配線なら誰にも見せない。
+	moderatorChecker ModeratorChecker
+}
+
+// ModeratorChecker reports whether a user is a moderator.
+type ModeratorChecker interface {
+	IsModerator(userID string) bool
+}
+
+// SetModeratorChecker wires the check that lets moderators see pages of local
+// users who deleted their account (#4385).
+func (h *Handler) SetModeratorChecker(m ModeratorChecker) { h.moderatorChecker = m }
+
+// hidesDeletedOwner reports whether owner is a local user who deleted their
+// account and viewer is not a moderator (#4385).
+func (h *Handler) hidesDeletedOwner(viewer, owner *model.User) bool {
+	if !notesfilter.IsDeletedLocalAuthor(owner) {
+		return false
+	}
+	return viewer == nil || h.moderatorChecker == nil || !h.moderatorChecker.IsModerator(viewer.ID)
+}
+
+// ownerDeletedLocally reports whether the page's owner is a local user who
+// deleted their account (#4385). A missing page or owner reports false and
+// leaves the not-found answer to the caller's own lookup.
+func (h *Handler) ownerDeletedLocally(p *model.Page) bool {
+	if p == nil || h.userSource == nil {
+		return false
+	}
+	bundle, err := h.userSource.ShowByID(p.UserID)
+	return err == nil && bundle != nil && notesfilter.IsDeletedLocalAuthor(bundle.User)
 }
 
 // SetSelfPacker wires the Packer that promotes the viewer's own entry into
@@ -301,6 +334,11 @@ func (h *Handler) Show(c *echo.Context) error {
 			owner = bundle.User
 		}
 	}
+	// 退会したローカルの利用者の Page は、モデレーター以外には無い Page と
+	// 同じに見せる (#4385)。#3207 で行が残る。
+	if h.hidesDeletedOwner(user, owner) {
+		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_PAGE", "No such page.", "222120c0-3ead-4528-811b-b96f233388d7"))
+	}
 	var isLikedPtr *bool
 	if user != nil {
 		liked := h.svc.HasLiked(user.ID, p.ID)
@@ -536,6 +574,10 @@ func (h *Handler) Like(c *echo.Context) error {
 	if err := c.Bind(&req); err != nil || req.PageID == "" {
 		return apierr.JSONInvalidParam(c)
 	}
+	// 退会したローカルの利用者の Page には、閲覧者を問わず like させない (#4385)。
+	if p, ferr := h.svc.FindByID(req.PageID); ferr == nil && h.ownerDeletedLocally(p) {
+		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_PAGE", "No such page.", "cc98a8a2-0dc3-4123-b198-62c71df18ed3"))
+	}
 	if err := h.svc.Like(user.ID, req.PageID); err != nil {
 		switch {
 		// upstream TS pages/like は accessDenied を宣言しておらず可視性ゲート
@@ -587,7 +629,8 @@ func (h *Handler) PagePush(c *echo.Context) error {
 	}
 	// private の Page を見られるのは作者だけなので、作者以外からのイベントは
 	// 「無い」として扱う (#3479)。本家には private が無い。
-	if err != nil || (p.Visibility != model.PageVisibilityPublic && p.UserID != caller.ID) {
+	// 退会したローカルの利用者の Page も、無い Page と同じに扱う (#4385)。
+	if err != nil || (p.Visibility != model.PageVisibilityPublic && p.UserID != caller.ID) || h.ownerDeletedLocally(p) {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_PAGE", "No such page.", "4a13ad31-6729-46b4-b9af-e86b265c2e74"))
 	}
 	if h.mainStreamPublisher == nil || h.userSource == nil {
@@ -655,7 +698,9 @@ func (h *Handler) pagesToList(rows []*model.Page, ownerLookup func(userID string
 	out := make([]map[string]any, 0, len(rows))
 	for _, p := range rows {
 		owner := ownerLookup(p.UserID)
-		if owner == nil {
+		// 退会したローカルの利用者の Page は、一覧からは閲覧者を問わず落とす
+		// (#4385)。ノートの一覧と同じ扱い。
+		if owner == nil || notesfilter.IsDeletedLocalAuthor(owner) {
 			continue
 		}
 		out = append(out, h.pageToMapWithOwner(p, owner, nil))
@@ -681,7 +726,9 @@ func (h *Handler) pagesToListForViewer(rows []*model.Page, ownerLookup func(user
 	out := make([]map[string]any, 0, len(rows))
 	for _, p := range rows {
 		owner := ownerLookup(p.UserID)
-		if owner == nil {
+		// 退会したローカルの利用者の Page は、一覧からは閲覧者を問わず落とす
+		// (#4385)。ノートの一覧と同じ扱い。
+		if owner == nil || notesfilter.IsDeletedLocalAuthor(owner) {
 			continue
 		}
 		liked := likedSet[p.ID]

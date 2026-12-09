@@ -197,13 +197,18 @@ func (h *Handler) GalleryPosts(c *echo.Context) error {
 	if err != nil {
 		return apierr.JSONInternalError(c)
 	}
+	viewer := middleware.GetUser(c)
+	// 退会したローカルの利用者の投稿は、モデレーター以外には返さない (#4385)。
+	// 行は 1 人分なので、先頭の行の著者で判定する。
+	if len(rows) > 0 && h.hidesDeletedUser(viewer, rows[0].User) {
+		return c.JSON(http.StatusOK, []any{})
+	}
 	// GalleryPost に visibility 概念はなく常に公開扱い。
 	// updatedAt / createdAt は i/gallery/posts と format を揃える (#520 review)。
 	// galleryRepo.ListByUser が Preload("User") を行うので g.User を読んで
 	// user (UserLite) を embed できる。i/gallery/posts と同 shape。
 	const tsFormat = "2006-01-02T15:04:05.000Z"
 	// 認証 viewer がいれば isLiked を解決する (upstream は me==null で undefined)。
-	viewer := middleware.GetUser(c)
 	out := make([]map[string]any, 0, len(rows))
 	for _, g := range rows {
 		createdAt := ""
@@ -312,6 +317,10 @@ func (h *Handler) Pages(c *echo.Context) error {
 	// 該当 row を skip するため、最終結果は同等)。
 	owner, oerr := h.userService.ShowByID(req.UserID)
 	if oerr != nil || owner == nil || owner.User == nil {
+		return c.JSON(http.StatusOK, []any{})
+	}
+	// 退会したローカルの利用者の Page は、モデレーター以外には返さない (#4385)。
+	if h.hidesDeletedUser(middleware.GetUser(c), owner.User) {
 		return c.JSON(http.StatusOK, []any{})
 	}
 	out := make([]map[string]any, 0, len(rows))
