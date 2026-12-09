@@ -66,3 +66,30 @@ func TestApplyDeletedLocalAuthors(t *testing.T) {
 	assert.Equal(t, []*model.Note{keep1, drop1, drop2, keep2}, in, "the input slice must not be overwritten")
 	assert.Empty(t, ApplyDeletedLocalAuthors(nil))
 }
+
+// The suspended-author filters also drop notes of a local user who deleted
+// their account, even when the suspension flag is not set (#4385). A deleted
+// remote user is not affected.
+func TestSuspendedFilters_CoverDeletedLocalAuthor(t *testing.T) {
+	remote := "remote.example"
+	gone := &model.User{ID: "gone", IsDeleted: true}
+	goneRemote := &model.User{ID: "gone-remote", IsDeleted: true, Host: &remote}
+	active := &model.User{ID: "alive"}
+
+	notes := []*model.Note{
+		{ID: "own", User: gone},
+		{ID: "remote", User: goneRemote},
+		{ID: "ok", User: active},
+	}
+	out := ApplySuspended(notes)
+	ids := make([]string, 0, len(out))
+	for _, n := range out {
+		ids = append(ids, n.ID)
+	}
+	assert.Equal(t, []string{"remote", "ok"}, ids)
+
+	assert.True(t, HasSuspendedAuthor(&model.Note{User: active}, gone), "the explicit author")
+	assert.True(t, HasSuspendedAuthor(&model.Note{User: active, Reply: &model.Note{User: gone}}, nil), "the reply target's author")
+	assert.True(t, HasSuspendedAuthor(&model.Note{User: active, Renote: &model.Note{User: gone}}, nil), "the renote target's author")
+	assert.False(t, HasSuspendedAuthor(&model.Note{User: goneRemote}, nil), "a deleted remote author")
+}

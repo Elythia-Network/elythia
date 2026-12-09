@@ -14,6 +14,7 @@ import (
 	"github.com/elythia-network/elythia/internal/config"
 	corenote "github.com/elythia-network/elythia/internal/core/note"
 	"github.com/elythia-network/elythia/internal/core/notedelivery"
+	"github.com/elythia-network/elythia/internal/core/notesfilter"
 	"github.com/elythia-network/elythia/internal/entity"
 	"github.com/elythia-network/elythia/internal/frontendutil"
 	"github.com/elythia-network/elythia/internal/misc/id"
@@ -713,7 +714,8 @@ func (h *ssrMetaHandler) UserPage(c *echo.Context) error {
 	}
 	// 凍結ユーザーは upstream の検索条件 (isSuspended: false) で対象外。
 	// 未ログイン訪問者への UGC 露出も meta の生成前に判定する (#2533)。
-	if u.IsSuspended || !h.visibleToVisitor(u.Host) {
+	// 退会したローカルの利用者も凍結と同じに扱う (#4385)。
+	if u.HiddenFromNonModerators() || !h.visibleToVisitor(u.Host) {
 		return h.renderBareShell(c, remoteHost(u.Host))
 	}
 	p := h.profileOf(u.ID)
@@ -756,7 +758,7 @@ func (h *ssrMetaHandler) UserPagePage(c *echo.Context) error {
 	if u == nil {
 		return h.renderBareShell(c, remoteHost(h.acctHost(c.Param("acct"))))
 	}
-	if u.IsSuspended || !h.visibleToVisitor(u.Host) || h.pageRepo == nil {
+	if u.HiddenFromNonModerators() || !h.visibleToVisitor(u.Host) || h.pageRepo == nil {
 		return h.renderBareShell(c, remoteHost(u.Host))
 	}
 	p := h.profileOf(u.ID)
@@ -821,6 +823,12 @@ func (h *ssrMetaHandler) NotePage(c *echo.Context) error {
 	// 出さない側に倒す。
 	if note.User == nil {
 		return h.renderBareShell(c, noteIsRemote(note))
+	}
+	// 退会したローカルの利用者のノートは、無いノートと同じく meta を出さない
+	// (#4385)。行もノートも残るので、ここで止めないと名前・本文・添付が
+	// 他のサーバーのリンクカードに載る。
+	if notesfilter.IsDeletedLocalAuthor(note.User) {
+		return h.renderBareShell(c, false)
 	}
 	if !corenote.AnonymousPublicationAllowed(corenote.FactsFromModel(note, h.noteCreatedAtMs(note)), pinned, time.Now().UnixMilli()) {
 		return h.renderBareShell(c, noteIsRemote(note))

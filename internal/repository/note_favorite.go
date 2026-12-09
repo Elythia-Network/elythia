@@ -52,7 +52,10 @@ func (r *noteFavoriteRepository) ListByUser(userID, untilID, sinceID string, lim
 	q := r.db.Preload("Note").Preload("Note.User").
 		Preload("Note.Renote").Preload("Note.Renote.User").
 		Preload("Note.Reply").Preload("Note.Reply.User").
-		Where("\"userId\" = ?", userID)
+		Where("\"userId\" = ?", userID).
+		// 退会したローカルの利用者のノートのお気に入りは出さない (#4385)。
+		// LIMIT の前に絞り、ページが欠けないようにする。
+		Where(noteWithoutDeletedLocalAuthorSQL(`"note_favorite"."noteId"`))
 	// id は note_favorite.id (aidx) で keyset pagination する。Misskey 本家
 	// の makePaginationQuery と同じ向きで、untilId は < cursor (DESC で次
 	// ページへ進む)、sinceId は > cursor (新しい方向)。

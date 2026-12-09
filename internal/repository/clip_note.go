@@ -130,6 +130,8 @@ func (r *clipNoteRepository) listByClip(clipID, viewerID string, filterVisibilit
 		// clip_note は author 混在のため、note を相関 EXISTS で join して
 		// visibility を LIMIT 前に絞る。条件は core/note.CanSeeNote と一致 (#1454)。
 		q = applyViewerVisibilityExists(q, `"clip_note"."noteId"`, viewerID)
+		// 退会したローカルの利用者のノートも LIMIT の前に除く (#4385)。
+		q = q.Where(noteWithoutDeletedLocalAuthorSQL(`"clip_note"."noteId"`))
 	}
 	// search 各語を text / cw への ILIKE 部分一致 (語内 OR、語間 AND) で絞る
 	// (#1562、upstream clips/notes.ts:103-110)。LIMIT 前に適用しないと

@@ -371,3 +371,15 @@ func TestBuiltFeedHandlerGetsBaseURLAndHost(t *testing.T) {
 	assert.Equal(t, "https://feed.example", feed.baseURL)
 	assert.Equal(t, "feed.example", feed.host)
 }
+
+// A local user who deleted their account has no feed, even without the
+// suspension flag (#4385).
+func TestFeed_DeletedLocalUserIs404(t *testing.T) {
+	h := newFeedTestHandler(sampleFeedNotes())
+	h.users.(stubFeedUsers).users["alice"].IsDeleted = true
+	for _, fn := range []func(*echo.Context, string) error{h.RSS, h.Atom, h.JSON} {
+		rec := doFeedReq(t, fn, "alice")
+		assert.Equal(t, http.StatusNotFound, rec.Code)
+		assert.NotContains(t, rec.Body.String(), "hello")
+	}
+}
