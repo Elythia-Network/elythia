@@ -1545,3 +1545,67 @@ func TestCollectNotificationsWithDropped_ExplicitEmptyIncludeTypesReturnsNothing
 	require.NoError(t, err)
 	assert.Len(t, all, 1, "nil includeTypes must not filter")
 }
+
+// A notification whose note quotes or replies to a note kept after its local
+// author deleted their account is dropped, though the sender is active
+// (#4385). With a physical delete the quote and the reply were removed too.
+func TestShow_DropsNoteEmbeddingDeletedLocalAuthor(t *testing.T) {
+	h, svc := newTestHandler(t)
+	userRepo := testutil.NewMockUserRepository()
+	noteRepo := testutil.NewMockNoteRepository()
+	bob := &model.User{ID: "bob", Username: "bobuser"}
+	gone := &model.User{ID: "gone", Username: "gone", IsDeleted: true}
+	userRepo.Users["bob"] = bob
+	kept := &model.Note{ID: "kept", UserID: "gone", Visibility: "public", User: gone}
+	noteRepo.Notes["kept"] = kept
+	noteRepo.Notes["quote"] = &model.Note{ID: "quote", UserID: "bob", Visibility: "public", User: bob, RenoteID: &kept.ID, Renote: kept}
+	noteRepo.Notes["reply"] = &model.Note{ID: "reply", UserID: "bob", Visibility: "public", User: bob, ReplyID: &kept.ID, Reply: kept}
+	noteRepo.Notes["plain"] = &model.Note{ID: "plain", UserID: "bob", Visibility: "public", User: bob}
+	h.SetRepos(userRepo, noteRepo)
+	h.SetQueryService(corenote.NewQueryService(noteRepo, testutil.NewMockFollowingRepository()))
+
+	ctx := context.Background()
+	for _, in := range []notification.CreateInput{
+		{NotifieeID: "alice", NotifierID: "bob", Type: notification.TypeQuote, NoteID: "quote"},
+		{NotifieeID: "alice", NotifierID: "bob", Type: notification.TypeReply, NoteID: "reply"},
+		{NotifieeID: "alice", NotifierID: "bob", Type: notification.TypeMention, NoteID: "plain"},
+	} {
+		_, err := svc.Create(ctx, in)
+		require.NoError(t, err)
+	}
+
+	c, rec := newJSONRequest(t, "/api/i/notifications", `{}`)
+	setAuth(c, &model.User{ID: "alice"})
+	require.NoError(t, h.Show(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var resp []map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Len(t, resp, 1)
+	assert.Equal(t, "mention", resp[0]["type"])
+	assert.NotContains(t, rec.Body.String(), `"kept"`)
+}
+
+// With no mutes, the shortcut that skips the notifier filter must still see a
+// local sender who deleted their account (#4385).
+func TestShow_DropsDeletedLocalNotifierWithoutMutes(t *testing.T) {
+	h, svc := newTestHandler(t)
+	userRepo := testutil.NewMockUserRepository()
+	userRepo.Users["gone"] = &model.User{ID: "gone", Username: "gone", IsDeleted: true}
+	userRepo.Users["bob"] = &model.User{ID: "bob", Username: "bobuser"}
+	h.SetRepos(userRepo, testutil.NewMockNoteRepository())
+
+	ctx := context.Background()
+	for _, notifier := range []string{"gone", "bob"} {
+		_, err := svc.Create(ctx, notification.CreateInput{NotifieeID: "alice", NotifierID: notifier, Type: notification.TypeFollow})
+		require.NoError(t, err)
+	}
+
+	c, rec := newJSONRequest(t, "/api/i/notifications", `{}`)
+	setAuth(c, &model.User{ID: "alice"})
+	require.NoError(t, h.Show(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var resp []map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	require.Len(t, resp, 1)
+	assert.Equal(t, "bob", resp[0]["userId"])
+}
