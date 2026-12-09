@@ -881,6 +881,8 @@ describe('bubble game versus (#3229)', () => {
 		const g = newVersus('normal', 's');
 		g.start();
 		const got = attacks(g);
+		const cleared: number[] = [];
+		g.on('stonesCleared', n => cleared.push(n));
 		for (const x of [50, 120, 190, 260, 330]) {
 			const r = radiusOf(g, 3);
 			internals(g).fusion(place(g, 3, x, 300), place(g, 3, x + (2 * r), 300));
@@ -894,6 +896,8 @@ describe('bubble game versus (#3229)', () => {
 		const g = newVersus('normal', 's');
 		g.start();
 		const got = attacks(g);
+		const cleared: number[] = [];
+		g.on('stonesCleared', n => cleared.push(n));
 		for (const x of [50, 120, 190, 260, 330]) {
 			const r = radiusOf(g, 3);
 			internals(g).fusion(place(g, 3, x, 300), place(g, 3, x + (2 * r), 300));
@@ -906,8 +910,11 @@ describe('bubble game versus (#3229)', () => {
 		const b = place(g, 1, 150 + (2 * r1), 470);
 		placeStone(g, 150 - r1 - rs, 470);
 		placeStone(g, 150 + (2 * r1) + r1 + rs, 470);
-		placeStone(g, 150 + r1, 470 - r1 - rs);
+		placeStone(g, 150, 470 - r1 - rs);
 		internals(g).fusion(a, b);
+		// 石が 3 個消えていることまで確かめる。置き方がずれて消える数が減ると、
+		// 上限に届かないまま攻撃の数だけ合って、テストが空振りするため。
+		expect(cleared).toEqual([3]);
 		expect(got).toEqual([1, 1, 2, 2]);
 	});
 
