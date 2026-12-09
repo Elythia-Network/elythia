@@ -889,6 +889,28 @@ describe('bubble game versus (#3229)', () => {
 		expect(got).toEqual([1, 1, 2]);
 	});
 
+	// コンボ攻撃と石の返しの合計が上限を超えたら、上限までしか送らない (#3257)。
+	test('コンボと石の返しの合計は 1 回の合体で 2 個まで', () => {
+		const g = newVersus('normal', 's');
+		g.start();
+		const got = attacks(g);
+		for (const x of [50, 120, 190, 260, 330]) {
+			const r = radiusOf(g, 3);
+			internals(g).fusion(place(g, 3, x, 300), place(g, 3, x + (2 * r), 300));
+		}
+		// 6 コンボ目 (コンボ攻撃 2) に石を 3 個消す (返し 1) と合計 3 になるが、
+		// 送るのは上限の 2 個まで。
+		const r1 = radiusOf(g, 1);
+		const rs = radiusOf(g, VERSUS_RULES.stoneLevel);
+		const a = place(g, 1, 150, 470);
+		const b = place(g, 1, 150 + (2 * r1), 470);
+		placeStone(g, 150 - r1 - rs, 470);
+		placeStone(g, 150 + (2 * r1) + r1 + rs, 470);
+		placeStone(g, 150 + r1, 470 - r1 - rs);
+		internals(g).fusion(a, b);
+		expect(got).toEqual([1, 1, 2, 2]);
+	});
+
 	// 合体した玉に触れている石は消え、3 個で 1 個を送る。端数は持ち越す。
 	test('触れた石を消し、3 個で 1 個を送る (端数は持ち越す)', () => {
 		const g = newVersus('normal', 's');
