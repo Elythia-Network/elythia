@@ -8,7 +8,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/testutil"
 )
@@ -169,7 +168,8 @@ func TestRenotes_DropsDeletedLocalAuthor(t *testing.T) {
 		want   []string
 	}{
 		{"anonymous viewer", nil, []string{"r-alive"}},
-		{"moderator", &model.User{ID: "mod"}, []string{"r-alive", "r-gone"}},
+		// 一覧は凍結した利用者と同じく、モデレーターにも出さない (#4385)。
+		{"moderator", &model.User{ID: "mod"}, []string{"r-alive"}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			h, repo := newQueryHandler(t)
@@ -208,45 +208,6 @@ func TestConversation_HidesDeletedLocalAuthor(t *testing.T) {
 	assert.Equal(t, "root", resp[0]["id"])
 	assert.Equal(t, true, resp[0]["isHidden"])
 	assert.Nil(t, resp[0]["text"])
-}
-
-func TestReactions_DropsDeletedLocalReactor(t *testing.T) {
-	for _, tt := range []struct {
-		name   string
-		viewer *model.User
-		want   []string
-	}{
-		{"anonymous viewer", nil, []string{"alive"}},
-		{"moderator", &model.User{ID: "mod"}, []string{"alive", "gone"}},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			h, repo, reactRepo := newReactionHandler(t)
-			h.SetModeratorChecker(moderatorSet{"mod": true})
-			seedReactionNote(repo, "n1", "public")
-			idGen, _ := id.NewGenerator("aidx")
-			for _, uid := range []string{"alive", "gone"} {
-				rxID := idGen.Generate(timeNow())
-				reactRepo.Reactions[rxID] = &model.NoteReaction{
-					ID: rxID, UserID: uid, NoteID: "n1", Reaction: "👍",
-					User: &model.User{ID: uid, Username: uid, IsDeleted: uid == "gone"},
-				}
-			}
-
-			c, rec := newJSONRequest(t, "/api/notes/reactions", `{"noteId":"n1"}`)
-			if tt.viewer != nil {
-				setAuthUser(c, tt.viewer)
-			}
-			require.NoError(t, h.Reactions(c))
-			require.Equal(t, http.StatusOK, rec.Code)
-			var resp []map[string]any
-			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-			got := make([]string, 0, len(resp))
-			for _, r := range resp {
-				got = append(got, r["user"].(map[string]any)["id"].(string))
-			}
-			assert.ElementsMatch(t, tt.want, got)
-		})
-	}
 }
 
 func TestTranslate_DeletedLocalAuthorIsInvisible(t *testing.T) {

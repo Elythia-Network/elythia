@@ -640,6 +640,8 @@ func TestShow_FiltersInvalidNotifiers(t *testing.T) {
 	userRepo.Users["good"] = &model.User{ID: "good", Username: "good"}
 	userRepo.Users["mutedU"] = &model.User{ID: "mutedU", Username: "mutedu"}
 	userRepo.Users["suspendedU"] = &model.User{ID: "suspendedU", Username: "susp", IsSuspended: true}
+	// 退会したローカルの利用者は、凍結の印が無くても落とす (#4385)。
+	userRepo.Users["deletedU"] = &model.User{ID: "deletedU", Username: "gone", IsDeleted: true}
 	userRepo.Users["instU"] = &model.User{ID: "instU", Username: "inst", Host: &mutedHost}
 	// alice が mutedU を mute / muted.example を instance-mute している。
 	require.NoError(t, mutingRepo.Create(&model.Muting{ID: "mu1", MuterID: "alice", MuteeID: "mutedU"}))
@@ -649,7 +651,7 @@ func TestShow_FiltersInvalidNotifiers(t *testing.T) {
 	h.SetMutingRepo(mutingRepo)
 
 	ctx := context.Background()
-	for _, nid := range []string{"good", "mutedU", "suspendedU", "instU"} {
+	for _, nid := range []string{"good", "mutedU", "suspendedU", "deletedU", "instU"} {
 		_, err := svc.Create(ctx, notification.CreateInput{NotifieeID: "alice", NotifierID: nid, Type: notification.TypeReaction, Reaction: "👍"})
 		require.NoError(t, err)
 	}
@@ -677,6 +679,7 @@ func TestShow_FiltersInvalidNotifiers(t *testing.T) {
 	assert.True(t, systemSeen, "notifier 無しの system 通知は残る")
 	assert.False(t, notifiers["mutedU"], "mute 済 notifier は落とす")
 	assert.False(t, notifiers["suspendedU"], "suspended notifier は落とす")
+	assert.False(t, notifiers["deletedU"], "退会したローカルの notifier は落とす")
 	assert.False(t, notifiers["instU"], "muted-instance notifier は落とす")
 }
 

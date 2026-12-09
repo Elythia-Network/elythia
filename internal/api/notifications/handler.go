@@ -915,7 +915,8 @@ func (h *Handler) filterValidNotifiers(viewerID string, rows []*notification.Not
 				continue
 			}
 			if notifier, ok := notifierByID[n.NotifierID]; ok {
-				if notifier.IsSuspended {
+				// 退会したローカルの利用者も、凍結と同じに差出人として落とす (#4385)。
+				if notifier.HiddenFromNonModerators() {
 					continue
 				}
 				if notifier.Host != nil && mutedInstances[*notifier.Host] {
@@ -936,7 +937,7 @@ func (h *Handler) anyNotifierSuspended(rows []*notification.Notification, notifi
 		if n.NotifierID == "" {
 			continue
 		}
-		if u, ok := notifierByID[n.NotifierID]; ok && u.IsSuspended {
+		if u, ok := notifierByID[n.NotifierID]; ok && u.HiddenFromNonModerators() {
 			return true
 		}
 	}

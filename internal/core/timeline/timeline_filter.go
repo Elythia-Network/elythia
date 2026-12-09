@@ -118,11 +118,12 @@ func isPureRenote(n *model.Note) bool {
 		(n.ReplyID == nil || *n.ReplyID == "")
 }
 
-// userSuspended reports whether the (nilable) preloaded user is suspended.
+// userSuspended reports whether the (nilable) preloaded user is suspended, or
+// is a local user who deleted their account (SQL の hiddenAuthorSQL と同じ、#4385).
 // relation が未取得 (nil) なら suspended ではないものとして扱う (SQL 側の
 // `replyUser.id IS NULL` 分岐と同じく pass-through)。
 func userSuspended(u *model.User) bool {
-	return u != nil && u.IsSuspended
+	return u != nil && u.HiddenFromNonModerators()
 }
 
 // ApplyFilter filters notes in-memory according to the given TimelineFilter.

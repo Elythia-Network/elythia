@@ -1284,7 +1284,8 @@ func (h *Handler) Featured(c *echo.Context) error {
 		return c.NoContent(http.StatusNotFound)
 	}
 	// local user 専用 (remote actor の featured collection は serve しない)。
-	if !bundle.User.IsLocal() {
+	// 退会したローカルの利用者は actor と同じく 404 (#4385)。
+	if !bundle.User.IsLocal() || bundle.User.IsDeleted {
 		return c.NoContent(http.StatusNotFound)
 	}
 	available, err := h.requireAPUser(c, bundle.User, "collection")
@@ -1374,7 +1375,9 @@ func (h *Handler) serveFollowCollection(c *echo.Context, followers bool) error {
 	if err != nil {
 		return c.NoContent(http.StatusNotFound)
 	}
-	if !bundle.User.IsLocal() {
+	// 退会したローカルの利用者は actor と同じく 404 (#4385)。行もノートも
+	// 残るので、ここで止めないとコレクションから中身が読める。
+	if !bundle.User.IsLocal() || bundle.User.IsDeleted {
 		return c.NoContent(http.StatusNotFound)
 	}
 	available, err := h.requireAPUser(c, bundle.User, "collection")
@@ -1538,7 +1541,9 @@ func (h *Handler) Outbox(c *echo.Context) error {
 	if err != nil {
 		return c.NoContent(http.StatusNotFound)
 	}
-	if !bundle.User.IsLocal() {
+	// 退会したローカルの利用者は actor と同じく 404 (#4385)。行もノートも
+	// 残るので、ここで止めないとコレクションから中身が読める。
+	if !bundle.User.IsLocal() || bundle.User.IsDeleted {
 		return c.NoContent(http.StatusNotFound)
 	}
 	available, err := h.requireAPUser(c, bundle.User, "collection")

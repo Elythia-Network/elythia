@@ -1132,6 +1132,18 @@ func hydrateNoteRelationsWithUsers(db func() *gorm.DB, notes []*model.Note, know
 			n.User = userByID[n.UserID]
 		}
 	}
+	// 2 段目の埋め込みは SQL の除外 (applySuspendedEmbedAuthorExclusion) が
+	// 見ない。退会したローカルの利用者のノートが引用の引用として出ないよう、
+	// 著者を配線した後でここで外す (#4385)。ID は残すので、クライアントには
+	// 消えたノートとして見える。
+	for _, s := range renoteTargetSubs {
+		if s.Renote != nil && authorDeletedLocally(s.Renote.User) {
+			s.Renote = nil
+		}
+		if s.Reply != nil && authorDeletedLocally(s.Reply.User) {
+			s.Reply = nil
+		}
+	}
 
 	// (4) poll は hasPoll が真のノートについてだけ 1 query で引く (#3611)。
 	// 本家の packer も `note.hasPoll ? populatePoll(...) : undefined` で hasPoll を
@@ -1165,6 +1177,21 @@ func hydrateNoteRelationsWithUsers(db func() *gorm.DB, notes []*model.Note, know
 func (r *noteRepository) FindManyByIDsWithUserOnPrimary(ids []string) ([]*model.Note, error) {
 	ids = storableIDs(ids)
 	return r.findManyByIDsWithUser(ids, true, nil)
+}
+
+// noteWithoutDeletedLocalAuthorSQL returns a condition that holds when the note
+// in noteCol, its reply target and its renote target were not written by a
+// local user who deleted their account (#4385). It is the SQL form of
+// core/notesfilter.HasDeletedLocalAuthor, for lists that page over rows
+// pointing at notes (favorites, clips) so a page is not left short.
+func noteWithoutDeletedLocalAuthorSQL(noteCol string) string {
+	return `NOT EXISTS (SELECT 1 FROM "note" dn JOIN "user" du ON du."id" IN (dn."userId", dn."replyUserId", dn."renoteUserId") WHERE dn."id" = ` + noteCol + ` AND du."isDeleted" = true AND du."host" IS NULL)`
+}
+
+// authorDeletedLocally reports whether u is a local user who deleted their
+// account and whose row was kept (#4385).
+func authorDeletedLocally(u *model.User) bool {
+	return u != nil && u.IsDeleted && u.IsLocal()
 }
 
 // mapKeys returns the keys of a string-set as a slice (順序不定)。
@@ -1254,7 +1281,7 @@ func (r *noteRepository) ListFeaturedByUser(userID, viewerID, untilID string, li
 	// 74ms。この形で 2〜3ms)。
 	// 返信先・リノート元は applySuspendedEmbedAuthorExclusion で見る。著者と
 	// 同じ人なら、上の著者の判定で済んでいる。
-	candidates = candidates.Where(`NOT EXISTS (SELECT 1 FROM "user" su WHERE su."id" = ? AND su."isSuspended" = true)`, userID)
+	candidates = candidates.Where(`NOT EXISTS (SELECT 1 FROM "user" su WHERE su."id" = ? AND `+hiddenAuthorSQL+`)`, userID)
 	candidates = applySuspendedEmbedAuthorExclusion(candidates)
 	candidates = candidates.Order(`"id" DESC`).Limit(FeaturedNotesPerUserCandidateWindow)
 	// 窓の行をそのまま並べ替える (id で note を引き直さない)。
@@ -1692,6 +1719,16 @@ func applyTimelineFilter(q *gorm.DB, f model.TimelineDBFilter) *gorm.DB {
 	return q
 }
 
+// hiddenAuthorSQL is the condition on a "user" row aliased su that hides the
+// user's notes from listings: suspended, or a local user who deleted their
+// account (model.User.HiddenFromNonModerators).
+//
+// **退会したローカルの利用者も凍結と同じに扱う (#4385)。** canPurgeAccount が
+// false の退会では行もノートも残る。退会の処理は凍結の印も立てるが、それに
+// 頼ると、isDeleted だけが立った行 (DB を直接書き換えた場合など) で一覧が
+// すべて開く。凍結を見る経路はすべてこの条件を使う。
+const hiddenAuthorSQL = `(su."isSuspended" = true OR (su."isDeleted" = true AND su."host" IS NULL))`
+
 // applySuspendedAuthorExclusion excludes notes whose author, reply target, or
 // renote target belongs to a suspended user (upstream
 // generateSuspendedUserQueryForNote)。viewer に依らず常に適用する。
@@ -1703,7 +1740,7 @@ func applyTimelineFilter(q *gorm.DB, f model.TimelineDBFilter) *gorm.DB {
 // ようにここへ集約する。
 func applySuspendedAuthorExclusion(q *gorm.DB) *gorm.DB {
 	notExists := func(col string) string {
-		return `NOT EXISTS (SELECT 1 FROM "user" su WHERE su."id" = ` + col + ` AND su."isSuspended" = true)`
+		return `NOT EXISTS (SELECT 1 FROM "user" su WHERE su."id" = ` + col + ` AND ` + hiddenAuthorSQL + `)`
 	}
 	return q.Where(
 		notExists(`"note"."userId"`) +
@@ -1728,7 +1765,7 @@ func applyRequireSigninAuthorExclusion(q *gorm.DB) *gorm.DB {
 // ここで落とす。
 func applySuspendedEmbedAuthorExclusion(q *gorm.DB) *gorm.DB {
 	cond := func(col string) string {
-		return `(` + col + ` IS NULL OR ` + col + ` = "note"."userId" OR NOT EXISTS (SELECT 1 FROM "user" su WHERE su."id" = ` + col + ` AND su."isSuspended" = true))`
+		return `(` + col + ` IS NULL OR ` + col + ` = "note"."userId" OR NOT EXISTS (SELECT 1 FROM "user" su WHERE su."id" = ` + col + ` AND ` + hiddenAuthorSQL + `))`
 	}
 	return q.Where(cond(`"note"."replyUserId"`) + ` AND ` + cond(`"note"."renoteUserId"`))
 }

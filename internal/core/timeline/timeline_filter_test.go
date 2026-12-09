@@ -427,3 +427,28 @@ func TestApplyFilter_LocalUsersOnly(t *testing.T) {
 
 	assert.Len(t, ApplyFilter(notes, "", TimelineFilter{}), 3, "unset keeps remote authors")
 }
+
+// The in-memory timeline filter treats a local user who deleted their account
+// like a suspended one, even without the suspension flag (#4385).
+func TestApplyFilter_DeletedLocalAuthor(t *testing.T) {
+	gone := &model.User{ID: "gone", IsDeleted: true}
+	own := makeNote("own")
+	own.User = gone
+	reply := makeNote("reply")
+	reply.ReplyID = strPtr("g1")
+	reply.ReplyUserID = strPtr("gone")
+	reply.Reply = &model.Note{ID: "g1", UserID: "gone", User: gone}
+	renote := makeNote("renote")
+	renote.RenoteID = strPtr("g2")
+	renote.RenoteUserID = strPtr("gone")
+	renote.Renote = &model.Note{ID: "g2", UserID: "gone", User: gone}
+	ok := makeNote("ok")
+	ok.User = &model.User{ID: "author"}
+
+	out := ApplyFilter([]*model.Note{own, reply, renote, ok}, "viewer", TimelineFilter{})
+	ids := make([]string, 0, len(out))
+	for _, n := range out {
+		ids = append(ids, n.ID)
+	}
+	assert.Equal(t, []string{"ok"}, ids)
+}

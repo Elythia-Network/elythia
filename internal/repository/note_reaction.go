@@ -105,7 +105,10 @@ func (r *noteReactionRepository) ListByNoteID(noteID string, untilID, sinceID st
 		return nil, nil
 	}
 	var rows []*model.NoteReaction
-	q := r.db.Preload("User").Where("\"noteId\" = ?", noteID)
+	// 退会したローカルの利用者のリアクションは、閲覧者を問わず出さない (#4385)。
+	// LIMIT の前に絞り、ページが欠けないようにする。
+	q := r.db.Preload("User").Where("\"noteId\" = ?", noteID).
+		Where(`NOT EXISTS (SELECT 1 FROM "user" du WHERE du."id" = "note_reaction"."userId" AND du."isDeleted" = true AND du."host" IS NULL)`)
 	if len(reactions) == 1 {
 		q = q.Where("reaction = ?", reactions[0])
 	} else if len(reactions) > 1 {
@@ -176,7 +179,7 @@ func (r *noteReactionRepository) ListByUserID(userID, viewerID, untilID, sinceID
 	// 見ないと、**凍結した利用者のノートが「誰かの返信」として本文ごと出る**。
 	// `note` 側の `applySuspendedAuthorExclusion` と同じ 3 列。
 	suspendedAuthor := func(col string) string {
-		return `NOT EXISTS (SELECT 1 FROM "user" su WHERE su."id" = ` + col + ` AND su."isSuspended" = true)`
+		return `NOT EXISTS (SELECT 1 FROM "user" su WHERE su."id" = ` + col + ` AND ` + hiddenAuthorSQL + `)`
 	}
 	q = q.Where(`NOT EXISTS (
 		SELECT 1 FROM "note" sn

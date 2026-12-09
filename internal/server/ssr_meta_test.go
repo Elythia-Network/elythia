@@ -1308,3 +1308,35 @@ func TestSSRNotePage_RemoteNoteDoesNotAskThePlugins(t *testing.T) {
 	assert.Contains(t, body, `<meta name="misskey:note-id" content="n2">`)
 	assert.Empty(t, asked)
 }
+
+// The user page of a local user who deleted their account carries no meta,
+// even without the suspension flag (#4385).
+func TestSSRUserPage_DeletedLocalUserHasNoMeta(t *testing.T) {
+	h, userRepo, _ := newSSRTestHandler(t)
+	alice := ssrTestUser("u1", "alice")
+	alice.IsDeleted = true
+	userRepo.Users["u1"] = alice
+
+	body := ssrGet(t, h.UserPage, "/@alice", map[string]string{"acct": "alice"}).Body.String()
+
+	assert.NotContains(t, body, "misskey:user-id")
+}
+
+// The note page of a note kept after its local author deleted their account
+// carries no meta, so crawlers and link previews get nothing (#4385).
+func TestSSRNotePage_DeletedLocalAuthorHasNoMeta(t *testing.T) {
+	h, userRepo, noteRepo := newSSRTestHandler(t)
+	alice := ssrTestUser("u1", "alice")
+	alice.IsDeleted = true
+	userRepo.Users["u1"] = alice
+	text := "retained"
+	noteRepo.Notes["n1"] = &model.Note{
+		ID: "n1", UserID: "u1", User: alice, Text: &text,
+		Visibility: model.NoteVisibilityPublic,
+	}
+
+	body := ssrGet(t, h.NotePage, "/notes/n1", map[string]string{"id": "n1"}).Body.String()
+
+	assert.NotContains(t, body, "misskey:note-id")
+	assert.NotContains(t, body, "retained")
+}

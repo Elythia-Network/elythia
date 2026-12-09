@@ -3,7 +3,8 @@ package notesfilter
 import "github.com/elythia-network/elythia/internal/model"
 
 // HasSuspendedAuthor reports whether the note itself, its reply target, or its
-// renote target was written by a suspended user.
+// renote target was written by a suspended user, or by a local user who
+// deleted their account (#4385).
 //
 // 取得経路が見ているのと**同じ 3 author** を対象にする
 // (repository.applyTimelineFilter の NOT EXISTS 3 本 /
@@ -17,7 +18,7 @@ func HasSuspendedAuthor(n *model.Note, author *model.User) bool {
 	if n == nil {
 		return false
 	}
-	if author != nil && author.IsSuspended {
+	if author != nil && author.HiddenFromNonModerators() {
 		return true
 	}
 	return suspendedAuthorOf(n) || suspendedAuthorOf(n.Reply) || suspendedAuthorOf(n.Renote)
@@ -25,5 +26,5 @@ func HasSuspendedAuthor(n *model.Note, author *model.User) bool {
 
 // suspendedAuthorOf reports whether the note carries a preloaded suspended author.
 func suspendedAuthorOf(n *model.Note) bool {
-	return n != nil && n.User != nil && n.User.IsSuspended
+	return n != nil && n.User != nil && n.User.HiddenFromNonModerators()
 }

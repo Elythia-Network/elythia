@@ -1096,17 +1096,12 @@ func (h *Handler) newMuteBlockFilter(viewer *model.User) func([]*model.Note) ([]
 func (h *Handler) newMuteBlockFilterWith(viewer *model.User, rel *requestRelations) func([]*model.Note) ([]*model.Note, error) {
 	var (
 		loaded  bool
-		isMod   bool
 		sets    notesfilter.MuteBlockSets
 		blocked []string
 		passed  = make(map[string]struct{})
 	)
 	return func(notes []*model.Note) ([]*model.Note, error) {
 		if !loaded {
-			// 退会したローカルの利用者のノート (#3207 で行ごと残る) は、モデレーター
-			// 以外には出さない。凍結の印も立っているので通常は ApplySuspended で
-			// 落ちるが、凍結を見ない経路と判定を揃えるため明示的にも落とす。
-			isMod = h.viewerIsModerator(viewer)
 			// muted-user / blocked-user / muted-channel / muted-instances は viewer 視点
 			// なので anonymous では対象外。
 			if viewer != nil && h.blockingRepo != nil {
@@ -1145,10 +1140,9 @@ func (h *Handler) newMuteBlockFilterWith(viewer *model.User, rel *requestRelatio
 		// 同じく viewer 不問で常に除外する (#1783。children/replies/renotes/mentions/
 		// search-by-tag/featured の post-fetch 経路で漏れていた)。blockedHosts が
 		// 空 (metaRepo 未配線) なら ApplyBlockedHosts は no-op。
+		// ApplySuspended は退会したローカルの利用者のノートも落とす (#4385)。
+		// 凍結と同じく、一覧ではモデレーターにも出さない。
 		kept = notesfilter.ApplyBlockedHosts(notesfilter.ApplySuspended(kept), blocked)
-		if !isMod {
-			kept = notesfilter.ApplyDeletedLocalAuthors(kept)
-		}
 		for _, n := range kept {
 			passed[n.ID] = struct{}{}
 		}

@@ -324,7 +324,8 @@ func (h *feedHandler) serve(c *echo.Context, username string, render func(*feedD
 	// (`ssr_meta.go` の NotePage / `internal/api/notehide` / `internal/stream/
 	// channels/note_filter.go`) と同じく「requireSigninToViewContents な著者の
 	// コンテンツは匿名に出さない」を、この経路でも成立させる。
-	if u.IsSuspended || u.RequireSigninToViewContents {
+	// 退会したローカルの利用者も凍結と同じに扱う (#4385)。
+	if u.HiddenFromNonModerators() || u.RequireSigninToViewContents {
 		return echo.NewHTTPError(http.StatusNotFound, http.StatusText(http.StatusNotFound))
 	}
 	// upstream getFeed は ugcVisibilityForVisitor が 'none' なら feed を返さない
