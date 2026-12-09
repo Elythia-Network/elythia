@@ -901,6 +901,7 @@ export default definePlugin({
 | `admin:federation` | コントロールパネル > 連合（一覧の手前） |
 | `admin:instance-info` | インスタンス情報の概要タブ（`ctx.host` が渡る） |
 | `admin:user` | ユーザーのモデレーション画面の概要タブ（`ctx.user` が渡る）。`profile:info` と違い**モデレーターにしか見えない**ので、裁く材料はこちらへ置く |
+| `admin:abuse-report` | コントロールパネル > 通報の各カード（通報の本文の下。`ctx.report` が渡る）。**畳まれたカードでは描画されず、モデレーターがカードを開いたときに初めて描画される**。閉じて開き直したときに、もう一度描画されることもある（スマートフォンのフォルダのページ表示）ので、描画のたびに初期化しても困らないように書く。渡るのは通報の `id`・`targetUserId`・`reporterId`・`resolved`・`resolvedAs` だけで、本文は渡らない。要るなら `admin/abuse-user-reports` で読む。通報のイベント (#3182) で作った補足を、モデレーターが判断する場所に出すのに使う。枠は表示専用で、解決などの操作は本体のボタンが行う |
 
 **位置は意味で定義されている。** upstream がコンポーネント名を変えても壊れない。
 
@@ -1813,7 +1814,7 @@ host.postForm.registerNoteOption(option)
 
 PluginPage: { path, component, navTitle?, navIcon?, admin? }
 
-型: SlotName / SlotUser / SlotContext / SlotMount / SlotComponent / SlotRenderer
+型: SlotName / SlotUser / SlotAbuseReport / SlotContext / SlotMount / SlotComponent / SlotRenderer
     PluginPage / PageRegistration / PluginUser / PreviewInput / PreviewContext
     PreviewPresentation / PreviewProvider / PreviewRegistration
     PasteTextTransform / PasteTextTransformOptions / PluginMediaItem
