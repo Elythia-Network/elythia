@@ -113,6 +113,7 @@ export const VERSUS_RULES = {
 	// たびにコンボ数ぶん送ってしまう (#3257 の試算)。
 	comboAttackDivisor: 2,
 	// 1 回の合体で送る石の上限。コンボが伸びても 1 回の攻撃で勝負が決まらないように。
+	// 上限を超えた分は持ち越さない (因果を分かりやすくするため)。
 	maxAttackPerFusion: 2,
 	// おじゃま石の大きさ (この Lv の玉と同じ)。
 	stoneLevel: 2,
