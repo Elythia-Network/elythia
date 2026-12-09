@@ -11,6 +11,7 @@ import (
 	"github.com/elythia-network/elythia/internal/api/optional"
 	"github.com/elythia-network/elythia/internal/api/pagination"
 	"github.com/elythia-network/elythia/internal/core/moderationlog"
+	"github.com/elythia-network/elythia/internal/core/notesfilter"
 	"github.com/elythia-network/elythia/internal/entity"
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/model"
@@ -125,10 +126,24 @@ func (h *Handler) Featured(c *echo.Context) error {
 		return c.JSON(http.StatusOK, []map[string]any{})
 	}
 	var posts []*model.GalleryPost
-	if err := h.db.Preload("User").Where("id IN ?", ids).Find(&posts).Error; err != nil {
+	if err := h.db.Preload("User").Where("id IN ?", ids).Where(postAuthorNotDeletedSQL).Find(&posts).Error; err != nil {
 		return c.JSON(http.StatusInternalServerError, apierr.Error("INTERNAL_ERROR", "Internal error.", "5d37dbcb-891e-41ca-a3d6-e690c97775ac"))
 	}
 	return c.JSON(http.StatusOK, h.packMany(posts, middleware.GetUser(c)))
+}
+
+// postAuthorNotDeletedSQL excludes posts written by local users who deleted
+// their account (#4385). The rows are kept (#3207), so the lists must skip
+// them in SQL to keep pages full.
+const postAuthorNotDeletedSQL = `NOT EXISTS (SELECT 1 FROM "user" du WHERE du."id" = "gallery_post"."userId" AND du."isDeleted" = true AND du."host" IS NULL)`
+
+// hidesDeletedAuthor reports whether the post's author is a local user who
+// deleted their account and viewer is not a moderator (#4385).
+func (h *Handler) hidesDeletedAuthor(viewer, author *model.User) bool {
+	if !notesfilter.IsDeletedLocalAuthor(author) {
+		return false
+	}
+	return viewer == nil || h.roles == nil || !h.roles.IsModerator(viewer.ID)
 }
 
 // Popular handles POST /api/gallery/popular.
@@ -137,7 +152,7 @@ func (h *Handler) Featured(c *echo.Context) error {
 // (#1548)。featured (Redis ランキング) とは別ロジック。
 func (h *Handler) Popular(c *echo.Context) error {
 	var posts []*model.GalleryPost
-	if err := h.db.Preload("User").Where("\"likedCount\" > 0").Order("\"likedCount\" DESC").Limit(10).Find(&posts).Error; err != nil {
+	if err := h.db.Preload("User").Where("\"likedCount\" > 0").Where(postAuthorNotDeletedSQL).Order("\"likedCount\" DESC").Limit(10).Find(&posts).Error; err != nil {
 		return c.JSON(http.StatusInternalServerError, apierr.Error("INTERNAL_ERROR", "Internal error.", "5d37dbcb-891e-41ca-a3d6-e690c97775ac"))
 	}
 	return c.JSON(http.StatusOK, h.packMany(posts, middleware.GetUser(c)))
@@ -169,7 +184,7 @@ func (h *Handler) Posts(c *echo.Context) error {
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}
-	q := h.db.Preload("User")
+	q := h.db.Preload("User").Where(postAuthorNotDeletedSQL)
 	if sinceID != "" {
 		q = q.Where("id > ?", sinceID)
 	}
@@ -276,7 +291,12 @@ func (h *Handler) PostsShow(c *echo.Context) error {
 	if err := h.db.Preload("User").Where("id = ?", req.PostID).First(&post).Error; err != nil {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_POST", "No such post.", "1137bf14-c5b0-4604-85bb-5b5371b1cd45"))
 	}
-	return c.JSON(http.StatusOK, h.packOne(&post, middleware.GetUser(c)))
+	viewer := middleware.GetUser(c)
+	// 退会したローカルの利用者の投稿は、モデレーター以外には無い投稿と同じに見せる (#4385)。
+	if h.hidesDeletedAuthor(viewer, post.User) {
+		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_POST", "No such post.", "1137bf14-c5b0-4604-85bb-5b5371b1cd45"))
+	}
+	return c.JSON(http.StatusOK, h.packOne(&post, viewer))
 }
 
 // PostsDelete handles POST /api/gallery/posts/delete.
@@ -416,7 +436,8 @@ func (h *Handler) PostsLike(c *echo.Context) error {
 	// upstream like.ts: post 不在 → NO_SUCH_POST、自分の post → YOUR_POST、
 	// 既 like → ALREADY_LIKED の順で判定する (#1548)。
 	var post model.GalleryPost
-	if err := h.db.Where("id = ?", req.PostID).First(&post).Error; err != nil {
+	// 退会したローカルの利用者の投稿には、閲覧者を問わず like させない (#4385)。
+	if err := h.db.Where("id = ?", req.PostID).Where(postAuthorNotDeletedSQL).First(&post).Error; err != nil {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_POST", "No such post.", "56c06af3-1287-442f-9701-c93f7c4a62ff"))
 	}
 	if post.UserID == user.ID {
