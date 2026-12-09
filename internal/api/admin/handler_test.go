@@ -4327,7 +4327,7 @@ func TestAccountsCreate_AppTokenDenied(t *testing.T) {
 }
 
 // upstream admin/show-user (show-user.ts:233-261) の key 集合に、削除済みと
-// 凍結済みを区別するための mk-go 固有 isDeleted だけを加える。旧実装は PackUserDetailed をベースに
+// 凍結済みを区別するための Elythia 固有 isDeleted だけを加える。旧実装は PackUserDetailed をベースに
 // UserLite / UserDetailed / MeDetailed を丸ごと返しており、upstream に無い
 // id をはじめ 40 以上の余剰 field を含んでいた。
 func TestShowUser_ResponseKeysMatchUpstream(t *testing.T) {

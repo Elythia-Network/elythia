@@ -402,7 +402,7 @@ func badgeRolesForMap(br *[]any) []any {
 // 渡すための内部キー。**wire へ出す前に必ず delete する。**
 const signinsLoadedKey = "__signinsLoaded"
 
-// packAdminUser returns the upstream admin response plus mk-go's explicit
+// packAdminUser returns the upstream admin response plus Elythia's explicit
 // isDeleted state, which the moderation UI needs to distinguish deletion from
 // an ordinary suspension.
 func (h *Handler) packAdminUser(u *model.User, profile *model.UserProfile, showIPs, withSignins bool) map[string]any {
