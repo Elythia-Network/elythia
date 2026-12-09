@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -23,6 +22,7 @@ import (
 	"github.com/elythia-network/elythia/internal/bgwork"
 	coredrive "github.com/elythia-network/elythia/internal/core/drive"
 	corerole "github.com/elythia-network/elythia/internal/core/role"
+	"github.com/elythia-network/elythia/internal/pluginjson"
 	"github.com/elythia-network/elythia/internal/pluginstore"
 	"github.com/elythia-network/elythia/internal/queue"
 	"github.com/elythia-network/elythia/internal/queue/driver"
@@ -932,29 +932,11 @@ type pluginRequest struct {
 func (r *pluginRequest) Context() context.Context { return r.c.Request().Context() }
 func (r *pluginRequest) Bind(v any) error         { return json.NewDecoder(r.c.Request().Body).Decode(v) }
 
-// BindStrict decodes exactly one JSON value from the request body.
-//
-// **空 body は成功にしない。** 「JSON 値を 1 つ要求する」ルートで値が無いのは
-// 失敗であって、既定値を通す取引ではない — 必須項目を落としたリクエストが 200
-// になってしまう。未知のフィールド / 2 つ目の値 / 壊れた JSON と同じくエラー
-// にして、プラグインが 400 に写せるようにする (plugintest も同じ形)。
+// BindStrict decodes exactly one JSON value from the request body, rejecting
+// unknown fields and trailing values. The top-level access token "i" is
+// ignored. The rules live in pluginjson.DecodeStrict, shared with plugintest.
 func (r *pluginRequest) BindStrict(v any) error {
-	dec := json.NewDecoder(r.c.Request().Body)
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		if err == io.EOF {
-			return errors.New("リクエストボディが空です")
-		}
-		return err
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		if err == nil {
-			return fmt.Errorf("trailing JSON value")
-		}
-		return err
-	}
-	return nil
+	return pluginjson.DecodeStrict(r.c.Request().Body, v)
 }
 func (r *pluginRequest) Param(name string) string { return r.c.Param(name) }
 func (r *pluginRequest) Query(name string) string { return r.c.QueryParam(name) }

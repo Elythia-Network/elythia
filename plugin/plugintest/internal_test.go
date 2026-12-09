@@ -47,6 +47,8 @@ func TestFakeRequest_BindStrict(t *testing.T) {
 		err  string
 	}{
 		{"valid", `{"value":"ok"}`, ""},
+		{"access token from the frontend", `{"i":"tok","value":"ok"}`, ""},
+		{"unknown field next to the access token", `{"i":"tok","unexpected":true}`, "unknown field"},
 		{"whitespace", "{\"value\":\"ok\"} \n\t", ""},
 		{"empty", "", "リクエストボディが空です"},
 		{"unknown field", `{"unexpected":true}`, "unknown field"},
@@ -181,4 +183,13 @@ func TestHarness_PrepareReportAbuse(t *testing.T) {
 	_, again, err := h.prepareReportAbuse(plugin.AbuseReportEvent{Type: plugin.AbuseReportCreated, ReportID: "r1"})
 	require.NoError(t, err)
 	assert.NotEqual(t, got.ID, again.ID, "連番は呼ぶたびに変わる")
+}
+
+// Bind keeps reading an empty body as "{}", so a map target still comes back
+// as an empty map rather than nil.
+func TestFakeRequest_BindEmptyBodyYieldsEmptyMap(t *testing.T) {
+	var got map[string]any
+	require.NoError(t, (&fakeRequest{body: ""}).Bind(&got))
+	assert.NotNil(t, got)
+	assert.Empty(t, got)
 }

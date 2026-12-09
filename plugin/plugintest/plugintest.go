@@ -43,6 +43,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/core/pluginsecret"
 	"github.com/elythia-network/elythia/internal/effectivepolicy"
+	"github.com/elythia-network/elythia/internal/pluginjson"
 	"github.com/elythia-network/elythia/internal/pluginstore"
 	"github.com/elythia-network/elythia/plugin"
 )
@@ -742,7 +743,13 @@ func (r *fakeRequest) CheckedRolePolicies(keys ...string) (map[string]any, error
 }
 
 func (r *fakeRequest) Bind(v any) error {
-	dec := json.NewDecoder(strings.NewReader(r.body))
+	// 空の body は "{}" として読む (BindStrict を足す前と同じ)。map のポインタを
+	// 渡したテストが、空の map を受け取る形を変えない。
+	body := r.body
+	if body == "" {
+		body = "{}"
+	}
+	dec := json.NewDecoder(strings.NewReader(body))
 	if err := dec.Decode(v); err != nil && err != io.EOF {
 		return err
 	}
@@ -750,22 +757,7 @@ func (r *fakeRequest) Bind(v any) error {
 }
 
 func (r *fakeRequest) BindStrict(v any) error {
-	dec := json.NewDecoder(strings.NewReader(r.body))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(v); err != nil {
-		if err == io.EOF {
-			return errors.New("リクエストボディが空です")
-		}
-		return err
-	}
-	var extra any
-	if err := dec.Decode(&extra); err != io.EOF {
-		if err == nil {
-			return fmt.Errorf("trailing JSON value")
-		}
-		return err
-	}
-	return nil
+	return pluginjson.DecodeStrict(strings.NewReader(r.body), v)
 }
 
 // plugintestActiveRoleIDs は request の assignment が覆う role ID をソート・重複除去

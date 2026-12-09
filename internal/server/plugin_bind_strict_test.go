@@ -22,6 +22,8 @@ func TestPluginRequest_BindStrict(t *testing.T) {
 		err  string
 	}{
 		{"valid", `{"value":"ok"}`, ""},
+		{"access token from the frontend", `{"i":"tok","value":"ok"}`, ""},
+		{"unknown field next to the access token", `{"i":"tok","unexpected":true}`, "unknown field"},
 		{"trailing whitespace", "{\"value\":\"ok\"} \n\t", ""},
 		{"empty", "", "リクエストボディが空です"},
 		{"unknown field", `{"unexpected":true}`, "unknown field"},
