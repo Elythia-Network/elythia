@@ -1674,11 +1674,14 @@ type Router interface
 type Request interface
   Context() context.Context
   Bind(any) error
+  BindStrict(any) error
   Param(string) string
   Query(string) string
   UserID() string
   IsModerator() bool
   IsAdministrator() bool
+
+func BindStrict(Request, any) error
 
 type CheckedRolePolicyRequest interface
   Request
