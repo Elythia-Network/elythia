@@ -160,6 +160,12 @@ func (s *QueryService) requireVisible(viewer *model.User, noteID string) (*model
 	if !CanSeeNote(viewer, n, s.followingRepo) {
 		return nil, ErrNoteNotFound
 	}
+	// 退会したローカルの利用者のノートには、閲覧者を問わず操作させない (#4385)。
+	// お気に入り・クリップ・ストリーミングの購読がここを通る。成功させると、
+	// 消えたはずのノートが残っているかを外から探れる。
+	if authorDeletedLocally(n) {
+		return nil, ErrNoteAuthorDeleted
+	}
 	return n, nil
 }
 

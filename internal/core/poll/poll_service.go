@@ -155,6 +155,10 @@ func (s *Service) Vote(user *model.User, noteID string, choice int) error {
 		}
 		return ErrNoteNotFound
 	}
+	// 退会したローカルの利用者のノートには、無いノートと同じく投票させない (#4385)。
+	if target.User != nil && target.User.IsDeleted && target.User.IsLocal() {
+		return ErrNoteNotFound
+	}
 	if !note.CanSeeNote(user, target, s.followingRepo) {
 		return ErrNoteNotVisible
 	}

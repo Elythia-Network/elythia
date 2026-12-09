@@ -334,6 +334,11 @@ func (s *Service) Create(user *model.User, noteID, rawReaction string) (string, 
 		}
 		return "", ErrNoteNotFound
 	}
+	// 退会したローカルの利用者のノートには、無いノートと同じくリアクションさせない
+	// (#4385)。行が残るので、ここで止めないとノートが残っているかを外から探れる。
+	if target.User != nil && target.User.IsDeleted && target.User.IsLocal() {
+		return "", ErrNoteNotFound
+	}
 	if !note.CanSeeNote(user, target, s.followingRepo) {
 		return "", ErrNoteNotVisible
 	}

@@ -13,6 +13,7 @@ import (
 	"github.com/elythia-network/elythia/internal/api/jsnum"
 	"github.com/elythia-network/elythia/internal/api/pagination"
 	corenote "github.com/elythia-network/elythia/internal/core/note"
+	"github.com/elythia-network/elythia/internal/core/notesfilter"
 	"github.com/elythia-network/elythia/internal/entity"
 	"github.com/elythia-network/elythia/internal/misc/colfit"
 	"github.com/elythia-network/elythia/internal/misc/id"
@@ -730,12 +731,13 @@ func (h *Handler) ThreadMutingCreate(c *echo.Context) error {
 	if h.threadMutingRepo == nil || h.noteRepo == nil {
 		return c.JSON(http.StatusInternalServerError, apierr.Error("INTERNAL_ERROR", "Internal error.", "5d37dbcb-891e-41ca-a3d6-e690c97775ac"))
 	}
-	note, err := h.noteRepo.FindByID(req.NoteID)
+	note, err := h.noteRepo.FindByIDWithUser(req.NoteID)
 	if err != nil && !repository.IsNotFound(err) {
 		// **DB 障害を not-found に丸めない** (#2792)。
 		return c.JSON(http.StatusInternalServerError, apierr.InternalError())
 	}
-	if err != nil || note == nil {
+	// 退会したローカルの利用者のノートは、無いノートと同じに扱う (#4385)。
+	if err != nil || note == nil || notesfilter.IsDeletedLocalAuthor(note.User) {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_NOTE", "No such note.", "5ff67ada-ed3b-2e71-8e87-a1a421e177d2"))
 	}
 	threadID := threadIDForMute(note)
