@@ -262,7 +262,22 @@ export type SlotName =
 	 *
 	 * `admin:federation` と同じく、**描画されることは権限の保証ではない**。
 	 */
-	| 'admin:user';
+	| 'admin:user'
+	/**
+	 * 通報の一覧 (コントロールパネル > 通報) の各カード。対象の通報が
+	 * ctx.report に入る (#3183)。
+	 *
+	 * 一覧のカードは畳まれているので、**モデレーターがカードを開いたときに
+	 * 初めて描画される**。閉じて開き直したときに、もう一度描画されることもある
+	 * (スマートフォンのフォルダのページ表示)。
+	 *
+	 * 通報ごとの補足 (要約・過去の対応・外部の判定など) は、モデレーターが
+	 * 判断するその場所に出す。**枠は表示専用**で、解決などの操作は本体の
+	 * ボタンが行う。
+	 *
+	 * `admin:federation` と同じく、**描画されることは権限の保証ではない**。
+	 */
+	| 'admin:abuse-report';
 
 /** Minimal user shape handed to slots. 内部の型をそのまま渡さない。 */
 export type SlotUser = {
@@ -271,11 +286,30 @@ export type SlotUser = {
 	host: string | null;
 };
 
+/**
+ * Minimal abuse report shape handed to the `admin:abuse-report` slot (#3183).
+ *
+ * 本文 (comment) やモデレーションノートは渡さない。要るならプラグインが API
+ * (`admin/abuse-user-reports`) で読む。内部の型をそのまま渡すと、本家が
+ * 応答の形を変えたときにプラグインが壊れる。
+ */
+export type SlotAbuseReport = {
+	id: string;
+	targetUserId: string;
+	reporterId: string;
+	/** Whether a moderator has resolved the report. */
+	resolved: boolean;
+	/** How it was resolved; null while unresolved or when left unset. */
+	resolvedAs: 'accept' | 'reject' | null;
+};
+
 export type SlotContext = {
 	/** プロフィール系のスロットで、表示中のユーザー。 */
 	user?: SlotUser;
 	/** インスタンス系のスロットで、表示中のホスト。 */
 	host?: string;
+	/** `admin:abuse-report` で、表示中の通報。 */
+	report?: SlotAbuseReport;
 };
 
 /**
@@ -598,6 +632,30 @@ export function collectPages(plugins: PluginDefinition[], admin: boolean): PageR
 /** Returns the mounts registered for a slot, ordered by plugin name. */
 export function slotMounts(name: SlotName): Registration[] {
 	return registry.get(name) ?? [];
+}
+
+/**
+ * Builds the `admin:abuse-report` slot context from an admin abuse report.
+ *
+ * 渡す値を決める場所を 1 か所にする。カードがそのまま report を渡すと、本文や
+ * モデレーションノートまでプラグインへ渡る。
+ */
+export function abuseReportSlotContext(report: {
+	id: string;
+	targetUserId: string;
+	reporterId: string;
+	resolved: boolean;
+	resolvedAs?: 'accept' | 'reject' | null;
+}): SlotContext {
+	return {
+		report: {
+			id: report.id,
+			targetUserId: report.targetUserId,
+			reporterId: report.reporterId,
+			resolved: report.resolved,
+			resolvedAs: report.resolvedAs ?? null,
+		},
+	};
 }
 
 function toSlotUser(v: { id: string; username: string; host: string | null } | null): SlotUser | null {

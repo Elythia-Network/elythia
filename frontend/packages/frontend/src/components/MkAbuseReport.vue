@@ -64,6 +64,12 @@ SPDX-License-Identifier: AGPL-3.0-only
 			</div>
 		</MkFolder>
 
+		<!--
+			**プラグインの枠 (#3183)。** 通報の本文の直後に置き、判断の材料を本文と
+			並べて読めるようにする。プラグインが無ければ何も描画しない。
+		-->
+		<MkPluginSlot name="admin:abuse-report" :ctx="slotCtx"/>
+
 		<MkFolder :withSpacer="false">
 			<template #icon><MkAvatar :user="report.reporter" style="width: 18px; height: 18px;"/></template>
 			<template #label>{{ i18n.ts.reporter }}: <MkAcct :user="report.reporter"/></template>
@@ -94,7 +100,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 </template>
 
 <script lang="ts" setup>
-import { provide, ref, watch } from 'vue';
+import { computed, provide, ref, watch } from 'vue';
 import * as Misskey from 'misskey-js';
 import MkButton from '@/components/MkButton.vue';
 import MkSwitch from '@/components/MkSwitch.vue';
@@ -107,6 +113,8 @@ import RouterView from '@/components/global/RouterView.vue';
 import MkTextarea from '@/components/MkTextarea.vue';
 import { copyToClipboard } from '@/utility/copy-to-clipboard.js';
 import { createRouter } from '@/router.js';
+import MkPluginSlot from '@/components/MkPluginSlot.vue';
+import { abuseReportSlotContext } from '@/plugin-api.js';
 
 const props = defineProps<{
 	report: Misskey.entities.AdminAbuseUserReportsResponse[number];
@@ -129,6 +137,8 @@ const reporterRouter = createRouter(`/admin/user/${props.report.reporterId}`);
 reporterRouter.init();
 
 const moderationNote = ref(props.report.moderationNote ?? '');
+
+const slotCtx = computed(() => abuseReportSlotContext(props.report));
 
 watch(moderationNote, async () => {
 	os.apiWithDialog('admin/update-abuse-user-report', {
