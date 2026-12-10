@@ -494,6 +494,9 @@ func (h *Handler) EmojiDeleteBulk(c *echo.Context) error {
 	}
 	// 削除前 snapshot を broadcast (#2046)。snapshot 取得失敗時は空で no-op。
 	h.publishEmojiDeleted(snapshots...)
+	// アバターデコレーションとして着けている人の Update(Person) を出す (#4262)。
+	// 消した id は snapshot ではなく要求から取る。snapshot を取れなくても消えている。
+	h.notifyEmojiDecorationWearers(req.IDs)
 	return c.NoContent(http.StatusNoContent)
 }
 

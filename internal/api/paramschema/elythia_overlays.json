@@ -449,7 +449,14 @@
 					},
 					"x-elythia-properties": {
 						"scale": {
-							"description": "The size of the decoration relative to upstream's; 1 when omitted (#2975).",
+							"description": "The size of the decoration relative to upstream's; 1 when omitted (#2975). The maximum follows cheripia (#4262).",
+							"type": "number",
+							"nullable": true,
+							"minimum": 0.1,
+							"maximum": 1.5
+						},
+						"opacity": {
+							"description": "The opacity of the decoration, as in cheripia; 1 when omitted (#4262).",
 							"type": "number",
 							"nullable": true,
 							"minimum": 0.1,

@@ -202,12 +202,19 @@ const (
 	avatarDecorationMaxItems  = 16
 	avatarDecorationMaxAngle  = 0.5
 	avatarDecorationMaxOffset = 0.25
-	// scale は mk-go 独自 (#2975)。**上限は 1 = 現状の描画**で、拡大は許さない
-	// (`.decoration` は既にアバターの 2 倍の枠なので、超えるとアバターの外へ
-	// はみ出して周囲の UI を覆える)。下限は「見えなくなるだけ」なので緩め。
+	// scale は mk-go 独自 (#2975)。上限は cheripia に合わせて 1.5 (#4262)。
+	// #2975 では「アバターの外へはみ出して周囲の UI を覆える」として 1 にしたが、
+	// 装飾はクリックを受けない (`pointer-events: none`) ので見た目の問題に留まる。
+	// 連合する相手と範囲を揃えるほうを優先した。下限は「見えなくなるだけ」なので
+	// cheripia (0.5) より緩いまま残す。
 	avatarDecorationDefaultScale = 1.0
 	avatarDecorationMinScale     = 0.1
-	avatarDecorationMaxScale     = 1.0
+	avatarDecorationMaxScale     = 1.5
+	// opacity は cheripia と同じ範囲 (#4262)。0 を許さないのは、見えない装飾が
+	// 枠だけを使い続けるのを避けるため (cheripia の i/update も下限 0.1)。
+	avatarDecorationDefaultOpacity = 1.0
+	avatarDecorationMinOpacity     = 0.1
+	avatarDecorationMaxOpacity     = 1.0
 )
 
 // avatarDecorationPlacementInRange reports whether one entry's placement values
@@ -221,6 +228,9 @@ func avatarDecorationPlacementInRange(d AvatarDecorationInput) bool {
 		return v == nil || (*v >= -max && *v <= max)
 	}
 	if d.Scale != nil && (*d.Scale < avatarDecorationMinScale || *d.Scale > avatarDecorationMaxScale) {
+		return false
+	}
+	if d.Opacity != nil && (*d.Opacity < avatarDecorationMinOpacity || *d.Opacity > avatarDecorationMaxOpacity) {
 		return false
 	}
 	return inRange(d.Angle, avatarDecorationMaxAngle) &&
@@ -255,6 +265,10 @@ func avatarDecorationRow(d AvatarDecorationInput) map[string]any {
 	// 変わらないのに全員の jsonb が書き換わる。
 	if d.Scale != nil && *d.Scale != avatarDecorationDefaultScale {
 		row["scale"] = *d.Scale
+	}
+	// opacity も同じく既定 (1) は保存しない (#4262)。
+	if d.Opacity != nil && *d.Opacity != avatarDecorationDefaultOpacity {
+		row["opacity"] = *d.Opacity
 	}
 	return row
 }

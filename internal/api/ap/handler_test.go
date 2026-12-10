@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/activitypub"
 	"github.com/elythia-network/elythia/internal/api/userrelation"
+	"github.com/elythia-network/elythia/internal/core/avatardecoration"
 	corefederation "github.com/elythia-network/elythia/internal/core/federation"
 	corelocalfederation "github.com/elythia-network/elythia/internal/core/localfederation"
 	corenote "github.com/elythia-network/elythia/internal/core/note"
@@ -2438,6 +2440,7 @@ func TestAPServe_FederationDisabled_403(t *testing.T) {
 		{"UserByAcct", (*Handler).UserByAcct},
 		{"Note", (*Handler).Note},
 		{"Featured", (*Handler).Featured},
+		{"Decorations", (*Handler).Decorations},
 		{"Followers", (*Handler).Followers},
 		{"Following", (*Handler).Following},
 		{"Outbox", (*Handler).Outbox},
@@ -2797,4 +2800,92 @@ func TestNote_ExternalRedirectRefusedWhenDisallowed(t *testing.T) {
 	require.NoError(t, h.Note(c))
 	assert.Equal(t, http.StatusNotAcceptable, rec.Code)
 	assert.Empty(t, rec.Header().Get("Location"))
+}
+
+// --- アバターデコレーション (cheripia の _yojoart_decorations、#4262) ---
+
+type stubDecorationSource struct {
+	entries []avatardecoration.FederatedEntry
+	err     error
+	got     []byte
+}
+
+func (s *stubDecorationSource) Resolve(raw []byte) ([]avatardecoration.FederatedEntry, error) {
+	s.got = raw
+	return s.entries, s.err
+}
+
+func TestDecorations_ServesCollection(t *testing.T) {
+	h, userRepo, _, _ := newHandler(t)
+	userRepo.Users["u1"] = &model.User{ID: "u1", Username: "alice", AvatarDecorations: []byte(`[{"id":"d1"}]`)}
+	src := &stubDecorationSource{entries: []avatardecoration.FederatedEntry{{
+		StoredEntry: avatardecoration.StoredEntry{ID: "d1", Angle: 0.5, Scale: 1, Opacity: 1},
+		Image:       avatardecoration.FederatedImage{URL: "https://example.com/d1.png", Name: "one"},
+	}}}
+	h.SetDecorationSource(src)
+
+	c, rec := newReq(t, "id", "u1")
+	require.NoError(t, h.Decorations(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
+	assert.JSONEq(t, `[{"id":"d1"}]`, string(src.got), "the stored decorations are what gets resolved")
+
+	var col map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &col))
+	assert.NotNil(t, col["@context"])
+	assert.Equal(t, "https://example.com/users/u1/collections/decorations", col["id"])
+	assert.Equal(t, "OrderedCollection", col["type"])
+	assert.Equal(t, float64(1), col["totalItems"])
+	items, _ := col["orderedItems"].([]any)
+	require.Len(t, items, 1)
+	item, _ := items[0].(map[string]any)
+	assert.Equal(t, "Decoration", item["type"])
+	assert.InDelta(t, math.Pi, item["angle"], 1e-9)
+	image, _ := item["image"].(map[string]any)
+	assert.Equal(t, "https://example.com/d1.png", image["url"])
+}
+
+// A resolve failure is a 500, not an empty collection: an empty one tells the
+// receiver every decoration was taken off.
+func TestDecorations_ResolveErrorIsServerError(t *testing.T) {
+	h, userRepo, _, _ := newHandler(t)
+	userRepo.Users["u1"] = &model.User{ID: "u1", Username: "alice"}
+	h.SetDecorationSource(&stubDecorationSource{err: errors.New("db down")})
+
+	c, rec := newReq(t, "id", "u1")
+	require.NoError(t, h.Decorations(c))
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Empty(t, rec.Body.String())
+}
+
+func TestDecorations_NotServed(t *testing.T) {
+	host := "remote.example"
+	for _, tc := range []struct {
+		name   string
+		user   *model.User
+		status int
+	}{
+		{"unknown user", nil, http.StatusNotFound},
+		{"remote user", &model.User{ID: "u1", Username: "alice", Host: &host}, http.StatusNotFound},
+		// actor と同じく、凍結した人と退会した人は出さない。
+		{"suspended user", &model.User{ID: "u1", Username: "alice", IsSuspended: true}, http.StatusNotFound},
+		{"deleted user", &model.User{ID: "u1", Username: "alice", IsDeleted: true}, http.StatusNotFound},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, userRepo, _, _ := newHandler(t)
+			if tc.user != nil {
+				userRepo.Users[tc.user.ID] = tc.user
+			}
+			c, rec := newReq(t, "id", "u1")
+			require.NoError(t, h.Decorations(c))
+			assert.Equal(t, tc.status, rec.Code)
+		})
+	}
+
+	h, userRepo, _, _ := newHandler(t)
+	userRepo.Users["u1"] = &model.User{ID: "u1", Username: "alice"}
+	h.SetLocalFederationObserver(&localFederationObserverStub{available: false})
+	c, rec := newReq(t, "id", "u1")
+	require.NoError(t, h.Decorations(c))
+	assert.Equal(t, http.StatusNotFound, rec.Code, "a local-only account serves no collection (#3852)")
 }

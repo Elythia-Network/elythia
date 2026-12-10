@@ -191,10 +191,11 @@ func (s *Server) wireFederationRoutes(d federationRoutesDeps) (*ssrMetaHandler, 
 	// 返したいので、フォールバックとして frontendHTML を注入しておく。
 	apHandler.SetNonAPFallback(frontend)
 	s.echo.GET("/users/:id", apHandler.User)
-	s.echo.GET("/users/:id/collections/featured", apHandler.Featured) // #1876 pinned notes
-	s.echo.GET("/users/:id/followers", apHandler.Followers)           // #1877
-	s.echo.GET("/users/:id/following", apHandler.Following)           // #1877
-	s.echo.GET("/users/:id/outbox", apHandler.Outbox)                 // #1878
+	s.echo.GET("/users/:id/collections/featured", apHandler.Featured)       // #1876 pinned notes
+	s.echo.GET("/users/:id/collections/decorations", apHandler.Decorations) // #4262 cheripia の _yojoart_decorations
+	s.echo.GET("/users/:id/followers", apHandler.Followers)                 // #1877
+	s.echo.GET("/users/:id/following", apHandler.Following)                 // #1877
+	s.echo.GET("/users/:id/outbox", apHandler.Outbox)                       // #1878
 	// permalink の SSR meta (#2345 の続き)。AP クライアントは Accept で
 	// 振り分けて従来どおり apHandler に渡す。
 	ssrMeta := newSSRMetaHandler(

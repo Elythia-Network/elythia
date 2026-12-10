@@ -23,6 +23,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 						:offsetX="avatarDecoration.offsetX"
 						:offsetY="avatarDecoration.offsetY"
 						:scale="entryScale(avatarDecoration)"
+						:opacity="entryOpacity(avatarDecoration)"
 						:active="true"
 						@click="openAttachedDecoration(i)"
 					/>
@@ -130,6 +131,15 @@ function entryScale(entry: unknown): number | undefined {
 	return typeof scale === 'number' ? scale : undefined;
 }
 
+/**
+ * `avatarDecorations` の要素に載る不透明度 (#4262)。省略で 1。
+ * autogen 型に無いのでキャストで読む。
+ */
+function entryOpacity(entry: unknown): number | undefined {
+	const opacity = (entry as { opacity?: unknown }).opacity;
+	return typeof opacity === 'number' ? opacity : undefined;
+}
+
 /** 装着中のうち絵文字由来の件数。policy を失ったときの注意書きに使う。 */
 const wornEmojiCount = computed(() => $i.avatarDecorations.filter(d => entryEmojiName(d) != null).length);
 
@@ -164,11 +174,10 @@ function openAttachedDecoration(index: number) {
 /**
  * カスタム絵文字を新しく装着するときの既定の大きさ (#2975)。
  *
- * `MkAvatar` の `.decoration` はアバターの **2 倍**の枠に描かれる
- * (`top:-50%; left:-50%; width:200%`)。管理者が登録するデコレーションは
- * その枠に合わせて余白込みで作られているが、カスタム絵文字は余白の無い
- * 正方形なので、既定のままだとアイコンを完全に覆ってしまう。0.5 でちょうど
- * アバターと同じ大きさになる。
+ * `MkAvatar` はデコレーションの画像をアバターの **2 倍**の大きさで中央に
+ * 描く。管理者が登録するデコレーションはその大きさに合わせて余白込みで
+ * 作られているが、カスタム絵文字は余白の無い正方形なので、既定のままだと
+ * アイコンを完全に覆ってしまう。0.5 でちょうどアバターと同じ大きさになる。
  */
 const EMOJI_DEFAULT_SCALE = 0.5;
 
@@ -176,7 +185,7 @@ async function openDecoration(avatarDecoration: DecorationLike, index?: number, 
 	// **絵文字由来は `emojiName` だけを送る** (#2975)。backend は指定があると
 	// `id` を読まないので、装着済みの行から来た古い id を持ち回っても混ざらない。
 	// `id` / `url` を残すのは、保存の応答を待たずに手元の $i を描き替えるため。
-	const buildEntry = (payload: { angle: number; flipH: boolean; offsetX: number; offsetY: number; scale: number }) => ({
+	const buildEntry = (payload: { angle: number; flipH: boolean; offsetX: number; offsetY: number; scale: number; opacity: number }) => ({
 		id: avatarDecoration.id,
 		url: avatarDecoration.url,
 		angle: payload.angle,
@@ -184,6 +193,7 @@ async function openDecoration(avatarDecoration: DecorationLike, index?: number, 
 		offsetX: payload.offsetX,
 		offsetY: payload.offsetY,
 		scale: payload.scale,
+		opacity: payload.opacity,
 		...(emojiName != null ? { emojiName } : {}),
 	});
 

@@ -39,12 +39,15 @@ type AvatarDecorationItem struct {
 	OffsetX float64 `json:"offsetX,omitempty"`
 	OffsetY float64 `json:"offsetY,omitempty"`
 	URL     string  `json:"url"`
-	// Scale shrinks the decoration (#2975). mk-go 独自の additive field で、
+	// Scale resizes the decoration (#2975). mk-go 独自の additive field で、
 	// upstream には無い。**省略は 1 (= upstream と同じ大きさ)** なので、
 	// 既定のままの要素には出ない。`MkAvatar` の `.decoration` はアバターの
 	// 2 倍の枠に描くため、余白を持たないカスタム絵文字は既定だとアイコンを
-	// 覆ってしまう。**縮小しか表現しない** (1 を超える値は API が弾く)。
+	// 覆ってしまう。範囲は 0.1〜1.5 (上限は cheripia に合わせた。#4262)。
 	Scale *float64 `json:"scale,omitempty"`
+	// Opacity is the decoration's opacity (#4262). cheripia と同じ名前の
+	// additive field で、**省略は 1** (既定のままの要素には出ない)。
+	Opacity *float64 `json:"opacity,omitempty"`
 	// EmojiName is set only for emoji-backed decorations (#2975). mk-go 独自の
 	// additive field で、upstream には無い。クライアントは `url` だけで描画
 	// できるので、これは「絵文字由来である」ことを伝えるためのもの
@@ -92,6 +95,18 @@ func (pkr *Packer) resolveAvatarDecorations(raw []byte) []AvatarDecorationItem {
 		if v, ok := r["scale"].(float64); ok && v != 1 {
 			scale := v
 			item.Scale = &scale
+		}
+		if v, ok := r["opacity"].(float64); ok && v != 1 {
+			opacity := v
+			item.Opacity = &opacity
+		}
+		// リモートの actor から取り込んだエントリ (#4262) は、相手が送った画像の
+		// URL を持つ。catalog を引かず、メディアプロキシで包んで返す (閲覧者の
+		// 端末から相手のサーバーへ直接取りに行かせない)。
+		if remoteURL, _ := r["remoteUrl"].(string); remoteURL != "" {
+			item.URL = pkr.ProxyMediaURL(remoteURL)
+			out = append(out, item)
+			continue
 		}
 		// 絵文字由来のエントリ (#2975) は catalog ではなく絵文字側で解決する。
 		// **判別子は `emojiName` の有無**で、`id` の意味は変えていない

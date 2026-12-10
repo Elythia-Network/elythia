@@ -107,7 +107,7 @@ Elythiaは、本家の`paramDef`の外の値をいくつか受ける(独自の�
 
 必須を外した別の経路を足す操作は、要る段(Elythia独自のエンドポイントの宣言、#3667の(4))で足す。
 
-足した独自の引数(`x-elythia-properties`)の一覧と意味は、[divergence/api.md](divergence/api.md#1-1c-リクエストパラメータの-additive)の表にある(`i/update`の分は#3886で、`admin/update-meta`の分は#3888で宣言した。`i/regenerate-token`の`token`は[divergence/security.md](divergence/security.md))。`internal/server`の`TestAddedPropertiesMatchElythiaJS`が、足した項目の名前と`elythia-js`の`extensions.ts`の`ElythiaRequestExtensions`の項目の名前が一致することを確かめる。比べるのは最上位に足した項目だけで、`i/update`の`avatarDecorations`の要素の中に足した`scale`・`emojiName`は対象外。この2つの値の範囲は`TestIUpdateOverlay`が確かめる。`admin/update-meta`に足した項目の値の範囲は、`TestUpdateMetaOverlay`がhandlerとサービスの定数(`core/drive`の分割アップロード、`core/signup`のユーザー名の長さ、`core/signupapplication`の申請フォーム、`queue/processors`のリレーの猶予)と突き合わせる。
+足した独自の引数(`x-elythia-properties`)の一覧と意味は、[divergence/api.md](divergence/api.md#1-1c-リクエストパラメータの-additive)の表にある(`i/update`の分は#3886で、`admin/update-meta`の分は#3888で宣言した。`i/regenerate-token`の`token`は[divergence/security.md](divergence/security.md))。`internal/server`の`TestAddedPropertiesMatchElythiaJS`が、足した項目の名前と`elythia-js`の`extensions.ts`の`ElythiaRequestExtensions`の項目の名前が一致することを確かめる。比べるのは最上位に足した項目だけで、`i/update`の`avatarDecorations`の要素の中に足した`scale`・`opacity`・`emojiName`は対象外。この3つの値の範囲は`TestIUpdateOverlay`が確かめる。`admin/update-meta`に足した項目の値の範囲は、`TestUpdateMetaOverlay`がhandlerとサービスの定数(`core/drive`の分割アップロード、`core/signup`のユーザー名の長さ、`core/signupapplication`の申請フォーム、`queue/processors`のリレーの猶予)と突き合わせる。
 
 ## Elythia独自のendpointの宣言(#3869)
 

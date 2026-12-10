@@ -156,10 +156,11 @@ type AvatarDecorationInput struct {
 	OffsetX   *float64 `json:"offsetX,omitempty"`
 	OffsetY   *float64 `json:"offsetY,omitempty"`
 	// Scale は mk-go 独自の additive パラメータ (#2975)。省略で 1 (= upstream と
-	// 同じ大きさ)。**1 を超えられない** — `MkAvatar` の `.decoration` は
-	// `top:-50%; left:-50%; width:200%` でアバターの 2 倍の枠に描くので、
-	// 1 より大きくすると周囲の UI の上へはみ出す。縮小だけを許す。
+	// 同じ大きさ)。範囲は 0.1〜1.5 で、上限は cheripia に合わせた (#4262)。
 	Scale *float64 `json:"scale,omitempty"`
+	// Opacity は Elythia 独自の additive パラメータ (#4262)。cheripia と同じ
+	// 0.1〜1 で、省略で 1。
+	Opacity *float64 `json:"opacity,omitempty"`
 }
 
 // jsonbArray normalizes a raw jsonb byte slice into []any for the Me response.

@@ -672,3 +672,18 @@ func TestNodeinfo_DropLocalDropsEveryVersion(t *testing.T) {
 		assert.Equal(t, "after", name(fn), "DropLocal did not drop the %s document", v)
 	}
 }
+
+// cheripia lists the extensions it supports as IRIs under metadata.features;
+// Elythia lists the avatar decoration collection it serves (#4262).
+func TestVersion2_1_Features(t *testing.T) {
+	h := NewHandler(&config.Config{Host: "example.test", URL: "https://example.test"})
+
+	rec := httptest.NewRecorder()
+	c := echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/nodeinfo/2.1", nil), rec)
+	require.NoError(t, h.Version2_1(c))
+
+	var out map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	meta, _ := out["metadata"].(map[string]any)
+	assert.Equal(t, []any{"https://yojoart.kzkr.xyz/ns#_yojoart_decorations"}, meta["features"])
+}

@@ -1956,6 +1956,9 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	renoteMuteHandler := hSvcs.renoteMute
 	driveHandler := hSvcs.drive
 	apHandler := hSvcs.ap
+	// `_yojoart_decorations` の collection (#4262)。packer と同じ resolver で絵文字を
+	// 判断し、ローカルの表示と連合で出すものを揃える。
+	apHandler.SetDecorationSource(avatardecoration.NewFederationSource(avatarDecorationRepo, emojiDecorationResolver))
 	wellknownHandler := hSvcs.wellknown
 	nodeinfoHandler := hSvcs.nodeinfo
 	federationHandler := hSvcs.federation
@@ -2844,6 +2847,10 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// フォロワーに伝える (本家 2026.11.1、#18175)。i/update と同じ部品を使う。
 	adminHandler.SetMeUpdatedPublisher(iHandler)
 	adminHandler.SetProfileUpdateHook(profileUpdateHook)
+	// 絵文字を削除・センシティブ・ローカル限定にしたとき、着けている人の Update(Person) を出す (#4262)。
+	if finder, ok := avatarDecorationRepo.(repository.AvatarDecorationWearerFinder); ok {
+		adminHandler.SetDecorationWearerFinder(finder)
+	}
 
 	// API catchall。
 	//
