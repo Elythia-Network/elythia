@@ -45,3 +45,35 @@ func TestCreateService_DeletedLocalAuthorTargetIsNotFound(t *testing.T) {
 		})
 	}
 }
+
+type moderatorSet map[string]bool
+
+func (m moderatorSet) IsModerator(userID string) bool { return m[userID] }
+
+// Reads that start from one note (notes/renotes, notes/state) show a note kept
+// after its local author deleted their account to moderators only. Actions
+// (RequireVisible) stay closed to moderators too (#4385).
+func TestQueryService_ReadsShowDeletedLocalAuthorToModerators(t *testing.T) {
+	svc, noteRepo, _ := newQueryService(t)
+	svc.SetModeratorChecker(moderatorSet{"mod": true})
+	noteRepo.Notes["n1"] = &model.Note{
+		ID: "n1", UserID: "gone", Visibility: model.NoteVisibilityPublic,
+		User: &model.User{ID: "gone", IsDeleted: true},
+	}
+	mod, viewer := &model.User{ID: "mod"}, &model.User{ID: "viewer"}
+
+	_, err := svc.State(viewer, "n1")
+	require.ErrorIs(t, err, note.ErrNoteNotFound)
+	_, err = svc.ListRenotes(viewer, "n1", "", "", 10)
+	require.ErrorIs(t, err, note.ErrNoteNotFound)
+	_, err = svc.State(nil, "n1")
+	require.ErrorIs(t, err, note.ErrNoteNotFound)
+
+	_, err = svc.State(mod, "n1")
+	require.NoError(t, err)
+	_, err = svc.ListRenotes(mod, "n1", "", "", 10)
+	require.NoError(t, err)
+
+	_, err = svc.RequireVisible(mod, "n1")
+	require.ErrorIs(t, err, note.ErrNoteAuthorDeleted, "actions stay closed to moderators")
+}

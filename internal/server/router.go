@@ -573,6 +573,9 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	noteDeleteService.SetNoteDeliveryForgetter(s.noteDelivery, s.background)
 	noteQueryService.SetFavoriteRepo(noteFavoriteRepo)
 	noteQueryService.SetThreadMutingRepo(noteThreadMutingRepo)
+	// #4385: 退会した利用者のノートを、個別の読み取り (notes/renotes の起点、
+	// notes/state) でモデレーターにだけ見せる。
+	noteQueryService.SetModeratorChecker(roleService)
 	userService.SetMainStreamPublisher(mainStreamPublisher)
 	// PinNote の上限を role policy `pinLimit` で override 可能にする (#1029)。
 	userService.SetRolePolicyProvider(roleService)

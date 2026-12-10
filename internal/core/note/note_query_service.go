@@ -16,6 +16,23 @@ type QueryService struct {
 	// **読み取り専用**。閲覧では materialize しない (リンクを踏まれるたびに
 	// 永続化されると DB を膨らませない目的が崩れる)。
 	ephemeral EphemeralNoteReader
+	// moderatorChecker は、退会したローカルの利用者のノートを個別に読む経路
+	// (notes/renotes の起点、notes/state) で、モデレーターにだけ見せるのに使う
+	// (#4385)。未配線なら誰にも見せない。操作 (RequireVisible) は使わない。
+	moderatorChecker ModeratorChecker
+}
+
+// ModeratorChecker reports whether a user is a moderator.
+type ModeratorChecker interface {
+	IsModerator(userID string) bool
+}
+
+// SetModeratorChecker lets moderators read notes of local users who deleted
+// their account through ListRenotes and State (#4385).
+func (s *QueryService) SetModeratorChecker(m ModeratorChecker) { s.moderatorChecker = m }
+
+func (s *QueryService) isModerator(viewer *model.User) bool {
+	return viewer != nil && s.moderatorChecker != nil && s.moderatorChecker.IsModerator(viewer.ID)
 }
 
 // EphemeralNoteReader reads relay-delivered notes that live only in Redis
@@ -142,7 +159,31 @@ func (s *QueryService) ShowForAPIOnPrimary(noteID string) (*model.Note, error) {
 // 戻り値の note は handler 側で pack せず捨てるか top-level フィールド
 // だけを参照する想定 (#425)。pack 用 full preload が必要なら Show を使う。
 func (s *QueryService) RequireVisible(viewer *model.User, noteID string) (*model.Note, error) {
-	return s.requireVisible(viewer, noteID)
+	n, err := s.requireVisible(viewer, noteID)
+	if err != nil {
+		return nil, err
+	}
+	// 退会したローカルの利用者のノートには、モデレーターを含め誰にも操作させない
+	// (#4385)。お気に入り・クリップ・ストリーミングの購読がここを通る。成功させる
+	// と、消えたはずのノートが残っているかを外から探れる。
+	if authorDeletedLocally(n) {
+		return nil, ErrNoteAuthorDeleted
+	}
+	return n, nil
+}
+
+// requireReadable is requireVisible for read paths that start from one note
+// (ListRenotes, State). A note of a local user who deleted their account reads
+// as missing, except to moderators (#4385).
+func (s *QueryService) requireReadable(viewer *model.User, noteID string) (*model.Note, error) {
+	n, err := s.requireVisible(viewer, noteID)
+	if err != nil {
+		return nil, err
+	}
+	if authorDeletedLocally(n) && !s.isModerator(viewer) {
+		return nil, ErrNoteAuthorDeleted
+	}
+	return n, nil
 }
 
 // requireVisible は visibility check 用の軽量ロード。返り値の note は
@@ -160,12 +201,6 @@ func (s *QueryService) requireVisible(viewer *model.User, noteID string) (*model
 	if !CanSeeNote(viewer, n, s.followingRepo) {
 		return nil, ErrNoteNotFound
 	}
-	// 退会したローカルの利用者のノートには、閲覧者を問わず操作させない (#4385)。
-	// お気に入り・クリップ・ストリーミングの購読がここを通る。成功させると、
-	// 消えたはずのノートが残っているかを外から探れる。
-	if authorDeletedLocally(n) {
-		return nil, ErrNoteAuthorDeleted
-	}
 	return n, nil
 }
 
@@ -182,7 +217,7 @@ func (s *QueryService) CanSee(viewer *model.User, n *model.Note) bool {
 // ListRenotes returns the renotes of the given noteID after filtering for visibility.
 // 元のノートが閲覧できない場合はErrNoteNotFoundを返す。
 func (s *QueryService) ListRenotes(viewer *model.User, noteID, untilID, sinceID string, limit int) ([]*model.Note, error) {
-	if _, err := s.requireVisible(viewer, noteID); err != nil {
+	if _, err := s.requireReadable(viewer, noteID); err != nil {
 		return nil, err
 	}
 	// visibility は repository が LIMIT 前に SQL push-down する (#1500)。post-fetch
@@ -283,7 +318,7 @@ func (s *QueryService) Conversation(viewer *model.User, noteID string, limit, of
 // state leak を塞ぐ意図的な deviation として維持する (gate を外さない)。
 func (s *QueryService) State(viewer *model.User, noteID string) (*NoteState, error) {
 	// State は note.ID と note.ThreadID しか触らないので軽量経路で十分 (#425)。
-	note, err := s.requireVisible(viewer, noteID)
+	note, err := s.requireReadable(viewer, noteID)
 	if err != nil {
 		return nil, err
 	}
