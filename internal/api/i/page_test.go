@@ -183,3 +183,29 @@ func TestPageLikes_CursorPagination(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, "pl_001", got[0]["id"])
 }
+
+// A liked page kept after its local owner deleted their account is dropped
+// from i/page-likes, as i/gallery/likes does (#4385).
+func TestPageLikes_DropsDeletedLocalOwner(t *testing.T) {
+	h, userRepo := newExtraHandler(t)
+	userRepo.Users["author"] = &model.User{ID: "author", Username: "author", UsernameLower: "author"}
+	userRepo.Users["gone"] = &model.User{ID: "gone", Username: "gone", UsernameLower: "gone", IsDeleted: true}
+	idGen, _ := id.NewGenerator("aidx")
+	pageRepo := testutil.NewMockPageRepository()
+	alive, gone := idGen.Generate(time.Now()), idGen.Generate(time.Now())
+	require.NoError(t, pageRepo.Create(&model.Page{ID: alive, UserID: "author", Title: "T", Name: "a", Visibility: model.PageVisibilityPublic}))
+	require.NoError(t, pageRepo.Create(&model.Page{ID: gone, UserID: "gone", Title: "retained", Name: "g", Visibility: model.PageVisibilityPublic}))
+	h.SetPageRepo(pageRepo)
+	pageLike := testutil.NewMockPageLikeRepository()
+	require.NoError(t, pageLike.Create(&model.PageLike{ID: "pl1", UserID: stubUser.ID, PageID: alive}))
+	require.NoError(t, pageLike.Create(&model.PageLike{ID: "pl2", UserID: stubUser.ID, PageID: gone}))
+	h.SetPageLikeRepo(pageLike)
+
+	rec := postExtra(h.PageLikes, `{}`, stubUser)
+	require.Equal(t, http.StatusOK, rec.Code)
+	var got []map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Len(t, got, 1)
+	assert.Equal(t, "pl1", got[0]["id"])
+	assert.NotContains(t, rec.Body.String(), "retained")
+}
