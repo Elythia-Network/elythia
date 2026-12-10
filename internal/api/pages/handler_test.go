@@ -1205,3 +1205,58 @@ func TestUpdate_NullClearsSummaryAndEyeCatchingImage(t *testing.T) {
 	assert.Nil(t, repo.Pages["p1"].Summary)
 	assert.Nil(t, repo.Pages["p1"].EyeCatchingImageID)
 }
+
+// Too many blocks and an invalid content answer with upstream's errors, which
+// have their own ids on pages/create and pages/update.
+func TestCreateUpdate_ContentErrors(t *testing.T) {
+	// 最上位は上限ちょうどで、入れ子を含めると 1 つ超える。
+	many := "[" + strings.Repeat(`{"type":"text","text":"x"},`, model.PageMaxBlocks-1) + `{"type":"section","children":[{"type":"text"}]}` + "]"
+	for _, tc := range []struct {
+		name, content, code, createID, updateID string
+	}{
+		{"too many blocks", many, "TOO_MANY_BLOCKS", "882bec8b-adc7-4e73-898e-ece40be6a00a", "c39ec121-38e1-4eb2-be34-f706224df4df"},
+		{"invalid content", `[{"type":"section","children":{}}]`, "INVALID_CONTENT", "eb2230d1-2f65-4bdf-9c18-c40b9ede4216", "bf44daaf-4105-438e-868c-7ad10d1ae6ac"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, repo, _ := newHandler(t)
+			c, rec := newReq(t, `{"title":"t","name":"alpha","content":`+tc.content+`,"variables":[]}`)
+			setUser(c, "alice")
+			require.NoError(t, h.Create(c))
+			assert.Equal(t, http.StatusBadRequest, rec.Code)
+			assert.Contains(t, rec.Body.String(), tc.code)
+			assert.Contains(t, rec.Body.String(), tc.createID)
+			assert.Empty(t, repo.Pages, "nothing is saved")
+
+			repo.Pages["p1"] = &model.Page{ID: "p1", UserID: "alice", Name: "beta", Content: []byte(`[]`)}
+			c, rec = newReq(t, `{"pageId":"p1","content":`+tc.content+`}`)
+			setUser(c, "alice")
+			require.NoError(t, h.Update(c))
+			assert.Equal(t, http.StatusBadRequest, rec.Code)
+			assert.Contains(t, rec.Body.String(), tc.code)
+			assert.Contains(t, rec.Body.String(), tc.updateID)
+		})
+	}
+}
+
+// More than 1024 top-level blocks are an INVALID_PARAM on pages/create, as
+// upstream's paramDef (maxItems) answers before anything else, and
+// TOO_MANY_BLOCKS on pages/update, whose paramDef has no maxItems.
+func TestCreateUpdate_TooManyTopLevelBlocks(t *testing.T) {
+	topLevel := "[" + strings.TrimSuffix(strings.Repeat(`{"type":"text","text":"x"},`, model.PageMaxBlocks+1), ",") + "]"
+	h, repo, _ := newHandler(t)
+	h.driveFileRepo = testutil.NewMockDriveFileRepository() // 空 = 不在
+	// 存在しない eyeCatchingImageId (NO_SUCH_FILE) より先に、引数の誤りとして返す。
+	c, rec := newReq(t, `{"title":"t","name":"alpha","content":`+topLevel+`,"variables":[],"eyeCatchingImageId":"nosuchfile"}`)
+	setUser(c, "alice")
+	require.NoError(t, h.Create(c))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "INVALID_PARAM")
+	assert.Empty(t, repo.Pages)
+
+	repo.Pages["p1"] = &model.Page{ID: "p1", UserID: "alice", Name: "beta", Content: []byte(`[]`)}
+	c, rec = newReq(t, `{"pageId":"p1","content":`+topLevel+`}`)
+	setUser(c, "alice")
+	require.NoError(t, h.Update(c))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "c39ec121-38e1-4eb2-be34-f706224df4df")
+}

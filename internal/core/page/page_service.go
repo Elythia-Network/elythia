@@ -103,6 +103,11 @@ func (s *Service) Create(in CreateInput) (*model.Page, error) {
 	if !pageNameRe.MatchString(in.Name) {
 		return nil, ErrPageNameInvalid
 	}
+	if len(in.Content) > 0 {
+		if err := CheckContent(in.Content); err != nil {
+			return nil, err
+		}
+	}
 	if _, err := s.repo.FindByUserAndName(in.OwnerID, in.Name); err == nil {
 		return nil, ErrPageNameConflict
 	}
@@ -225,6 +230,16 @@ func (s *Service) Update(ownerID, pageID string, in UpdateInput) (*model.Page, e
 	}
 	if p.UserID != ownerID {
 		return nil, notOwnerError(p)
+	}
+	// 本文が保存済みのものと同じなら、検査も書き込みもしない。上限を入れる前に
+	// 保存したページを、本文に触れずに編集し直せるようにする (frontend は本文を
+	// 毎回送る)。
+	if in.Content != nil {
+		if sameContent(in.Content, p.Content) {
+			in.Content = nil
+		} else if err := CheckContent(in.Content); err != nil {
+			return nil, err
+		}
 	}
 	fields := map[string]any{}
 	if in.Title != nil {

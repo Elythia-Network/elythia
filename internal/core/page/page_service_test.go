@@ -228,7 +228,7 @@ func TestUpdate_HappyPath(t *testing.T) {
 		HideTitleWhenPinned: &hide,
 		Font:                &font,
 		EyeCatchingImageID:  &imgPtr,
-		Content:             []byte("[1]"),
+		Content:             []byte(`[{"type":"text","text":"x"}]`),
 		Variables:           []byte("[2]"),
 		Script:              &script,
 		Visibility:          &vis,

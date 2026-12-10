@@ -166,6 +166,11 @@ func (h *Handler) Create(c *echo.Context) error {
 	if !colfit.JSONStorable(req.Content) || !colfit.JSONStorable(req.Variables) {
 		return apierr.JSONInvalidParam(c)
 	}
+	// 最上位のブロックの数は、本家の paramDef (maxItems) と同じく引数の誤りにする
+	// (ファイルの有無などより先に)。入れ子を含めた数と形は service が見る。
+	if corepage.TooManyTopLevelBlocks(req.Content) {
+		return apierr.JSONInvalidParam(c)
+	}
 	// **enum 列へそのまま入る。** `page_visibility_enum` に無い値を渡すと
 	// INSERT が落ちて 500 になる (認証済みなら誰でも起こせた)。`visibility` は
 	// mk-go 独自のフィールド (drop-in #367) なので upstream 側に検証が無い。
@@ -196,6 +201,12 @@ func (h *Handler) Create(c *echo.Context) error {
 		}
 		if errors.Is(err, corepage.ErrPageNameInvalid) {
 			return apierr.JSONInvalidParam(c)
+		}
+		if errors.Is(err, corepage.ErrContentTooManyBlocks) {
+			return c.JSON(http.StatusBadRequest, apierr.Error("TOO_MANY_BLOCKS", "The page has too many blocks or they are nested too deeply.", "882bec8b-adc7-4e73-898e-ece40be6a00a"))
+		}
+		if errors.Is(err, corepage.ErrContentInvalid) {
+			return c.JSON(http.StatusBadRequest, apierr.Error("INVALID_CONTENT", "The page content is invalid.", "eb2230d1-2f65-4bdf-9c18-c40b9ede4216"))
 		}
 		if repository.IsRejectedValue(err) {
 			return apierr.JSONInvalidParam(c)
@@ -437,6 +448,10 @@ func (h *Handler) Update(c *echo.Context) error {
 			return apierr.JSONInvalidParam(c)
 		case errors.Is(err, corepage.ErrPageNameConflict):
 			return c.JSON(http.StatusBadRequest, apierr.Error("NAME_ALREADY_EXISTS", "The page name is already in use.", "2298a392-d4a1-44c5-9ebb-ac1aeaa5a9ab"))
+		case errors.Is(err, corepage.ErrContentTooManyBlocks):
+			return c.JSON(http.StatusBadRequest, apierr.Error("TOO_MANY_BLOCKS", "The page has too many blocks or they are nested too deeply.", "c39ec121-38e1-4eb2-be34-f706224df4df"))
+		case errors.Is(err, corepage.ErrContentInvalid):
+			return c.JSON(http.StatusBadRequest, apierr.Error("INVALID_CONTENT", "The page content is invalid.", "bf44daaf-4105-438e-868c-7ad10d1ae6ac"))
 		}
 		if repository.IsRejectedValue(err) {
 			return apierr.JSONInvalidParam(c)

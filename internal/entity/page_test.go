@@ -248,10 +248,10 @@ func TestResolvePageDriveFiles(t *testing.T) {
 	}}
 	eyeID := "eye"
 	p := &model.Page{ID: "p1", UserID: "alice", EyeCatchingImageID: &eyeID,
-		Content: []byte(`[{"type":"image","fileId":"f1"},{"type":"image","fileId":"f2"}]`)}
+		Content: []byte(`[{"type":"image","fileId":"f1"},{"type":"image","fileId":"f2"},{"type":"image","fileId":"f1"}]`)}
 
 	attached, eye := currentPacker().ResolvePageDriveFiles(p, lookup, idGen)
-	require.Len(t, attached, 1, "owner alice の f1 のみ。bob の f2 は除外")
+	require.Len(t, attached, 1, "owner alice の f1 のみ (重複は 1 回)。bob の f2 は除外")
 	assert.Equal(t, "f1", attached[0].(DriveFileEntity).ID)
 	require.NotNil(t, eye)
 	assert.Equal(t, "eye", eye.(DriveFileEntity).ID)

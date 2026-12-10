@@ -140,25 +140,53 @@ func CollectPageImageFileIDs(content []byte) []string {
 		return nil
 	}
 	var ids []string
-	var walk func(xs []any)
-	walk = func(xs []any) {
+	walkPageBlocks(blocks, func(m map[string]any) {
+		if t, _ := m["type"].(string); t == "image" {
+			if fid, _ := m["fileId"].(string); fid != "" {
+				ids = append(ids, fid)
+			}
+		}
+	})
+	return ids
+}
+
+// walkPageBlocks visits the block objects of a page content depth-first,
+// descending into `children`, and stops after model.PageMaxBlocks blocks or
+// below model.PageMaxBlockDepth levels. It reports whether it stopped early.
+//
+// 保存する前の検査 (core/page.CheckContent) は上限を入れた後に保存するものにしか
+// 掛からない。それより前に保存された本文も表示のたびにたどるので、ここでも同じ
+// 上限で打ち切る (本家と同じ数え方: object でない要素も 1 つに数える)。
+func walkPageBlocks(blocks []any, visit func(m map[string]any)) bool {
+	visited := 0
+	truncated := false
+	var walk func(xs []any, depth int)
+	walk = func(xs []any, depth int) {
+		if len(xs) == 0 || truncated {
+			return
+		}
+		if depth > model.PageMaxBlockDepth {
+			truncated = true
+			return
+		}
 		for _, x := range xs {
+			if visited >= model.PageMaxBlocks {
+				truncated = true
+				return
+			}
+			visited++
 			m, ok := x.(map[string]any)
 			if !ok {
 				continue
 			}
-			if t, _ := m["type"].(string); t == "image" {
-				if fid, _ := m["fileId"].(string); fid != "" {
-					ids = append(ids, fid)
-				}
-			}
+			visit(m)
 			if ch, ok := m["children"].([]any); ok {
-				walk(ch)
+				walk(ch, depth+1)
 			}
 		}
 	}
-	walk(blocks)
-	return ids
+	walk(blocks, 1)
+	return truncated
 }
 
 // ResolvePageDriveFiles resolves a page's attachedFiles (drive files referenced
@@ -166,8 +194,8 @@ func CollectPageImageFileIDs(content []byte) []string {
 // (#1662、upstream PageEntityService.pack)。lookup nil / p nil なら (nil, nil) を
 // 返し、呼び出し元は PackPage の default (空配列 / null) を維持する。
 //
-// attachedFiles は content (block) 順を保ち image block ごとに pack する
-// (upstream は block 単位で push するため同一 file が複数 block にあれば重複)。
+// attachedFiles は content (block) の初出の順で、同じ file は 1 回だけ pack する
+// (本家と同じ。以前は image block ごとに pack していて、同じ file が重複した)。
 // owner-scope は upstream findOneBy({id, userId: page.userId}) と一致。
 // eyeCatchingImage は owner-scope 無しで id から pack する (upstream 同様)。
 func (pkr *Packer) ResolvePageDriveFiles(p *model.Page, lookup PageDriveFileLookup, idGen id.Generator) ([]any, any) {
@@ -193,7 +221,7 @@ func (pkr *Packer) ResolvePageDriveFiles(p *model.Page, lookup PageDriveFileLook
 				}
 			}
 		}
-		for _, fid := range ids {
+		for _, fid := range uniq {
 			if f, ok := byID[fid]; ok {
 				attached = append(attached, pkr.PackDriveFile(f, idGen))
 			}
@@ -232,34 +260,25 @@ func migratePageContent(content []byte) any {
 		return json.RawMessage(content)
 	}
 	migrated := false
-	var walk func(xs []any)
-	walk = func(xs []any) {
-		for _, x := range xs {
-			m, ok := x.(map[string]any)
-			if !ok {
-				continue
-			}
-			if t, _ := m["type"].(string); t == "input" {
-				switch it, _ := m["inputType"].(string); it {
-				case "text":
-					m["type"] = "textInput"
-					migrated = true
-				case "number":
-					m["type"] = "numberInput"
-					// upstream: if (x.default) x.default = parseInt(x.default, 10)
-					if d, ok := m["default"]; ok && jsTruthy(d) {
-						m["default"] = jsParseInt10(d)
-					}
-					migrated = true
+	truncated := walkPageBlocks(blocks, func(m map[string]any) {
+		if t, _ := m["type"].(string); t == "input" {
+			switch it, _ := m["inputType"].(string); it {
+			case "text":
+				m["type"] = "textInput"
+				migrated = true
+			case "number":
+				m["type"] = "numberInput"
+				// upstream: if (x.default) x.default = parseInt(x.default, 10)
+				if d, ok := m["default"]; ok && jsTruthy(d) {
+					m["default"] = jsParseInt10(d)
 				}
-			}
-			if ch, ok := m["children"].([]any); ok {
-				walk(ch)
+				migrated = true
 			}
 		}
-	}
-	walk(blocks)
-	if !migrated {
+	})
+	// 途中で打ち切ったときは書き換えずに、保存されている本文をそのまま返す (応答と
+	// 保存されている本文を揃える。本家と同じ)。
+	if !migrated || truncated {
 		// 何も書き換えていなければ stored bytes を verbatim 返す (modern page は
 		// re-marshal による byte ずれを起こさない)。
 		return json.RawMessage(content)
