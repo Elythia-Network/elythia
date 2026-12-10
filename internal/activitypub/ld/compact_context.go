@@ -61,6 +61,20 @@ func InboxCompactContext() []any {
 				"@type": "schema:text",
 			},
 			"isCat": "misskey:isCat",
+			// cheripia のアバターデコレーション (#4262)。cheripia の CONTEXT と同じ語。
+			// 無いと、LD 署名付きの Update(Person) で `_yojoart_decorations` が完全な
+			// IRI のまま残り、handler から見えなくなる。
+			"yojoart":              "https://yojoart.kzkr.xyz/ns#",
+			"_yojoart_decorations": "yojoart:_yojoart_decorations",
+			"Decoration":           "yojoart:Decoration",
+			"required_properties":  "yojoart:required_properties",
+			"angle":                map[string]any{"@id": "yojoart:angle", "@type": "xsd:double"},
+			"flipV":                map[string]any{"@id": "yojoart:flipV", "@type": "xsd:boolean"},
+			"flipH":                map[string]any{"@id": "yojoart:flipH", "@type": "xsd:boolean"},
+			"offsetX":              map[string]any{"@id": "yojoart:offsetX", "@type": "xsd:double"},
+			"offsetY":              map[string]any{"@id": "yojoart:offsetY", "@type": "xsd:double"},
+			"scale":                map[string]any{"@id": "yojoart:scale", "@type": "xsd:double"},
+			"opacity":              map[string]any{"@id": "yojoart:opacity", "@type": "xsd:double"},
 			// vcard
 			"vcard": "http://www.w3.org/2006/vcard/ns#",
 		},

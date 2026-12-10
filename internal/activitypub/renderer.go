@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"html"
 	"log/slog"
+	"math"
 	"net/url"
 	"regexp"
 	"strings"
@@ -134,6 +135,12 @@ func (b *URLBuilder) UserFollowing(userID string) string {
 // (upstream: `${id}/collections/featured`, #1876)。
 func (b *URLBuilder) UserFeatured(userID string) string {
 	return b.UserURI(userID) + "/collections/featured"
+}
+
+// UserDecorations returns the avatar decoration collection URL (cheripia's
+// `_yojoart_decorations`, `${id}/collections/decorations`, #4262).
+func (b *URLBuilder) UserDecorations(userID string) string {
+	return b.UserURI(userID) + "/collections/decorations"
 }
 
 // UserKeyURI returns the public key fragment URI used in HTTP signatures.
@@ -427,6 +434,60 @@ func (r *Renderer) RenderOrderedCollection(id string, totalItems int, first, las
 	}
 }
 
+// DecorationSource is one worn decoration of a local user, in the units
+// i/update stores (#4262), with its resolved image.
+type DecorationSource struct {
+	URL     string
+	Name    string
+	Summary string
+	Angle   float64
+	FlipH   bool
+	OffsetX float64
+	OffsetY float64
+	Scale   float64
+	Opacity float64
+}
+
+// RenderDecoration converts one worn decoration into cheripia's Decoration
+// (#4262).
+//
+// 保存値の単位 (angle は 1 周 = 1、offset と scale は画像の大きさ = アイコンの
+// 2 倍を 1) を、送る形の単位 (radian、アイコンの一辺を 1) に直す。flipV は
+// Elythia が持たないので送らず、required_properties は常に空にする。
+func RenderDecoration(e DecorationSource) Decoration {
+	return Decoration{
+		Type: "Decoration",
+		Image: &DecorationImage{
+			Type:    "Image",
+			URL:     e.URL,
+			Name:    e.Name,
+			Summary: e.Summary,
+		},
+		RequiredProperties: []string{},
+		Angle:              e.Angle * 2 * math.Pi,
+		FlipH:              e.FlipH,
+		OffsetX:            e.OffsetX * 2,
+		OffsetY:            e.OffsetY * 2,
+		Scale:              e.Scale * 2,
+		Opacity:            e.Opacity,
+	}
+}
+
+// RenderDecorationCollection builds the `_yojoart_decorations` collection of
+// a local user (#4262). @context は呼び出し側が AddContext で付ける。
+func (r *Renderer) RenderDecorationCollection(userID string, entries []DecorationSource) *DecorationCollection {
+	items := make([]Decoration, 0, len(entries))
+	for _, e := range entries {
+		items = append(items, RenderDecoration(e))
+	}
+	return &DecorationCollection{
+		ID:           r.urls.UserDecorations(userID),
+		Type:         "OrderedCollection",
+		TotalItems:   len(items),
+		OrderedItems: items,
+	}
+}
+
 // RenderOrderedCollectionPage builds a single OrderedCollectionPage (#1877)。
 // upstream renderOrderedCollectionPage と同じく orderedItems は常に出力 (空でも []),
 // prev/next は空なら省略する。@context は呼び出し側が AddContext で付与する。
@@ -599,6 +660,9 @@ func (r *Renderer) RenderPerson(u *model.User, profile *model.UserProfile, publi
 	// 出力する。RenderPerson は local user 専用なので無条件に自ドメインの featured
 	// collection URI を入れる (pinned note を連合先へ公開する、#1876)。
 	p.Featured = APLenientID(r.urls.UserFeatured(u.ID))
+	// cheripia と同じく、装飾の有無にかかわらず常に出す (#4262)。空のコレクションは
+	// 「装飾なし」として読まれる。
+	p.YojoartDecorations = APLenientID(r.urls.UserDecorations(u.ID))
 	p.MisskeyRequireSigninToViewContents = APLenientBool(u.RequireSigninToViewContents)
 	p.MisskeyMakeNotesFollowersOnlyBefore = lenientIntPtr(u.MakeNotesFollowersOnlyBefore)
 	p.MisskeyMakeNotesHiddenBefore = lenientIntPtr(u.MakeNotesHiddenBefore)

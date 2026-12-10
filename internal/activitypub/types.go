@@ -1005,6 +1005,11 @@ type Person struct {
 	MisskeyCanChat *APLenientBool `json:"_misskey_canChat,omitempty"`
 	MovedTo        APLenientID    `json:"movedTo,omitempty"`
 	AlsoKnownAs    APIDList       `json:"alsoKnownAs,omitempty"`
+	// YojoartDecorations is the URI of the actor's avatar decoration collection
+	// (cheripia's `_yojoart_decorations`, #4262). RenderPerson always sets it
+	// for a local user. 受け取るときはインラインの OrderedCollection も来うるので、
+	// 中身は DecorationsRaw の生の値から読む (APLenientID は id に潰す)。
+	YojoartDecorations APLenientID `json:"_yojoart_decorations,omitempty"`
 	// Published は actor (アカウント) が作られた日時 (#3465)。
 	//
 	// Mastodon は日付の単位 (`2017-04-08T00:00:00Z`) で送り、upstream Misskey の
@@ -1025,6 +1030,51 @@ type Person struct {
 	// ので、中身 (first / items / orderedItems) を見るために生の値も持つ。
 	FollowersRaw json.RawMessage `json:"-"`
 	FollowingRaw json.RawMessage `json:"-"`
+	// DecorationsRaw holds the raw `_yojoart_decorations` value of a fetched
+	// actor document (an IRI string or an embedded collection, #4262). It is
+	// filled by the federation resolver and never serialized.
+	DecorationsRaw json.RawMessage `json:"-"`
+}
+
+// Decoration is one avatar decoration in the `_yojoart_decorations`
+// collection, in cheripia's format (#4262). Every geometric value is relative
+// to the avatar: the default rendering is twice the avatar's side, centred on
+// it; angle is in radians and turns around the avatar's centre; offsetX /
+// offsetY are in avatar widths / heights from the centre; scale is in avatar
+// sides (2 by default).
+type Decoration struct {
+	Type  string           `json:"type"`
+	Image *DecorationImage `json:"image,omitempty"`
+	// RequiredProperties names the properties a receiver must understand to
+	// use this item; a receiver skips the item otherwise. Elythia always
+	// sends an empty list.
+	RequiredProperties []string `json:"required_properties"`
+	Angle              float64  `json:"angle"`
+	FlipH              bool     `json:"flipH"`
+	OffsetX            float64  `json:"offsetX"`
+	OffsetY            float64  `json:"offsetY"`
+	Scale              float64  `json:"scale"`
+	Opacity            float64  `json:"opacity"`
+}
+
+// DecorationImage is the image of a Decoration (#4262).
+type DecorationImage struct {
+	Type      string `json:"type"`
+	URL       string `json:"url"`
+	Sensitive bool   `json:"sensitive"`
+	Name      string `json:"name"`
+	Summary   string `json:"summary"`
+}
+
+// DecorationCollection is the `_yojoart_decorations` OrderedCollection
+// (#4262). Unlike OrderedCollection it always writes orderedItems, as
+// cheripia does, so an empty collection reads as "no decorations".
+type DecorationCollection struct {
+	Context      any          `json:"@context,omitempty"`
+	ID           string       `json:"id"`
+	Type         string       `json:"type"`
+	TotalItems   int          `json:"totalItems"`
+	OrderedItems []Decoration `json:"orderedItems"`
 }
 
 // Note represents a note object (microblog post).
@@ -1473,6 +1523,19 @@ var MisskeyContext = map[string]any{
 	"manualApproval":     map[string]string{"@id": "gts:manualApproval", "@type": "@id"},
 	"interactingObject":  map[string]string{"@id": "gts:interactingObject", "@type": "@id"},
 	"interactionTarget":  map[string]string{"@id": "gts:interactionTarget", "@type": "@id"},
+	// cheripia のアバターデコレーション (#4262)。語と型は cheripia の contexts.ts と同じ。
+	// xsd の接頭辞は Security v1 の context が定義する。
+	"yojoart":              "https://yojoart.kzkr.xyz/ns#",
+	"_yojoart_decorations": "yojoart:_yojoart_decorations",
+	"Decoration":           "yojoart:Decoration",
+	"required_properties":  "yojoart:required_properties",
+	"angle":                map[string]string{"@id": "yojoart:angle", "@type": "xsd:double"},
+	"flipV":                map[string]string{"@id": "yojoart:flipV", "@type": "xsd:boolean"},
+	"flipH":                map[string]string{"@id": "yojoart:flipH", "@type": "xsd:boolean"},
+	"offsetX":              map[string]string{"@id": "yojoart:offsetX", "@type": "xsd:double"},
+	"offsetY":              map[string]string{"@id": "yojoart:offsetY", "@type": "xsd:double"},
+	"scale":                map[string]string{"@id": "yojoart:scale", "@type": "xsd:double"},
+	"opacity":              map[string]string{"@id": "yojoart:opacity", "@type": "xsd:double"},
 }
 
 // fullContext は全AP出力で使われる完全なJSON-LDコンテキスト。
@@ -1555,6 +1618,8 @@ func AddContext(o any) {
 	case *Move:
 		v.Context = ctx
 	case *OrderedCollection:
+		v.Context = ctx
+	case *DecorationCollection:
 		v.Context = ctx
 	case *OrderedCollectionPage:
 		v.Context = ctx

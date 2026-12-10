@@ -88,6 +88,10 @@ func NewHandler(cfg *config.Config) *Handler {
 // clients and the origin see the same freshness window.
 //
 // 0 以下を渡すとキャッシュを無効化する (毎回 build し直す)。
+// YojoartDecorationsFeature is the nodeinfo feature IRI cheripia lists for the
+// `_yojoart_decorations` avatar decoration collection (#4262).
+const YojoartDecorationsFeature = "https://yojoart.kzkr.xyz/ns#_yojoart_decorations"
+
 func (h *Handler) SetCacheTTL(d time.Duration) {
 	h.cacheMu.Lock()
 	defer h.cacheMu.Unlock()
@@ -423,6 +427,9 @@ func (h *Handler) buildDocument(version string) map[string]any {
 	if len(h.peeredPlugins) > 0 {
 		metadata["elythiaPlugins"] = h.peeredPlugins
 	}
+	// cheripia の機能の一覧 (#4262)。cheripia は対応する拡張を IRI で並べる。
+	// Elythia が対応するのはアバターデコレーションの collection だけ。
+	metadata["features"] = []string{YojoartDecorationsFeature}
 
 	return map[string]any{
 		"version":   version,
