@@ -424,3 +424,34 @@ inbox に届いた投稿 (Create) とリノート (Announce) のうち、この�
 - **受け取るときは、値があれば `true` のときだけ「にゃ」化する** (Sharkey と同じ)。無いとき (Misskey) と `null` は「にゃ」化する。actor を取得・更新するたびに読み、無くなったら「にゃ」化に戻す。既に取り込んだ Firefish / Sharkey の人は、次に取り直すまで「にゃ」化される
 - LD 署名で届いた活動を compact する受信用の context (`ld.InboxCompactContext`) にも同じ語を足した。本家の CONTEXT には無い。今は compact した本文から Person を読む処理は無く (Elythia は Update(Person) を受けたら actor を取り直す)、読むようになったときのための備え
 - 保存は `user."noSpeakAsCat"` ([DB の差分](db.md))、API は `speakAsCat` ([API の差分](api.md))
+
+### 3-14. アバターデコレーションの連合 (cheripia の形式、#4262)
+
+アバターデコレーションを、cheripia (cheripia-dev/cheripia#35) が決めた形式で送り、受け取る。**upstream は連合しない** (リモートの人の装飾は出ない)。相手と同じ形式にしたので、cheripia とは互いに装飾が描かれる。名前空間は cheripia の `kozakura` (`https://activitypub.kzkr.xyz/ns#`) をそのまま使う。
+
+送る側:
+
+- Person に `_cheripia_decorations` (`<actorのid>/collections/decorations`) を常に載せる
+- `GET /users/:id/collections/decorations` が OrderedCollection を返す。項目は `type: Decoration` で、`image` (`Image` の `url` / `name` / `summary`、`sensitive: false`)、`required_properties` (常に `[]`)、`angle` / `flipH` / `offsetX` / `offsetY` / `scale` / `opacity` を持つ。装飾が無くても `orderedItems` は空の配列で出す
+- 値は保存の単位から送る単位に直す。`angle` は 1 周 = 1 から radian に (× 2π)、`offsetX` / `offsetY` / `scale` は画像の大きさ (アイコンの 2 倍) = 1 からアイコンの一辺 = 1 に (× 2)。`flipV` は Elythia が持たないので送らない
+- カスタム絵文字の装飾 (#2975) も、画像の URL と今の名前を持つ通常の項目として送る。絵文字の名前は送らない (相手に同じ絵文字が無くても描けるように)。packer が出さないもの (カタログから消えた装飾、削除・センシティブ・リモートの絵文字) は載せない。ローカル限定の絵文字 (#1868) は、表示はするが載せない
+- 絵文字を削除したとき・センシティブにしたとき・ローカル限定にしたときは、着けている人の Update(Person) を出す。名前の変更と画像の差し替え、センシティブ・ローカル限定を外したときは出さない (次に相手が actor を取り直すまで古い表示が残る。外したときは、相手はそれまで装飾を描かない)。カタログの装飾の画像を差し替えたときも出さない。絵文字の zip のインポートは同じ名前の絵文字を消して作り直す (id が変わる) ので、古い id を着けていた人の装飾は連合からも外れるが、このときも出さない
+- `Cache-Control` は、ほかの AP のコレクションと同じ `no-store`。cheripia は `public, max-age=180` を付けるが、ローカル専用への切り替え (§3-9) ですぐに止める必要がある。連合を止めている (`federation: none`) ときは 403。凍結した人と退会した人は、actor と同じく 404
+- 送信と受信の `@context` に、cheripia と同じ語 (`_cheripia_decorations` / `Decoration` / `required_properties` / `angle` / `flipV` / `flipH` / `offsetX` / `offsetY` / `scale` / `opacity`。数値は `xsd:double`、真偽は `xsd:boolean`) を足した。`required_properties` は空の配列なので、LD 署名の正規化には現れない (cheripia も同じ)
+- nodeinfo の `metadata.features` に `https://activitypub.kzkr.xyz/ns#_cheripia_decorations` を載せる (cheripia と同じ IRI)
+
+受け取る側 (cheripia の `remoteDecorationsFromAp` と同じ規則):
+
+- actor を取り込む・取り直すとき (Update(Person) を含む) に、コレクションを読んで `user.avatarDecorations` に書く
+- コレクションの `id` があれば actor と同じ origin であること。読めない `id` は不一致と同じに扱う。`orderedItems` が無く `first` を辿ったときは、ページの `partOf` がコレクションの URI と一致すること。**コレクションの URI は actor と同じホストに限る** (featured と同じ。cheripia は取った後の `id` だけを見る)。actor に埋め込まれたコレクションは、`orderedItems` か `first` を持つときだけ中身を読み、どちらも無い参照だけのオブジェクトは `id` を URI として同じ条件で取りに行く (cheripia は埋め込みの中身を読まず、常に `id` から取る)
+- コレクションは OrderedCollection であること (cheripia と同じ)。featured と違い `Collection` は受けない。type が違うときは今の装飾を残す
+- 項目は先頭 16 件まで。URI だけの項目は actor と同じホストのものだけを取りに行き (cheripia はホストを縛らないが、項目を全部インラインで送るので読めなくなるものは無い)、1 件でも取れなければ、コレクション自体を取れないときと同じく今の装飾を残す
+- `required_properties` に対応していない名前 (`flipV` を含む) か、文字列でない要素がある項目は飛ばす。配列でない値は 1 要素として読む (cheripia と同じ。JSON-LD の compact は 1 要素の配列を値 1 つに潰す)。画像の URL は https・host あり・userinfo なし・NUL なし・1024 文字以下で、メディアプロキシで包める形であること
+- 値は保存の単位に戻し、`i/update` の範囲に丸める (`angle` は 1 周で正規化、`offsetX` / `offsetY` は ±0.25、`scale` は 0.1〜1.5、`opacity` は 0.1〜1)。cheripia の `scale` の下限は 0.5 で、Elythia から送った 0.5 未満の値は相手で 0.5 に丸められる
+- `_cheripia_decorations` が無い actor と、空のコレクションは装飾なしにする。cheripia は旧来の REST の方式に戻るが、Elythia はその経路を持たない (#3001 で取り下げた)
+- 画像は保存せず、`avatar_decoration` に行も作らない (cheripia は `(host, 画像の URL)` で行を共有し、使われなくなった行を日次で消す)。要素は `remoteUrl` を持ち、`id` は `remote:` と画像の URL のハッシュで、カタログの id と衝突しない。packer は `remoteUrl` をメディアプロキシで包んで返す
+- TS へ戻すと、リモートの装飾は描かれない (本家の packer はカタログに無い id を落とす)。ローカルの人の装飾は連合しなくなる
+
+描き方 (frontend):
+
+- `MkAvatar` と埋め込み (`frontend-embed`) の `EmAvatar` で、変換 (rotate / scale / translate) の基準を、画像ではなくアイコンの枠に置く (cheripia と同じ)。正方形の画像では以前と同じ位置になり、縦長・横長の画像では縦の基準が画像の高さからアイコンの高さに変わる。置き方は `frontend-shared/js/avatar-decoration-style.ts` の 1 か所で組み立てるので、埋め込みでも大きさ (#2975) と不透明度が効く (upstream の `EmAvatar` は大きさを持たない)
