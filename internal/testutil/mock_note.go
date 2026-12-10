@@ -925,9 +925,8 @@ func (m *MockNoteRepository) DeleteByUserBatch(userID string, batchSize int) (in
 // 適用順:
 //  1. listID member でない author の note は除外
 //  2. channel note は除外
-//  3. visibility push-down: public/home は常時、followers は author 本人か
-//     viewer が follow 済みのときのみ、specified は list timeline に出さない
-//     (DM 非表示, ListByUserList の real SQL も同じ)
+//  3. visibility push-down: noteVisibleToViewer (real SQL の
+//     repository.noteVisibleToSQL と同じ判定)
 //  4. reply gate (#1496): replyId IS NULL || replyUserId==note.userId
 //     (self-thread) || replyUserId==viewerID || membership.WithReplies
 //  5. sinceID / untilID cursor
@@ -979,49 +978,8 @@ func (m *MockNoteRepository) ListByUserList(listID string, limit int, sinceID, u
 		if n.ChannelID != nil {
 			continue
 		}
-		// visibility: list timeline は specified を出さない (real SQL も同じ)。
-		switch n.Visibility {
-		case model.NoteVisibilityPublic, model.NoteVisibilityHome:
-			// always visible
-		case model.NoteVisibilityFollowers:
-			if viewerID == "" {
-				continue
-			}
-			if viewerID != n.UserID {
-				// #2106 N27: visibleUserIds / mentions に含まれる、または reply 先が
-				// viewer の followers note は閲覧可 (CanSeeNote / real SQL と整合)。
-				visible := false
-				for _, id := range n.VisibleUserIDs {
-					if id == viewerID {
-						visible = true
-						break
-					}
-				}
-				if !visible {
-					for _, id := range n.Mentions {
-						if id == viewerID {
-							visible = true
-							break
-						}
-					}
-				}
-				if !visible && n.ReplyUserID != nil && *n.ReplyUserID == viewerID {
-					visible = true
-				}
-				if !visible {
-					for _, fid := range m.Following[viewerID] {
-						if fid == n.UserID {
-							visible = true
-							break
-						}
-					}
-				}
-				if !visible {
-					continue
-				}
-			}
-		default:
-			// specified / その他 (= 未知) は drop。
+		// visibility: 本物の SQL (repository.noteVisibleToSQL) と同じ判定。
+		if !noteVisibleToViewer(viewerID, n, m.Following) {
 			continue
 		}
 		// reply gate (#1496)
@@ -1395,23 +1353,16 @@ func noteVisibleToViewer(viewerID string, n *model.Note, following map[string][]
 	if viewerID == n.UserID {
 		return true
 	}
-	// #2106 N27: visibility 横断で mentions / visibleUserIds に含まれる viewer は閲覧可
-	// (CanSeeNote の N27 緩和と整合させる drift detector #1507)。
-	for _, id := range n.Mentions {
-		if id == viewerID {
-			return true
-		}
-	}
-	for _, id := range n.VisibleUserIDs {
-		if id == viewerID {
-			return true
-		}
-	}
 	switch n.Visibility {
 	case model.NoteVisibilityFollowers:
-		// #2106 N27: reply 先が viewer の followers note は閲覧可。
+		// フォローしている、自分への返信、自分へのメンションなら閲覧可 (#2106 N27)。
 		if n.ReplyUserID != nil && *n.ReplyUserID == viewerID {
 			return true
+		}
+		for _, id := range n.Mentions {
+			if id == viewerID {
+				return true
+			}
 		}
 		for _, followee := range following[viewerID] {
 			if followee == n.UserID {
@@ -1420,7 +1371,12 @@ func noteVisibleToViewer(viewerID string, n *model.Note, following map[string][]
 		}
 		return false
 	case model.NoteVisibilitySpecified:
-		// visibleUserIds は上で判定済。
+		// 宛先 (visibleUserIds) だけを見る。本文でメンションされただけでは見えない。
+		for _, id := range n.VisibleUserIDs {
+			if id == viewerID {
+				return true
+			}
+		}
 		return false
 	}
 	return false

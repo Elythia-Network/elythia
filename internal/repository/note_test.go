@@ -2487,13 +2487,11 @@ func TestNoteRepository_ListMentions_Following(t *testing.T) {
 	assert.False(t, ids["lmf_ns"], "非フォローの stranger の note は除外される")
 }
 
-// TestNoteRepository_ListMentions_VisibilityPushDown は #2106 N27 を検証する。
-// upstream QueryService.generateVisibilityQuery と同じく、mention 対象 (= viewer) は
-// followers / specified note でも mention されていれば read できる (旧 #1441 の
-// 「mention だけでは見えない」挙動を upstream に揃えて revert した)。follow も
-// visibleUserIds も不要で、mention だけで read 経路では可視になる。
-// (main-stream realtime push の #1472 strict gate は core/note.canSeeNoteForStream で
-// 別途維持しており、本 read 緩和とは独立。)
+// TestNoteRepository_ListMentions_VisibilityPushDown は notes/mentions の可視性を
+// 検証する。followers note は mention されていれば follow していなくても read できる
+// (#2106 N27)。specified note は宛先 (visibleUserIds) で決まる (core/note.CanSeeNoteFunc
+// と同じ)。(main-stream realtime push の #1472 strict gate は
+// core/note.canSeeNoteForStream で別途維持している。)
 func TestNoteRepository_ListMentions_VisibilityPushDown(t *testing.T) {
 	repo := NewNoteRepository(testDB)
 	followingRepo := NewFollowingRepository(testDB)
@@ -2526,14 +2524,15 @@ func TestNoteRepository_ListMentions_VisibilityPushDown(t *testing.T) {
 		return out
 	}
 
-	// #2106 N27: follow なし / visibleUserIds 非対象でも、mention されていれば
-	// followers / specified note を read できる (upstream の mentions cross-visibility)。
+	// #2106 N27: follow していなくても、mention されていれば followers note は
+	// read できる。specified は宛先 (visibleUserIds) だけで決まり、本文で mention
+	// されただけでは見えない (core/note.CanSeeNoteFunc と同じ)。
 	out, err := repo.ListMentions(victim.ID, "", false, 50, "", "", false)
 	require.NoError(t, err)
-	assert.Equal(t, []string{"n_lm_fol", "n_lm_pub", "n_lm_spec"}, idsOf(out),
-		"mention されていれば followers/specified も read 経路では可視")
+	assert.Equal(t, []string{"n_lm_fol", "n_lm_pub"}, idsOf(out),
+		"mention されていれば followers は見えるが、宛先でない specified は見えない")
 
-	// follow しても visibleUserIds に追加しても結果は不変 (既に mention で可視)。
+	// 宛先に足すと specified も見える。follow しても followers の結果は変わらない。
 	f := &model.Following{ID: "fl_lm_1", FollowerID: victim.ID, FolloweeID: author.ID}
 	require.NoError(t, followingRepo.Create(f))
 	defer testDB.Exec(`DELETE FROM "following" WHERE id = ?`, f.ID)

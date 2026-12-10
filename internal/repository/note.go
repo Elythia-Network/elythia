@@ -2225,34 +2225,15 @@ func (r *noteRepository) ListByUserList(listID string, limit int, sinceID, until
 		Where(`"note"."channelId" IS NULL`)
 	// visibility push-down: handler の post-fetch FilterVisible を SQL へ移し、
 	// LIMIT 前に絞ることで under-fill と followers 判定 N+1 を解消する (#1452)。
-	// 条件は FilterVisible (= CanSeeNote) と等価: public/home は常時、followers は
-	// viewer が author 本人か follow 済みのときだけ。specified は list timeline には
-	// 含めない既存挙動を維持する (DM 非表示 / upstream 準拠)。
+	// 条件は FilterVisible (= CanSeeNote) と等価。
 	// 内側からは LATERAL で外側の user_list_membership m が見えるので、note 側の列は
 	// "note". で修飾しておく (修飾しない列も内側の note に先に解決されるが、読み手が
 	// 取り違えないため)。
-	if viewerID == "" {
-		q = q.Where(`"note"."visibility" IN ('public','home')`)
-	} else {
-		// upstream generateVisibilityQuery と同じ構造にする。
-		//   public / home は常時
-		//   自分の投稿
-		//   自分宛て (visibleUserIds / mentions に自分が含まれる)
-		//   followers 投稿で自分がフォロワー、または自分の投稿への返信
-		//
-		// 「自分宛て」は visibility を問わない。specified (DM) でも宛先に自分が
-		// 入っていればリスト TL に出る。以前は specified を一律 drop していたが、
-		// upstream にそのような特別扱いは無く、自分宛ての DM が欠落していた。
-		q = q.Where(
-			`("note"."visibility" IN ('public','home') `+
-				`OR "note"."userId" = ? `+
-				`OR ? = ANY("note"."visibleUserIds") `+
-				`OR ? = ANY("note"."mentions") `+
-				`OR ("note"."visibility" = 'followers' AND ("note"."userId" IN (`+
-				`SELECT f."followeeId" FROM "following" f WHERE f."followerId" = ?) `+
-				`OR "note"."replyUserId" = ?)))`,
-			viewerID, viewerID, viewerID, viewerID, viewerID)
-	}
+	// 可視性は他の一覧と同じ条件 (noteVisibleToSQL)。specified (DM) でも宛先に
+	// 自分が入っていればリスト TL に出る。以前は specified を一律 drop していたが、
+	// upstream にそのような特別扱いは無く、自分宛ての DM が欠落していた。
+	visCond, visArgs := noteVisibleToSQL(`"note".`, viewerID)
+	q = q.Where(visCond, visArgs...)
 	// reply 内包: user_list_membership.withReplies を尊重して返信を出し分ける
 	// (#1496, upstream user-list-timeline getFromDb と一致)。返信でない / 自己への
 	// 返信 / viewer 宛ての返信 / メンバーが withReplies=ON のときだけ返信を含め、

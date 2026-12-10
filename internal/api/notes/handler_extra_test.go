@@ -627,15 +627,17 @@ func TestMentions_FollowersMentionedNonFollowerIncluded(t *testing.T) {
 	assert.True(t, ids["m_fol"], "mention されていれば非 follower でも followers note が read 経路で見える")
 }
 
-// #2106 N27: visibleUserIds 非対象でも mention されていれば specified note は read 経路で
-// 見える (mentions cross-visibility、#1441 の read-side 除外を revert)。
-func TestMentions_SpecifiedMentionedIncluded(t *testing.T) {
+// A specified note is listed only to its recipients (visibleUserIds). Being
+// mentioned in its text does not make it visible (core/note.CanSeeNoteFunc).
+func TestMentions_SpecifiedOnlyForRecipients(t *testing.T) {
 	h, noteRepo, _ := newExtraHandler(t)
 	// mentions に victim を含むが visibleUserIds は other のみ。
 	noteRepo.Notes["m_spec"] = &model.Note{ID: "m_spec", UserID: "author", Mentions: []string{"victim"}, Visibility: "specified", VisibleUserIDs: []string{"other"}, User: &model.User{ID: "author"}}
+	noteRepo.Notes["m_dm"] = &model.Note{ID: "m_dm", UserID: "author", Mentions: []string{"victim"}, Visibility: "specified", VisibleUserIDs: []string{"victim"}, User: &model.User{ID: "author"}}
 
 	ids := mentionIDs(t, postExtra(h.Mentions, `{"visibility":"specified"}`, &model.User{ID: "victim"}))
-	assert.True(t, ids["m_spec"], "mention されていれば visibleUserIds 非対象でも specified note が見える")
+	assert.False(t, ids["m_spec"], "a specified note is not listed to a user who is only mentioned")
+	assert.True(t, ids["m_dm"], "a specified note is listed to its recipient")
 }
 
 // #1451: 未指定 (default) は upstream TS と同じく全種別を返す。public mention に
