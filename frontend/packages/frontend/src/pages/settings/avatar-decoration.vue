@@ -23,6 +23,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 						:offsetX="avatarDecoration.offsetX"
 						:offsetY="avatarDecoration.offsetY"
 						:scale="entryScale(avatarDecoration)"
+						:opacity="entryOpacity(avatarDecoration)"
 						:active="true"
 						@click="openAttachedDecoration(i)"
 					/>
@@ -130,6 +131,15 @@ function entryScale(entry: unknown): number | undefined {
 	return typeof scale === 'number' ? scale : undefined;
 }
 
+/**
+ * `avatarDecorations` の要素に載る不透明度 (#4262)。省略で 1。
+ * autogen 型に無いのでキャストで読む。
+ */
+function entryOpacity(entry: unknown): number | undefined {
+	const opacity = (entry as { opacity?: unknown }).opacity;
+	return typeof opacity === 'number' ? opacity : undefined;
+}
+
 /** 装着中のうち絵文字由来の件数。policy を失ったときの注意書きに使う。 */
 const wornEmojiCount = computed(() => $i.avatarDecorations.filter(d => entryEmojiName(d) != null).length);
 
@@ -176,7 +186,7 @@ async function openDecoration(avatarDecoration: DecorationLike, index?: number, 
 	// **絵文字由来は `emojiName` だけを送る** (#2975)。backend は指定があると
 	// `id` を読まないので、装着済みの行から来た古い id を持ち回っても混ざらない。
 	// `id` / `url` を残すのは、保存の応答を待たずに手元の $i を描き替えるため。
-	const buildEntry = (payload: { angle: number; flipH: boolean; offsetX: number; offsetY: number; scale: number }) => ({
+	const buildEntry = (payload: { angle: number; flipH: boolean; offsetX: number; offsetY: number; scale: number; opacity: number }) => ({
 		id: avatarDecoration.id,
 		url: avatarDecoration.url,
 		angle: payload.angle,
@@ -184,6 +194,7 @@ async function openDecoration(avatarDecoration: DecorationLike, index?: number, 
 		offsetX: payload.offsetX,
 		offsetY: payload.offsetY,
 		scale: payload.scale,
+		opacity: payload.opacity,
 		...(emojiName != null ? { emojiName } : {}),
 	});
 

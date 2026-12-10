@@ -302,3 +302,23 @@ func TestPackUserLite_Decoration_ScaleOmittedWhenDefault(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotContains(t, string(raw), "scale")
 }
+
+// --- 不透明度 (cheripia と同じ opacity、#4262) ---
+
+// 1 以外は出し、既定 (無い / 1) では出さない。scale と同じ扱い。
+func TestPackUserLite_Decoration_Opacity(t *testing.T) {
+	t.Cleanup(func() { SetAvatarDecorationLookup(nil) })
+	SetAvatarDecorationLookup(&stubDecoLookup{urls: map[string]string{"dec1": "u", "dec2": "u", "dec3": "u"}})
+
+	u := &model.User{
+		ID:                "u1",
+		Username:          "alice",
+		AvatarDecorations: datatypes.JSON([]byte(`[{"id":"dec1","opacity":0.4},{"id":"dec2"},{"id":"dec3","opacity":1}]`)),
+	}
+	out := currentPacker().PackUserLite(u)
+	require.Len(t, out.AvatarDecorations, 3)
+	require.NotNil(t, out.AvatarDecorations[0].Opacity)
+	assert.Equal(t, 0.4, *out.AvatarDecorations[0].Opacity)
+	assert.Nil(t, out.AvatarDecorations[1].Opacity)
+	assert.Nil(t, out.AvatarDecorations[2].Opacity)
+}

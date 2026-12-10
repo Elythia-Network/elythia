@@ -33,6 +33,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 				rotate: getDecorationAngle(decoration),
 				scale: getDecorationScale(decoration),
 				translate: getDecorationOffset(decoration),
+				opacity: getDecorationOpacity(decoration),
 			}"
 			alt=""
 			draggable="false"
@@ -56,10 +57,10 @@ import { prefer } from '@/preferences.js';
 const animation = ref(prefer.s.animation);
 const squareAvatars = ref(prefer.s.squareAvatars);
 
-// `scale` は mk-go 独自の additive field (#2975)。misskey-js の autogen 型は
-// openapi から再生成されるので足しても次の生成で消える。ここで交差型として
-// 足し、**省略を許す** (無ければ 1 = upstream と同じ大きさ)。
-type MkGoDecorationExtras = { scale?: number; };
+// `scale` (#2975) と `opacity` (#4262) は Elythia 独自の additive field。
+// misskey-js の autogen 型は openapi から再生成されるので足しても次の生成で
+// 消える。ここで交差型として足し、**省略を許す** (どちらも無ければ 1)。
+type MkGoDecorationExtras = { scale?: number; opacity?: number; };
 type Decoration = Misskey.entities.UserDetailed['avatarDecorations'][number] & MkGoDecorationExtras;
 type DecorationEditorDecoration = Omit<Misskey.entities.UserDetailed['avatarDecorations'][number], 'id'> & MkGoDecorationExtras & { blink?: boolean; };
 
@@ -113,9 +114,8 @@ function getDecorationAngle(decoration: Decoration | DecorationEditorDecoration)
 function getDecorationScale(decoration: Decoration | DecorationEditorDecoration) {
 	// **無ければ 1** — upstream と同じ大きさになる。
 	//
-	// `.decoration` は `top:-50%; left:-50%; width:200%` でアバターの 2 倍の枠に
-	// 描くので、余白を持たないカスタム絵文字は既定だとアイコンを覆ってしまう。
-	// backend は 1 を超える値を弾くため、ここでの結果も拡大にはならない。
+	// `.decoration` はアバターの 2 倍の枠に描くので、余白を持たないカスタム絵文字は
+	// 既定だとアイコンを覆ってしまう。backend が受け付ける範囲は 0.1〜1.5 (#4262)。
 	const size = typeof decoration.scale === 'number' && decoration.scale > 0 ? decoration.scale : 1;
 	const scaleX = decoration.flipH ? -size : size;
 	return scaleX === 1 && size === 1 ? undefined : `${scaleX} ${size}`;
@@ -125,6 +125,12 @@ function getDecorationOffset(decoration: Decoration | DecorationEditorDecoration
 	const offsetX = decoration.offsetX ?? 0;
 	const offsetY = decoration.offsetY ?? 0;
 	return offsetX === 0 && offsetY === 0 ? undefined : `${offsetX * 100}% ${offsetY * 100}%`;
+}
+
+function getDecorationOpacity(decoration: Decoration | DecorationEditorDecoration) {
+	// **無ければ 1** (#4262)。1 のときは style を付けない。
+	const opacity = typeof decoration.opacity === 'number' ? decoration.opacity : 1;
+	return opacity === 1 ? undefined : opacity;
 }
 
 function getDecorationIsBrink(decoration: Decoration | DecorationEditorDecoration) {

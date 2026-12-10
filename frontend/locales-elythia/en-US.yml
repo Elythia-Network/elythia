@@ -678,6 +678,7 @@ _mkgoNotification:
   abuseReportModeratorOnly: "Report notifications only reach users with moderator rights and the initial user. Turning them off in a role without those rights changes nothing."
 _mkgoAvatarDecoration:
   size: "Size"
+  opacity: "Opacity"
   chooseEmoji: "Pick an emoji"
   emojiCaption: "Wear this server's custom emoji on top of your avatar. They share the same slot count as the decorations registered by the administrator."
   customEmojiOnly: "Pick a custom emoji. Unicode emoji cannot be worn."
