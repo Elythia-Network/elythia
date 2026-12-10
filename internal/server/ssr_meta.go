@@ -546,7 +546,8 @@ func (h *ssrMetaHandler) summaryMap(note *model.Note, hydrate bool) map[string]a
 // REST の embed gate は設定が不明なら作者の設定を見ないが、SSR はクローラに
 // 渡る経路なので fail closed にする。
 func embedHiddenFromVisitor(note *model.Note, createdAtMs, nowMs int64) bool {
-	if note.User == nil {
+	// 退会したローカルの利用者のノートは、引用・返信の要約にも出さない (#4385)。
+	if note.User == nil || notesfilter.IsDeletedLocalAuthor(note.User) {
 		return true
 	}
 	return corenote.HideEmbedDecision(nil, corenote.FactsFromModel(note, createdAtMs), nil, nowMs)
@@ -977,6 +978,11 @@ func (h *ssrMetaHandler) GalleryPage(c *echo.Context) error {
 	author := post.User
 	if author == nil {
 		author = h.userByID(post.UserID)
+	}
+	// 退会したローカルの利用者の投稿は、gallery/posts/show と同じく無いものとして
+	// 扱い、題名・説明・画像・作者を出さない (#4385)。
+	if notesfilter.IsDeletedLocalAuthor(author) {
+		return h.renderPlain(c)
 	}
 	og := propertyTag("og:type", "article") +
 		propertyTag("og:title", post.Title)
