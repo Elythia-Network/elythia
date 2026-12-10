@@ -222,6 +222,14 @@ SPDX-License-Identifier: AGPL-3.0-only
 			<XRelatedAccounts :userId="user.id"/>
 		</div>
 
+		<!--
+			Elythia: ブロックされていても利用者の公開・ホームの投稿を調べる (#3424)。
+			このページ自体がモデレーター以上のものなので、タブに別の条件は付けない。
+		-->
+		<div v-else-if="tab === 'notes'" class="_gaps_m">
+			<XNotes :userId="user.id"/>
+		</div>
+
 		<div v-else-if="tab === 'chart'" class="_gaps_m">
 			<div class="cmhjzshm">
 				<div class="selects">
@@ -276,6 +284,7 @@ import { ensureSignin, iAmAdmin, iAmModerator } from '@/i.js';
 import { instance } from '@/instance.js';
 import XEmojiApplications from '@/pages/admin-user.emoji-applications.vue';
 import XRelatedAccounts from '@/pages/admin-user.related-accounts.vue';
+import XNotes from '@/pages/admin-user.notes.vue';
 import MkRolePreview from '@/components/MkRolePreview.vue';
 import MkPagination from '@/components/MkPagination.vue';
 import { Paginator } from '@/utility/paginator.js';
@@ -633,6 +642,12 @@ const headerTabs = computed(() => isSystem.value ? [{
 	key: 'drive',
 	title: i18n.ts.drive,
 	icon: 'ti ti-cloud',
+}, {
+	// Elythia: 調査用の投稿の一覧 (#3424)
+	key: 'notes',
+	title: i18n.ts._mkgoAdminUserNotes.tab,
+	icon: 'ti ti-pencil',
+	testId: 'admin-user-tab-notes',
 }, ...(canSeeRelatedAccounts.value ? [{
 	// mk-go: 同じ IP を使ったローカルアカウントの候補 (#3105)
 	key: 'relatedAccounts',
