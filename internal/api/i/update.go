@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/elythia-network/elythia/internal/api/apierr"
 	"github.com/elythia-network/elythia/internal/api/jsnum"
@@ -661,6 +662,13 @@ func (h *Handler) Update(c *echo.Context) error {
 			// `json.RawMessage` の一覧とは経路が違うので、手で持つ一覧からは
 			// 漏れていた (敵対的レビューで実測)。
 			if !colfit.Storable(f.Name) || !colfit.Storable(f.Value) {
+				return apierr.JSONInvalidParam(c)
+			}
+			// 名前は 256 文字、値は 1500 文字まで (本家と同じく code point で数える)。
+			// 補足情報の絵文字は利用者の絵文字の列に集めて描画のたびに使うので、長さを
+			// 縛らないと 1 人の利用者で大量の絵文字を持てる。
+			if utf8.RuneCountInString(f.Name) > model.ProfileFieldNameMaxLength ||
+				utf8.RuneCountInString(f.Value) > model.ProfileFieldValueMaxLength {
 				return apierr.JSONInvalidParam(c)
 			}
 			items[i] = user.FieldItem{Name: f.Name, Value: f.Value}

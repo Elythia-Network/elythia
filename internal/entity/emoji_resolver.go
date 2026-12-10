@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/elythia-network/elythia/internal/misc/remoteurl"
+	"github.com/elythia-network/elythia/internal/misc/strlimit"
 	"github.com/elythia-network/elythia/internal/model"
 )
 
@@ -125,8 +126,9 @@ func NewEmojiResolver(lookup EmojiLookup, notes []*model.Note) *EmojiResolver {
 		}
 		addNames(n.Emojis, n.UserHost)
 		// ローカルの利用者の絵文字は解決しない (PopulateUserEmojis 参照) ので引かない。
+		// 上限の前に取り込んだ行もあるので、先頭の MaxUserEmojis 件だけを引く。
 		if n.User != nil && n.User.Host != nil {
-			addNames(n.User.Emojis, n.User.Host)
+			addNames(strlimit.UniqueFirst(n.User.Emojis, model.MaxUserEmojis), n.User.Host)
 		}
 		// note.Reactions の JSON キーから custom emoji を抽出して
 		// host 別 batch fetch のリストに追加する (#459)。reaction 元の
@@ -292,8 +294,9 @@ func (r *EmojiResolver) PopulateUserEmojis(user *model.User, lite *UserLite) {
 		return
 	}
 	host := *user.Host
-	emojis := make(map[string]string, len(user.Emojis))
-	for _, name := range user.Emojis {
+	names := strlimit.UniqueFirst(user.Emojis, model.MaxUserEmojis)
+	emojis := make(map[string]string, len(names))
+	for _, name := range names {
 		if url, ok := r.cache[name+"@"+host]; ok {
 			emojis[name] = url
 		}

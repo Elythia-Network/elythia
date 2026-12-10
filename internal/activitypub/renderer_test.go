@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -1340,6 +1341,9 @@ func TestRenderer_RenderNote_HashtagTag(t *testing.T) {
 // stubEmojiResolver returns a fixed emoji.
 type stubEmojiResolver struct {
 	emojis map[string]*model.Emoji
+	// batchCalls and lastNames record the batched lookups.
+	batchCalls int
+	lastNames  []string
 }
 
 func (s *stubEmojiResolver) FindByNameAndHost(name string, _ *string) (*model.Emoji, error) {
@@ -1348,6 +1352,18 @@ func (s *stubEmojiResolver) FindByNameAndHost(name string, _ *string) (*model.Em
 		return nil, errors.New("not found")
 	}
 	return e, nil
+}
+
+func (s *stubEmojiResolver) FindManyByNamesAndHost(names []string, _ *string) ([]*model.Emoji, error) {
+	s.batchCalls++
+	s.lastNames = append([]string(nil), names...)
+	out := make([]*model.Emoji, 0, len(names))
+	for _, name := range names {
+		if e, ok := s.emojis[name]; ok {
+			out = append(out, e)
+		}
+	}
+	return out, nil
 }
 
 func TestRenderer_RenderNote_EmojiTag(t *testing.T) {
@@ -1703,4 +1719,42 @@ func TestURLBuilder_LocalURIHelpers(t *testing.T) {
 		assert.False(t, empty.IsLocalURI("https://example.com/users/a"))
 		assert.Empty(t, empty.LocalUserIDFromURI("https://example.com/users/a"))
 	})
+}
+
+// A Person carries at most model.MaxUserEmojis emoji tags, without
+// duplicates, looked up in one batch. A note is not capped.
+func TestRenderer_EmojiTagsBatchedAndCapped(t *testing.T) {
+	emojis := map[string]*model.Emoji{}
+	var names model.StringArray
+	for i := 0; i < model.MaxUserEmojis+30; i++ {
+		name := fmt.Sprintf("e%d", i)
+		emojis[name] = &model.Emoji{Name: name, PublicURL: "https://local.example/emoji/" + name + ".png"}
+		names = append(names, name, name)
+	}
+	stub := &stubEmojiResolver{emojis: emojis}
+	r := newRenderer()
+	r.SetEmojiResolver(stub)
+
+	p := r.RenderPerson(&model.User{ID: "u1", Username: "alice", Emojis: names}, nil, "", nil)
+	assert.Equal(t, 1, stub.batchCalls, "one batched lookup")
+	assert.Len(t, stub.lastNames, model.MaxUserEmojis)
+	var tags int
+	for _, tag := range p.Tag {
+		if _, ok := tag.(EmojiTag); ok {
+			tags++
+		}
+	}
+	assert.Equal(t, model.MaxUserEmojis, tags)
+
+	stub.batchCalls = 0
+	n := &model.Note{ID: "n1", UserID: "u1", Visibility: model.NoteVisibilityPublic, Emojis: names}
+	out := r.RenderNote(n, newIDGen(t))
+	assert.Equal(t, 1, stub.batchCalls)
+	tags = 0
+	for _, tag := range out.Tag {
+		if _, ok := tag.(EmojiTag); ok {
+			tags++
+		}
+	}
+	assert.Equal(t, model.MaxUserEmojis+30, tags, "a note is not capped")
 }

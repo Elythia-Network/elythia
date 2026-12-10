@@ -26,6 +26,7 @@ import (
 	"github.com/elythia-network/elythia/internal/entity"
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/misc/remoteurl"
+	"github.com/elythia-network/elythia/internal/misc/strlimit"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/elythia-network/elythia/internal/server/middleware"
@@ -393,7 +394,8 @@ func (h *Handler) populateUserEmojis(u *model.User, lite *entity.UserLite) {
 	if h.emojiRepo == nil || u == nil || lite == nil || len(u.Emojis) == 0 || u.Host == nil {
 		return
 	}
-	emojis, err := h.emojiRepo.FindManyByNamesAndHost(u.Emojis, u.Host)
+	// 上限の前に取り込んだ行もあるので、先頭の MaxUserEmojis 件だけを引く。
+	emojis, err := h.emojiRepo.FindManyByNamesAndHost(strlimit.UniqueFirst(u.Emojis, model.MaxUserEmojis), u.Host)
 	if err != nil || len(emojis) == 0 {
 		return
 	}

@@ -12,6 +12,7 @@ import (
 	"github.com/elythia-network/elythia/internal/misc/hashtag"
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/misc/idnhost"
+	"github.com/elythia-network/elythia/internal/misc/strlimit"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/elythia-network/mfm"
@@ -927,13 +928,16 @@ func (s *Service) profileEmojis(userID string, existing *model.User, in UpdateIn
 		emojis = append(emojis, mfm.ExtractCustomEmojis(mfm.Parse(*description))...)
 	}
 	for _, f := range fields {
-		emojis = append(emojis, mfm.ExtractCustomEmojis(mfm.ParseSimple(f.Name))...)
-		emojis = append(emojis, mfm.ExtractCustomEmojis(mfm.ParseSimple(f.Value))...)
+		// 上限の前に保存された補足情報は、上限を超える部分を読まない。
+		emojis = append(emojis, mfm.ExtractCustomEmojis(mfm.ParseSimple(strlimit.Runes(f.Name, model.ProfileFieldNameMaxLength)))...)
+		emojis = append(emojis, mfm.ExtractCustomEmojis(mfm.ParseSimple(strlimit.Runes(f.Value, model.ProfileFieldValueMaxLength)))...)
 	}
 	if followedMessage != nil {
 		emojis = append(emojis, mfm.ExtractCustomEmojis(mfm.Parse(*followedMessage))...)
 	}
-	return emojis, nil
+	// この列は Person の tag と、利用者の描画のたびに使う。重複と件数を縛らないと、
+	// 1 人で大量の名前を持てる。
+	return strlimit.UniqueFirst(emojis, model.MaxUserEmojis), nil
 }
 
 // applyMediaUpdate writes prefix+"Id" / prefix+"Url" / prefix+"Blurhash"

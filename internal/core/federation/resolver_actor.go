@@ -14,6 +14,7 @@ import (
 	"github.com/elythia-network/elythia/internal/misc/colfit"
 	"github.com/elythia-network/elythia/internal/misc/hashtag"
 	"github.com/elythia-network/elythia/internal/misc/remoteurl"
+	"github.com/elythia-network/elythia/internal/misc/strlimit"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
 	"gorm.io/datatypes"
@@ -599,9 +600,14 @@ func validRemoteUsername(name string) bool {
 // fields の件数も upstream の analyzeAttachments には上限が無い。ローカルの
 // i/update は maxItems: 16 なので、リモートも同じ上限に揃える。上限が無いと
 // 任意件数を送り込める。
+//
+// 補足情報の名前と値は、ローカルの i/update と同じ長さ (256 / 1500 文字) で切る。
+// 値は HTML を MFM へ変換する前に、元の HTML も 8192 文字で切る (変換の手間を
+// 入力の長さで縛る。本家と同じ値)。
 const (
-	maxRemoteLocationLen = 128
-	maxRemoteFields      = 16
+	maxRemoteLocationLen       = 128
+	maxRemoteFields            = 16
+	maxRemoteFieldValueHTMLLen = 8192
 )
 
 // sanitizeRemoteText strips NUL bytes from a remote-supplied string.
@@ -720,10 +726,10 @@ func extractRemoteFields(attachments []any) datatypes.JSON {
 		if !nameOK || !valueOK {
 			continue
 		}
-		name = strings.TrimSpace(sanitizeRemoteText(name))
+		name = strlimit.Runes(strings.TrimSpace(sanitizeRemoteText(name)), model.ProfileFieldNameMaxLength)
 		// FromHTML は末尾で TrimSpace 済み。NUL も FromHTML の読み取り (htmlstream) が
 		// 落とすが、経路の前提に依存しないよう明示的に落とす。
-		value = mfm.FromHTML(sanitizeRemoteText(value))
+		value = strlimit.Runes(mfm.FromHTML(strlimit.Runes(sanitizeRemoteText(value), maxRemoteFieldValueHTMLLen)), model.ProfileFieldValueMaxLength)
 		if name == "" || value == "" {
 			continue
 		}

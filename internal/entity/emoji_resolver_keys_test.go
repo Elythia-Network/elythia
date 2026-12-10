@@ -2,6 +2,7 @@ package entity
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/elythia-network/elythia/internal/model"
@@ -88,4 +89,26 @@ func TestNewEmojiResolver_KeyLookupNotCalledWithoutEmojis(t *testing.T) {
 	lookup := &keyedEmojiLookup{}
 	NewEmojiResolver(lookup, []*model.Note{{ID: "n1"}})
 	assert.Empty(t, lookup.keyCalls)
+}
+
+// A remote user saved with more than model.MaxUserEmojis emoji names is
+// resolved only for the first ones, without duplicates.
+func TestNewEmojiResolver_LimitsUserEmojisOfOldRows(t *testing.T) {
+	host := "alpha.example"
+	var names model.StringArray
+	for i := 0; i < model.MaxUserEmojis+40; i++ {
+		names = append(names, fmt.Sprintf("e%d", i), fmt.Sprintf("e%d", i))
+	}
+	lookup := &keyedEmojiLookup{}
+	NewEmojiResolver(lookup, []*model.Note{{ID: "n1", User: &model.User{Host: &host, Emojis: names}}})
+	require.Len(t, lookup.keyCalls, 1)
+	assert.Len(t, lookup.keyCalls[0], model.MaxUserEmojis)
+
+	r := &EmojiResolver{cache: map[string]string{}}
+	for i := 0; i < model.MaxUserEmojis+40; i++ {
+		r.cache[fmt.Sprintf("e%d@%s", i, host)] = "https://alpha.example/e.png"
+	}
+	lite := &UserLite{}
+	r.PopulateUserEmojis(&model.User{Host: &host, Emojis: names}, lite)
+	assert.Len(t, lite.Emojis, model.MaxUserEmojis)
 }

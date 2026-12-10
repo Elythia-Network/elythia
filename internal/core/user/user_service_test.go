@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/elythia-network/elythia/internal/core/federation"
@@ -14,6 +15,7 @@ import (
 	"github.com/elythia-network/elythia/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/datatypes"
 )
 
 func newFullSvc(t *testing.T) (*user.Service, *testutil.MockUserRepository, *testutil.MockNoteRepository, *testutil.MockUserNotePiningRepository) {
@@ -1664,8 +1666,42 @@ func TestService_UpdateProfile_WritesEmojis(t *testing.T) {
 		FollowedMessage: ptr(ptr("thanks :wave:")),
 	})
 	require.NoError(t, err)
-	// 項目ごとに重複を除き、項目をまたいでは除かない (本家と同じ)。
-	assert.Equal(t, []string{"cat", "dog", "cat", "key", "val", "wave"}, []string(repo.Users["u1"].Emojis))
+	// 項目をまたいでも重複を除き、初めに出た順に並べる。
+	assert.Equal(t, []string{"cat", "dog", "key", "val", "wave"}, []string(repo.Users["u1"].Emojis))
+}
+
+// user.emojis holds at most model.MaxUserEmojis names, in the order they
+// first appear.
+func TestService_UpdateProfile_EmojisAreLimited(t *testing.T) {
+	svc, repo, _, _ := newFullSvc(t)
+	repo.Users["u1"] = &model.User{ID: "u1", Username: "alice"}
+	var b strings.Builder
+	for i := 0; i < model.MaxUserEmojis+20; i++ {
+		fmt.Fprintf(&b, ":e%d: ", i)
+	}
+	_, err := svc.UpdateProfile("u1", user.UpdateInput{Description: ptr(ptr(b.String())), Name: ptr(ptr(":e0: :e1:"))})
+	require.NoError(t, err)
+	got := []string(repo.Users["u1"].Emojis)
+	require.Len(t, got, model.MaxUserEmojis)
+	assert.Equal(t, "e0", got[0])
+	assert.Equal(t, "e1", got[1])
+	assert.Equal(t, fmt.Sprintf("e%d", model.MaxUserEmojis-1), got[len(got)-1])
+}
+
+// Profile fields saved before the length limits are read only up to the
+// limits when their emojis are collected.
+func TestService_UpdateProfile_EmojisOfLongStoredFields(t *testing.T) {
+	svc, repo, _, _ := newFullSvc(t)
+	repo.Users["u1"] = &model.User{ID: "u1", Username: "alice"}
+	name := strings.Repeat("x", model.ProfileFieldNameMaxLength-11) + " :inname: :outname:"
+	value := strings.Repeat("あ", model.ProfileFieldValueMaxLength-7) + ":inval: :outval:"
+	raw, err := json.Marshal([]user.FieldItem{{Name: name, Value: value}})
+	require.NoError(t, err)
+	repo.Profiles["u1"] = &model.UserProfile{UserID: "u1", Fields: datatypes.JSON(raw)}
+
+	_, err = svc.UpdateProfile("u1", user.UpdateInput{Name: ptr(ptr("plain"))})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"inname", "inval"}, []string(repo.Users["u1"].Emojis))
 }
 
 // 名前と補足情報は parseSimple、プロフィールとフォローされたときのメッセージは
