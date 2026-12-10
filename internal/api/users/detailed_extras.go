@@ -3,6 +3,7 @@ package users
 import (
 	"context"
 
+	"github.com/elythia-network/elythia/internal/api/notehide"
 	"github.com/elythia-network/elythia/internal/core/notesfilter"
 	"github.com/elythia-network/elythia/internal/core/userpack"
 	"github.com/elythia-network/elythia/internal/entity"
@@ -212,6 +213,18 @@ func (h *Handler) fillPinnedNotes(ctx context.Context, viewer *model.User, targe
 	notes = notesfilter.FilterVisible(viewer, notes, h.followingRepo)
 	entities := h.entityPacker.PackNotes(ctx, notes, h.idGen, h.instanceLookup(), h.emojiLookup(), h.reactionReader())
 	h.fieldRes.Apply(entities, viewer)
+	// 引用元・返信先が退会したローカルの利用者のノートなら、notes/show と同じく
+	// モデレーター以外には本文を伏せる (#4385)。ピン留めは対象の利用者のノートなので
+	// 落とさない。
+	if !h.isModerator(viewer) {
+		modelByID := make(map[string]*model.Note, len(notes))
+		for _, n := range notes {
+			modelByID[n.ID] = n
+		}
+		for i := range entities {
+			notehide.HideDeletedLocalEmbeds(modelByID[entities[i].ID], &entities[i])
+		}
+	}
 	byID := make(map[string]entity.NoteEntity, len(entities))
 	for _, e := range entities {
 		byID[e.ID] = e

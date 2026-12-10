@@ -3,6 +3,7 @@ package notes
 import (
 	"encoding/json"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -242,4 +243,73 @@ func TestFavoritesCreate_DeletedLocalAuthor(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Contains(t, rec.Body.String(), "6dd26674-e060-4816-909a-45ba3f4da458")
 	assert.Empty(t, favRepo.Favorites)
+}
+
+// An ancestor's embedded reply target is blanked when its author is a local
+// user who deleted their account, as notes/show does (#4385). A deleted user A
+// is replied to by B, and B by C; asking for C's conversation must not carry
+// A's text inside B's reply.
+func TestConversation_HidesEmbedOfDeletedLocalAuthor(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		viewer     *model.User
+		wantHidden bool
+	}{
+		{"anonymous", nil, true},
+		{"moderator", &model.User{ID: "mod"}, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h, repo := newTestHandler(t)
+			h.SetModeratorChecker(moderatorSet{"mod": true})
+			a := seedDeletedAuthorNote(repo, "a")
+			text := "retained text"
+			a.Text = &text
+			b := seedPublicNote(repo, "b")
+			b.ReplyID = &a.ID
+			b.Reply = a
+			cNote := seedPublicNote(repo, "c")
+			cNote.ReplyID = &b.ID
+			cNote.Reply = b
+
+			c, rec := newJSONRequest(t, "/api/notes/conversation", `{"noteId":"c"}`)
+			if tt.viewer != nil {
+				setAuthUser(c, tt.viewer)
+			}
+			require.NoError(t, h.Conversation(c))
+			require.Equal(t, http.StatusOK, rec.Code)
+			var resp []map[string]any
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+			var bResp map[string]any
+			for _, n := range resp {
+				if n["id"] == "b" {
+					bResp = n
+				}
+			}
+			require.NotNil(t, bResp, "the active ancestor is listed")
+			embed, ok := bResp["reply"].(map[string]any)
+			require.True(t, ok, "the reply embed is present")
+			assert.Equal(t, tt.wantHidden, embed["isHidden"] == true)
+			assert.Equal(t, !tt.wantHidden, strings.Contains(rec.Body.String(), "retained text"))
+		})
+	}
+}
+
+// Starting the conversation from a deleted local author's note answers as for
+// a missing note, except to moderators.
+func TestConversation_DeletedLocalAuthorStartIsNotFound(t *testing.T) {
+	h, repo := newTestHandler(t)
+	h.SetModeratorChecker(moderatorSet{"mod": true})
+	parent := seedPublicNote(repo, "parent")
+	gone := seedDeletedAuthorNote(repo, "gone")
+	gone.ReplyID = &parent.ID
+
+	c, rec := newJSONRequest(t, "/api/notes/conversation", `{"noteId":"gone"}`)
+	require.NoError(t, h.Conversation(c))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "e1035875-9551-45ec-afa8-1ded1fcb53c8")
+
+	c, rec = newJSONRequest(t, "/api/notes/conversation", `{"noteId":"gone"}`)
+	setAuthUser(c, &model.User{ID: "mod"})
+	require.NoError(t, h.Conversation(c))
+	assert.Equal(t, http.StatusOK, rec.Code)
 }

@@ -884,7 +884,7 @@ func (h *Handler) show(ctx context.Context, viewer *model.User, noteID string) (
 		entity.HideNoteEntity(&s[0])
 	}
 	if !viewerIsMod {
-		hideDeletedLocalEmbeds(n, &s[0])
+		notehide.HideDeletedLocalEmbeds(n, &s[0])
 	}
 	return s[0], showOK
 }
@@ -893,21 +893,6 @@ func (h *Handler) show(ctx context.Context, viewer *model.User, noteID string) (
 // deleted their account. Anonymous viewers and an unwired checker are not.
 func (h *Handler) viewerIsModerator(viewer *model.User) bool {
 	return viewer != nil && h.moderatorChecker != nil && h.moderatorChecker.IsModerator(viewer.ID)
-}
-
-// hideDeletedLocalEmbeds blanks the reply and renote embeds of packed whose
-// author is a local user who deleted their account. n is the note packed was
-// built from.
-//
-// 埋め込み先のノートを残したまま本文だけ伏せる。退会していない人の引用や返信まで
-// 無いものとして扱うと、その人のノートが見えなくなる。
-func hideDeletedLocalEmbeds(n *model.Note, packed *entity.NoteEntity) {
-	if n.Reply != nil && packed.Reply != nil && notesfilter.IsDeletedLocalAuthor(n.Reply.User) {
-		entity.HideNoteEntity(packed.Reply)
-	}
-	if n.Renote != nil && packed.Renote != nil && notesfilter.IsDeletedLocalAuthor(n.Renote.User) {
-		entity.HideNoteEntity(packed.Renote)
-	}
 }
 
 func (h *Handler) isCurrentlyPinned(n *model.Note) bool {
@@ -1434,6 +1419,18 @@ func (h *Handler) Conversation(c *echo.Context) error {
 	if h.visitorHidesAll(viewer) {
 		return c.JSON(http.StatusOK, []any{})
 	}
+	viewerIsMod := h.viewerIsModerator(viewer)
+	// 起点が退会したローカルの利用者のノートなら、無いノートと同じに扱う (#4385)。
+	// 200 で返すと、ノートが残っていることが分かる。
+	if !viewerIsMod {
+		start, ferr := h.noteRepo.FindByIDWithUser(req.NoteID)
+		if ferr != nil && !repository.IsNotFound(ferr) {
+			return apierr.JSONInternalError(c)
+		}
+		if start != nil && notesfilter.IsDeletedLocalAuthor(start.User) {
+			return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_NOTE", "No such note.", "e1035875-9551-45ec-afa8-1ded1fcb53c8"))
+		}
+	}
 	notes, err := h.queryService.Conversation(viewer, req.NoteID, limit, int(req.Offset))
 	if err != nil {
 		// **DB 障害を not-found に丸めない** (#2799)。`Conversation` は #2799 で
@@ -1447,8 +1444,9 @@ func (h *Handler) Conversation(c *echo.Context) error {
 	// 非可視 note を hideNote stub する (upstream packMany(_, me) の hideNote 挙動、
 	// #1948-17)。note ID で突合する。
 	hidden := make(map[string]struct{})
-	viewerIsMod := h.viewerIsModerator(viewer)
+	byID := make(map[string]*model.Note, len(notes))
 	for _, n := range notes {
+		byID[n.ID] = n
 		// 祖先は会話の形を保つため落とさず、退会した利用者のものは本文を伏せる。
 		if !h.queryService.CanSee(viewer, n) || (!viewerIsMod && notesfilter.IsDeletedLocalAuthor(n.User)) {
 			hidden[n.ID] = struct{}{}
@@ -1459,6 +1457,15 @@ func (h *Handler) Conversation(c *echo.Context) error {
 		for i := range packed {
 			if _, ok := hidden[packed[i].ID]; ok {
 				entity.HideNoteEntity(&packed[i])
+			}
+		}
+	}
+	// 祖先の返信先・引用元に、退会したローカルの利用者のノートが埋め込まれる
+	// ことがある。notes/show と同じく本文を伏せる (#4385)。
+	if !viewerIsMod {
+		for i := range packed {
+			if n, ok := byID[packed[i].ID]; ok {
+				notehide.HideDeletedLocalEmbeds(n, &packed[i])
 			}
 		}
 	}

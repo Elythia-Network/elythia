@@ -288,3 +288,29 @@ func TestNoteRepository_Hydrate_DropsDeletedLocalAuthorAtDepthTwo(t *testing.T) 
 	require.NotNil(t, got.Renote)
 	assert.NotNil(t, got.Renote.Renote, "a deleted remote author's note is not affected")
 }
+
+// notes/polls/recommendation skips a poll kept after its local author deleted
+// their account (#4385). Upstream keeps suspended authors' polls, so only the
+// deletion is excluded.
+func TestPollRepository_ListRecommendation_HidesDeletedLocalAuthor(t *testing.T) {
+	repo := NewPollRepository(testDB)
+	viewer := insertTestUser(t, "u_lrd_v", "lrdv")
+	gone := insertTestUser(t, "u_lrd_g", "lrdg")
+	suspended := insertTestUser(t, "u_lrd_s", "lrds")
+	for _, id := range []string{viewer.ID, gone.ID, suspended.ID} {
+		defer cleanupUser(t, id)
+	}
+	for _, p := range []struct{ id, userID string }{{"p_lrd_gone", gone.ID}, {"p_lrd_susp", suspended.ID}} {
+		mkDeletedAuthorNote(t, &model.Note{ID: p.id, UserID: p.userID, HasPoll: true})
+		require.NoError(t, repo.Create(&model.Poll{
+			NoteID: p.id, Choices: model.StringArray{"a"}, Votes: model.Int64Array{0},
+			NoteVisibility: model.NoteVisibilityPublic, UserID: p.userID,
+		}))
+	}
+	markDeletedOnly(t, gone.ID)
+	require.NoError(t, testDB.Exec(`UPDATE "user" SET "isSuspended" = true WHERE id = ?`, suspended.ID).Error)
+
+	ids, err := repo.ListRecommendation(viewer.ID, nil, true, 10, 0)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"p_lrd_susp"}, ids)
+}

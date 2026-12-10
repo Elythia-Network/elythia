@@ -115,7 +115,10 @@ func (r *pollRepository) ListRecommendation(viewerID string, mutedUserIDs []stri
 		Where(`"userId" <> ?`, viewerID).
 		Where(`"noteVisibility" = ?`, string(model.NoteVisibilityPublic)).
 		Where(`("expiresAt" IS NULL OR "expiresAt" > ?)`, time.Now()).
-		Where(`NOT EXISTS (SELECT 1 FROM "poll_vote" pv WHERE pv."noteId" = "poll"."noteId" AND pv."userId" = ?)`, viewerID)
+		Where(`NOT EXISTS (SELECT 1 FROM "poll_vote" pv WHERE pv."noteId" = "poll"."noteId" AND pv."userId" = ?)`, viewerID).
+		// 退会したローカルの利用者の投票は出さない (#4385)。本家は凍結した利用者を
+		// 除かないので、退会の分だけ足す。userHost IS NULL で既にローカルに絞っている。
+		Where(`NOT EXISTS (SELECT 1 FROM "user" du WHERE du."id" = "poll"."userId" AND du."isDeleted" = true)`)
 	if len(mutedUserIDs) > 0 {
 		q = q.Where(`"userId" NOT IN ?`, mutedUserIDs)
 	}
