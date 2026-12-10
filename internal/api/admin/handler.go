@@ -281,6 +281,8 @@ type Handler struct {
 	// (Update(Person)) に伝える (本家 2026.11.1、#18175)。未配線なら伝えない。
 	meUpdatedPublisher MeUpdatedPublisher
 	profileUpdateHook  ProfileUpdateHook
+	// decorationWearers は、絵文字を着けているローカルの利用者を探す (#4262)。
+	decorationWearers repository.AvatarDecorationWearerFinder
 }
 
 // MeUpdatedPublisher emits `meUpdated` with the user's MeDetailed on their
@@ -581,6 +583,34 @@ func (h *Handler) invalidateEmojiDecorationCache() {
 		return
 	}
 	h.emojiDecoInvalidator.Invalidate()
+}
+
+// SetDecorationWearerFinder wires the lookup of the local users who wear a
+// custom emoji as an avatar decoration (#4262). Without it, deleting an emoji
+// or marking it sensitive or local-only delivers no Update(Person).
+func (h *Handler) SetDecorationWearerFinder(f repository.AvatarDecorationWearerFinder) {
+	h.decorationWearers = f
+}
+
+// notifyEmojiDecorationWearers delivers Update(Person) for the local users who
+// wear one of emojiIDs as an avatar decoration (#4262).
+//
+// **絵文字を削除・センシティブ・ローカル限定にしたときだけ呼ぶ。** 連合の
+// コレクションはその絵文字を載せなくなるが、相手は actor を取り直すまで古い装飾を
+// 描き続ける。名前の変更と画像の差し替えでは呼ばない (次に取り直すまで古い表示を
+// 許す。#4262 で決めた)。失敗しても絵文字の操作は巻き戻さない。
+func (h *Handler) notifyEmojiDecorationWearers(emojiIDs []string) {
+	if h.decorationWearers == nil || h.profileUpdateHook == nil || len(emojiIDs) == 0 {
+		return
+	}
+	userIDs, err := h.decorationWearers.LocalUserIDsWearing(emojiIDs)
+	if err != nil {
+		slog.Warn("admin: find emoji decoration wearers", "err", err)
+		return
+	}
+	for _, id := range userIDs {
+		h.profileUpdateHook.OnLocalProfileUpdated(id)
+	}
 }
 
 // SetAvatarDecorationRepo attaches an AvatarDecorationRepository for

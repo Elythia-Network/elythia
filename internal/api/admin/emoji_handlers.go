@@ -479,6 +479,9 @@ func (h *Handler) EmojiUpdate(c *echo.Context) error {
 	// name 変更判定用に旧 name を UpdateFields 前に控える (#2046 broadcast 用。
 	// GORM では before は別 struct だが、in-place 更新する実装に依らず安全側)。
 	oldName := before.Name
+	// センシティブ・ローカル限定にしたかの判定用 (#4262)。oldName と同じ理由で控える。
+	wasSensitive := before.IsSensitive
+	wasLocalOnly := before.LocalOnly
 	fields := map[string]any{}
 	if req.Name != nil {
 		// リネーム時は同名 local emoji の重複を弾く (SAME_NAME_EMOJI_EXISTS)。
@@ -716,6 +719,12 @@ func (h *Handler) EmojiUpdate(c *echo.Context) error {
 	} else {
 		h.publishEmojiUpdated(after)
 	}
+	// センシティブにしたとき・ローカル限定にしたときは、アバターデコレーションとして
+	// 着けている人の Update(Person) を出す (#4262)。どちらも連合のコレクションから
+	// 外れる。名前の変更では出さない。
+	if (after.IsSensitive && !wasSensitive) || (after.LocalOnly && !wasLocalOnly) {
+		h.notifyEmojiDecorationWearers([]string{after.ID})
+	}
 	return c.NoContent(http.StatusNoContent)
 }
 
@@ -829,6 +838,8 @@ func (h *Handler) EmojiDelete(c *echo.Context) error {
 	})
 	// 削除を broadcast stream へ流し emoji picker から消す (#2046)。
 	h.publishEmojiDeleted(snapshot)
+	// アバターデコレーションとして着けている人の Update(Person) を出す (#4262)。
+	h.notifyEmojiDecorationWearers([]string{snapshot.ID})
 	return c.NoContent(http.StatusNoContent)
 }
 

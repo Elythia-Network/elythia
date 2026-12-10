@@ -1,8 +1,10 @@
 package repository
 
 import (
+	"encoding/json"
 	"github.com/elythia-network/elythia/internal/model"
 	"gorm.io/gorm"
+	"strings"
 )
 
 // AvatarDecorationRepository handles persistence for the `avatar_decoration`
@@ -57,4 +59,44 @@ func (r *avatarDecorationRepository) UpdateFields(id string, fields map[string]a
 
 func (r *avatarDecorationRepository) Delete(id string) error {
 	return r.db.Where(`"id" = ?`, id).Delete(&model.AvatarDecoration{}).Error
+}
+
+// AvatarDecorationWearerFinder finds the local users who wear given
+// decorations (#4262). It is implemented by the repository
+// NewAvatarDecorationRepository returns.
+type AvatarDecorationWearerFinder interface {
+	// LocalUserIDsWearing returns the ids of the local, not deleted users whose
+	// avatarDecorations has an element with one of ids (a catalog decoration
+	// or an emoji worn as one, #2975).
+	LocalUserIDsWearing(ids []string) ([]string, error)
+}
+
+// LocalUserIDsWearing implements AvatarDecorationWearerFinder.
+//
+// 絵文字を削除・センシティブ・ローカル限定にしたときにしか呼ばれないので、索引は
+// 足さない (ローカルの利用者だけを jsonb の包含で走査する)。
+func (r *avatarDecorationRepository) LocalUserIDsWearing(ids []string) ([]string, error) {
+	conds := make([]string, 0, len(ids))
+	args := make([]any, 0, len(ids))
+	for _, id := range ids {
+		if id == "" {
+			continue
+		}
+		elem, err := json.Marshal([]map[string]string{{"id": id}})
+		if err != nil {
+			return nil, err
+		}
+		conds = append(conds, `"avatarDecorations" @> ?::jsonb`)
+		args = append(args, string(elem))
+	}
+	if len(conds) == 0 {
+		return nil, nil
+	}
+	var out []string
+	err := r.db.Model(&model.User{}).
+		Where(`"host" IS NULL AND "isDeleted" = false`).
+		Where("("+strings.Join(conds, " OR ")+")", args...).
+		Order(`"id"`).
+		Pluck(`"id"`, &out).Error
+	return out, err
 }

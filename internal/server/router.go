@@ -2847,6 +2847,10 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// フォロワーに伝える (本家 2026.11.1、#18175)。i/update と同じ部品を使う。
 	adminHandler.SetMeUpdatedPublisher(iHandler)
 	adminHandler.SetProfileUpdateHook(profileUpdateHook)
+	// 絵文字を削除・センシティブ・ローカル限定にしたとき、着けている人の Update(Person) を出す (#4262)。
+	if finder, ok := avatarDecorationRepo.(repository.AvatarDecorationWearerFinder); ok {
+		adminHandler.SetDecorationWearerFinder(finder)
+	}
 
 	// API catchall。
 	//
