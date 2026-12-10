@@ -130,3 +130,6 @@ func (r *RemoteUserResolver) SetSoftwareSuspensionCheckerForTest(c SoftwareSuspe
 func (h *NoteDeleteDeliveryHook) WithRepos(userRepo repository.UserRepository, noteRepo repository.NoteRepository) *NoteDeleteDeliveryHook {
 	return NewNoteDeleteDeliveryHook(h.deliver, h.renderer, h.urls, userRepo, noteRepo)
 }
+
+// ExtractRemoteFields exposes the unexported extractRemoteFields for external tests.
+var ExtractRemoteFields = extractRemoteFields

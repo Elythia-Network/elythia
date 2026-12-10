@@ -303,6 +303,9 @@ func extractEmojiTags(tags []any) []activitypub.EmojiTag {
 		return nil
 	}
 	var out []activitypub.EmojiTag
+	// 上限は、検査を通り名前が重複しないタグで数える。同じ名前のタグで枠が埋まる
+	// と、後ろの絵文字が取り込まれない (保存は名前ごとに 1 行)。
+	seen := make(map[string]struct{})
 	for _, tag := range tags {
 		m, ok := tag.(map[string]any)
 		if !ok {
@@ -323,6 +326,11 @@ func extractEmojiTags(tags []any) []activitypub.EmojiTag {
 		if iconURL == "" {
 			continue
 		}
+		key := strings.Trim(name, ":")
+		if _, dup := seen[key]; dup {
+			continue
+		}
+		seen[key] = struct{}{}
 		id, _ := m["id"].(string)
 		updated, _ := m["updated"].(string)
 		// upstream Misskey TS の renderEmoji は license を `_misskey_license`

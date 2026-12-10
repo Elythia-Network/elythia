@@ -1003,3 +1003,21 @@ func TestEmojiRepository_ListWithFilter_AliasesElementBoundary(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, rows, 1)
 }
+
+// Names that cannot be stored match nothing and are left out before the
+// query, so the other names are still found.
+func TestEmojiRepository_FindManyByNamesAndHost_SkipsUnstorableNames(t *testing.T) {
+	repo := NewEmojiRepository(testDB)
+	e := &model.Emoji{ID: "e_many_ok", Name: "manyok", OriginalURL: "https://example.com/ok.png"}
+	require.NoError(t, testDB.Create(e).Error)
+	defer cleanupEmoji(t, e.ID)
+
+	found, err := repo.FindManyByNamesAndHost([]string{"bad\x00name", "manyok"}, nil)
+	require.NoError(t, err)
+	require.Len(t, found, 1)
+	assert.Equal(t, "manyok", found[0].Name)
+
+	found, err = repo.FindManyByNamesAndHost([]string{"bad\x00name"}, nil)
+	require.NoError(t, err)
+	assert.Empty(t, found)
+}

@@ -2679,3 +2679,23 @@ func TestViewerRelationReposCarriesRelationReader(t *testing.T) {
 	h.relationReader = reader
 	assert.Equal(t, reader, h.viewerRelationRepos().Relation)
 }
+
+// A remote user saved with more than model.MaxUserEmojis emoji names is
+// resolved only for the first ones.
+func TestPopulateUserEmojis_LimitsOldRows(t *testing.T) {
+	h, _ := newTestHandler(t)
+	host := "remote.example"
+	emojiRepo := testutil.NewMockEmojiRepository()
+	var names []string
+	for i := 0; i < model.MaxUserEmojis+10; i++ {
+		name := fmt.Sprintf("e%d", i)
+		names = append(names, name)
+		require.NoError(t, emojiRepo.Create(&model.Emoji{ID: "id" + name, Name: name, Host: &host, PublicURL: "https://remote.example/" + name + ".png"}))
+	}
+	h.SetEmojiRepo(emojiRepo)
+
+	lite := &entity.UserLite{}
+	h.populateUserEmojis(&model.User{ID: "u2", Host: &host, Emojis: names}, lite)
+	assert.Len(t, lite.Emojis, model.MaxUserEmojis)
+	assert.NotContains(t, lite.Emojis, fmt.Sprintf("e%d", model.MaxUserEmojis))
+}

@@ -3248,3 +3248,36 @@ func TestMe_UnreadSpecifiedNotesFromReader(t *testing.T) {
 		})
 	}
 }
+
+// A profile field name holds up to 256 characters and a value up to 1500,
+// counted in code points; longer ones are INVALID_PARAM and nothing is saved.
+func TestUpdate_FieldLengthLimits(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		field, val  string
+		wantSuccess bool
+	}{
+		{"at the limits", strings.Repeat("あ", model.ProfileFieldNameMaxLength), strings.Repeat("あ", model.ProfileFieldValueMaxLength), true},
+		{"a long name", strings.Repeat("a", model.ProfileFieldNameMaxLength+1), "v", false},
+		{"a long value", "n", strings.Repeat("a", model.ProfileFieldValueMaxLength+1), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, repo, _, _ := newTestHandler(t)
+			user := &model.User{ID: "user1", Username: "user1", AvatarDecorations: datatypes.JSON([]byte("[]"))}
+			repo.Users["user1"] = user
+			repo.Profiles["user1"] = &model.UserProfile{UserID: "user1", Fields: datatypes.JSON([]byte("[]"))}
+			body, err := json.Marshal(map[string]any{"fields": []map[string]string{{"name": tc.field, "value": tc.val}}})
+			require.NoError(t, err)
+
+			rec := post(h.Update, string(body), user)
+			if tc.wantSuccess {
+				assert.Equal(t, http.StatusOK, rec.Code)
+				assert.Contains(t, string(repo.Profiles["user1"].Fields), tc.val)
+				return
+			}
+			assert.Equal(t, http.StatusBadRequest, rec.Code)
+			assert.Contains(t, rec.Body.String(), "INVALID_PARAM")
+			assert.JSONEq(t, `[]`, string(repo.Profiles["user1"].Fields))
+		})
+	}
+}

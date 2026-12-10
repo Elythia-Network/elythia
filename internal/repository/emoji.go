@@ -202,7 +202,16 @@ func (r *emojiRepository) DeleteMany(ids []string) error {
 }
 
 func (r *emojiRepository) FindManyByNamesAndHost(names []string, host *string) ([]*model.Emoji, error) {
-	if len(names) == 0 {
+	// 列に入らない名前は一致しえないので、引く前に落とす (1 つでも混ざると
+	// クエリごと落ちて、ほかの名前も引けなくなる)。
+	keep := make([]string, 0, len(names))
+	for _, name := range names {
+		if storable(name) {
+			keep = append(keep, name)
+		}
+	}
+	names = keep
+	if len(names) == 0 || (host != nil && !storable(*host)) {
 		return nil, nil
 	}
 	q := r.db.Where("name IN ?", names)

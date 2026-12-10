@@ -147,3 +147,13 @@ type UserListFilter struct {
 	// admin/show-users は NULLS LAST/FIRST で NULL を保持するため false のまま。
 	UpdatedAtSortNonNull bool
 }
+
+// MaxUserEmojis is how many custom emoji names user.emojis holds (the emojis
+// of the name, the description and the profile fields).
+const MaxUserEmojis = 128
+
+// Profile field limits, counted in runes (upstream counts code points).
+const (
+	ProfileFieldNameMaxLength  = 256
+	ProfileFieldValueMaxLength = 1500
+)

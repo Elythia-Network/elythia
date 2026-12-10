@@ -297,6 +297,7 @@ type FileResolver interface {
 // EmojiResolver resolves custom emoji names to their model data.
 type EmojiResolver interface {
 	FindByNameAndHost(name string, host *string) (*model.Emoji, error)
+	FindManyByNamesAndHost(names []string, host *string) ([]*model.Emoji, error)
 }
 
 // NoteResolver resolves a note by ID (for quote renote URI lookup).
@@ -615,7 +616,8 @@ func (r *Renderer) RenderPerson(u *model.User, profile *model.UserProfile, publi
 	}
 
 	// ユーザーのカスタム絵文字をEmoji tagとして追加
-	r.addEmojiTags(&p.Tag, u.Emojis, nil)
+	// 上限の前に保存された行も、Person には先頭の MaxUserEmojis 件だけを載せる。
+	r.addEmojiTags(&p.Tag, u.Emojis, nil, model.MaxUserEmojis)
 	// user.tags を Hashtag として追加 (#1560、upstream renderHashtag)。
 	// href/name 形式は RenderNote の Hashtag と揃える。
 	for _, tag := range u.Tags {
@@ -820,7 +822,7 @@ func (r *Renderer) renderNote(n *model.Note, idGen id.Generator, approvalOf func
 	}
 
 	// Custom emoji tags
-	r.addEmojiTags(&out.Tag, n.Emojis, nil)
+	r.addEmojiTags(&out.Tag, n.Emojis, nil, 0)
 
 	to, cc := r.addressing(n)
 
@@ -997,13 +999,38 @@ func (r *Renderer) resolveNoteURI(noteID string) string {
 }
 
 // addEmojiTags resolves custom emoji names and appends EmojiTag entries.
-func (r *Renderer) addEmojiTags(tags *APObjectList, emojiNames []string, host *string) {
+//
+// 名前は重複を除き、limit が正ならその件数で打ち切る。絵文字はまとめて 1 回で
+// 引く (以前は名前ごとに 1 回引いていて、名前の多い Person の描画が重かった)。
+func (r *Renderer) addEmojiTags(tags *APObjectList, emojiNames []string, host *string, limit int) {
 	if r.emojiResolver == nil || len(emojiNames) == 0 {
 		return
 	}
+	names := make([]string, 0, len(emojiNames))
+	seen := make(map[string]struct{}, len(emojiNames))
 	for _, name := range emojiNames {
-		emoji, err := r.emojiResolver.FindByNameAndHost(name, host)
-		if err != nil {
+		if limit > 0 && len(names) >= limit {
+			break
+		}
+		if _, dup := seen[name]; dup {
+			continue
+		}
+		seen[name] = struct{}{}
+		names = append(names, name)
+	}
+	found, err := r.emojiResolver.FindManyByNamesAndHost(names, host)
+	if err != nil {
+		return
+	}
+	byName := make(map[string]*model.Emoji, len(found))
+	for _, e := range found {
+		if e != nil {
+			byName[e.Name] = e
+		}
+	}
+	for _, name := range names {
+		emoji, ok := byName[name]
+		if !ok {
 			continue
 		}
 		// localOnly 絵文字は『この instance 限定』の明示意図なので AP tag から
@@ -1614,7 +1641,7 @@ func (r *Renderer) RenderLike(reactor *model.User, targetURI string, reaction st
 			h := host
 			hostPtr = &h
 		}
-		r.addEmojiTags(&l.Tag, []string{name}, hostPtr)
+		r.addEmojiTags(&l.Tag, []string{name}, hostPtr, 0)
 	}
 	AddContext(l)
 	return l

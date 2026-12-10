@@ -1,10 +1,14 @@
 package federation_test
 
 import (
+	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/elythia-network/elythia/internal/core/federation"
+	"github.com/elythia-network/elythia/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -92,4 +96,41 @@ func TestExtractEmojiTags_CapCountsAcceptedEntries(t *testing.T) {
 	got := federation.ExtractEmojiTags(raw)
 	require.Len(t, got, 128)
 	assert.Equal(t, ":e0:", got[0].Name)
+}
+
+// Tags with the same name count once toward the cap, so duplicates cannot
+// push out the emojis after them.
+func TestExtractEmojiTags_DuplicatesCountOnce(t *testing.T) {
+	raw := make([]any, 0, 300)
+	for i := 0; i < 200; i++ {
+		raw = append(raw, rawEmojiTags(1)...)
+	}
+	raw = append(raw, rawEmojiTags(10)...)
+	got := federation.ExtractEmojiTags(raw)
+	require.Len(t, got, 10)
+	assert.Equal(t, ":e0:", got[0].Name)
+	assert.Equal(t, ":e9:", got[9].Name)
+}
+
+// A remote profile field is cut to the local lengths: the name to 256
+// characters, the value to 1500 after its HTML is cut to 8192 characters.
+func TestExtractRemoteFields_Lengths(t *testing.T) {
+	longName := strings.Repeat("あ", model.ProfileFieldNameMaxLength+50)
+	longValue := "<p>" + strings.Repeat("い", 9000) + "</p>"
+	raw := federation.ExtractRemoteFields([]any{map[string]any{"type": "PropertyValue", "name": longName, "value": longValue}})
+	var fields []struct{ Name, Value string }
+	require.NoError(t, json.Unmarshal(raw, &fields))
+	require.Len(t, fields, 1)
+	assert.Equal(t, model.ProfileFieldNameMaxLength, utf8.RuneCountInString(fields[0].Name))
+	assert.Equal(t, model.ProfileFieldValueMaxLength, utf8.RuneCountInString(fields[0].Value))
+}
+
+// The HTML of a remote field value is cut before it is converted, so text
+// after 8192 characters of markup is not read.
+func TestExtractRemoteFields_HTMLCutBeforeConversion(t *testing.T) {
+	value := strings.Repeat("<span></span>", 700) + "TAIL"
+	raw := federation.ExtractRemoteFields([]any{map[string]any{"type": "PropertyValue", "name": "n", "value": "x" + value}})
+	assert.NotContains(t, string(raw), "TAIL")
+	raw = federation.ExtractRemoteFields([]any{map[string]any{"type": "PropertyValue", "name": "n", "value": "x" + strings.Repeat("<span></span>", 10) + "TAIL"}})
+	assert.Contains(t, string(raw), "TAIL")
 }
