@@ -80,6 +80,9 @@ func TestSuspendedFilters_CoverDeletedLocalAuthor(t *testing.T) {
 		{ID: "own", User: gone},
 		{ID: "remote", User: goneRemote},
 		{ID: "ok", User: active},
+		// 活動中の利用者が、退会した利用者のノートへ返信・引用したもの。
+		{ID: "reply", User: active, Reply: &model.Note{User: gone}},
+		{ID: "quote", User: active, Renote: &model.Note{User: gone}},
 	}
 	out := ApplySuspended(notes)
 	ids := make([]string, 0, len(out))

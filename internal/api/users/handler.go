@@ -1418,6 +1418,12 @@ func (h *Handler) SetRelationCache(rc *repository.RelationCache) {
 	h.relationCache = rc
 }
 
+// isModerator reports whether viewer is a moderator. Anonymous viewers and an
+// unwired checker are not.
+func (h *Handler) isModerator(viewer *model.User) bool {
+	return viewer != nil && h.moderatorChecker != nil && h.moderatorChecker.IsModerator(viewer.ID)
+}
+
 // hidesDeletedUser reports whether target is a local user who deleted their
 // account and viewer is not a moderator (#3207 / #4385). Their notes, pages and
 // gallery posts are kept but shown only to moderators.
@@ -1425,5 +1431,5 @@ func (h *Handler) hidesDeletedUser(viewer, target *model.User) bool {
 	if !notesfilter.IsDeletedLocalAuthor(target) {
 		return false
 	}
-	return viewer == nil || h.moderatorChecker == nil || !h.moderatorChecker.IsModerator(viewer.ID)
+	return !h.isModerator(viewer)
 }
