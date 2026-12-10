@@ -104,6 +104,9 @@ func (p *Processor) loadDocument(u string) (*ld.RemoteDocument, error) {
 // 引数として渡す。LD-Signature verify では verify 前に compact を走らせて
 // 異なる context shape を canonical 化する。
 func (p *Processor) Compact(doc any, context any) (map[string]any, error) {
+	if err := checkInlineContexts(doc); err != nil {
+		return nil, err
+	}
 	opts := ld.NewJsonLdOptions("")
 	opts.DocumentLoader = p
 	out, err := p.jp.Compact(doc, context, opts)
@@ -127,11 +130,27 @@ func (p *Processor) Normalize(doc any) (string, error) {
 	if err := CheckComplexity(doc); err != nil {
 		return "", err
 	}
+	// 署名の options は compact を通らずにここへ来るので、@context の検査も
+	// ここで掛ける (checkInlineContexts)。
+	if err := checkInlineContexts(doc); err != nil {
+		return "", err
+	}
 	opts := ld.NewJsonLdOptions("")
 	opts.DocumentLoader = p
+	// **展開した形でも作業量を見積もる** (checkExpandedComplexity)。展開する前の
+	// 形では、識別子や語の意味が @context で書き換えられ、リストかどうかも
+	// @context で決まる。展開した形はそのまま正規化に渡す (正規化はまず展開する
+	// ので、同じ結果になる)。
+	expanded, err := p.jp.Expand(doc, opts)
+	if err != nil {
+		return "", fmt.Errorf("jsonld normalize: expand: %w", err)
+	}
+	if err := checkExpandedComplexity(expanded); err != nil {
+		return "", err
+	}
 	opts.Algorithm = ld.AlgorithmURDNA2015
 	opts.Format = "application/n-quads"
-	out, err := p.jp.Normalize(doc, opts)
+	out, err := p.jp.Normalize(expanded, opts)
 	if err != nil {
 		return "", fmt.Errorf("jsonld normalize: %w", err)
 	}

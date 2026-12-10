@@ -590,3 +590,43 @@ func TestLDSignatureVerifier_ForbiddenDirectiveUnderAliasRejectedAfterCompact(t 
 		})
 	}
 }
+
+// A forwarded activity whose RDF lists hold too many items is rejected for
+// that, before its signature is checked against the canonical form.
+func TestLDSignatureVerifier_TooManyListItemsRejected(t *testing.T) {
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	pubDER, err := x509.MarshalPKIXPublicKey(&priv.PublicKey)
+	require.NoError(t, err)
+	pubPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER}))
+	privPEM := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(priv)}))
+	keyID := "https://example.com/users/alice#main-key"
+	repo := testutil.NewMockUserPublickeyRepository()
+	repo.Keys["alice"] = &model.UserPublickey{UserID: "alice", KeyID: keyID, KeyPEM: pubPEM}
+
+	items := make([]any, 64)
+	for i := range items {
+		items[i] = fmt.Sprintf("https://example.com/items/%d", i)
+	}
+	signed, err := ld.NewProcessor().SignRsaSignature2017(map[string]any{
+		"@context": "https://www.w3.org/ns/activitystreams",
+		"type":     "Update",
+		"id":       "https://example.com/activities/1",
+		"actor":    "https://example.com/users/alice",
+		"object":   map[string]any{"type": "OrderedCollection", "id": "https://example.com/c/1", "orderedItems": items},
+	}, privPEM, keyID, time.Now())
+	require.NoError(t, err)
+	body, err := json.Marshal(signed)
+	require.NoError(t, err)
+	_, _, err = corefederation.NewLDSignatureVerifier(repo).VerifyAndCompact(body)
+	require.NoError(t, err, "64 items are accepted")
+
+	// 署名の後で 1 つ足す。上限で拒否されること (署名の不一致ではなく)。
+	obj := signed["object"].(map[string]any)
+	obj["orderedItems"] = append(items, "https://example.com/items/extra")
+	body, err = json.Marshal(signed)
+	require.NoError(t, err)
+	_, present, err := corefederation.NewLDSignatureVerifier(repo).VerifyAndCompact(body)
+	require.True(t, present)
+	require.ErrorIs(t, err, ld.ErrTooComplex)
+}
