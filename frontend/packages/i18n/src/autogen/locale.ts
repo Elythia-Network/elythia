@@ -15606,6 +15606,10 @@ export interface Locale extends ILocale {
          */
         "size": string;
         /**
+         * 不透明度
+         */
+        "opacity": string;
+        /**
          * 絵文字を選ぶ
          */
         "chooseEmoji": string;

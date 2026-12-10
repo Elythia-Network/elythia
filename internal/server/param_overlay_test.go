@@ -167,14 +167,19 @@ func TestIUpdateOverlay(t *testing.T) {
 		assert.Equal(t, "#/properties/avatarDecorations/items/properties/id/format", err.SchemaPath)
 	}
 	for body, ok := range map[string]bool{
-		`{"avatarDecorations":[{"id":"abc123","scale":0.1}]}`:   true,
-		`{"avatarDecorations":[{"id":"abc123","scale":1}]}`:     true,
-		`{"avatarDecorations":[{"id":"abc123","scale":null}]}`:  true,
-		`{"avatarDecorations":[{"id":"abc123","scale":0.09}]}`:  false,
-		`{"avatarDecorations":[{"id":"abc123","scale":1.01}]}`:  false,
-		`{"avatarDecorations":[{"id":"abc123","scale":"1"}]}`:   false,
-		`{"avatarDecorations":[{"id":"abc123","emojiName":1}]}`: false,
-		`{"avatarDecorations":[{"id":"a-b","emojiName":"x"}]}`:  false,
+		`{"avatarDecorations":[{"id":"abc123","scale":0.1}]}`:    true,
+		`{"avatarDecorations":[{"id":"abc123","scale":1}]}`:      true,
+		`{"avatarDecorations":[{"id":"abc123","scale":1.5}]}`:    true,
+		`{"avatarDecorations":[{"id":"abc123","scale":null}]}`:   true,
+		`{"avatarDecorations":[{"id":"abc123","scale":0.09}]}`:   false,
+		`{"avatarDecorations":[{"id":"abc123","scale":1.51}]}`:   false,
+		`{"avatarDecorations":[{"id":"abc123","opacity":0.1}]}`:  true,
+		`{"avatarDecorations":[{"id":"abc123","opacity":1}]}`:    true,
+		`{"avatarDecorations":[{"id":"abc123","opacity":0.09}]}`: false,
+		`{"avatarDecorations":[{"id":"abc123","opacity":1.01}]}`: false,
+		`{"avatarDecorations":[{"id":"abc123","scale":"1"}]}`:    false,
+		`{"avatarDecorations":[{"id":"abc123","emojiName":1}]}`:  false,
+		`{"avatarDecorations":[{"id":"a-b","emojiName":"x"}]}`:   false,
 	} {
 		assert.Equal(t, ok, validate(eff, body) == nil, body)
 	}
