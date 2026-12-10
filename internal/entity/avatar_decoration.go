@@ -100,6 +100,14 @@ func (pkr *Packer) resolveAvatarDecorations(raw []byte) []AvatarDecorationItem {
 			opacity := v
 			item.Opacity = &opacity
 		}
+		// リモートの actor から取り込んだエントリ (#4262) は、相手が送った画像の
+		// URL を持つ。catalog を引かず、メディアプロキシで包んで返す (閲覧者の
+		// 端末から相手のサーバーへ直接取りに行かせない)。
+		if remoteURL, _ := r["remoteUrl"].(string); remoteURL != "" {
+			item.URL = pkr.ProxyMediaURL(remoteURL)
+			out = append(out, item)
+			continue
+		}
 		// 絵文字由来のエントリ (#2975) は catalog ではなく絵文字側で解決する。
 		// **判別子は `emojiName` の有無**で、`id` の意味は変えていない
 		// (絵文字由来なら `emoji` 行の id を指す)。

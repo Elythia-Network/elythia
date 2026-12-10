@@ -37,6 +37,16 @@ func rawFollowCollections(body []byte) (followers, following json.RawMessage) {
 	return obj["followers"], obj["following"]
 }
 
+// rawDecorations returns the raw `_yojoart_decorations` value of an actor
+// document (#4262): an IRI string, an embedded collection, or nil when absent.
+func rawDecorations(body []byte) json.RawMessage {
+	var obj map[string]json.RawMessage
+	if err := json.Unmarshal(body, &obj); err != nil {
+		return nil
+	}
+	return obj["_yojoart_decorations"]
+}
+
 // jsonTruthy reports whether a raw JSON value is truthy in the JavaScript
 // sense. Absent values, null, false, 0 and "" are falsy; everything else,
 // including empty arrays and objects, is truthy.

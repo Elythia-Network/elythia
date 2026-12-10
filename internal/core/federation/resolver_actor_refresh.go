@@ -373,6 +373,10 @@ func (r *Resolver) refreshActorInMove(existing *model.User, uri string, skipFeat
 	if !skipFeatured {
 		r.updateFeatured(existing, chain)
 	}
+	// アバターデコレーションも actor を取り直すたびに取り直す (#4262)。Update(Person)
+	// もこの経路を通る。featured と違ってノートや actor を解決しないので、
+	// skipFeatured の経路でも行う。
+	r.updateDecorations(existing, actor)
 	return nil
 }
 
@@ -587,6 +591,7 @@ func (r *Resolver) fetchActor(uri string, allowCrossHost bool) (*activitypub.Per
 		return nil, ErrInvalidActor
 	}
 	actor.FollowersRaw, actor.FollowingRaw = rawFollowCollections(body)
+	actor.DecorationsRaw = rawDecorations(body)
 	// fetch した document が AS @context を持つことを要求する (本家 resolve の
 	// invalid-response guard、#1828)。誤設定 endpoint が返す non-AP JSON を
 	// actor として取り込むのを防ぐ。

@@ -377,6 +377,7 @@ func (r *Resolver) resolveActorOnceWithID(uri string, allowCrossHost bool, preas
 				if !skipFeatured {
 					r.updateFeatured(existing, chain)
 				}
+				r.updateDecorations(existing, actor)
 				return existing, nil
 			}
 		}
@@ -460,6 +461,10 @@ func (r *Resolver) resolveActorOnceWithID(uri string, allowCrossHost bool, preas
 	// ピン留めは永久に拾えない。
 	if !skipFeatured && !ephemeral {
 		r.updateFeatured(user, chain)
+	}
+	// アバターデコレーション (#4262)。ephemeral の行は保存しないので取らない。
+	if !ephemeral {
+		r.updateDecorations(user, actor)
 	}
 	return user, nil
 }

@@ -2,6 +2,7 @@ package entity
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/elythia-network/elythia/internal/model"
@@ -321,4 +322,37 @@ func TestPackUserLite_Decoration_Opacity(t *testing.T) {
 	assert.Equal(t, 0.4, *out.AvatarDecorations[0].Opacity)
 	assert.Nil(t, out.AvatarDecorations[1].Opacity)
 	assert.Nil(t, out.AvatarDecorations[2].Opacity)
+}
+
+// --- リモートから取り込んだ装飾 (cheripia の _yojoart_decorations、#4262) ---
+
+// An entry imported from a remote actor carries the image URL the remote
+// server sent. It is served through the media proxy, never looked up in the
+// catalog, and keeps its placement.
+func TestPackUserLite_Decoration_RemoteEntryIsProxied(t *testing.T) {
+	SetMediaURLContext(internalCtx())
+	t.Cleanup(func() { SetMediaURLContext(nil) })
+	lookup := &stubDecoLookup{urls: map[string]string{}}
+	SetAvatarDecorationLookup(lookup)
+	t.Cleanup(func() { SetAvatarDecorationLookup(nil) })
+
+	u := &model.User{
+		ID:       "u1",
+		Username: "alice",
+		Host:     sp(remoteHost),
+		AvatarDecorations: datatypes.JSON([]byte(`[{"id":"remote:0123456789abcdef","remoteUrl":"https://` + remoteHost +
+			`/d.png","angle":0.25,"flipH":true,"scale":1.2,"opacity":0.5}]`)),
+	}
+	out := currentPacker().PackUserLite(u)
+	require.Len(t, out.AvatarDecorations, 1)
+	got := out.AvatarDecorations[0]
+	assert.Equal(t, "remote:0123456789abcdef", got.ID)
+	assert.True(t, strings.HasPrefix(got.URL, testInternalProxy+"/"), "the remote image is proxied: %s", got.URL)
+	assert.NotContains(t, got.URL, "https://"+remoteHost+"/d.png", "the raw remote URL is not exposed")
+	assert.Equal(t, 0.25, got.Angle)
+	assert.True(t, got.FlipH)
+	require.NotNil(t, got.Scale)
+	assert.Equal(t, 1.2, *got.Scale)
+	require.NotNil(t, got.Opacity)
+	assert.Equal(t, 0.5, *got.Opacity)
 }
