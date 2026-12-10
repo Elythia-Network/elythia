@@ -479,6 +479,7 @@ _moderationLogTypes:
   purgeLocalDriveFiles: "確かめたファイルのローカルの削除を開始"
   restoreMigratedDriveFiles: "オブジェクトストレージへ移したファイルをローカルへ戻す処理を開始"
   cleanupRestoredDriveFileCopies: "ローカルへ戻したファイルのバケットの写しの削除を開始"
+  viewUserNotes: "利用者の投稿を調査"
 _urlPreviewSetting:
   summaryProxyDescription: "Elythia本体ではなく、サマリープロキシを使用してプレビューを生成します。"
 _bootErrors:
@@ -1200,3 +1201,7 @@ _accessTokens:
   loadMore: "もっと見る"
   lastUsedNote: "Elythia 2.3.0までは、最終使用日時をトークンを発行したときにしか記録していませんでした。それより前から使っているトークンは、実際より古い日時が出ることがあります。"
   unusedFor: "{days}日以上、使った記録がありません"
+_mkgoAdminUserNotes:
+  tab: "投稿"
+  notice: "調査用の閲覧です。この利用者にブロックされていても、公開とホームの投稿を表示します。凍結・退会したアカウントへの返信・リノート・引用、センシティブなチャンネルの投稿、「古い投稿を隠す」で隠した投稿も表示します。フォロワー限定とダイレクトの投稿、「古い投稿をフォロワー限定にする」でフォロワー限定になった投稿は表示しません。表示すると、モデレーションログに記録されます(同じ利用者は10分に1回)。"
+  run: "投稿を表示"

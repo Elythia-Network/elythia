@@ -484,6 +484,7 @@ _moderationLogTypes:
   purgeLocalDriveFiles: "Started deleting the local copies of the verified drive files"
   restoreMigratedDriveFiles: "Started moving the migrated drive files back to the local storage"
   cleanupRestoredDriveFileCopies: "Started deleting the copies left in the bucket by moving drive files back"
+  viewUserNotes: "Investigated a user's notes"
 _urlPreviewSetting:
   summaryProxyDescription: "Not Elythia itself, but generate previews using Summaly Proxy."
 _bootErrors:
@@ -1207,3 +1208,7 @@ _accessTokens:
   loadMore: "Load more"
   lastUsedNote: "Up to Elythia 2.3.0, the last used date was recorded only when a token was issued. A token in use since before then may show an older date than the real one."
   unusedFor: "No use recorded for {days} days or more"
+_mkgoAdminUserNotes:
+  tab: "Notes"
+  notice: "This view is for investigation. It shows the public and home notes of this user even if they block you, including replies, renotes and quotes of suspended or deleted accounts, notes in sensitive channels and notes hidden with \"Hide old notes\". Followers-only and direct notes, and notes made followers-only with \"Make old notes followers-only\", are not shown. Viewing is recorded in the moderation log (once per 10 minutes for the same user)."
+  run: "Show notes"

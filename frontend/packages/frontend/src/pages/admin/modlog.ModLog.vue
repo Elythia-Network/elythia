@@ -57,6 +57,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 			「重ならない」と怒られる。
 		-->
 		<span v-else-if="(log.type as string) === 'resetEmojiApplicationQuota'">: {{ mkgoTargetAcct(log.info) }}</span>
+		<!-- Elythia 独自 (#3424)。誰の投稿を調べたかを見出しに出す。 -->
+		<span v-else-if="(log.type as string) === 'viewUserNotes'">: {{ mkgoTargetAcct(log.info) }}</span>
 		<!-- mk-go 独自 (#3067)。どのホストとの関係を片付けたかを見出しに出す。 -->
 		<span v-else-if="(log.type as string) === 'cleanGoneInstance'">: {{ (log.info as { host?: string }).host }}</span>
 		<!-- Elythia 独自: 配送のブレーカーを手で閉じたホストと、審査した登録の申請。 -->
@@ -119,6 +121,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 		<i v-else-if="(log.type as string) === 'purgeLocalDriveFiles'" class="ti ti-trash"></i>
 		<i v-else-if="(log.type as string) === 'restoreMigratedDriveFiles'" class="ti ti-cloud-download"></i>
 		<i v-else-if="(log.type as string) === 'cleanupRestoredDriveFileCopies'" class="ti ti-cloud-x"></i>
+		<i v-else-if="(log.type as string) === 'viewUserNotes'" class="ti ti-eye"></i>
 		<i v-else-if="(log.type as string) === 'createFederationRule'" class="ti ti-plus"></i>
 		<i v-else-if="(log.type as string) === 'updateFederationRule'" class="ti ti-pencil"></i>
 		<i v-else-if="(log.type as string) === 'deleteFederationRule'" class="ti ti-trash"></i>
@@ -192,6 +195,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 		</template>
 		<template v-else-if="log.type === 'suspend'">
 			<div>{{ i18n.ts.user }}: <MkA :to="`/admin/user/${log.info.userId}`" class="_link">@{{ log.info.userUsername }}{{ log.info.userHost ? '@' + log.info.userHost : '' }}</MkA></div>
+		</template>
+		<!-- Elythia 独自 (#3424)。調べた利用者の管理画面へのリンク。 -->
+		<template v-else-if="(log.type as string) === 'viewUserNotes'">
+			<div>{{ i18n.ts.user }}: <MkA :to="`/admin/user/${(log.info as { userId?: string }).userId}`" class="_link">{{ mkgoTargetAcct(log.info) }}</MkA></div>
 		</template>
 		<template v-else-if="log.type === 'unsuspend'">
 			<div>{{ i18n.ts.user }}: <MkA :to="`/admin/user/${log.info.userId}`" class="_link">@{{ log.info.userUsername }}{{ log.info.userHost ? '@' + log.info.userHost : '' }}</MkA></div>

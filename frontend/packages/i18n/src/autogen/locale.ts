@@ -11891,6 +11891,10 @@ export interface Locale extends ILocale {
          * ローカルへ戻したファイルのバケットの写しの削除を開始
          */
         "cleanupRestoredDriveFileCopies": string;
+        /**
+         * 利用者の投稿を調査
+         */
+        "viewUserNotes": string;
     };
     "_fileViewer": {
         /**
@@ -17985,5 +17989,19 @@ export interface Locale extends ILocale {
          * {days}日以上、使った記録がありません
          */
         "unusedFor": ParameterizedString<"days">;
+    };
+    "_mkgoAdminUserNotes": {
+        /**
+         * 投稿
+         */
+        "tab": string;
+        /**
+         * 調査用の閲覧です。この利用者にブロックされていても、公開とホームの投稿を表示します。凍結・退会したアカウントへの返信・リノート・引用、センシティブなチャンネルの投稿、「古い投稿を隠す」で隠した投稿も表示します。フォロワー限定とダイレクトの投稿、「古い投稿をフォロワー限定にする」でフォロワー限定になった投稿は表示しません。表示すると、モデレーションログに記録されます(同じ利用者は10分に1回)。
+         */
+        "notice": string;
+        /**
+         * 投稿を表示
+         */
+        "run": string;
     };
 }
