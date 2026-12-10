@@ -3,6 +3,7 @@ package channels
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -1485,4 +1486,73 @@ func TestFeatured_AcceptsMistypedExtraKeys(t *testing.T) {
 	c, rec := newReq(t, `{"limit":"x","sinceId":1}`)
 	require.NoError(t, h.Featured(c))
 	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+}
+
+// channels/update accepts at most corechannel.MaxPinnedNotes pinned notes
+// without duplicates; anything else is INVALID_PARAM and nothing is saved.
+func TestUpdate_PinnedNotesLimit(t *testing.T) {
+	ids := func(n int) []string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = fmt.Sprintf("n%02d", i)
+		}
+		return out
+	}
+	for _, tc := range []struct {
+		name string
+		ids  []string
+		ok   bool
+	}{
+		{"at the limit", ids(corechannel.MaxPinnedNotes), true},
+		{"over the limit", ids(corechannel.MaxPinnedNotes + 1), false},
+		{"a duplicate", []string{"n1", "n2", "n1"}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, repo, _, _ := newHandler(t)
+			uid := "alice"
+			repo.Channels["c1"] = &model.Channel{ID: "c1", Name: "alpha", UserID: &uid}
+			body, err := json.Marshal(map[string]any{"channelId": "c1", "pinnedNoteIds": tc.ids})
+			require.NoError(t, err)
+			c, rec := newReq(t, string(body))
+			setUser(c, "alice")
+			require.NoError(t, h.Update(c))
+			if tc.ok {
+				assert.Equal(t, http.StatusOK, rec.Code)
+				assert.Equal(t, tc.ids, []string(repo.Channels["c1"].PinnedNoteIDs))
+				return
+			}
+			assert.Equal(t, http.StatusBadRequest, rec.Code)
+			assert.Contains(t, rec.Body.String(), "INVALID_PARAM")
+			assert.Empty(t, repo.Channels["c1"].PinnedNoteIDs, "nothing is saved")
+		})
+	}
+}
+
+// A row saved before the limit shows, and expands, only its first
+// corechannel.MaxPinnedNotes ids without duplicates.
+func TestShow_PinnedNotesOfAnOldRowAreLimited(t *testing.T) {
+	h, repo, _, noteRepo := newHandler(t)
+	h.SetPinnedNoteRepo(noteRepo)
+	noteRepo.Notes["n1"] = &model.Note{ID: "n1", UserID: "alice", Visibility: model.NoteVisibilityPublic}
+	noteRepo.Notes["n2"] = &model.Note{ID: "n2", UserID: "alice", Visibility: model.NoteVisibilityPublic}
+	stored := []string{"n2", "n1"}
+	for len(stored) < corechannel.MaxPinnedNotes+20 {
+		stored = append(stored, "n1")
+	}
+	stored[corechannel.MaxPinnedNotes] = "n3"
+	noteRepo.Notes["n3"] = &model.Note{ID: "n3", UserID: "alice", Visibility: model.NoteVisibilityPublic}
+	repo.Channels["c1"] = &model.Channel{ID: "c1", Name: "alpha", PinnedNoteIDs: stored}
+
+	c, rec := newReq(t, `{"channelId":"c1"}`)
+	require.NoError(t, h.Show(c))
+	require.Equal(t, http.StatusOK, rec.Code)
+	var resp struct {
+		PinnedNoteIDs []string         `json:"pinnedNoteIds"`
+		PinnedNotes   []map[string]any `json:"pinnedNotes"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	assert.Equal(t, []string{"n2", "n1"}, resp.PinnedNoteIDs, "n3 is past the limit")
+	require.Len(t, resp.PinnedNotes, 2)
+	assert.Equal(t, "n2", resp.PinnedNotes[0]["id"])
+	assert.Equal(t, "n1", resp.PinnedNotes[1]["id"])
 }

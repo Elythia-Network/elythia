@@ -335,7 +335,7 @@ func (h *Handler) Show(c *echo.Context) error {
 // are no pinned notes or the note repo / field resolver is unwired.
 func (h *Handler) packPinnedNotes(ctx context.Context, ch *model.Channel, viewer *model.User) []any {
 	out := make([]any, 0)
-	ids := []string(ch.PinnedNoteIDs)
+	ids := corechannel.PinnedNoteIDs(ch.PinnedNoteIDs)
 	if len(ids) == 0 || h.pinnedNoteRepo == nil {
 		return out
 	}
@@ -405,6 +405,11 @@ func (h *Handler) Update(c *echo.Context) error {
 		if n := utf8.RuneCountInString(*req.Color); n < 1 || n > 16 {
 			return apierr.JSONInvalidParam(c)
 		}
+	}
+	// ピン留めは 50 件まで、重複なし。表示のたびに全部を引いて包むので、件数を
+	// 縛らないと 1 回の channels/show が重くなる。
+	if req.PinnedNoteIDs != nil && !corechannel.ValidPinnedNoteIDs(*req.PinnedNoteIDs) {
+		return apierr.JSONInvalidParam(c)
 	}
 	in := corechannel.UpdateInput{
 		Name:                  req.Name,
@@ -742,10 +747,9 @@ func (h *Handler) channelToMap(ch *model.Channel, bannerURL any) map[string]any 
 	// golden Channel の pinnedNoteIds は string[] 必須 (non-null)。model.StringArray
 	// は nil のとき JSON null に marshal されるため、空でも [] を返すよう coalesce
 	// する (#1280。Page content #1237 と同種の null-array drift)。
-	pinnedNoteIDs := []string(ch.PinnedNoteIDs)
-	if pinnedNoteIDs == nil {
-		pinnedNoteIDs = []string{}
-	}
+	// 上限の前に保存された行も、表示は先頭の 50 件を重複なしで出す
+	// (corechannel.PinnedNoteIDs は空でも [] を返す)。
+	pinnedNoteIDs := corechannel.PinnedNoteIDs(ch.PinnedNoteIDs)
 	out := map[string]any{
 		"id":                    ch.ID,
 		"name":                  ch.Name,
