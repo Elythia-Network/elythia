@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -1757,4 +1758,61 @@ func TestRenderer_EmojiTagsBatchedAndCapped(t *testing.T) {
 		}
 	}
 	assert.Equal(t, model.MaxUserEmojis+30, tags, "a note is not capped")
+}
+
+// --- アバターデコレーション (cheripia の _cheripia_decorations、#4262) ---
+
+func TestURLBuilder_UserDecorations(t *testing.T) {
+	assert.Equal(t, "https://example.com/users/u1/collections/decorations", NewURLBuilder("https://example.com").UserDecorations("u1"))
+}
+
+// The stored units (a turn, the image size = twice the avatar) become the
+// sent units (radians, the avatar side), as cheripia's renderDecorations does.
+func TestRenderDecoration_ConvertsUnits(t *testing.T) {
+	d := RenderDecoration(DecorationSource{
+		URL: "https://example.com/d.png", Name: "deco", Summary: "about",
+		Angle: 0.25, FlipH: true, OffsetX: 0.1, OffsetY: -0.1, Scale: 1.2, Opacity: 0.5,
+	})
+	assert.Equal(t, "Decoration", d.Type)
+	assert.Equal(t, &DecorationImage{Type: "Image", URL: "https://example.com/d.png", Name: "deco", Summary: "about"}, d.Image)
+	assert.Equal(t, []string{}, d.RequiredProperties)
+	assert.InDelta(t, 0.25*2*math.Pi, d.Angle, 1e-9)
+	assert.True(t, d.FlipH)
+	assert.InDelta(t, 0.2, d.OffsetX, 1e-9)
+	assert.InDelta(t, -0.2, d.OffsetY, 1e-9)
+	assert.InDelta(t, 2.4, d.Scale, 1e-9)
+	assert.InDelta(t, 0.5, d.Opacity, 1e-9)
+
+	raw, err := json.Marshal(d)
+	require.NoError(t, err)
+	assert.Contains(t, string(raw), `"required_properties":[]`)
+	assert.Contains(t, string(raw), `"sensitive":false`)
+	assert.NotContains(t, string(raw), "flipV", "Elythia has no vertical flip")
+}
+
+// An empty collection still writes orderedItems, which reads as "no
+// decorations" on the receiver.
+func TestRenderDecorationCollection_EmptyKeepsOrderedItems(t *testing.T) {
+	col := NewRenderer(NewURLBuilder("https://example.com")).RenderDecorationCollection("u1", nil)
+	raw, err := json.Marshal(col)
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"id":"https://example.com/users/u1/collections/decorations","type":"OrderedCollection","totalItems":0,"orderedItems":[]}`, string(raw))
+}
+
+func TestRenderPerson_AdvertisesDecorations(t *testing.T) {
+	r := NewRenderer(NewURLBuilder("https://example.com"))
+	p := r.RenderPerson(&model.User{ID: "u1", Username: "alice"}, nil, "PUB", nil)
+	assert.Equal(t, "https://example.com/users/u1/collections/decorations", p.CheripiaDecorations.String())
+}
+
+// The terms match cheripia's contexts.ts, so a receiver expands them to the
+// same IRIs.
+func TestMisskeyContext_CheripiaDecorationTerms(t *testing.T) {
+	assert.Equal(t, "https://activitypub.kzkr.xyz/ns#", MisskeyContext["kozakura"])
+	assert.Equal(t, "kozakura:_cheripia_decorations", MisskeyContext["_cheripia_decorations"])
+	assert.Equal(t, "kozakura:Decoration", MisskeyContext["Decoration"])
+	assert.Equal(t, "kozakura:required_properties", MisskeyContext["required_properties"])
+	for term, typ := range map[string]string{"angle": "xsd:double", "flipV": "xsd:boolean", "flipH": "xsd:boolean", "offsetX": "xsd:double", "offsetY": "xsd:double", "scale": "xsd:double", "opacity": "xsd:double"} {
+		assert.Equal(t, map[string]string{"@id": "kozakura:" + term, "@type": typ}, MisskeyContext[term], term)
+	}
 }

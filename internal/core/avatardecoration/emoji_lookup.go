@@ -22,6 +22,9 @@ type EmojiSource interface {
 type emojiEntry struct {
 	name string
 	url  string
+	// localOnly は連合に出さない絵文字 (#1868)。表示はするが、装飾の連合の
+	// コレクションには載せない (#4262)。
+	localOnly bool
 }
 
 // EmojiResolver implements entity.EmojiDecorationLookup with a TTL cache of
@@ -69,6 +72,24 @@ func (r *EmojiResolver) LookupEmojiDecoration(emojiID string) (string, string, b
 	r.mu.RUnlock()
 	e, ok := r.refresh()[emojiID]
 	return e.url, e.name, ok
+}
+
+// LookupFederatedEmojiDecoration is LookupEmojiDecoration for the federated
+// decoration collection (#4262): it also leaves out local-only emojis, which
+// are never federated (#1868).
+func (r *EmojiResolver) LookupFederatedEmojiDecoration(emojiID string) (string, string, bool) {
+	if r == nil || r.repo == nil || emojiID == "" {
+		return "", "", false
+	}
+	r.mu.RLock()
+	if !r.loaded.IsZero() && time.Since(r.loaded) < cacheTTL {
+		e, ok := r.entries[emojiID]
+		r.mu.RUnlock()
+		return e.url, e.name, ok && !e.localOnly
+	}
+	r.mu.RUnlock()
+	e, ok := r.refresh()[emojiID]
+	return e.url, e.name, ok && !e.localOnly
 }
 
 // Invalidate drops the cached emoji map so the next lookup re-reads from the
@@ -139,7 +160,7 @@ func (r *EmojiResolver) refresh() map[string]emojiEntry {
 		if e == nil || !EmojiUsableAsDecoration(e) {
 			continue
 		}
-		entries[e.ID] = emojiEntry{name: e.Name, url: EmojiDecorationURL(e)}
+		entries[e.ID] = emojiEntry{name: e.Name, url: EmojiDecorationURL(e), localOnly: e.LocalOnly}
 	}
 	r.mu.Lock()
 	if r.gen == gen {

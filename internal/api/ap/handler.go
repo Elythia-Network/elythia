@@ -16,6 +16,7 @@ import (
 	"github.com/elythia-network/elythia/internal/api/apierr"
 	"github.com/elythia-network/elythia/internal/api/notehide"
 	"github.com/elythia-network/elythia/internal/api/userrelation"
+	"github.com/elythia-network/elythia/internal/core/avatardecoration"
 	corefederation "github.com/elythia-network/elythia/internal/core/federation"
 	corelocalfederation "github.com/elythia-network/elythia/internal/core/localfederation"
 	corenote "github.com/elythia-network/elythia/internal/core/note"
@@ -66,6 +67,8 @@ type HostBlockChecker interface {
 
 // Handler handles ActivityPub resource endpoints.
 type Handler struct {
+	// decorationSource は `_cheripia_decorations` の collection の中身を作る (#4262)。
+	decorationSource DecorationSource
 	// detailExtras は UserDetailed のピン留め・移行先を users/show と同じ規則で埋める (#3330)。
 	detailExtras     userpack.DetailExtras
 	renderer         *activitypub.Renderer
@@ -1339,6 +1342,76 @@ func (h *Handler) Featured(c *echo.Context) error {
 	}
 	// totalItems は filter 後の件数 (upstream は renderedNotes.length)。
 	col := h.renderer.RenderOrderedCollection(h.renderer.URLs().UserFeatured(id), len(items), "", "", items)
+	activitypub.AddContext(col)
+	return h.writeAPJSON(c, col)
+}
+
+// DecorationSource resolves a local user's worn avatar decorations into what
+// the `_cheripia_decorations` collection sends (#4262). It is satisfied by
+// *avatardecoration.FederationSource.
+type DecorationSource interface {
+	Resolve(raw []byte) ([]avatardecoration.FederatedEntry, error)
+}
+
+// SetDecorationSource wires the resolver the decoration collection uses
+// (#4262). Without it the collection is always empty.
+func (h *Handler) SetDecorationSource(s DecorationSource) {
+	h.decorationSource = s
+}
+
+// Decorations handles GET /users/:id/collections/decorations, serving the
+// local user's avatar decorations in cheripia's format (#4262). The actor
+// advertises this URI as `_cheripia_decorations`.
+//
+// **Cache-Control は他の AP の collection と同じ no-store にする。** cheripia は
+// `public, max-age=180` を付けるが、Elythia はローカル専用への切り替え (#3852)
+// などで、その利用者の AP をすぐに止める必要がある。
+func (h *Handler) Decorations(c *echo.Context) error {
+	vary.Add(c.Response().Header(), "Accept")
+	c.Response().Header().Set("Cache-Control", "no-store")
+	if h.federationDisabled() {
+		return c.NoContent(http.StatusForbidden)
+	}
+	id := c.Param("id")
+	// 使うのは利用者の行だけなので、profile は引かない (ShowByID だと 1 回多く読む)。
+	user, err := h.resolveAPUser(c, id)
+	if err != nil {
+		if errors.Is(err, coreuser.ErrUserNotFound) {
+			return c.NoContent(http.StatusNotFound)
+		}
+		// **DB 障害を not-found に丸めない** (#2799)。404 は相手に「無い」と伝わる。
+		slog.Error("ap: find user for avatar decorations", "userId", id, "err", err)
+		return c.NoContent(http.StatusInternalServerError)
+	}
+	// actor (apUserInfo) と同じく、凍結した人と退会した人は 404 にする。
+	if !user.IsLocal() || user.IsSuspended || user.IsDeleted {
+		return c.NoContent(http.StatusNotFound)
+	}
+	available, err := h.requireAPUser(c, user, "collection")
+	if err != nil {
+		return c.NoContent(http.StatusInternalServerError)
+	}
+	if !available {
+		return c.NoContent(http.StatusNotFound)
+	}
+	var entries []avatardecoration.FederatedEntry
+	if h.decorationSource != nil {
+		entries, err = h.decorationSource.Resolve(user.AvatarDecorations)
+		if err != nil {
+			// 空で返すと、相手は装飾を外したと受け取る。
+			slog.Error("ap: resolve avatar decorations", "userId", id, "err", err)
+			return c.NoContent(http.StatusInternalServerError)
+		}
+	}
+	sources := make([]activitypub.DecorationSource, 0, len(entries))
+	for _, e := range entries {
+		sources = append(sources, activitypub.DecorationSource{
+			URL: e.Image.URL, Name: e.Image.Name, Summary: e.Image.Summary,
+			Angle: e.Angle, FlipH: e.FlipH, OffsetX: e.OffsetX, OffsetY: e.OffsetY,
+			Scale: e.Scale, Opacity: e.Opacity,
+		})
+	}
+	col := h.renderer.RenderDecorationCollection(id, sources)
 	activitypub.AddContext(col)
 	return h.writeAPJSON(c, col)
 }
