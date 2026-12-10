@@ -335,6 +335,8 @@ var cacheEntries = map[string]cacheEntry{
 		[]string{"cache", "dir", "gen", "mu"}, nil},
 	"internal/server/middleware.AuthMiddleware": {kindDropLocal, "",
 		[]string{"accessTokenRepo", "lastUsed", "onInvalidate", "tokenCache", "userRepo"}, nil},
+	"internal/server/middleware.partChecker": {kindNotCache, "1件のアップロードのmultipartを読みながら、欄の数と大きさを数える検査役。リクエストごとに作り、読み終えたら捨てる",
+		[]string{"body", "done", "err", "mu", "pr", "pw", "req"}, nil},
 	"internal/server/middleware.tokenCache": {kindDroppedByOwner, "tokenごとの認証の結果。AuthMiddleware.DropLocalがinvalidateAllで捨てる",
 		[]string{"afterDrop", "allInvalidatedAt", "invalidatedAt", "invalidatedMu", "m", "now", "storeCount", "sweepEvery", "ttl"}, nil},
 	"internal/server/paramshadow.panicStackOnce": {kindNotCache, "panicのstackを1回だけ出す印",
