@@ -83,6 +83,10 @@ func NewHandler(cfg *config.Config) *Handler {
 	}
 }
 
+// CheripiaDecorationsFeature is the nodeinfo feature IRI cheripia lists for the
+// `_cheripia_decorations` avatar decoration collection (#4262).
+const CheripiaDecorationsFeature = "https://activitypub.kzkr.xyz/ns#_cheripia_decorations"
+
 // SetCacheTTL overrides the server-side cache TTL. Intended for tests; in
 // production the default (CacheTTL) matches the Cache-Control header so
 // clients and the origin see the same freshness window.
@@ -423,6 +427,9 @@ func (h *Handler) buildDocument(version string) map[string]any {
 	if len(h.peeredPlugins) > 0 {
 		metadata["elythiaPlugins"] = h.peeredPlugins
 	}
+	// cheripia の機能の一覧 (#4262)。cheripia は対応する拡張を IRI で並べる。
+	// Elythia が対応するのはアバターデコレーションの collection だけ。
+	metadata["features"] = []string{CheripiaDecorationsFeature}
 
 	return map[string]any{
 		"version":   version,

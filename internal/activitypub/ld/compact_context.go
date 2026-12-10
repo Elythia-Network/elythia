@@ -66,6 +66,20 @@ func InboxCompactContext() []any {
 			// 読むようになったときに完全 IRI で残って見落とさないよう、語を揃えておく
 			"firefish":   "https://joinfirefish.org/ns#",
 			"speakAsCat": "firefish:speakAsCat",
+			// cheripia のアバターデコレーション (#4262)。cheripia の CONTEXT と同じ語。
+			// 無いと、LD 署名付きの Update(Person) で `_cheripia_decorations` が完全な
+			// IRI のまま残り、handler から見えなくなる。
+			"kozakura":              "https://activitypub.kzkr.xyz/ns#",
+			"_cheripia_decorations": "kozakura:_cheripia_decorations",
+			"Decoration":            "kozakura:Decoration",
+			"required_properties":   "kozakura:required_properties",
+			"angle":                 map[string]any{"@id": "kozakura:angle", "@type": "xsd:double"},
+			"flipV":                 map[string]any{"@id": "kozakura:flipV", "@type": "xsd:boolean"},
+			"flipH":                 map[string]any{"@id": "kozakura:flipH", "@type": "xsd:boolean"},
+			"offsetX":               map[string]any{"@id": "kozakura:offsetX", "@type": "xsd:double"},
+			"offsetY":               map[string]any{"@id": "kozakura:offsetY", "@type": "xsd:double"},
+			"scale":                 map[string]any{"@id": "kozakura:scale", "@type": "xsd:double"},
+			"opacity":               map[string]any{"@id": "kozakura:opacity", "@type": "xsd:double"},
 			// vcard
 			"vcard": "http://www.w3.org/2006/vcard/ns#",
 		},

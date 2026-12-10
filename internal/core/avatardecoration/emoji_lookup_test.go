@@ -185,3 +185,25 @@ func TestEmojiResolver_SkipsNilRows(t *testing.T) {
 	_, _, ok := r.LookupEmojiDecoration("e1")
 	assert.True(t, ok)
 }
+
+// A local-only emoji (#1868) is still worn on the local display but never
+// federated in the decoration collection (#4262).
+func TestEmojiResolver_FederatedLookupExcludesLocalOnly(t *testing.T) {
+	src := &fakeEmojiSource{rows: []*model.Emoji{
+		{ID: "e1", Name: "party", PublicURL: "https://e/party.webp"},
+		{ID: "e2", Name: "secret", PublicURL: "https://e/secret.webp", LocalOnly: true},
+	}}
+	r := NewEmojiResolver(src)
+
+	url, name, ok := r.LookupFederatedEmojiDecoration("e1")
+	require.True(t, ok)
+	assert.Equal(t, "https://e/party.webp", url)
+	assert.Equal(t, "party", name)
+
+	_, _, ok = r.LookupFederatedEmojiDecoration("e2")
+	assert.False(t, ok, "a local-only emoji is not federated")
+	_, _, ok = r.LookupEmojiDecoration("e2")
+	assert.True(t, ok, "it is still shown locally")
+	_, _, ok = r.LookupFederatedEmojiDecoration("missing")
+	assert.False(t, ok)
+}
