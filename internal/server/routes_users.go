@@ -27,6 +27,10 @@ func registerUsersRoutes(api apiRoutes, usersHandler *users.Handler, userListHan
 	api.POST("/users/search", usersHandler.Search,
 		middleware.RequireRolePolicyPublic(roleService, corerole.PolicyCanSearchUsers))
 	api.POST("/users/notes", usersHandler.Notes)
+	// Elythia 独自 (#3424): モデレーターが、ブロックされていても利用者の公開・ホームの
+	// 投稿を調べる。ノートを包む部品が users にあるのでハンドラはここに置き、権限は
+	// admin/show-user と揃える (ロールポリシーでは開かない)。
+	api.POST("/admin/show-user-notes", usersHandler.AdminNotes, middleware.RequireModerator(roleService), middleware.RequireScope("read:admin:show-user"))
 	api.POST("/users/followers", usersHandler.Followers)
 	api.POST("/users/following", usersHandler.Following)
 	api.POST("/users/relation", usersHandler.Relation, middleware.RequireAuth(), middleware.RequireScope("read:account"))

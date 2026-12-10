@@ -120,6 +120,8 @@ type Handler struct {
 	// 匿名の閲覧者への ugcVisibilityForVisitor が効かないので、NewHandler の
 	// 必須の引数で受ける (#3817)。
 	noteHider *notehide.Hider
+	// modLog は admin/show-user-notes で調べたことを残す (#3424)。
+	modLog ModLogger
 	// entityPacker は利用者や投稿を包むときの依存 (role 由来の値、メディアのプロキシ等) を
 	// 持つ (#3790、#3792)。組み立てで渡す。
 	entityPacker *entity.Packer

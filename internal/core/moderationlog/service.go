@@ -74,23 +74,58 @@ func (s *Service) Log(ctx context.Context, moderatorID string, t LogType, info m
 		info = map[string]any{}
 	}
 	safeGo(ctx, s.background, func() {
-		infoBytes, err := json.Marshal(info)
+		s.write(ctx, moderatorID, t, info, time.Now())
+	})
+}
+
+// LogUnlessRecent is Log for actions that repeat while one moderator looks at
+// one user (#3424): it writes the entry unless the same moderator already has
+// an entry of t for targetUserID (info.userId) within window. Like Log it
+// never blocks and never returns errors; the check and the write run in the
+// background.
+//
+// 確認に失敗したら、記録する側に倒す (監査ログが抜けるより、重なるほうがよい)。
+// 確認と書き込みの間に同じ組の書き込みがあると 2 件になることがあるが、抜けは
+// しない。
+func (s *Service) LogUnlessRecent(ctx context.Context, moderatorID string, t LogType, info map[string]any, targetUserID string, window time.Duration) {
+	if s == nil || s.repo == nil || s.idGen == nil {
+		return
+	}
+	if info == nil {
+		info = map[string]any{}
+	}
+	now := time.Now()
+	safeGo(ctx, s.background, func() {
+		recent, err := s.repo.HasUserTargetedSince(moderatorID, string(t), targetUserID, s.idGen.Generate(now.Add(-window)))
 		if err != nil {
-			slog.WarnContext(ctx, "moderation log: marshal info failed",
+			slog.WarnContext(ctx, "moderation log: recent check failed, writing anyway",
 				"type", t, "moderatorId", moderatorID, "err", err)
+		} else if recent {
 			return
 		}
-		entry := &model.ModerationLog{
-			ID:     s.idGen.Generate(time.Now()),
-			UserID: moderatorID,
-			Type:   string(t),
-			Info:   datatypes.JSON(infoBytes),
-		}
-		if err := s.repo.Create(entry); err != nil {
-			slog.WarnContext(ctx, "moderation log: write failed",
-				"type", t, "moderatorId", moderatorID, "err", err)
-		}
+		s.write(ctx, moderatorID, t, info, now)
 	})
+}
+
+// write marshals info and inserts one entry. Problems surface as warn-level
+// logs.
+func (s *Service) write(ctx context.Context, moderatorID string, t LogType, info map[string]any, at time.Time) {
+	infoBytes, err := json.Marshal(info)
+	if err != nil {
+		slog.WarnContext(ctx, "moderation log: marshal info failed",
+			"type", t, "moderatorId", moderatorID, "err", err)
+		return
+	}
+	entry := &model.ModerationLog{
+		ID:     s.idGen.Generate(at),
+		UserID: moderatorID,
+		Type:   string(t),
+		Info:   datatypes.JSON(infoBytes),
+	}
+	if err := s.repo.Create(entry); err != nil {
+		slog.WarnContext(ctx, "moderation log: write failed",
+			"type", t, "moderatorId", moderatorID, "err", err)
+	}
 }
 
 // Entry pairs a LogType with its info payload for batched writes via

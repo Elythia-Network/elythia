@@ -873,6 +873,26 @@
 				}
 			}
 		},
+		"admin/show-user-notes": {
+			"meta": {
+				"requireCredential": true,
+				"requireModerator": true,
+				"kind": "read:admin:show-user"
+			},
+			"doc": {
+				"res": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "Note"
+					}
+				}
+			}
+		},
 		"admin/signup-application/approve": {
 			"meta": {
 				"requireCredential": true,

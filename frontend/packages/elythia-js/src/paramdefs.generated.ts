@@ -143,6 +143,8 @@ export type ParamDefChecks = [
 	Check<Equal<RequiredKeys<Req<'admin/server-metrics'>>, never>>,
 	Check<Equal<Keys<Req<'admin/server-plugins'>>, never>>,
 	Check<Equal<RequiredKeys<Req<'admin/server-plugins'>>, never>>,
+	Check<Equal<Keys<Req<'admin/show-user-notes'>>, 'limit' | 'sinceDate' | 'sinceId' | 'untilDate' | 'untilId' | 'userId' | 'withChannelNotes' | 'withFiles' | 'withRenotes' | 'withReplies'>>,
+	Check<Equal<RequiredKeys<Req<'admin/show-user-notes'>>, 'userId'>>,
 	Check<Equal<Keys<Req<'admin/signup-application/approve'>>, 'applicationId'>>,
 	Check<Equal<RequiredKeys<Req<'admin/signup-application/approve'>>, 'applicationId'>>,
 	Check<Equal<Keys<Req<'admin/signup-application/list'>>, 'filter' | 'limit' | 'offset'>>,

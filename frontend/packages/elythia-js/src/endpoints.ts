@@ -460,6 +460,31 @@ export type ElythiaEndpoints = {
 			orphanSchemas: string[] | null;
 		};
 	};
+	/**
+	 * Public and home notes of a user, for moderators, even when the user blocks
+	 * them (#3424). Reads are recorded in the moderation log, once per 10
+	 * minutes for the same moderator and user.
+	 */
+	'admin/show-user-notes': {
+		req: {
+			userId: string;
+			/** From 1 to 100. Defaults to 10. */
+			limit?: number;
+			sinceId?: string;
+			untilId?: string;
+			sinceDate?: number;
+			untilDate?: number;
+			/** Defaults to `false`. Cannot be combined with `withFiles`. */
+			withReplies?: boolean;
+			/** Defaults to `true`. */
+			withRenotes?: boolean;
+			/** Defaults to `false`. */
+			withChannelNotes?: boolean;
+			/** Defaults to `false`. */
+			withFiles?: boolean;
+		};
+		res: Misskey.entities.Note[];
+	};
 	'admin/signup-application/approve': {
 		req: { applicationId: string };
 		res: { ok: true };

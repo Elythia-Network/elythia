@@ -1,4 +1,4 @@
-{"misskeyVersion":"2026.11.1","ajv":"8.20.0","paramdefsSha256":"98a895282d57b2f551dded8df738705501b41a2813ce5b2d5842e61ac351acb8","elythiaParamdefsSha256":"9c3249f519b4ac6fe1bde478d208190ce194e63e28a973869b260f8c1485aa2b","cases":4227}
+{"misskeyVersion":"2026.11.1","ajv":"8.20.0","paramdefsSha256":"98a895282d57b2f551dded8df738705501b41a2813ce5b2d5842e61ac351acb8","elythiaParamdefsSha256":"d698fa4e7e0e6324a65ad75f7ae014c4b885cda57b07d7665ed35e199cd0c7ca","cases":4357}
 {"ep":"admin/access-tokens/admin-scoped"}
 {"in":{},"ok":true}
 {"in":null,"ok":false,"path":"#/type","msg":"must be object"}
@@ -2061,6 +2061,137 @@
 {"in":true,"ok":false,"path":"#/type","msg":"must be object"}
 {"in":1.0,"ok":false,"path":"#/type","msg":"must be object"}
 {"in":{"unknownProperty":1},"ok":true}
+{"ep":"admin/show-user-notes"}
+{"in":{"userId":"abc123"},"ok":true}
+{"in":{},"ok":false,"path":"#/required","msg":"must have required property 'userId'"}
+{"in":null,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":[],"ok":false,"path":"#/type","msg":"must be object"}
+{"in":"x","ok":false,"path":"#/type","msg":"must be object"}
+{"in":1,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":true,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":1.0,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":{"userId":"abc123","unknownProperty":1},"ok":true}
+{"in":{"userId":null},"ok":false,"path":"#/properties/userId/type","msg":"must be string"}
+{"in":{"userId":123},"ok":false,"path":"#/properties/userId/type","msg":"must be string"}
+{"in":{"userId":true},"ok":false,"path":"#/properties/userId/type","msg":"must be string"}
+{"in":{"userId":[]},"ok":false,"path":"#/properties/userId/type","msg":"must be string"}
+{"in":{"userId":""},"ok":false,"path":"#/properties/userId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"x-y"},"ok":false,"path":"#/properties/userId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"ABC"},"ok":true}
+{"in":{"userId":"0"},"ok":true}
+{"in":{"userId":"a_b"},"ok":false,"path":"#/properties/userId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"a-b"},"ok":false,"path":"#/properties/userId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"a b"},"ok":false,"path":"#/properties/userId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":" abc"},"ok":false,"path":"#/properties/userId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"abc\n"},"ok":false,"path":"#/properties/userId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"日本"},"ok":false,"path":"#/properties/userId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"ａｂｃ"},"ok":false,"path":"#/properties/userId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"abc\u0000"},"ok":false,"path":"#/properties/userId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"abc123","withReplies":null},"ok":false,"path":"#/properties/withReplies/type","msg":"must be boolean"}
+{"in":{"userId":"abc123","withReplies":0},"ok":false,"path":"#/properties/withReplies/type","msg":"must be boolean"}
+{"in":{"userId":"abc123","withReplies":"true"},"ok":false,"path":"#/properties/withReplies/type","msg":"must be boolean"}
+{"in":{"userId":"abc123","withReplies":false},"ok":true}
+{"in":{"userId":"abc123","withRenotes":null},"ok":false,"path":"#/properties/withRenotes/type","msg":"must be boolean"}
+{"in":{"userId":"abc123","withRenotes":0},"ok":false,"path":"#/properties/withRenotes/type","msg":"must be boolean"}
+{"in":{"userId":"abc123","withRenotes":"true"},"ok":false,"path":"#/properties/withRenotes/type","msg":"must be boolean"}
+{"in":{"userId":"abc123","withRenotes":false},"ok":true}
+{"in":{"userId":"abc123","withChannelNotes":null},"ok":false,"path":"#/properties/withChannelNotes/type","msg":"must be boolean"}
+{"in":{"userId":"abc123","withChannelNotes":0},"ok":false,"path":"#/properties/withChannelNotes/type","msg":"must be boolean"}
+{"in":{"userId":"abc123","withChannelNotes":"true"},"ok":false,"path":"#/properties/withChannelNotes/type","msg":"must be boolean"}
+{"in":{"userId":"abc123","withChannelNotes":false},"ok":true}
+{"in":{"userId":"abc123","limit":null},"ok":false,"path":"#/properties/limit/type","msg":"must be integer"}
+{"in":{"userId":"abc123","limit":1.5},"ok":false,"path":"#/properties/limit/type","msg":"must be integer"}
+{"in":{"userId":"abc123","limit":10.0},"ok":true}
+{"in":{"userId":"abc123","limit":1e1},"ok":true}
+{"in":{"userId":"abc123","limit":1e400},"ok":false,"path":"#/properties/limit/type","msg":"must be integer"}
+{"in":{"userId":"abc123","limit":-0},"ok":false,"path":"#/properties/limit/minimum","msg":"must be >= 1"}
+{"in":{"userId":"abc123","limit":"1"},"ok":false,"path":"#/properties/limit/type","msg":"must be integer"}
+{"in":{"userId":"abc123","limit":true},"ok":false,"path":"#/properties/limit/type","msg":"must be integer"}
+{"in":{"userId":"abc123","limit":1},"ok":true}
+{"in":{"userId":"abc123","limit":0},"ok":false,"path":"#/properties/limit/minimum","msg":"must be >= 1"}
+{"in":{"userId":"abc123","limit":0.5},"ok":false,"path":"#/properties/limit/type","msg":"must be integer"}
+{"in":{"userId":"abc123","limit":1.0},"ok":true}
+{"in":{"userId":"abc123","limit":100},"ok":true}
+{"in":{"userId":"abc123","limit":101},"ok":false,"path":"#/properties/limit/maximum","msg":"must be <= 100"}
+{"in":{"userId":"abc123","limit":100.5},"ok":false,"path":"#/properties/limit/type","msg":"must be integer"}
+{"in":{"userId":"abc123","limit":100e0},"ok":true}
+{"in":{"userId":"abc123","limit":-1},"ok":false,"path":"#/properties/limit/minimum","msg":"must be >= 1"}
+{"in":{"userId":"abc123","sinceId":null},"ok":false,"path":"#/properties/sinceId/type","msg":"must be string"}
+{"in":{"userId":"abc123","sinceId":123},"ok":false,"path":"#/properties/sinceId/type","msg":"must be string"}
+{"in":{"userId":"abc123","sinceId":true},"ok":false,"path":"#/properties/sinceId/type","msg":"must be string"}
+{"in":{"userId":"abc123","sinceId":[]},"ok":false,"path":"#/properties/sinceId/type","msg":"must be string"}
+{"in":{"userId":"abc123","sinceId":""},"ok":false,"path":"#/properties/sinceId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"abc123","sinceId":"x-y"},"ok":false,"path":"#/properties/sinceId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"abc123","sinceId":"abc123"},"ok":true}
+{"in":{"userId":"abc123","sinceId":"ABC"},"ok":true}
+{"in":{"userId":"abc123","sinceId":"0"},"ok":true}
+{"in":{"userId":"abc123","sinceId":"a_b"},"ok":false,"path":"#/properties/sinceId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"abc123","sinceId":"a-b"},"ok":false,"path":"#/properties/sinceId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"abc123","sinceId":"a b"},"ok":false,"path":"#/properties/sinceId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"abc123","sinceId":" abc"},"ok":false,"path":"#/properties/sinceId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"abc123","sinceId":"abc\n"},"ok":false,"path":"#/properties/sinceId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"abc123","sinceId":"日本"},"ok":false,"path":"#/properties/sinceId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"abc123","sinceId":"ａｂｃ"},"ok":false,"path":"#/properties/sinceId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"abc123","sinceId":"abc\u0000"},"ok":false,"path":"#/properties/sinceId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"abc123","untilId":null},"ok":false,"path":"#/properties/untilId/type","msg":"must be string"}
+{"in":{"userId":"abc123","untilId":123},"ok":false,"path":"#/properties/untilId/type","msg":"must be string"}
+{"in":{"userId":"abc123","untilId":true},"ok":false,"path":"#/properties/untilId/type","msg":"must be string"}
+{"in":{"userId":"abc123","untilId":[]},"ok":false,"path":"#/properties/untilId/type","msg":"must be string"}
+{"in":{"userId":"abc123","untilId":""},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"abc123","untilId":"x-y"},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"abc123","untilId":"abc123"},"ok":true}
+{"in":{"userId":"abc123","untilId":"ABC"},"ok":true}
+{"in":{"userId":"abc123","untilId":"0"},"ok":true}
+{"in":{"userId":"abc123","untilId":"a_b"},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"abc123","untilId":"a-b"},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"abc123","untilId":"a b"},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"abc123","untilId":" abc"},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"abc123","untilId":"abc\n"},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"abc123","untilId":"日本"},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"abc123","untilId":"ａｂｃ"},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"abc123","untilId":"abc\u0000"},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"abc123","sinceDate":null},"ok":false,"path":"#/properties/sinceDate/type","msg":"must be integer"}
+{"in":{"userId":"abc123","sinceDate":1.5},"ok":false,"path":"#/properties/sinceDate/type","msg":"must be integer"}
+{"in":{"userId":"abc123","sinceDate":10.0},"ok":true}
+{"in":{"userId":"abc123","sinceDate":1e1},"ok":true}
+{"in":{"userId":"abc123","sinceDate":1e400},"ok":false,"path":"#/properties/sinceDate/type","msg":"must be integer"}
+{"in":{"userId":"abc123","sinceDate":-0},"ok":true}
+{"in":{"userId":"abc123","sinceDate":"1"},"ok":false,"path":"#/properties/sinceDate/type","msg":"must be integer"}
+{"in":{"userId":"abc123","sinceDate":true},"ok":false,"path":"#/properties/sinceDate/type","msg":"must be integer"}
+{"in":{"userId":"abc123","sinceDate":-1},"ok":true}
+{"in":{"userId":"abc123","sinceDate":1},"ok":true}
+{"in":{"userId":"abc123","untilDate":null},"ok":false,"path":"#/properties/untilDate/type","msg":"must be integer"}
+{"in":{"userId":"abc123","untilDate":1.5},"ok":false,"path":"#/properties/untilDate/type","msg":"must be integer"}
+{"in":{"userId":"abc123","untilDate":10.0},"ok":true}
+{"in":{"userId":"abc123","untilDate":1e1},"ok":true}
+{"in":{"userId":"abc123","untilDate":1e400},"ok":false,"path":"#/properties/untilDate/type","msg":"must be integer"}
+{"in":{"userId":"abc123","untilDate":-0},"ok":true}
+{"in":{"userId":"abc123","untilDate":"1"},"ok":false,"path":"#/properties/untilDate/type","msg":"must be integer"}
+{"in":{"userId":"abc123","untilDate":true},"ok":false,"path":"#/properties/untilDate/type","msg":"must be integer"}
+{"in":{"userId":"abc123","untilDate":-1},"ok":true}
+{"in":{"userId":"abc123","untilDate":1},"ok":true}
+{"in":{"userId":"abc123","withFiles":null},"ok":false,"path":"#/properties/withFiles/type","msg":"must be boolean"}
+{"in":{"userId":"abc123","withFiles":0},"ok":false,"path":"#/properties/withFiles/type","msg":"must be boolean"}
+{"in":{"userId":"abc123","withFiles":"true"},"ok":false,"path":"#/properties/withFiles/type","msg":"must be boolean"}
+{"in":{"userId":"abc123","withFiles":false},"ok":true}
+{"in":{"userId":{"bad":1},"withReplies":{"bad":1}},"ok":false,"path":"#/properties/userId/type","msg":"must be string"}
+{"in":{"userId":"abc123","withReplies":{"bad":1},"withRenotes":{"bad":1}},"ok":false,"path":"#/properties/withReplies/type","msg":"must be boolean"}
+{"in":{"userId":"abc123","withRenotes":{"bad":1},"withReplies":{"bad":1}},"ok":false,"path":"#/properties/withReplies/type","msg":"must be boolean"}
+{"in":{"userId":"abc123","withRenotes":{"bad":1},"withChannelNotes":{"bad":1}},"ok":false,"path":"#/properties/withRenotes/type","msg":"must be boolean"}
+{"in":{"userId":"abc123","withChannelNotes":{"bad":1},"withRenotes":{"bad":1}},"ok":false,"path":"#/properties/withRenotes/type","msg":"must be boolean"}
+{"in":{"userId":"abc123","withChannelNotes":{"bad":1},"limit":{"bad":1}},"ok":false,"path":"#/properties/withChannelNotes/type","msg":"must be boolean"}
+{"in":{"userId":"abc123","limit":{"bad":1},"withChannelNotes":{"bad":1}},"ok":false,"path":"#/properties/withChannelNotes/type","msg":"must be boolean"}
+{"in":{"userId":"abc123","limit":{"bad":1},"sinceId":{"bad":1}},"ok":false,"path":"#/properties/limit/type","msg":"must be integer"}
+{"in":{"userId":"abc123","sinceId":{"bad":1},"limit":{"bad":1}},"ok":false,"path":"#/properties/limit/type","msg":"must be integer"}
+{"in":{"userId":"abc123","sinceId":{"bad":1},"untilId":{"bad":1}},"ok":false,"path":"#/properties/sinceId/type","msg":"must be string"}
+{"in":{"userId":"abc123","untilId":{"bad":1},"sinceId":{"bad":1}},"ok":false,"path":"#/properties/sinceId/type","msg":"must be string"}
+{"in":{"userId":"abc123","untilId":{"bad":1},"sinceDate":{"bad":1}},"ok":false,"path":"#/properties/untilId/type","msg":"must be string"}
+{"in":{"userId":"abc123","sinceDate":{"bad":1},"untilId":{"bad":1}},"ok":false,"path":"#/properties/untilId/type","msg":"must be string"}
+{"in":{"userId":"abc123","sinceDate":{"bad":1},"untilDate":{"bad":1}},"ok":false,"path":"#/properties/sinceDate/type","msg":"must be integer"}
+{"in":{"userId":"abc123","untilDate":{"bad":1},"sinceDate":{"bad":1}},"ok":false,"path":"#/properties/sinceDate/type","msg":"must be integer"}
+{"in":{"userId":"abc123","untilDate":{"bad":1},"withFiles":{"bad":1}},"ok":false,"path":"#/properties/untilDate/type","msg":"must be integer"}
+{"in":{"userId":"abc123","withFiles":{"bad":1},"untilDate":{"bad":1}},"ok":false,"path":"#/properties/untilDate/type","msg":"must be integer"}
+{"in":{"withFiles":{"bad":1}},"ok":false,"path":"#/required","msg":"must have required property 'userId'"}
 {"ep":"admin/signup-application/approve"}
 {"in":{"applicationId":"abc123"},"ok":true}
 {"in":{},"ok":false,"path":"#/required","msg":"must have required property 'applicationId'"}

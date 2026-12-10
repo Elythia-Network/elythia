@@ -1097,6 +1097,52 @@
 			},
 			"meta": {}
 		},
+		"admin/show-user-notes": {
+			"paramDef": {
+				"type": "object",
+				"properties": {
+					"userId": {
+						"type": "string",
+						"format": "misskey:id"
+					},
+					"withReplies": {
+						"type": "boolean"
+					},
+					"withRenotes": {
+						"type": "boolean"
+					},
+					"withChannelNotes": {
+						"type": "boolean"
+					},
+					"limit": {
+						"type": "integer",
+						"minimum": 1,
+						"maximum": 100
+					},
+					"sinceId": {
+						"type": "string",
+						"format": "misskey:id"
+					},
+					"untilId": {
+						"type": "string",
+						"format": "misskey:id"
+					},
+					"sinceDate": {
+						"type": "integer"
+					},
+					"untilDate": {
+						"type": "integer"
+					},
+					"withFiles": {
+						"type": "boolean"
+					}
+				},
+				"required": [
+					"userId"
+				]
+			},
+			"meta": {}
+		},
 		"admin/signup-application/approve": {
 			"paramDef": {
 				"type": "object",
