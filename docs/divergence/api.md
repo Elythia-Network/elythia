@@ -274,7 +274,7 @@ Elythiaは、`canPurgeAccount`がfalseのロールの利用者が退会すると
 
 `canPurgeAccount`がfalseのロールの利用者が退会すると、ノート・ページ・ドライブファイルも残す(#3207)。本家では退会の削除のジョブでノートごと消えるので、ノートを読む経路はどれも何も返さない。Elythiaは、モデレーターでない人には、残したノート・ページ・ギャラリーの投稿を無いものとして扱う(#4385)。
 
-凍結した利用者のノートを除く判定(`model.User.HiddenFromNonModerators`、SQLでは`repository.hiddenAuthorSQL`)は、「退会したローカルの利用者」も真にする。これで、タイムラインやアンテナのように凍結した利用者のノートを除く経路では出なくなる。`notes/show`、`users/notes`、`notes/reactions`のように、凍結した利用者のノートやリアクションを本家と同じく返す経路では、退会の判定(`notesfilter.IsDeletedLocalAuthor`)で別に隠す。一覧と、リアクションやお気に入りのような操作は、モデレーターにも出さない。凍結しただけの利用者の扱いは変えない。経路ごとの扱いは[design/account-deletion-policies.md](../design/account-deletion-policies.md#保持したコンテンツの見え方)にある。
+凍結した利用者のノートを除く判定(`model.User.HiddenFromNonModerators`、SQLでは`repository.hiddenAuthorSQL`)は、「退会したローカルの利用者」も真にする。これで、タイムラインやアンテナのように凍結した利用者のノートを除く経路では出なくなる。この判定は、本人に加えて返信先と引用元の著者も見る。`notes/show`、`users/notes`、`notes/reactions`、`notes/polls/recommendation`のように、凍結した利用者のノートやリアクションを本家と同じく返す経路では、退会の判定(`notesfilter.IsDeletedLocalAuthor`)で別に隠す。個別に読む経路はモデレーターに見せ、一覧と、リアクションやお気に入りのような新しい操作は、モデレーターにも出さない。既にあるいいねやリアクションは、監査の証拠として凍結と同じく残し、外すこともできる。凍結しただけの利用者の扱いは変えない。経路ごとの扱いは[design/account-deletion-policies.md](../design/account-deletion-policies.md#保持したコンテンツの見え方)にある。
 
 ## `i/move`で移行先を取り直せなかったとき
 

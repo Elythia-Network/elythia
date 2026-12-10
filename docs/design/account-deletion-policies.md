@@ -90,6 +90,9 @@ backup code である。2FA・パスキー・passwordless login の有効フラ�
 `isSuspended` も立てるが、そこに頼らない。これで、凍結した利用者のノートを除く
 経路 (タイムライン、チャンネル、ハッシュタグ、検索、注目のノート、ロールのノート、
 アンテナ、返信・子のノート、通知、ストリーミング、RSS) は、もとから出さなくなる。
+凍結の判定は本人に加えて返信先と引用元の著者も見る (`notesfilter.ApplySuspended` と
+SQL の `applyTimelineFilter` で同じ 3 author)。活動中の利用者が退会した利用者へ
+返信・引用したノートも、これらの経路には出ない。
 凍結した利用者のノートを本家と同じく返す経路には、退会の判定
 (`notesfilter.IsDeletedLocalAuthor`: `isDeleted` かつローカル) を別に掛ける。
 
@@ -98,14 +101,19 @@ backup code である。2FA・パスキー・passwordless login の有効フラ�
 | `notes/show` | `NO_SUCH_NOTE` | 返す |
 | `notes/show` で、返信先・引用元が退会した利用者のノート | 埋め込みの本文を伏せる (`isHidden`) | 返す |
 | `notes` (`noteIds` 指定) / `notes/show-partial-bulk` | 除く | 返す |
-| `notes/conversation` の祖先 | 本文を伏せる (`isHidden`) | 返す |
+| `notes/conversation` の起点 | `NO_SUCH_NOTE` | 返す |
+| `notes/conversation` の祖先と、祖先の返信先・引用元 | 本文を伏せる (`isHidden`) | 返す |
+| `notes/renotes` の起点 / `notes/state` | `NO_SUCH_NOTE` | 返す |
 | `notes/translate` | `CANNOT_TRANSLATE_INVISIBLE_NOTE` | 翻訳する |
 | `notes/reactions` (誰がリアクションしたか) | 退会した利用者のリアクションを除く | 除く |
+| `notes/reactions` の起点が退会した利用者のノート | 返す (凍結と同じ) | 返す |
 | `users/notes` | 空配列 | 返す |
+| `users/show` の `pinnedNotes` で、引用元・返信先が退会した利用者のノート | 埋め込みの本文を伏せる (`isHidden`) | 返す |
 | `users/reactions` | `NO_SUCH_USER` | 返す |
 | `ap/show` の自ホストの `/notes/<id>` | `NO_SUCH_OBJECT` | 返す |
-| ノートの一覧 (タイムライン、`notes/renotes` / `notes/replies` / `notes/children` / `notes/mentions`、アンテナ、チャンネル、ロールなど) | 除く | 除く |
-| 引用の引用・リノート先の返信先 (2 段目の埋め込み) | 外す (ID だけ残る) | 外す |
+| ノートの一覧 (タイムライン、`notes/renotes` / `notes/replies` / `notes/children` / `notes/mentions`、アンテナ、チャンネル、ロール、検索など)。返信先・引用元が退会した利用者のノートも | 除く | 除く |
+| `notes/polls/recommendation` | 除く | 除く |
+| 引用の引用・リノート先の返信先 (2 段目の埋め込み) | 外す (ID だけ残る) | 外す (ID から `notes/show` で読める) |
 | `clips/notes` / `i/favorites` | 除く | 除く |
 | リアクション・お気に入り・クリップへの追加・投票・スレッドのミュート | `NO_SUCH_NOTE` | `NO_SUCH_NOTE` |
 | `notes/create` のリノート・返信の対象 | `NO_SUCH_RENOTE_TARGET` / `NO_SUCH_REPLY_TARGET` | 同じ |
@@ -115,30 +123,48 @@ backup code である。2FA・パスキー・passwordless login の有効フラ�
 | `/notes/:id` / `/notes/:id/activity` と、利用者の outbox / featured / followers / following (ActivityPub) | 404 | 404 |
 | `/@user.rss` などのフィード | 404 | 404 |
 | ノートと利用者のページの HTML の OGP | 出さない | 出さない |
+| 引用・返信のノートのページの OGP の要約 (`RN:` / `RE:`) | `(⛔)` にする | `(⛔)` にする |
+| ギャラリーの投稿のページの HTML の OGP | 出さない | 出さない |
 | `/embed/notes/:note` | 文脈なしのシェル | 文脈なしのシェル |
 | `pages/show` | `NO_SUCH_PAGE` | 返す |
 | `users/pages` | 空配列 | 返す |
 | `pages/featured` | 除く | 除く |
+| `i/page-likes` | 除く | 除く |
 | `pages/like` / `page-push` | `NO_SUCH_PAGE` | `NO_SUCH_PAGE` |
+| `pages/unlike` / `gallery/posts/unlike` | 外せる (凍結と同じ) | 外せる |
 | `gallery/posts/show` | `NO_SUCH_POST` | 返す |
 | `users/gallery/posts` | 空配列 | 返す |
 | `gallery/posts` / `gallery/featured` / `gallery/popular` / `i/gallery/likes` | 除く | 除く |
 | `gallery/posts/like` | `NO_SUCH_POST` | `NO_SUCH_POST` |
 
-一覧と操作は、モデレーターにも出さない。物理削除なら行ごと消えていたもので、
-モデレーターが一覧から確かめる必要は無い (個別の `notes/show`・`pages/show`・
-`gallery/posts/show` と、利用者ごとの一覧で確かめられる)。一覧は SQL で LIMIT の前に除くので、
-ページが欠けない。`pages/featured` は件数が固定 (10 件) の一覧で、取得の後で除く
-ので、10 件に満たないことがある。操作は、成功させると消えたはずのものが残って
-いるかを外から探れるので、無いものと同じ応答にする。連合には `Delete(actor)` を
-配った後なので出さない。
+個別に読む経路はモデレーターに見せ、一覧と操作はモデレーターにも出さない。
+モデレーターは個別の `notes/show`・`pages/show`・`gallery/posts/show` と、利用者
+ごとの一覧 (`users/notes` など) で監査できる。2 段目の埋め込みは repository の
+hydrate で外すので閲覧者を区別できないが、ID は残るので、モデレーターは
+`notes/show` で読める。
 
-チャットのメッセージ (添付を含む) は変えない。物理削除なら `user` 行の FK cascade
-で一緒に消えるが、宛先の利用者が既に受け取ったもので、会話の相手から隠すかどうかは
-別に決める。
+一覧は SQL で LIMIT の前に除くので、ページが欠けない (`i/gallery/likes` と
+`i/page-likes` も、いいねの行を引く SQL で除く)。`pages/featured` は件数が固定
+(10 件) の一覧で、取得の後で除くので、10 件に満たないことがある。
 
-ドライブファイルは今の URL のまま残る。URL を知っていれば、オブジェクトストレージ
-からそのまま読める。オブジェクトの移動 (URL の再発行や、別のバケットへの移動) は
+リアクション・いいね・お気に入りなどの新しい操作は、成功させると消えたはずのものが
+残っているかを外から探れるので、無いものと同じ応答にする。一方で、既にある
+いいねやリアクションは消さず、外すこと (`pages/unlike` など) と、ノートに付いた
+リアクションの一覧 (`notes/reactions`) は凍結と同じく許す。消してしまうと、
+モデレーターが監査するときの証拠が残らない。外せることや一覧から、ノートや
+ページが残っていることは分かるが、それを知るのは以前にいいね・リアクションを
+した人に限られる。連合には `Delete(actor)` を配った後なので出さない。
+
+チャットのメッセージは変えない。物理削除なら `user` 行の FK cascade で一緒に消えるが、
+宛先の利用者が既に受け取ったもので、会話の相手から隠すかどうかは別に決める。
+添付 (`chat_message.fileId`) には FK が無く、以前はドライブを消していたので添付だけが
+宙に浮いて見えなくなっていた。今後は、会話の相手に添付が見え、URL からも読める。
+アバターとバナーも同じで、以前は消えていたが、今後は `avatarUrl` / `bannerUrl` から
+読める。
+
+ドライブファイルは今の URL のまま残る。URL を知っていれば読める。オブジェクト
+ストレージからそのまま読めるほか、ローカルのストレージでも `/files/:accessKey` は
+行が残っていれば配り、メディアプロキシからも読める。オブジェクトの移動 (URL の再発行や、別のバケットへの移動) は
 別の作業にする。ノートに付いたリアクションの数・リノートの数は、退会した利用者の
 分を含んだまま変えない。
 
