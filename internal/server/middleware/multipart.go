@@ -53,7 +53,18 @@ func RequireMultipartFile(routes ...string) echo.MiddlewareFunc {
 			ct := req.Header.Get(echo.HeaderContentType)
 			switch {
 			case isMultipartFormData(ct):
+				// 欄の数と大きさ、ファイルの数は、読みながら検査する (本家と同じ上限。
+				// 超えたら本家と同じく本文の無い 413)。認証の前に走る経路なので、
+				// 抱える量を手前で縛る。
+				var pc *partChecker
+				if _, params, perr := mime.ParseMediaType(ct); perr == nil && params["boundary"] != "" {
+					pc = checkMultipartParts(req, params["boundary"])
+				}
 				err := req.ParseMultipartForm(multipartMaxMemory)
+				if pc != nil && pc.finish() {
+					c.Response().Header().Set("Cache-Control", "private, max-age=0, must-revalidate")
+					return c.NoContent(http.StatusRequestEntityTooLarge)
+				}
 				if he := apierr.HTTPStatusError(err); he != nil {
 					return he
 				}
