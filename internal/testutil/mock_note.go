@@ -514,6 +514,14 @@ func (m *MockNoteRepository) ListByUserIDFiltered(userID, viewerID, untilID, sin
 	}, untilID, sinceID, limit), nil
 }
 
+// ListByUserIDForInvestigation implements repository.NoteRepository (#3424).
+// The mock does not model the suspended-author and sensitive-channel
+// exclusions of ListByUserIDFiltered, so it is ListByUserIDFiltered with an
+// anonymous viewer.
+func (m *MockNoteRepository) ListByUserIDForInvestigation(userID, untilID, sinceID string, limit int, withFiles, withReplies, withRenotes, withChannelNotes bool) ([]*model.Note, error) {
+	return m.ListByUserIDFiltered(userID, "", untilID, sinceID, limit, withFiles, withReplies, withRenotes, withChannelNotes)
+}
+
 // canViewerSeeNote replicates the real repo's visibility push-down inline via
 // the shared noteVisibleToViewer helper.
 func (m *MockNoteRepository) canViewerSeeNote(viewerID string, n *model.Note) bool {

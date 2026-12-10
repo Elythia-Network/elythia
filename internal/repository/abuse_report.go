@@ -200,6 +200,9 @@ type ModerationLogRepository interface {
 	// goroutines + N round-trips (#671).
 	CreateMany(logs []*model.ModerationLog) error
 	List(filter model.ModerationLogFilter) ([]*model.ModerationLog, error)
+	// HasUserTargetedSince reports whether moderatorID wrote a log of logType
+	// whose info.userId is targetUserID with an id greater than sinceID (#3424).
+	HasUserTargetedSince(moderatorID, logType, targetUserID, sinceID string) (bool, error)
 }
 
 type moderationLogRepository struct {
@@ -219,6 +222,17 @@ func (r *moderationLogRepository) CreateMany(logs []*model.ModerationLog) error 
 		return nil
 	}
 	return r.db.Create(&logs).Error
+}
+
+func (r *moderationLogRepository) HasUserTargetedSince(moderatorID, logType, targetUserID, sinceID string) (bool, error) {
+	// 列に入らない文字は保存された値に現れないので、一致しえない (List と同じ)。
+	if !storable(moderatorID) || !storable(logType) || !storable(targetUserID) || !storable(sinceID) {
+		return false, nil
+	}
+	var found bool
+	err := r.db.Raw(`SELECT EXISTS (SELECT 1 FROM "moderation_log" WHERE "userId" = ? AND "type" = ? AND "id" > ? AND "info"->>'userId' = ?)`,
+		moderatorID, logType, sinceID, targetUserID).Scan(&found).Error
+	return found, err
 }
 
 func (r *moderationLogRepository) List(filter model.ModerationLogFilter) ([]*model.ModerationLog, error) {

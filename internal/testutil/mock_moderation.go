@@ -1,6 +1,7 @@
 package testutil
 
 import (
+	"encoding/json"
 	"sort"
 	"strings"
 	"sync"
@@ -220,8 +221,27 @@ func (m *MockModerationLogRepository) CreateMany(logs []*model.ModerationLog) er
 	return nil
 }
 
+// HasUserTargetedSince implements repository.ModerationLogRepository (#3424).
+func (m *MockModerationLogRepository) HasUserTargetedSince(moderatorID, logType, targetUserID, sinceID string) (bool, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for _, l := range m.Logs {
+		if l.UserID != moderatorID || l.Type != logType || l.ID <= sinceID {
+			continue
+		}
+		var info struct {
+			UserID string `json:"userId"`
+		}
+		if json.Unmarshal(l.Info, &info) == nil && info.UserID == targetUserID {
+			return true, nil
+		}
+	}
+	return false, nil
+}
+
 // CallCounts returns the (Create, CreateMany) call counts taken under the
 // repo's lock. Use from tests that need a consistent snapshot of both.
+
 func (m *MockModerationLogRepository) CallCounts() (create, createMany int) {
 	m.mu.Lock()
 	defer m.mu.Unlock()

@@ -192,6 +192,11 @@ const (
 	LogRestoreMigratedDriveFiles        LogType = "restoreMigratedDriveFiles"
 	// ローカルへ戻したファイルがバケットに残した写しを消す処理を始めた (#4197)。info は空。
 	LogCleanupRestoredDriveFileCopies LogType = "cleanupRestoredDriveFileCopies"
+	// モデレーターが admin/show-user-notes で利用者の投稿を調べた (#3424)。
+	// info は UserInfo(対象) の {userId, userUsername, userHost}。対象からのブロックを
+	// 越えて読む経路なので、誰がいつ誰の投稿を見たかを残す。同じ調べる人と対象の組は
+	// 10 分に 1 回 (Service.LogUnlessRecent)。
+	LogViewUserNotes LogType = "viewUserNotes"
 )
 
 // UserInfo builds the standard {userId, userUsername, userHost} info

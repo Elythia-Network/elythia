@@ -124,6 +124,11 @@ type NoteRepository interface {
 	// SQL で絞ることで、post-fetch filter によるページ過少充填と followers
 	// 判定の N+1 を避ける (#1418 review)。
 	ListByUserIDFiltered(userID, viewerID, untilID, sinceID string, limit int, withFiles, withReplies, withRenotes, withChannelNotes bool) ([]*model.Note, error)
+	// ListByUserIDForInvestigation は admin/show-user-notes (#3424) 用。公開範囲は
+	// 匿名と同じ public/home に固定し、ListByUserIDFiltered と違って、返信先・
+	// リノート元の作者の凍結・退会と、センシティブなチャンネルでは落とさない
+	// (モデレーターが調べる対象なので)。with* の意味は ListByUserIDFiltered と同じ。
+	ListByUserIDForInvestigation(userID, untilID, sinceID string, limit int, withFiles, withReplies, withRenotes, withChannelNotes bool) ([]*model.Note, error)
 	// ListByChannelID は channel の note を viewer の可視性で絞って返す。
 	// channels/timeline は public channel 自体が誰でも閲覧可能だが、そこに投稿
 	// された note 個々の visibility (followers / specified) は viewer 単位で
@@ -584,6 +589,17 @@ func (r *noteRepository) ListPublicNotesForFeed(userID string, limit int) ([]*mo
 }
 
 func (r *noteRepository) ListByUserIDFiltered(userID, viewerID, untilID, sinceID string, limit int, withFiles, withReplies, withRenotes, withChannelNotes bool) ([]*model.Note, error) {
+	return r.listByUserID(userID, viewerID, untilID, sinceID, limit, withFiles, withReplies, withRenotes, withChannelNotes, false)
+}
+
+func (r *noteRepository) ListByUserIDForInvestigation(userID, untilID, sinceID string, limit int, withFiles, withReplies, withRenotes, withChannelNotes bool) ([]*model.Note, error) {
+	return r.listByUserID(userID, "", untilID, sinceID, limit, withFiles, withReplies, withRenotes, withChannelNotes, true)
+}
+
+// listByUserID is the body of ListByUserIDFiltered and
+// ListByUserIDForInvestigation. investigation keeps the rows that refer to
+// suspended or deleted authors and the notes in sensitive channels (#3424).
+func (r *noteRepository) listByUserID(userID, viewerID, untilID, sinceID string, limit int, withFiles, withReplies, withRenotes, withChannelNotes, investigation bool) ([]*model.Note, error) {
 	var notes []*model.Note
 	q := r.db.Where(`"userId" = ?`, userID)
 	// upstream の generateVisibilityQuery 相当を LIMIT 前に push down する。
@@ -592,7 +608,9 @@ func (r *noteRepository) ListByUserIDFiltered(userID, viewerID, untilID, sinceID
 	// N+1 になるため、LIMIT 前に SQL で絞る。条件は core/note.CanSeeNote と
 	// 一致させる (note_reaction.ListByUserID と同じ可視性定義)。
 	q = applyViewerVisibility(q, viewerID)
-	q = applySuspendedEmbedAuthorExclusion(q)
+	if !investigation {
+		q = applySuspendedEmbedAuthorExclusion(q)
+	}
 	if untilID != "" {
 		q = q.Where("id < ?", untilID)
 	}
@@ -621,7 +639,7 @@ func (r *noteRepository) ListByUserIDFiltered(userID, viewerID, untilID, sinceID
 	}
 	if !withChannelNotes {
 		q = q.Where(`"channelId" IS NULL`)
-	} else if viewerID != userID {
+	} else if viewerID != userID && !investigation {
 		// upstream users/notes.ts: withChannelNotes でも本人以外にはセンシティブ
 		// チャンネルの投稿を出さない (`channel.isSensitive = false`)。
 		q = q.Where(`("channelId" IS NULL OR EXISTS (

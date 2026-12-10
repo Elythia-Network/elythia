@@ -18,6 +18,28 @@ type spyRepo struct {
 	mu   sync.Mutex
 	logs []*model.ModerationLog
 	err  error
+	// recentErr makes HasUserTargetedSince fail.
+	recentErr error
+}
+
+func (s *spyRepo) HasUserTargetedSince(moderatorID, logType, targetUserID, sinceID string) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.recentErr != nil {
+		return false, s.recentErr
+	}
+	for _, l := range s.logs {
+		if l.UserID != moderatorID || l.Type != logType || l.ID <= sinceID {
+			continue
+		}
+		var info struct {
+			UserID string `json:"userId"`
+		}
+		if json.Unmarshal(l.Info, &info) == nil && info.UserID == targetUserID {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func (s *spyRepo) Create(log *model.ModerationLog) error {
@@ -264,6 +286,9 @@ func (panicRepo) Create(*model.ModerationLog) error {
 }
 func (panicRepo) CreateMany([]*model.ModerationLog) error                        { panic("boom") }
 func (panicRepo) List(model.ModerationLogFilter) ([]*model.ModerationLog, error) { return nil, nil }
+func (panicRepo) HasUserTargetedSince(string, string, string, string) (bool, error) {
+	return false, nil
+}
 
 func TestService_Log_recoverFromGoroutinePanic(t *testing.T) {
 	gen, err := id.NewGenerator("aidx")
@@ -330,6 +355,9 @@ type errorListRepo struct {
 
 func (r *errorListRepo) Create(*model.ModerationLog) error       { return nil }
 func (r *errorListRepo) CreateMany([]*model.ModerationLog) error { return nil }
+func (r *errorListRepo) HasUserTargetedSince(string, string, string, string) (bool, error) {
+	return false, r.err
+}
 func (r *errorListRepo) List(model.ModerationLogFilter) ([]*model.ModerationLog, error) {
 	return nil, r.err
 }

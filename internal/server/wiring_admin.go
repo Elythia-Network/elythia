@@ -380,6 +380,7 @@ func (s *Server) wireAdmin(d adminDeps) (*apiadmin.Handler, *emojiapplication.Se
 	announcementHandler.SetModLogService(modLogService)
 	announcementHandler.SetUserRepo(userRepo)
 	galleryHandler.SetModLog(modLogService) // #1548: moderator による gallery post 削除の監査ログ
+	usersHandler.SetModLog(modLogService)   // #3424: admin/show-user-notes で調べたことの監査ログ
 	flashHandler.SetModLog(modLogService)   // #1548: moderator による flash 削除の監査ログ
 	adminHandler.SetEmojiRepo(emojiRepo)
 	// emoji の add/update/delete を broadcast stream へ流し emoji picker を live-refresh (#2046)。

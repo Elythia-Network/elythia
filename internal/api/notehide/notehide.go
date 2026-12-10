@@ -123,7 +123,20 @@ func (h *Hider) HideProfilePinnedNotes(viewer *model.User, packed []entity.NoteE
 // viewer may have lost access since (unfollowed the author, or the author
 // removed them), and upstream blanks such notes instead of returning them.
 func (h *Hider) HideStoredNotes(viewer *model.User, packed []entity.NoteEntity) {
-	h.hideAt(viewer, packed, time.Now().UnixMilli(), true, false)
+	h.hideAt(viewer, packed, time.Now().UnixMilli(), topLevelFull)
+}
+
+// HideForInvestigation is HideEmbeds for admin/show-user-notes (#3424), where a
+// moderator investigates the public and home notes of a user. The embeds get
+// the normal gate for viewer. The top-level notes are hidden only when the
+// author's "make notes followers-only before" setting turns them into
+// followers-only notes; "make notes hidden before" does not hide them.
+//
+// 調査の一覧はフォロワー限定を出さないので、時間で降格したものは、調べる人が
+// フォロワーかどうかに関わらず伏せる。「古い投稿を隠す」は、対象が使えば調査を
+// 避けられてしまうので効かせない。
+func (h *Hider) HideForInvestigation(viewer *model.User, packed []entity.NoteEntity) {
+	h.hideAt(viewer, packed, time.Now().UnixMilli(), topLevelInvestigation)
 }
 
 // HideNotificationNotes applies the per-viewer hideNote gate to the embedded
@@ -167,17 +180,30 @@ func (h *Hider) hideNotificationNotesAt(viewer *model.User, packed []map[string]
 }
 
 func (h *Hider) hideEmbedsAt(viewer *model.User, packed []entity.NoteEntity, nowMs int64) {
-	h.hideAt(viewer, packed, nowMs, false, false)
+	h.hideAt(viewer, packed, nowMs, topLevelPrefs)
 }
 
 func (h *Hider) hidePinnedNotesAt(viewer *model.User, packed []entity.NoteEntity, nowMs int64) {
-	h.hideAt(viewer, packed, nowMs, false, true)
+	h.hideAt(viewer, packed, nowMs, topLevelPinned)
 }
 
-// hideAt is the shared body of HideEmbeds / HideStoredNotes. fullTopLevel
-// selects the full decision (HideEmbedDecision) for top-level notes instead of
-// the author-preference subset.
-func (h *Hider) hideAt(viewer *model.User, packed []entity.NoteEntity, nowMs int64, fullTopLevel, pinnedTopLevel bool) {
+// topLevelGate selects the decision hideAt applies to the top-level notes.
+type topLevelGate int
+
+const (
+	// topLevelPrefs applies the author-preference subset (HideNoteByPrefsDecision).
+	topLevelPrefs topLevelGate = iota
+	// topLevelFull applies the full decision (HideEmbedDecision).
+	topLevelFull
+	// topLevelPinned is topLevelPrefs with the current-pin exception.
+	topLevelPinned
+	// topLevelInvestigation hides only notes made followers-only by time (#3424).
+	topLevelInvestigation
+)
+
+// hideAt is the shared body of HideEmbeds / HideStoredNotes / HidePinnedNotes /
+// HideForInvestigation. gate selects the decision for the top-level notes.
+func (h *Hider) hideAt(viewer *model.User, packed []entity.NoteEntity, nowMs int64, gate topLevelGate) {
 	if len(packed) == 0 {
 		return
 	}
@@ -185,19 +211,22 @@ func (h *Hider) hideAt(viewer *model.User, packed []entity.NoteEntity, nowMs int
 	// とき、pack するすべての note (埋め込みを含む) を hide する。follow 判定は
 	// 不要なので、他の判定より先に全件を blank する。
 	hideAll := h.visitorHidesAll(viewer)
-	follows := buildFollowSet(viewer, packed, h.repo(), fullTopLevel, pinnedTopLevel)
+	follows := buildFollowSet(viewer, packed, h.repo(), gate)
 	for i := range packed {
 		if hideAll {
 			hideEveryLevel(&packed[i])
 		}
 		// HideNoteEntity が要素を mutate できるよう slice element の pointer を渡す。
-		if fullTopLevel {
+		switch gate {
+		case topLevelFull:
 			// 保存済み ID から引いた note は可視性ゲートを通っていないので、
 			// intrinsic followers/specified も含めて判定する。
 			hideStoredTopLevelIfNeeded(viewer, &packed[i], follows, nowMs)
-		} else if pinnedTopLevel {
+		case topLevelPinned:
 			hidePinnedTopLevelIfNeeded(viewer, &packed[i], follows, nowMs)
-		} else {
+		case topLevelInvestigation:
+			hideInvestigatedTopLevelIfNeeded(&packed[i], nowMs)
+		default:
 			// 著者設定ゲートを top-level に適用 (intrinsic followers/specified は別ゲート
 			// 任せ)。
 			hideTopLevelIfNeeded(viewer, &packed[i], follows, nowMs)
@@ -213,7 +242,7 @@ func (h *Hider) hideAt(viewer *model.User, packed []entity.NoteEntity, nowMs int
 		}
 		// #2106 L5: treatVisibility downgrade を packed entity の visibility field にも反映する
 		// (hide 判定が元の visibility を読み終えた後に書き換える、viewer 非依存)。
-		downgradeTopLevelVisibilityIfNeeded(viewer, &packed[i], nowMs, pinnedTopLevel)
+		downgradeTopLevelVisibilityIfNeeded(viewer, &packed[i], nowMs, gate == topLevelPinned)
 		downgradeVisibilityIfNeeded(packed[i].Renote, nowMs)
 		downgradeVisibilityIfNeeded(packed[i].Reply, nowMs)
 		if packed[i].Renote != nil {
@@ -275,6 +304,20 @@ func hideTopLevelIfNeeded(viewer *model.User, n *entity.NoteEntity, follows func
 	}
 }
 
+// hideInvestigatedTopLevelIfNeeded blanks a top-level note that the author's
+// makeNotesFollowersOnlyBefore turns into a followers-only note (#3424).
+// 著者の設定が分からないときは、伏せる側に倒す (調査の一覧はフォロワー限定を
+// 出さないので、降格しているかもしれないものを出さない)。
+func hideInvestigatedTopLevelIfNeeded(n *entity.NoteEntity, nowMs int64) {
+	if n == nil {
+		return
+	}
+	f := topLevelFactsFromEntity(n)
+	if !f.AuthorPrefsKnown || corenote.ShouldHideNoteByTime(f.MakeNotesFollowersOnlyBefore, f.CreatedAtMs, nowMs) {
+		entity.HideNoteEntity(n)
+	}
+}
+
 func hidePinnedTopLevelIfNeeded(viewer *model.User, n *entity.NoteEntity, follows func(string) bool, nowMs int64) {
 	if n == nil {
 		return
@@ -296,17 +339,20 @@ func hideStoredTopLevelIfNeeded(viewer *model.User, n *entity.NoteEntity, follow
 // It collects the distinct authors of embeds that may require a follow check
 // (followers, plus public/home that could downgrade via the author's
 // makeNotesFollowersOnlyBefore), then issues a single FilterFollowingsFromAnchor.
-func buildFollowSet(viewer *model.User, packed []entity.NoteEntity, repo repository.FollowingRepository, fullTopLevel, pinnedTopLevel bool) func(string) bool {
+func buildFollowSet(viewer *model.User, packed []entity.NoteEntity, repo repository.FollowingRepository, gate topLevelGate) func(string) bool {
 	never := func(string) bool { return false }
 	if viewer == nil || repo == nil {
 		return never
 	}
 	seen := make(map[string]struct{})
 	for i := range packed {
-		if fullTopLevel {
+		switch {
+		case gate == topLevelFull:
 			// 全判定では top-level の followers も follow 判定が要る (embed と同じ収集)。
 			collectEmbedAuthor(&packed[i], viewer.ID, seen)
-		} else if !pinnedTopLevel || !corenote.PinnedNoteBypassesAuthorPrefs(viewer, topLevelFactsFromEntity(&packed[i]), true) {
+		case gate == topLevelInvestigation:
+			// 調査の top-level はフォローを見ない。
+		case gate != topLevelPinned || !corenote.PinnedNoteBypassesAuthorPrefs(viewer, topLevelFactsFromEntity(&packed[i]), true):
 			collectTopLevelAuthor(&packed[i], viewer.ID, seen)
 		}
 		collectEmbedAuthor(packed[i].Renote, viewer.ID, seen)

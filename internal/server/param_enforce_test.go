@@ -384,13 +384,13 @@ func moderationEndpoint(ep string) bool {
 
 // userTargetEndpoints are the enforced admin/* endpoints that act on, or look
 // up, the user named by userId (#3861; admin/ip/related-accounts in #3869,
-// admin/emoji-application/reset-user-quota in #3875).
-// The corpus names the seeded remote user (abc123).
+// admin/emoji-application/reset-user-quota in #3875, admin/show-user-notes in
+// #3424). The corpus names the seeded remote user (abc123).
 var userTargetEndpoints = []string{
 	"admin/accounts/delete", "admin/delete-account", "admin/delete-all-files-of-a-user", "admin/get-user-ips",
 	"admin/reset-password", "admin/show-user", "admin/suspend-user", "admin/unset-mfa", "admin/unset-user-avatar",
 	"admin/unset-user-banner", "admin/unsuspend-user", "admin/update-user-note", "admin/ip/related-accounts",
-	"admin/emoji-application/reset-user-quota",
+	"admin/emoji-application/reset-user-quota", "admin/show-user-notes",
 }
 
 // testNet1 is TEST-NET-1 (RFC 5737), where the seeded urls point.
@@ -1520,7 +1520,7 @@ func TestEnforcedEndpointsMatchTheCorpus(t *testing.T) {
 		"admin/accounts/delete", "admin/delete-account", "admin/delete-all-files-of-a-user", "admin/get-user-ips",
 		"admin/reset-password", "admin/show-user", "admin/suspend-user", "admin/unset-mfa", "admin/unset-user-avatar",
 		"admin/unset-user-banner", "admin/unsuspend-user", "admin/update-user-note",
-		"admin/emoji-application/reset-user-quota"} {
+		"admin/emoji-application/reset-user-quota", "admin/show-user-notes"} {
 		assert.Positive(t, seedReached[ep], "no accepted corpus input of %s names the seeded id", ep)
 	}
 	for _, ep := range jobEnqueuingEndpoints {
