@@ -161,6 +161,42 @@ test.describe('admin: the Elythia endpoints that read answer as declared', () =>
     expect(log.entries.some((e) => e.targetUserId === user.id), 'the lookup by user is logged').toBe(true);
   });
 
+  // モデレーターの投稿の調査 (#3424)。利用者が root をブロックしていても、公開の投稿は返り、
+  // フォロワー限定は返らない。調べたことはモデレーションのログに残る。一般の利用者は呼べない
+  test('the notes of a user who blocks the moderator', async ({ request }) => {
+    const root = rootFixture();
+    const user = await signupUser(request, randomUsername('admnotes'));
+    const other = await signupUser(request, randomUsername('admnotx'));
+    expect((await callApi(request, 'blocking/create', { i: user.token, userId: root.id })).status()).toBe(200);
+    const created = await callApi(request, 'notes/create', { i: user.token, text: 'public note for the investigation', visibility: 'public' });
+    expect(created.status()).toBe(200);
+    const publicId = ((await created.json()) as { createdNote: { id: string } }).createdNote.id;
+    const followers = await callApi(request, 'notes/create', { i: user.token, text: 'followers note', visibility: 'followers' });
+    expect(followers.status()).toBe(200);
+    const followersId = ((await followers.json()) as { createdNote: { id: string } }).createdNote.id;
+
+    // users/notes は本家の口なので、宣言の照合 (callChecked) ではなく応答だけを見る
+    const normal = await callApi(request, 'users/notes', { i: root.token, userId: user.id });
+    expect(normal.status()).toBe(200);
+    expect(await normal.json(), 'users/notes keeps the block').toEqual([]);
+
+    const notes = await callChecked<{ id: string }[]>(request, 'admin/show-user-notes', { i: root.token, userId: user.id });
+    const ids = notes.map((n) => n.id);
+    expect(ids).toContain(publicId);
+    expect(ids).not.toContain(followersId);
+
+    // ログは非同期に書くので、現れるまで待つ
+    await expect.poll(async () => {
+      const resp = await callApi(request, 'admin/show-moderation-logs', { i: root.token, type: 'viewUserNotes', limit: 10 });
+      expect(resp.status()).toBe(200);
+      const logs = (await resp.json()) as { info: { userId?: string } }[];
+      return logs.some((l) => l.info.userId === user.id);
+    }, { message: 'the read is logged' }).toBe(true);
+
+    const denied = await callApi(request, 'admin/show-user-notes', { i: other.token, userId: user.id });
+    expect(denied.status()).toBe(403);
+  });
+
   test('the generations of the backups, after re-authenticating with the password and TOTP', async ({ request }) => {
     const root = rootFixture();
     const reauth = await totpAdmin(request, root, 'admbk');
