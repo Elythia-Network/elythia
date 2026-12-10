@@ -163,9 +163,7 @@ func (r *noteReactionRepository) ListByUserID(userID, viewerID, untilID, sinceID
 	// upstream の generateVisibilityQuery 相当を相関 EXISTS で SQL に push down
 	// する。post-fetch filter だと viewer が見られない note が除外された分
 	// 1 ページが limit 未満になりページネーションが途切れるため、LIMIT 前に
-	// 絞る。条件は core/note.CanSeeNote と一致させる (= timeline の FilterVisible
-	// と同じ可視性定義。upstream の mentions / replyUserId は CanSeeNote 側に
-	// 無いので合わせて含めない)。
+	// 絞る。
 	// 条件は core/note.CanSeeNote と一致 (#1454 で共通 helper に集約)。
 	q = applyViewerVisibilityExists(q, `"note_reaction"."noteId"`, viewerID)
 	// **凍結した利用者のノートを出さない。** upstream `users/reactions.ts` は

@@ -119,11 +119,9 @@ func HideEmbedDecision(viewer *model.User, f EmbedFacts, follows func(authorID s
 // its intrinsic visibility is followers. At the top level that gate is owned by
 // CanSeeNote / FilterVisible / the SQL push-down / the notes-show ID-known
 // doctrine (#799 / #1488); re-applying it here would silently re-blank notes
-// those gates deliberately served. `specified` IS evaluated here, because the
-// SQL push-down (upstream generateVisibilityQuery) lets a note through on a
-// `mentions` match regardless of visibility while upstream shouldHideNote still
-// blanks a direct note whose viewer is not in visibleUserIds — 本文で @ された
-// だけの相手に direct note の中身を見せないための gate。 The downgrade branch DOES end in a
+// those gates deliberately served. `specified` IS evaluated here, as upstream
+// shouldHideNote does: a direct note is blanked for a viewer not in
+// visibleUserIds, whichever path served it. The downgrade branch DOES end in a
 // followers-style recipient check, but it only fires when the author opted into
 // makeNotesFollowersOnlyBefore on a public/home note (= new author-pref
 // coverage, not the intrinsic followers gate) (#1568).

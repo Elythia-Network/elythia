@@ -10,27 +10,40 @@ import "gorm.io/gorm"
 // repository メソッドにコピペされていた同一述語を 1 箇所に集約する (#1454)。
 // instance-block / muted-user 等の条件を将来足すときも、ここ 1 箇所を直せば
 // 全 push-down 経路に反映されるので drift (条件の食い違い) を防げる。
-//
-// 注意: list timeline 系 (ListByUserList) は DM 非表示のため specified を含めない
-// 別述語を使う。本 helper は specified を含む完全な CanSeeNote 版なので、そちらに
-// は使わない。
 func applyViewerVisibility(q *gorm.DB, viewerID string) *gorm.DB {
+	cond, args := noteVisibleToSQL("", viewerID)
+	return q.Where(cond, args...)
+}
+
+// noteVisibleToSQL returns the predicate, and its arguments, under which a
+// note row is visible to viewerID. col qualifies the note columns: "" for the
+// bare columns, `v.` or `"note".` for an alias. Empty viewerID is anonymous
+// (public and home only).
+//
+// **可視性の SQL はここにしか書かない。** core/note.CanSeeNoteFunc と同じ条件で、
+// 一覧の経路 (applyViewerVisibility / applyViewerVisibilityExists / リストの
+// タイムライン) はすべてこれを使う。以前は 3 か所に書き写していて、1 か所を
+// 広げたときに specified の判定が CanSeeNoteFunc と食い違った。
+//   - public / home は誰でも
+//   - 自分の投稿
+//   - followers は、フォローしている、自分への返信、自分へのメンション
+//   - specified は、宛先 (visibleUserIds) に自分がいるときだけ。本文でメンション
+//     されただけでは見えない
+//
+// col は呼び出し側のリテラルだけを渡す (文字列で連結するため)。viewerID は bind。
+func noteVisibleToSQL(col, viewerID string) (string, []any) {
+	c := func(name string) string { return col + `"` + name + `"` }
 	if viewerID == "" {
-		return q.Where(`"visibility" IN ('public','home')`)
+		return c("visibility") + ` IN ('public','home')`, nil
 	}
-	// #2106 N27: upstream QueryService.generateVisibilityQuery 相当の OR を網羅する。
-	// visibleUserIds / mentions は visibility 横断で許可し (specified に限らない)、
-	// followers 分岐には reply 先が viewer のケース (replyUserId=viewer) を足す。これが
-	// 無いと followers note の mention/reply/visibleUser 宛が read 経路で過剰に隠れる。
-	// (main-stream realtime push の #1472 strict gate は core/note.canSeeNoteForStream
-	// 側で別途維持しており、本 helper の read 緩和とは独立。)
-	return q.Where(
-		`("visibility" IN ('public','home') `+
-			`OR "userId" = ? `+
-			`OR ? = ANY("visibleUserIds") `+
-			`OR ? = ANY("mentions") `+
-			`OR ("visibility" = 'followers' AND ("userId" IN (SELECT f."followeeId" FROM "following" f WHERE f."followerId" = ?) OR "replyUserId" = ?)))`,
-		viewerID, viewerID, viewerID, viewerID, viewerID)
+	return `(` + c("visibility") + ` IN ('public','home') ` +
+			`OR ` + c("userId") + ` = ? ` +
+			`OR (` + c("visibility") + ` = 'followers' AND (` +
+			c("userId") + ` IN (SELECT f."followeeId" FROM "following" f WHERE f."followerId" = ?) ` +
+			`OR ` + c("replyUserId") + ` = ? ` +
+			`OR ? = ANY(` + c("mentions") + `))) ` +
+			`OR (` + c("visibility") + ` = 'specified' AND ? = ANY(` + c("visibleUserIds") + `)))`,
+		[]any{viewerID, viewerID, viewerID, viewerID, viewerID}
 }
 
 // applyViewerVisibilityExists is the correlated-EXISTS variant of
@@ -42,16 +55,6 @@ func applyViewerVisibility(q *gorm.DB, viewerID string) *gorm.DB {
 // noteIDColumn は内部の固定識別子のみを渡すこと (呼び出し側のリテラル)。ユーザー
 // 入力を渡さない前提なので文字列連結は injection-safe。viewerID は bind param。
 func applyViewerVisibilityExists(q *gorm.DB, noteIDColumn, viewerID string) *gorm.DB {
-	if viewerID == "" {
-		return q.Where(`EXISTS (SELECT 1 FROM "note" v WHERE v."id" = ` + noteIDColumn + ` AND v."visibility" IN ('public','home'))`)
-	}
-	// #2106 N27: applyViewerVisibility と同じく generateVisibilityQuery 相当に揃える。
-	return q.Where(
-		`EXISTS (SELECT 1 FROM "note" v WHERE v."id" = `+noteIDColumn+` AND (`+
-			`v."visibility" IN ('public','home') `+
-			`OR v."userId" = ? `+
-			`OR ? = ANY(v."visibleUserIds") `+
-			`OR ? = ANY(v."mentions") `+
-			`OR (v."visibility" = 'followers' AND (v."userId" IN (SELECT f."followeeId" FROM "following" f WHERE f."followerId" = ?) OR v."replyUserId" = ?))))`,
-		viewerID, viewerID, viewerID, viewerID, viewerID)
+	cond, args := noteVisibleToSQL(`v.`, viewerID)
+	return q.Where(`EXISTS (SELECT 1 FROM "note" v WHERE v."id" = `+noteIDColumn+` AND `+cond+`)`, args...)
 }

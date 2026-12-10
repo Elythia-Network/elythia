@@ -32,18 +32,9 @@ import (
 // mock_list_by_user_list_test.go で個別に固定する)。channel note の handling
 // も本 test の scope 外 (issue #1507 で optional とされたため不採用)。
 //
-// documented divergence:
-//
-//	CanSeeNote / noteVisibleToViewer は generic note 可視性判定なので、
-//	visibility=specified の宛先 viewer (本人 or VisibleUserIDs に含まれる)
-//	には true を返す。一方 ListByUserList は user-list timeline の policy
-//	として specified (DM 相当) を常に drop する (real SQL push-down も同じ)。
-//	これは drift ではなく intended divergence なので、本 test では:
-//	  - visibility ∈ {public, home, followers}: 三者 (CanSeeNote / helper /
-//	    ListByUserList) の真偽を equal で assert
-//	  - visibility = specified:
-//	      - ListByUserList は常に false (timeline から消える) と固定で assert
-//	      - noteVisibleToViewer は CanSeeNote と equal で assert (両者は宛先含む)
+// specified も含め、3 者 (CanSeeNote / noteVisibleToViewer / ListByUserList) の
+// 真偽を equal で assert する。ListByUserList の real SQL は他の一覧と同じ述語
+// (repository.noteVisibleToSQL) を使い、宛先の viewer には specified を出す。
 //
 // fail message には乖離した cell のソース pointer を含めるので、それに従って
 // 該当経路を CanSeeNote に再同期すること。
@@ -130,26 +121,7 @@ func TestMockVisibilityBranch_MatchesCanSeeNote(t *testing.T) {
 				// NoteReaction.ListByNoteID 等から共有される判定 helper の直叩き。
 				helperVisible := noteVisibleToViewer(v.id, n, m.Following)
 
-				if vis == model.NoteVisibilitySpecified {
-					// documented divergence: user-list timeline は specified を常に drop。
-					// CanSeeNote の真偽とは比較せず、ListByUserList=false を固定で要求する。
-					if listVisible {
-						t.Fatalf("user-list timeline は specified visibility を必ず drop するはずだが "+
-							"viewer=%s で note が残った。mock_note.go の ListByUserList 内 "+
-							"visibility switch (default 分岐) を確認せよ。", v.name)
-					}
-					// noteVisibleToViewer は CanSeeNote と equal で比較 (両者は宛先 visibleUserIDs を含む)。
-					if helperVisible != canSee {
-						t.Fatalf("noteVisibleToViewer drift on specified: viewer=%s\n"+
-							"  CanSeeNote (internal/core/note/visibility.go) = %v\n"+
-							"  noteVisibleToViewer (internal/testutil/mock_note.go) = %v\n"+
-							"=> mock 共通ヘルパー側の visibility 分岐を CanSeeNote に再同期せよ。",
-							v.name, canSee, helperVisible)
-					}
-					return
-				}
-
-				// public / home / followers cell では 3 者 (CanSeeNote / helper / list) が一致する。
+				// どの cell でも 3 者 (CanSeeNote / helper / list) が一致する。
 				if listVisible != canSee {
 					t.Fatalf("ListByUserList visibility drift: visibility=%s viewer=%s\n"+
 						"  CanSeeNote (internal/core/note/visibility.go) = %v\n"+

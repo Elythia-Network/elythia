@@ -95,19 +95,26 @@ func TestMockListByUserList_FollowersVisibility_AnonymousDropped(t *testing.T) {
 	assert.Empty(t, ids(got))
 }
 
-func TestMockListByUserList_SpecifiedExcluded(t *testing.T) {
+// A specified note is listed to its recipients only, as the real SQL does
+// (repository.noteVisibleToSQL). Being mentioned in its text is not enough.
+func TestMockListByUserList_SpecifiedOnlyForRecipients(t *testing.T) {
 	m := NewMockNoteRepository()
 	m.UserListMembers["l1"] = []*model.UserListMembership{{UserListID: "l1", UserID: "alice"}}
-	// viewer は宛先本人。それでも list timeline は specified (DM) を出さない。
 	m.Notes["n_dm"] = &model.Note{
 		ID: "n_dm", UserID: "alice",
 		Visibility:     model.NoteVisibilitySpecified,
 		VisibleUserIDs: []string{"viewer"},
 	}
+	m.Notes["n_mention"] = &model.Note{
+		ID: "n_mention", UserID: "alice",
+		Visibility:     model.NoteVisibilitySpecified,
+		VisibleUserIDs: []string{"someone"},
+		Mentions:       []string{"viewer"},
+	}
 
 	got, err := m.ListByUserList("l1", 10, "", "", model.TimelineDBFilter{ViewerID: "viewer"})
 	require.NoError(t, err)
-	assert.Empty(t, ids(got))
+	assert.Equal(t, []string{"n_dm"}, ids(got))
 }
 
 func TestMockListByUserList_Reply_WithRepliesFalse_OnlySelfThreadVisible(t *testing.T) {
