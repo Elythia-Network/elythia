@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/elythia-network/elythia/internal/api/apierr"
+	"github.com/elythia-network/elythia/internal/core/notesfilter"
 	"github.com/elythia-network/elythia/internal/entity"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/server/middleware"
@@ -80,6 +81,12 @@ func (h *Handler) PageLikes(c *echo.Context) error {
 	out := make([]map[string]any, 0, len(likes))
 	for _, l := range likes {
 		p, ok := pagesByID[l.PageID]
+		// 退会したローカルの利用者のページ (#3207 で行が残る) は、i/gallery/likes と
+		// 同じく項目ごと落とす (#4385)。repository が LIMIT の前に除くので、ここは
+		// 取得と判定の間に退会した分だけを拾う。
+		if ok && notesfilter.IsDeletedLocalAuthor(ownersByID[p.UserID]) {
+			continue
+		}
 		if !ok {
 			// page 削除後の dangling like (FK constraint で起きないはずだが
 			// transient な timing race 用 fail-soft)。

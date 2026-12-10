@@ -330,7 +330,13 @@ func (h *Handler) Show(c *echo.Context) error {
 	// upstream 同様 field を omit する。
 	var owner *model.User
 	if h.userSource != nil {
-		if bundle, oerr := h.userSource.ShowByID(p.UserID); oerr == nil && bundle != nil {
+		bundle, oerr := h.userSource.ShowByID(p.UserID)
+		// DB 障害で作者が引けないときは、退会の判定を通り抜けないよう 500 にする
+		// (#4385)。行が無いだけなら今までどおり作者なしで返す。
+		if oerr != nil && !errors.Is(oerr, coreuser.ErrUserNotFound) {
+			return apierr.JSONInternalError(c)
+		}
+		if oerr == nil && bundle != nil {
 			owner = bundle.User
 		}
 	}

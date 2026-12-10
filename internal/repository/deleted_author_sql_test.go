@@ -314,3 +314,46 @@ func TestPollRepository_ListRecommendation_HidesDeletedLocalAuthor(t *testing.T)
 	require.NoError(t, err)
 	assert.Equal(t, []string{"p_lrd_susp"}, ids)
 }
+
+// i/page-likes and i/gallery/likes skip likes of a deleted local author's page
+// or post before LIMIT, so the page stays full (#4385).
+func TestLikeRepositories_ListByUser_HideDeletedLocalAuthor(t *testing.T) {
+	viewer := insertTestUser(t, "u_lk_v", "lkv")
+	alive := insertTestUser(t, "u_lk_l", "lkl")
+	gone := insertTestUser(t, "u_lk_g", "lkg")
+	for _, id := range []string{viewer.ID, alive.ID, gone.ID} {
+		defer cleanupUser(t, id)
+	}
+	for _, p := range []*model.Page{
+		{ID: "pg_lk_a", UserID: alive.ID, Name: "a", Title: "a", Visibility: model.PageVisibilityPublic},
+		{ID: "pg_lk_g", UserID: gone.ID, Name: "g", Title: "g", Visibility: model.PageVisibilityPublic},
+	} {
+		p.Content = datatypes.JSON([]byte("[]"))
+		p.Variables = datatypes.JSON([]byte("[]"))
+		require.NoError(t, testDB.Create(p).Error)
+		defer testDB.Exec(`DELETE FROM "page" WHERE id = ?`, p.ID)
+	}
+	for _, g := range []*model.GalleryPost{
+		{ID: "gp_lk_a", UserID: alive.ID, Title: "a", FileIDs: []string{}, Tags: []string{}},
+		{ID: "gp_lk_g", UserID: gone.ID, Title: "g", FileIDs: []string{}, Tags: []string{}},
+	} {
+		require.NoError(t, testDB.Create(g).Error)
+		defer testDB.Exec(`DELETE FROM "gallery_post" WHERE id = ?`, g.ID)
+	}
+	// id の大小で新しい順が決まる。退会した利用者の分を最新にする。
+	require.NoError(t, testDB.Create(&model.PageLike{ID: "pl_lk_1", UserID: viewer.ID, PageID: "pg_lk_a"}).Error)
+	require.NoError(t, testDB.Create(&model.PageLike{ID: "pl_lk_2", UserID: viewer.ID, PageID: "pg_lk_g"}).Error)
+	require.NoError(t, testDB.Create(&model.GalleryLike{ID: "gl_lk_1", UserID: viewer.ID, PostID: "gp_lk_a"}).Error)
+	require.NoError(t, testDB.Create(&model.GalleryLike{ID: "gl_lk_2", UserID: viewer.ID, PostID: "gp_lk_g"}).Error)
+	markDeletedOnly(t, gone.ID)
+
+	pl, err := NewPageLikeRepository(testDB).ListByUser(viewer.ID, "", "", 1, 0)
+	require.NoError(t, err)
+	require.Len(t, pl, 1, "the page stays full")
+	assert.Equal(t, "pl_lk_1", pl[0].ID)
+
+	gl, err := NewGalleryRepository(testDB).ListLikesByUser(viewer.ID, "", "", 1, 0)
+	require.NoError(t, err)
+	require.Len(t, gl, 1, "the page stays full")
+	assert.Equal(t, "gl_lk_1", gl[0].ID)
+}

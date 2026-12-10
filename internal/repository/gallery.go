@@ -94,7 +94,9 @@ func (r *galleryRepository) FindPostsByIDs(ids []string) ([]*model.GalleryPost, 
 
 func (r *galleryRepository) ListLikesByUser(userID, sinceID, untilID string, limit, offset int) ([]*model.GalleryLike, error) {
 	limit = clampLimit(limit)
-	q := r.db.Where(`"userId" = ?`, userID)
+	q := r.db.Where(`"userId" = ?`, userID).
+		// 退会したローカルの利用者の投稿へのいいねは、LIMIT の前に除く (#4385)。
+		Where(`NOT EXISTS (SELECT 1 FROM "gallery_post" gp JOIN "user" du ON du."id" = gp."userId" WHERE gp."id" = "gallery_like"."postId" AND du."isDeleted" = true AND du."host" IS NULL)`)
 	if sinceID != "" {
 		q = q.Where("id > ?", sinceID)
 	}

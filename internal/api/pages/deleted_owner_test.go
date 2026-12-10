@@ -2,6 +2,7 @@ package pages
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"testing"
 
@@ -131,4 +132,34 @@ func TestOwnerDeletedLocally_WithoutUserSource(t *testing.T) {
 	h, _, _ := newHandler(t)
 	assert.False(t, h.ownerDeletedLocally(&model.Page{UserID: "gone"}))
 	assert.False(t, h.ownerDeletedLocally(nil))
+}
+
+type failingOwnerSource struct {
+	deletedOwnerSource
+	err error
+}
+
+func (s *failingOwnerSource) ShowByID(string) (*coreuser.UserWithProfile, error) { return nil, s.err }
+
+// A failed owner lookup must not slip past the deleted-owner check: a database
+// error is a 500, and only a missing owner row keeps the page without its
+// author (#4385).
+func TestShow_OwnerLookupFailure(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		err  error
+		want int
+	}{
+		{"database error", errors.New("db down"), http.StatusInternalServerError},
+		{"missing owner", coreuser.ErrUserNotFound, http.StatusOK},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h, _ := deletedOwnerFixture(t)
+			h.SetUserSource(&failingOwnerSource{err: tt.err})
+			c, rec := newReq(t, `{"pageId":"p_gone"}`)
+			setUser(c, "alice")
+			require.NoError(t, h.Show(c))
+			assert.Equal(t, tt.want, rec.Code)
+		})
+	}
 }

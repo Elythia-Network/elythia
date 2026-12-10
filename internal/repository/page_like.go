@@ -68,7 +68,9 @@ func (r *pageLikeRepository) Exists(userID, pageID string) (bool, error) {
 // (#1136 follow-up)。
 func (r *pageLikeRepository) ListByUser(userID, sinceID, untilID string, limit, offset int) ([]*model.PageLike, error) {
 	limit = clampLimit(limit)
-	q := r.db.Where(`"userId" = ?`, userID)
+	q := r.db.Where(`"userId" = ?`, userID).
+		// 退会したローカルの利用者のページへのいいねは、LIMIT の前に除く (#4385)。
+		Where(`NOT EXISTS (SELECT 1 FROM "page" pg JOIN "user" du ON du."id" = pg."userId" WHERE pg."id" = "page_like"."pageId" AND du."isDeleted" = true AND du."host" IS NULL)`)
 	if sinceID != "" {
 		q = q.Where("id > ?", sinceID)
 	}
