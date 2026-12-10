@@ -27,13 +27,19 @@ SPDX-License-Identifier: AGPL-3.0-only
 			</div>
 			<div class="_gaps_s">
 				<!--
-					大きさ (#2975、mk-go 独自)。**拡大は無い** — `.decoration` は
-					既にアバターの 2 倍の枠に描かれるので、1 が upstream と同じ
-					最大サイズになる。余白を持たないカスタム絵文字はそのままだと
-					アイコンを覆うため、ここで縮める。
+					大きさ (#2975、Elythia 独自)。1 が upstream と同じ大きさ。余白を
+					持たないカスタム絵文字はそのままだとアイコンを覆うため、縮められる
+					ようにした。上限は cheripia に合わせて 1.5 (#4262)。
 				-->
-				<MkRange v-model="scale" continuousUpdate :min="0.1" :max="1" :step="0.05" :textConverter="(v) => `${Math.round(v * 100)}%`">
+				<MkRange v-model="scale" continuousUpdate :min="0.1" :max="1.5" :step="0.05" :textConverter="(v) => `${Math.round(v * 100)}%`">
 					<template #label>{{ i18n.ts._mkgoAvatarDecoration.size }}</template>
+				</MkRange>
+				<!--
+					不透明度 (#4262)。cheripia と同じ範囲。**下限は 0.1** で、backend の
+					範囲と揃える (0 だと保存で弾かれる)。
+				-->
+				<MkRange v-model="opacity" continuousUpdate :min="0.1" :max="1" :step="0.05" :textConverter="(v) => `${Math.round(v * 100)}%`">
+					<template #label>{{ i18n.ts._mkgoAvatarDecoration.opacity }}</template>
 				</MkRange>
 				<MkRange v-model="angle" continuousUpdate :min="-0.5" :max="0.5" :step="0.025" :textConverter="(v) => `${Math.floor(v * 360)}°`">
 					<template #label>{{ i18n.ts.angle }}</template>
@@ -93,6 +99,7 @@ const emit = defineEmits<{
 		offsetX: number;
 		offsetY: number;
 		scale: number;
+		opacity: number;
 	}): void;
 	(ev: 'update', payload: {
 		angle: number;
@@ -100,6 +107,7 @@ const emit = defineEmits<{
 		offsetX: number;
 		offsetY: number;
 		scale: number;
+		opacity: number;
 	}): void;
 	(ev: 'detach'): void;
 }>();
@@ -118,6 +126,12 @@ const scale = ref(
 		? ($i.avatarDecorations[props.usingIndex] as { scale?: number }).scale
 		: null) ?? props.defaultScale ?? 1,
 );
+// 不透明度 (#4262)。autogen 型に無いのでキャストで読む。無ければ 1。
+const opacity = ref(
+	(props.usingIndex != null
+		? ($i.avatarDecorations[props.usingIndex] as { opacity?: number }).opacity
+		: null) ?? 1,
+);
 
 const decorationsForPreview = computed(() => {
 	const decoration = {
@@ -128,6 +142,7 @@ const decorationsForPreview = computed(() => {
 		offsetX: offsetX.value,
 		offsetY: offsetY.value,
 		scale: scale.value,
+		opacity: opacity.value,
 		blink: true,
 	};
 	const decorations = [...$i.avatarDecorations];
@@ -150,6 +165,7 @@ async function update() {
 		offsetX: offsetX.value,
 		offsetY: offsetY.value,
 		scale: scale.value,
+		opacity: opacity.value,
 	});
 	dialog.value?.close();
 }
@@ -161,6 +177,7 @@ async function attach() {
 		offsetX: offsetX.value,
 		offsetY: offsetY.value,
 		scale: scale.value,
+		opacity: opacity.value,
 	});
 	dialog.value?.close();
 }

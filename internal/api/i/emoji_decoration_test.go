@@ -491,11 +491,10 @@ func TestUpdate_AvatarDecorations_OmitsDefaultScale(t *testing.T) {
 		string(repo.Users["user1"].AvatarDecorations))
 }
 
-// **拡大は許さない。** `.decoration` は既にアバターの 2 倍の枠なので、1 を
-// 超えるとアイコンの外へはみ出して周囲の UI を覆える。
+// 範囲は 0.1〜1.5 (上限は cheripia に合わせた。#4262)。
 func TestUpdate_AvatarDecorations_RejectsOutOfRangeScale(t *testing.T) {
 	for _, body := range []string{
-		`{"avatarDecorations":[{"emojiName":"party","scale":1.01}]}`,
+		`{"avatarDecorations":[{"emojiName":"party","scale":1.51}]}`,
 		`{"avatarDecorations":[{"emojiName":"party","scale":100}]}`,
 		`{"avatarDecorations":[{"emojiName":"party","scale":0.05}]}`,
 		`{"avatarDecorations":[{"emojiName":"party","scale":-1}]}`,
@@ -512,6 +511,7 @@ func TestUpdate_AvatarDecorations_AcceptsScaleBoundaries(t *testing.T) {
 	for _, tc := range []struct{ body, want string }{
 		{`{"avatarDecorations":[{"emojiName":"party","scale":0.1}]}`, `"scale":0.1`},
 		{`{"avatarDecorations":[{"emojiName":"party","scale":1.0}]}`, ``},
+		{`{"avatarDecorations":[{"emojiName":"party","scale":1.5}]}`, `"scale":1.5`},
 	} {
 		h, repo, _, user := emojiDecoFixture(t, defaultEmojiDecoPolicies())
 		rec := post(h.Update, tc.body, user)
@@ -523,4 +523,50 @@ func TestUpdate_AvatarDecorations_AcceptsScaleBoundaries(t *testing.T) {
 			assert.Contains(t, stored, tc.want)
 		}
 	}
+}
+
+// --- 不透明度 (cheripia と同じ opacity、#4262) ---
+
+func TestUpdate_AvatarDecorations_StoresOpacity(t *testing.T) {
+	h, repo, _, user := emojiDecoFixture(t, defaultEmojiDecoPolicies())
+
+	rec := post(h.Update, `{"avatarDecorations":[{"emojiName":"party","opacity":0.5}]}`, user)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.JSONEq(t,
+		`[{"id":"e1","emojiName":"party","angle":0,"flipH":false,"offsetX":0,"offsetY":0,"opacity":0.5}]`,
+		string(repo.Users["user1"].AvatarDecorations))
+}
+
+// **既定 (1) は保存しない。** scale と同じく、意味が変わらないのに jsonb を
+// 書き換えない。
+func TestUpdate_AvatarDecorations_OmitsDefaultOpacity(t *testing.T) {
+	h, repo, _, user := emojiDecoFixture(t, defaultEmojiDecoPolicies())
+
+	rec := post(h.Update, `{"avatarDecorations":[{"emojiName":"party","opacity":1}]}`, user)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.NotContains(t, string(repo.Users["user1"].AvatarDecorations), "opacity")
+}
+
+// 範囲は cheripia と同じ 0.1〜1。
+func TestUpdate_AvatarDecorations_RejectsOutOfRangeOpacity(t *testing.T) {
+	for _, body := range []string{
+		`{"avatarDecorations":[{"emojiName":"party","opacity":1.01}]}`,
+		`{"avatarDecorations":[{"emojiName":"party","opacity":0.09}]}`,
+		`{"avatarDecorations":[{"emojiName":"party","opacity":0}]}`,
+		`{"avatarDecorations":[{"emojiName":"party","opacity":-1}]}`,
+	} {
+		h, repo, _, user := emojiDecoFixture(t, defaultEmojiDecoPolicies())
+		rec := post(h.Update, body, user)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, body)
+		assert.Contains(t, rec.Body.String(), "INVALID_PARAM")
+		assert.JSONEq(t, `[]`, string(repo.Users["user1"].AvatarDecorations))
+	}
+}
+
+func TestUpdate_AvatarDecorations_AcceptsOpacityLowerBoundary(t *testing.T) {
+	h, repo, _, user := emojiDecoFixture(t, defaultEmojiDecoPolicies())
+
+	rec := post(h.Update, `{"avatarDecorations":[{"emojiName":"party","opacity":0.1}]}`, user)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Contains(t, string(repo.Users["user1"].AvatarDecorations), `"opacity":0.1`)
 }
