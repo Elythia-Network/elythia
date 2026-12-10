@@ -50,3 +50,13 @@ type PageLike struct {
 }
 
 func (PageLike) TableName() string { return "page_like" }
+
+// Page content limits. A page holds at most PageMaxBlocks blocks, nested
+// included, and at most PageMaxBlockDepth levels.
+//
+// 最上位のセクションの見出しは h2 なので、6 段目のセクションまでで h6 になる
+// (本家と同じ値)。
+const (
+	PageMaxBlocks     = 1024
+	PageMaxBlockDepth = 6
+)
