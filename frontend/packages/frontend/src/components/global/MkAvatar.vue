@@ -25,20 +25,24 @@ SPDX-License-Identifier: AGPL-3.0-only
 		</div>
 	</div>
 	<template v-if="showDecoration">
-		<img
+		<!--
+			変換 (rotate / scale / translate) の基準を、画像ではなくアイコンの枠に置く
+			(#4262、cheripia と同じ描き方)。連合で送る値はアイコンを基準にするので、
+			縦長・横長の画像でも、送り手と受け手で同じ位置に描かれる。
+		-->
+		<div
 			v-for="decoration in decorations ?? user.avatarDecorations"
 			:class="[$style.decoration, { [$style.decorationBlink]: getDecorationIsBrink(decoration) }]"
-			:src="getDecorationUrl(decoration)"
-			:style="{
-				rotate: getDecorationAngle(decoration),
-				scale: getDecorationScale(decoration),
-				translate: getDecorationOffset(decoration),
-				opacity: getDecorationOpacity(decoration),
-			}"
-			alt=""
-			draggable="false"
-			style="-webkit-user-drag: none;"
+			:style="avatarDecorationStyle(decoration)"
 		>
+			<img
+				:class="$style.decorationImage"
+				:src="getDecorationUrl(decoration)"
+				alt=""
+				draggable="false"
+				style="-webkit-user-drag: none;"
+			>
+		</div>
 	</template>
 </component>
 </template>
@@ -53,6 +57,7 @@ import { getStaticImageUrl } from '@/utility/media-proxy.js';
 import { acct, userPage } from '@@/js/user.js';
 import MkUserOnlineIndicator from '@/components/MkUserOnlineIndicator.vue';
 import { prefer } from '@/preferences.js';
+import { avatarDecorationStyle } from '@/utility/avatar-decoration-style.js';
 
 const animation = ref(prefer.s.animation);
 const squareAvatars = ref(prefer.s.squareAvatars);
@@ -104,33 +109,6 @@ function onClick(ev: PointerEvent): void {
 function getDecorationUrl(decoration: Decoration | DecorationEditorDecoration) {
 	if (prefer.s.disableShowingAnimatedImages || prefer.s.dataSaver.avatar) return getStaticImageUrl(decoration.url);
 	return decoration.url;
-}
-
-function getDecorationAngle(decoration: Decoration | DecorationEditorDecoration) {
-	const angle = decoration.angle ?? 0;
-	return angle === 0 ? undefined : `${angle * 360}deg`;
-}
-
-function getDecorationScale(decoration: Decoration | DecorationEditorDecoration) {
-	// **無ければ 1** — upstream と同じ大きさになる。
-	//
-	// `.decoration` はアバターの 2 倍の枠に描くので、余白を持たないカスタム絵文字は
-	// 既定だとアイコンを覆ってしまう。backend が受け付ける範囲は 0.1〜1.5 (#4262)。
-	const size = typeof decoration.scale === 'number' && decoration.scale > 0 ? decoration.scale : 1;
-	const scaleX = decoration.flipH ? -size : size;
-	return scaleX === 1 && size === 1 ? undefined : `${scaleX} ${size}`;
-}
-
-function getDecorationOffset(decoration: Decoration | DecorationEditorDecoration) {
-	const offsetX = decoration.offsetX ?? 0;
-	const offsetY = decoration.offsetY ?? 0;
-	return offsetX === 0 && offsetY === 0 ? undefined : `${offsetX * 100}% ${offsetY * 100}%`;
-}
-
-function getDecorationOpacity(decoration: Decoration | DecorationEditorDecoration) {
-	// **無ければ 1** (#4262)。1 のときは style を付けない。
-	const opacity = typeof decoration.opacity === 'number' ? decoration.opacity : 1;
-	return opacity === 1 ? undefined : opacity;
 }
 
 function getDecorationIsBrink(decoration: Decoration | DecorationEditorDecoration) {
@@ -346,13 +324,21 @@ watch(() => props.user.avatarBlurhash, () => {
 	}
 }
 
+// 変換の基準と回転の中心をアイコンの枠 (の中心) に置くためのアンカー (#4262)。
+// 画像は従来どおりアイコンの一辺の 2 倍で、中央に置く。
 .decoration {
 	position: absolute;
 	z-index: 1;
-	top: -50%;
-	left: -50%;
-	width: 200%;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
 	pointer-events: none;
+}
+
+.decorationImage {
+	width: 200%;
+	flex-shrink: 0;
 }
 
 .decorationBlink {
