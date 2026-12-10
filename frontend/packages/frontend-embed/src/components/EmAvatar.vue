@@ -22,17 +22,20 @@ SPDX-License-Identifier: AGPL-3.0-only
 			</div>
 		</div>
 	</div>
-	<img
+	<!-- 変換の基準はアイコンの枠 (#4262)。MkAvatar と同じ描き方にする -->
+	<div
 		v-for="decoration in user.avatarDecorations"
 		:class="[$style.decoration]"
-		:src="getDecorationUrl(decoration)"
-		:style="{
-			rotate: getDecorationAngle(decoration),
-			scale: getDecorationScale(decoration),
-			translate: getDecorationOffset(decoration),
-		}"
-		alt=""
+		:style="avatarDecorationStyle(decoration)"
 	>
+		<img
+			:class="$style.decorationImage"
+			:src="getDecorationUrl(decoration)"
+			alt=""
+			draggable="false"
+			style="-webkit-user-drag: none;"
+		>
+	</div>
 </component>
 </template>
 
@@ -42,6 +45,7 @@ import * as Misskey from 'misskey-js';
 import EmImgWithBlurhash from './EmImgWithBlurhash.vue';
 import EmA from './EmA.vue';
 import { userPage } from '@@/js/user.js';
+import { avatarDecorationStyle } from '@@/js/avatar-decoration-style.js';
 
 const props = withDefaults(defineProps<{
 	user: Misskey.entities.User;
@@ -69,22 +73,6 @@ const url = computed(() => {
 
 function getDecorationUrl(decoration: Omit<Misskey.entities.UserDetailed['avatarDecorations'][number], 'id'>) {
 	return decoration.url;
-}
-
-function getDecorationAngle(decoration: Omit<Misskey.entities.UserDetailed['avatarDecorations'][number], 'id'>) {
-	const angle = decoration.angle ?? 0;
-	return angle === 0 ? undefined : `${angle * 360}deg`;
-}
-
-function getDecorationScale(decoration: Omit<Misskey.entities.UserDetailed['avatarDecorations'][number], 'id'>) {
-	const scaleX = decoration.flipH ? -1 : 1;
-	return scaleX === 1 ? undefined : `${scaleX} 1`;
-}
-
-function getDecorationOffset(decoration: Omit<Misskey.entities.UserDetailed['avatarDecorations'][number], 'id'>) {
-	const offsetX = decoration.offsetX ?? 0;
-	const offsetY = decoration.offsetY ?? 0;
-	return offsetX === 0 && offsetY === 0 ? undefined : `${offsetX * 100}% ${offsetY * 100}%`;
 }
 </script>
 
@@ -239,12 +227,20 @@ function getDecorationOffset(decoration: Omit<Misskey.entities.UserDetailed['ava
 	}
 }
 
+// 変換の基準と回転の中心をアイコンの枠 (の中心) に置くためのアンカー (#4262)。
+// 画像は従来どおりアイコンの一辺の 2 倍で、中央に置く。
 .decoration {
 	position: absolute;
 	z-index: 1;
-	top: -50%;
-	left: -50%;
-	width: 200%;
+	inset: 0;
+	display: flex;
+	align-items: center;
+	justify-content: center;
 	pointer-events: none;
+}
+
+.decorationImage {
+	width: 200%;
+	flex-shrink: 0;
 }
 </style>
