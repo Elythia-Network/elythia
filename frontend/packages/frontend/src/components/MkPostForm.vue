@@ -52,7 +52,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 	<MkInfo v-if="editTarget != null" data-testid="post-form-editing">{{ i18n.ts._noteEdit.editing }}</MkInfo>
 	<MkInfo v-if="isFederationOff && editTarget == null">{{ i18n.ts._localOnlyAccount.offPostForced }}</MkInfo>
 	<MkInfo v-if="isFederationOff && hasRemoteMention" warn>{{ i18n.ts._localOnlyAccount.remoteMentionWarning }}</MkInfo>
-	<template v-for="option in noteOptionEntries" :key="`summary-${option.plugin}`">
+	<!-- 編集の送信は指定を送らないので、ボタンと同じく編集中は出さない。 -->
+	<template v-for="option in (editTarget == null ? noteOptionEntries : [])" :key="`summary-${option.plugin}`">
 		<div v-if="noteOptionSummary(option, pluginOptions[option.plugin]) != null" :class="$style.noteOptionSummary" :data-testid="`post-form-plugin-option-summary-${option.plugin}`">
 			<button class="_button" :class="$style.noteOptionSummaryText" @click="editNoteOption(option)"><i :class="option.icon"></i> {{ noteOptionSummary(option, pluginOptions[option.plugin]) }}</button>
 			<button class="_button" :class="$style.noteOptionSummaryClear" :aria-label="i18n.ts.clear" :data-testid="`post-form-plugin-option-summary-clear-${option.plugin}`" @click="clearNoteOption(option)"><i class="ti ti-x"></i></button>

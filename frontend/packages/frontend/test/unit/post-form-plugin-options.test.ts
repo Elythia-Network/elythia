@@ -508,6 +508,25 @@ describe('MkPostForm remembers plugin note options like the visibility', () => {
 		expect(await submit(view)).toBeUndefined();
 	});
 
+	// 編集の送信は指定を送らないので、覚えた指定があっても、効いているように見える
+	// 1行を出さない。
+	test('editing a note does not show their summary line', async () => {
+		setRememberNoteVisibility(true);
+		testState.remembered = sent;
+		const view = await mountWithOption({ props: {
+			editNote: { id: 'old', text: 'hello', cw: null, visibility: 'public', localOnly: false, files: [], poll: null, reactionAcceptance: null },
+		} });
+		expect(view.queryByTestId('post-form-plugin-option-targets')).toBeNull();
+		expect(view.queryByTestId('post-form-plugin-option-summary-targets')).toBeNull();
+	});
+
+	test('an ordinary form shows their summary line', async () => {
+		setRememberNoteVisibility(true);
+		testState.remembered = sent;
+		const view = await mountWithOption();
+		expect(view.getByTestId('post-form-plugin-option-summary-targets').textContent).toContain('limited: a.example');
+	});
+
 	test('a restored server draft replaces them', async () => {
 		setRememberNoteVisibility(true);
 		testState.remembered = sent;
