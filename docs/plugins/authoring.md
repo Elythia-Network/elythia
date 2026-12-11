@@ -1002,6 +1002,8 @@ Misskey のコンポーネント（`MkInput` など）を使うなら前者。�
 import { MkInput, MkButton, MkFolder, MkLoading } from '@/plugin-api.js';
 // 2026.10.0-mk.5 から
 import { MkSelect, MkSwitch, MkAvatar, MkUserName, MkTime, PageWithHeader, useMkSelect, definePage, getUsers } from '@/plugin-api.js';
+// #4405 から
+import { MkRadios } from '@/plugin-api.js';
 ```
 
 `getUsers(ids)` は ID の重複を除き、`users/show` を 100 件ずつ呼んで公開ユーザー情報 (`PluginUser`) を返す。見えないユーザー (存在しない・凍結中など) は結果から黙って消えるので、件数は入力以下になり順序も保証しない。形式が不正な ID が混ざると、その 100 件のまとまりごと失敗する。`PluginUser` は misskey-js の `UserLite` そのままで (MkAvatar / MkUserName にそのまま渡すため)、upstream が型を変えると一緒に変わる。
@@ -1191,9 +1193,44 @@ host.postForm.registerNoteOption({
 書きかけの投稿と覚えた指定にそのプラグインの指定があれば、入っていないプラグインと同じく外して知らせる。
 `label`が例外を投げたときは、ボタンの説明とダイアログの題にプラグインの名前を出す。
 
+`summary`を渡すと、値が設定されているあいだ、投稿フォームの引用の表示と同じ並びに1行を出す(#4405)。
+押すと指定のダイアログを開き、横の外すボタンで値を消す。
+
+`footer`を渡すと、指定のダイアログのクリアのボタンの横に、編集中の値の説明を2行まで出す (`\n`で改行し、超えた分は切る。値が変わるたびに呼び直す)。未設定の値 (`null`) でも呼ぶので、「何も絞らない」ことの説明にも使える。省略すると、値があるときだけ`summary`を出す。省略したときと、`null`か空文字を返したとき、
+例外を投げたときは行を出さない(投稿は止めない)。
+
+```ts
+host.postForm.registerNoteOption({
+	// ...
+	summary: value => `Delivery limited to ${(value as { hosts: string[] }).hosts.length} servers`,
+});
+```
+
 `registerNoteOption`は`PluginHost`の必須のメソッドとして足したので、テストなどで`PluginHost`を
 手で組み立てているプラグインは、`postForm`に`registerNoteOption() {}`を足さないと`vue-tsc`が
 落ちる。
+
+### ノートのヘッダーのバッジ
+
+ノートのヘッダーの、公開範囲とローカル限定のアイコンの隣に、バッジを出せる(#4405)。出る場所は、
+タイムラインのノートのヘッダー、リノートのヘッダー、ノートの詳細のヘッダーとそのリノートのヘッダー。
+登録はプラグインごとに1つで、並びはプラグインの名前の昇順。
+
+```ts
+host.note.registerHeaderBadge({ component: TargetsBadge });
+```
+
+`component`は`note`(`BadgeNote`)だけをpropとして受け取る。`BadgeNote`は
+`{ id, userId, userHost, visibility, localOnly }`で、misskey-jsの`Note`はそのまま渡さない
+(上流が形を変えても約束が変わらないようにするため)。ローカルのノートでは`userHost`が`null`になる。
+出すものが無いノートでは空の要素を描けばよい。登録はノートを描いた後でもよく、描画済みのノートにも出る。
+バッジが例外を投げても、ノートの描画は止まらない。
+
+**ノートごとにAPIを呼ばないこと。** タイムラインには一度に多くのノートが並ぶので、IDをまとめて1回で
+問い合わせ、結果を覚えておく。
+
+`note`も`PluginHost`の必須のプロパティとして足したので、`PluginHost`を手で組み立てている
+プラグインは`note: { registerHeaderBadge() {} }`を足さないと`vue-tsc`が落ちる。
 
 ### checked role policy
 
@@ -1814,6 +1851,7 @@ host.shouldHideSensitiveMedia(isSensitive)
 host.canRevealSensitiveMedia(isSensitive)
 host.postForm.registerPasteTransform(id, transform, options?)
 host.postForm.registerNoteOption(option)
+host.note.registerHeaderBadge(badge)
 
 PluginPage: { path, component, navTitle?, navIcon?, admin? }
 
@@ -1821,10 +1859,10 @@ PluginPage: { path, component, navTitle?, navIcon?, admin? }
     PluginPage / PageRegistration / PluginUser / PreviewInput / PreviewContext
     PreviewPresentation / PreviewProvider / PreviewRegistration
     PasteTextTransform / PasteTextTransformOptions / PluginMediaItem
-    NoteOptionDefinition
+    NoteOptionDefinition / NoteHeaderBadgeDefinition / BadgeNote
 関数: getUsers(ids)
 再公開: MkInput / MkButton / MkFolder / MkLoading
-        MkSelect / MkSwitch / MkAvatar / MkUserName / MkTime / PageWithHeader
+        MkSelect / MkSwitch / MkRadios / MkAvatar / MkUserName / MkTime / PageWithHeader
         MkA / MkUrl
         useMkSelect / definePage
         MkPluginSecrets (秘密の値の入力欄。props: plugin)

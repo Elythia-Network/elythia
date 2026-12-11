@@ -152,7 +152,12 @@ async function registerOption(name: string, label: () => string = () => name) {
 	await launchServerPlugins([{
 		name,
 		setup(host) {
-			host.postForm.registerNoteOption({ icon: 'ti ti-world-share', label, component: {} });
+			host.postForm.registerNoteOption({
+				icon: 'ti ti-world-share',
+				label,
+				component: {},
+				summary: v => `limited: ${(v as { hosts?: string[] }).hosts?.join(',') ?? ''}`,
+			});
 		},
 	}]);
 }
@@ -338,6 +343,24 @@ describe('MkPostForm plugin note options', () => {
 		await flush();
 		const payload = (createCalls()[0] as unknown[])[1] as { pluginOptions?: Record<string, unknown> };
 		expect(payload.pluginOptions).toEqual({ targets: { mode: 'include', hosts: ['a.example'] } });
+	});
+	test('shows the summary line only while the option is set', async () => {
+		const view = await mountWithOption();
+		expect(view.queryByTestId('post-form-plugin-option-summary-targets')).toBeNull();
+		await setOption(view);
+		expect(view.getByTestId('post-form-plugin-option-summary-targets').textContent).toContain('limited: a.example');
+	});
+
+	test('the clear button on the summary line drops the option', async () => {
+		const view = await mountWithOption();
+		await setOption(view);
+		await fireEvent.click(view.getByTestId('post-form-plugin-option-summary-clear-targets'));
+		await flush();
+		expect(view.queryByTestId('post-form-plugin-option-summary-targets')).toBeNull();
+		await fireEvent.click(view.getByTestId('post-form-submit'));
+		await flush();
+		const payload = (createCalls()[0] as unknown[])[1] as { pluginOptions?: unknown };
+		expect(payload.pluginOptions).toBeUndefined();
 	});
 });
 
