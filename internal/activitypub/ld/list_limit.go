@@ -46,7 +46,7 @@ func checkExpandedComplexity(expanded any) error {
 	if n := countListItems(expanded); n > maxListItems {
 		return fmt.Errorf("%w: %d list items (limit %d)", ErrTooComplex, n, maxListItems)
 	}
-	return nil
+	return checkValueComparisons(expanded)
 }
 
 // walkExpanded returns a stable digest of the expanded subtree v, counting

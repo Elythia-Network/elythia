@@ -153,7 +153,11 @@ func (p *Processor) Normalize(doc any) (string, error) {
 	if err := checkExpandedComplexity(expanded); err != nil {
 		return "", err
 	}
-	dataset, err := ld.NewJsonLdApi().ToRDF(expanded, opts)
+	var dataset *ld.RDFDataset
+	err = recoverPanic(func() (err error) {
+		dataset, err = ld.NewJsonLdApi().ToRDF(expanded, opts)
+		return err
+	})
 	if err != nil {
 		return "", fmt.Errorf("jsonld normalize: to rdf: %w", err)
 	}
@@ -179,3 +183,19 @@ func (p *Processor) Normalize(doc any) (string, error) {
 // (同じ値を並べた長いリストや、葉の値でしか区別の付かない ID の無いオブジェクト
 // の入れ子) では、作業量がその数の 2 乗以上で伸びるので、この上限で止まりうる。
 const canonicalizationBudget = 8192
+
+// errJSONLDPanic is returned when json-gold panics on a document.
+var errJSONLDPanic = errors.New("jsonld: processing failed")
+
+// recoverPanic runs fn and turns a panic in it into errJSONLDPanic.
+//
+// json-gold の ToRDF は入力によって panic しうる。受け取った文書の処理で起きた
+// panic は、検証の失敗として扱う。
+func recoverPanic(fn func() error) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("%w: %v", errJSONLDPanic, r)
+		}
+	}()
+	return fn()
+}
