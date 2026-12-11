@@ -7,10 +7,13 @@ import { promises as fsp, existsSync } from 'node:fs';
 import path from 'node:path';
 import { generateSubsettedFont } from './subsetter.js';
 
-const filesToScan = {
-	frontend: 'packages/frontend/src/**/*.{ts,vue}',
+const filesToScan: Record<string, string[]> = {
+	// Elythia: ビルドに取り込むサーバープラグインの frontend (`plugins/*/frontend`) も
+	// frontend のチャンクに入れる。入れないと、プラグインだけが使うアイコンは
+	// class に content が付かず、何も描かれない (#4405)。
+	frontend: ['packages/frontend/src/**/*.{ts,vue}', '../plugins/*/frontend/**/*.{ts,vue}'],
 	//frontendShared: 'packages/frontend-shared/js/**/*.{ts}',  // 現時点では該当がないのでスキップ。ここをコメントアウトするときは、各フロントエンドにこのチャンクのCSSのimportを追加すること
-	frontendEmbed: 'packages/frontend-embed/src/**/*.{ts,vue}',
+	frontendEmbed: ['packages/frontend-embed/src/**/*.{ts,vue}'],
 };
 
 async function main() {
@@ -40,13 +43,13 @@ async function main() {
 
 	// 5. 各チャンクごとにファイルをスキャンして、使用されているアイコンを抽出
 	const unicodeRangeValues = new Map<string, number[]>();
-	for (const [key, dir] of Object.entries(filesToScan)) {
+	for (const [key, dirs] of Object.entries(filesToScan)) {
 		console.log(`Scanning ${key}...`);
 
 		const iconsToPack = new Set<string>();
 
 		const cwd = path.resolve(process.cwd(), '../../');
-		const files = fsp.glob(dir, { cwd });
+		const files = fsp.glob(dirs, { cwd });
 		for await (const file of files) {
 			//console.log(`Scanning ${file}`);
 			const content = await fsp.readFile(path.resolve(cwd, file), 'utf-8');
