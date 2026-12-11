@@ -37,7 +37,7 @@ Go側のcallbackを持たずフロントだけを配布する場合は `frontend
 ```
 module github.com/you/elythia-plugin-myplugin
 
-go 1.27.4
+go 1.27.5
 
 require github.com/elythia-network/elythia v0.0.0
 
