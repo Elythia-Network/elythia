@@ -25,24 +25,20 @@ func identicalBlankNodes(n int) map[string]any {
 	}
 }
 
-func TestCheckComplexity_RejectsIdenticalBlankNodes(t *testing.T) {
+// Blank nodes of the same shape are not limited by themselves (#4401): the
+// work of the canonicalization is bounded by its budget instead.
+func TestCheckComplexity_AcceptsIdenticalBlankNodes(t *testing.T) {
 	t.Parallel()
 
-	// **境界はリテラルで書く。** 定数を参照すると、定数を緩める変異と一緒に
-	// 期待値まで動いてしまい、変異検証が素通りする (実際に一度そうなった)。
-	require.NoError(t, CheckComplexity(identicalBlankNodes(8)),
-		"at the limit (8) the document must still be accepted")
-
-	err := CheckComplexity(identicalBlankNodes(9))
-	require.Error(t, err, "one past the limit must be rejected")
-	require.True(t, errors.Is(err, ErrTooComplex))
-	require.Contains(t, err.Error(), "identical blank nodes")
+	require.NoError(t, CheckComplexity(identicalBlankNodes(100)))
+	_, err := NewProcessor().Normalize(identicalBlankNodes(100))
+	require.NoError(t, err)
 }
 
 func TestCheckComplexity_RejectsTooManyBlankNodes(t *testing.T) {
 	t.Parallel()
 
-	// 値をすべて変えて同型判定は避けつつ、総数だけを上限より 1 つ多くする。
+	// 総数だけを上限より 1 つ多くする。
 	nodes := make([]any, 0, 513)
 	for i := 0; i < 513; i++ {
 		nodes = append(nodes, map[string]any{"http://e/v": fmt.Sprintf("v%d", i)})
@@ -57,7 +53,6 @@ func TestCheckComplexity_AcceptsRealisticActivity(t *testing.T) {
 	t.Parallel()
 
 	// upstream の受け入れ上限どおりの添付 16 件 + 絵文字タグ 128 件。
-	// いずれも値が異なるので非一意にならない。
 	att := make([]any, 0, 16)
 	for i := 0; i < 16; i++ {
 		att = append(att, map[string]any{
@@ -109,9 +104,9 @@ func TestCheckComplexity_IdentifiedNodesAreNotBlank(t *testing.T) {
 	require.NoError(t, CheckComplexity(map[string]any{"http://e/l": nodes}),
 		"nodes carrying an explicit identifier must not be counted as blank nodes")
 
-	// `id` (compact 形) も同じ扱い。
-	compact := make([]any, 0, 16)
-	for i := 0; i < 16; i++ {
+	// `id` (compact 形) も同じ扱い。総数の上限 (512) を超える数を並べる。
+	compact := make([]any, 0, 1024)
+	for i := 0; i < 1024; i++ {
 		compact = append(compact, map[string]any{
 			"id":         "https://remote.example/o/y",
 			"http://e/v": "same",
@@ -123,7 +118,7 @@ func TestCheckComplexity_IdentifiedNodesAreNotBlank(t *testing.T) {
 // **深すぎる入れ子は拒否する (fail-closed)。**
 //
 // 打ち切って「見なかったことにする」と、payload を 33 段包むだけで他の上限が
-// まとめて無効になる。実際そうなっていた — 同型 blank node 1000 個を 40 段
+// まとめて無効になる。実際そうなっていた — blank node 1000 個を 40 段
 // 包むと素通りした。
 func TestCheckComplexity_RejectsDeepNesting(t *testing.T) {
 	t.Parallel()
@@ -148,12 +143,10 @@ func TestCheckComplexity_RejectsDeepNesting(t *testing.T) {
 		"深さで打ち切ると総数の上限が消える")
 }
 
-// --- 相互参照する blank node (指数爆発の本体) ---
+// --- 相互参照する blank node ---
 //
-// URDNA2015 の `hashNDegreeQuads` が全順列を列挙するのは**相互に参照し合う**
-// 非一意な blank node に対してで、孤立した同型ノードをいくら並べても爆発
-// しない。JSON はツリーなので、blank node 同士の相互参照は**明示ラベル
-// (`_:b0`) でしか作れない**。
+// 明示ラベル (`_:b0`) を使うと、blank node 同士が互いを参照する形を小さな
+// 文書で作れる。ラベルの数は見積もりで安く弾く。
 
 // cliqueDoc builds n mutually-referencing blank nodes.
 func cliqueDoc(n int, bare bool) map[string]any {
@@ -198,29 +191,6 @@ func TestCheckComplexity_RejectsBlankNodeClique(t *testing.T) {
 	}
 }
 
-// **ラベルは形のダイジェストから外す。**
-//
-// URDNA2015 は入力ラベルを捨てて正規化するので `_:b0` と `_:b1` は同型。
-// ダイジェストに残すと各ノードが別グループに割れて同型カウントが立たない。
-func TestCheckComplexity_BlankLabelsShareShape(t *testing.T) {
-	t.Parallel()
-
-	nodes := make([]any, 0, 3)
-	for i := 0; i < 3; i++ {
-		// ラベルは distinct だが形は同じ。ラベル数の上限には掛からない数に
-		// 絞って、**グループ化が揃っているか**だけを見る。
-		nodes = append(nodes, map[string]any{"@id": "_:n" + strconv.Itoa(i), "http://e/v": "same"})
-	}
-	c := &complexityCounter{groups: make(map[string]int), labels: make(map[string]struct{})}
-	_, err := c.walk(nodes, 0)
-	require.NoError(t, err)
-	require.Len(t, c.groups, 1,
-		"ラベルが違うだけの同型ノードは 1 つの形として数えること (割れると同型カウントが立たない)")
-	for _, n := range c.groups {
-		require.Equal(t, 3, n)
-	}
-}
-
 // 本文にたまたま `_:` の形が現れても通ること (偽陽性の下限)。
 func TestCheckComplexity_AllowsFewIncidentalLabels(t *testing.T) {
 	t.Parallel()
@@ -237,9 +207,9 @@ func TestCheckComplexity_AllowsFewIncidentalLabels(t *testing.T) {
 func TestNormalizeRejectsComplexDocumentBeforeCanonicalizing(t *testing.T) {
 	t.Parallel()
 
-	// **同型ノードではなく「総数超過」を使う。** 同型を渡すと、判定を外す変異の
-	// ときに正規化が指数的に走ってメモリを食い尽くす。値が全て異なるノードは
-	// 一意なので順列の列挙が起きず、変異時も有限時間で終わる (= assert で落ちる)。
+	// **値が全て異なるノードで「総数超過」を作る。** 一意なノードは順列の列挙が
+	// 起きないので、判定を外す変異のときも正規化が有限時間で終わる (= assert で
+	// 落ちる)。
 	nodes := make([]any, 0, 513)
 	for i := 0; i < 513; i++ {
 		nodes = append(nodes, map[string]any{"http://e/v": fmt.Sprintf("v%d", i)})

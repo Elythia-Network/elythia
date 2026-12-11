@@ -630,3 +630,43 @@ func TestLDSignatureVerifier_TooManyListItemsRejected(t *testing.T) {
 	require.True(t, present)
 	require.ErrorIs(t, err, ld.ErrTooComplex)
 }
+
+// A forwarded poll with many choices of the same vote count verifies (#4401).
+// Misskey renders each choice with its own vote count Collection, so a new
+// 10-choice poll has 10 Collections of the same shape.
+func TestLDSignatureVerifier_PollWithManyChoices(t *testing.T) {
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+	pubDER, err := x509.MarshalPKIXPublicKey(&priv.PublicKey)
+	require.NoError(t, err)
+	pubPEM := string(pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: pubDER}))
+	privPEM := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(priv)}))
+	keyID := "https://example.com/users/alice#main-key"
+	repo := testutil.NewMockUserPublickeyRepository()
+	repo.Keys["alice"] = &model.UserPublickey{UserID: "alice", KeyID: keyID, KeyPEM: pubPEM}
+
+	choices := make([]any, 10)
+	for i := range choices {
+		choices[i] = map[string]any{
+			"type":    "Note",
+			"name":    fmt.Sprintf("choice %d", i),
+			"replies": map[string]any{"type": "Collection", "totalItems": float64(0)},
+		}
+	}
+	signed, err := ld.NewProcessor().SignRsaSignature2017(map[string]any{
+		"@context": "https://www.w3.org/ns/activitystreams",
+		"type":     "Create",
+		"id":       "https://example.com/notes/1/activity",
+		"actor":    "https://example.com/users/alice",
+		"object": map[string]any{
+			"type": "Question", "id": "https://example.com/notes/1", "attributedTo": "https://example.com/users/alice",
+			"content": "poll", "oneOf": choices, "endTime": "2026-12-12T00:00:00.000Z",
+		},
+	}, privPEM, keyID, time.Now())
+	require.NoError(t, err)
+	body, err := json.Marshal(signed)
+	require.NoError(t, err)
+	_, present, err := corefederation.NewLDSignatureVerifier(repo).VerifyAndCompact(body)
+	require.True(t, present)
+	require.NoError(t, err)
+}

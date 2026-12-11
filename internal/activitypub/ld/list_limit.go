@@ -1,10 +1,7 @@
 package ld
 
 import (
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
-	"sort"
 	"strings"
 )
 
@@ -28,7 +25,7 @@ const maxListItems = 64
 // 値のオブジェクト (@value) と、リストや集合の包み (@list / @set) は node では
 // ないので数えない。
 func checkExpandedComplexity(expanded any) error {
-	c := &complexityCounter{groups: make(map[string]int), labels: make(map[string]struct{})}
+	c := &complexityCounter{labels: make(map[string]struct{})}
 	c.walkExpanded(expanded)
 	if len(c.labels) > maxBlankNodeLabels {
 		return fmt.Errorf("%w: %d blank node labels after expansion (limit %d)",
@@ -37,70 +34,44 @@ func checkExpandedComplexity(expanded any) error {
 	if c.total > maxBlankNodes {
 		return fmt.Errorf("%w: %d blank nodes after expansion (limit %d)", ErrTooComplex, c.total, maxBlankNodes)
 	}
-	for key, n := range c.groups {
-		if n > maxIdenticalBlankNodes {
-			return fmt.Errorf("%w: %d identical blank nodes after expansion (limit %d, shape %s)",
-				ErrTooComplex, n, maxIdenticalBlankNodes, key)
-		}
-	}
 	if n := countListItems(expanded); n > maxListItems {
 		return fmt.Errorf("%w: %d list items (limit %d)", ErrTooComplex, n, maxListItems)
 	}
 	return checkValueComparisons(expanded)
 }
 
-// walkExpanded returns a stable digest of the expanded subtree v, counting
-// its blank nodes and blank node labels.
-func (c *complexityCounter) walkExpanded(v any) string {
+// walkExpanded counts the blank nodes and the blank node labels of the
+// expanded subtree v.
+func (c *complexityCounter) walkExpanded(v any) {
 	switch t := v.(type) {
 	case map[string]any:
-		keys := make([]string, 0, len(t))
-		for k := range t {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		h := sha256.New()
 		if isJSONLiteral(t) {
 			// @json の値は JSON のまま 1 つのリテラルになり、中身は node ではない。
-			return fmt.Sprintf("json:%v", t["@value"])
+			return
 		}
-		for _, k := range keys {
-			var sub string
+		for k, sub := range t {
 			if k == "@id" || k == "@type" {
-				sub = c.identifierDigest(t[k])
-			} else {
-				sub = c.walkExpanded(t[k])
+				c.recordLabels(sub)
+				continue
 			}
-			h.Write([]byte(k))
-			h.Write([]byte{0})
-			h.Write([]byte(sub))
-			h.Write([]byte{0})
+			c.walkExpanded(sub)
 		}
-		digest := hex.EncodeToString(h.Sum(nil)[:8])
 		if isExpandedNode(t) {
 			if id, _ := t["@id"].(string); id == "" || strings.HasPrefix(id, "_:") {
 				c.total++
-				c.groups[digest]++
 			}
 		}
-		return digest
 	case []any:
-		h := sha256.New()
 		for _, e := range t {
-			h.Write([]byte(c.walkExpanded(e)))
-			h.Write([]byte{0})
+			c.walkExpanded(e)
 		}
-		return hex.EncodeToString(h.Sum(nil)[:8])
-	default:
-		// 値は @value の中にしか現れず、node にはならない。形の比較には使う。
-		return fmt.Sprintf("v:%v", t)
 	}
 }
 
-// identifierDigest records the blank node labels among the values of an @id
-// or @type entry and returns their digest. A label is anything that starts
-// with `_:` here (展開した形の識別子なので、文法で絞らず緩い方に倒す)。
-func (c *complexityCounter) identifierDigest(v any) string {
+// recordLabels records the blank node labels among the values of an @id or
+// @type entry. A label is anything that starts with `_:` here (展開した形の
+// 識別子なので、文法で絞らず緩い方に倒す)。
+func (c *complexityCounter) recordLabels(v any) {
 	var ids []string
 	switch t := v.(type) {
 	case string:
@@ -112,17 +83,11 @@ func (c *complexityCounter) identifierDigest(v any) string {
 			}
 		}
 	}
-	parts := make([]string, len(ids))
-	for i, id := range ids {
+	for _, id := range ids {
 		if strings.HasPrefix(id, "_:") {
 			c.labels[id] = struct{}{}
-			// ラベルは正規化で付け直されるので、形の比較では区別しない。
-			parts[i] = "_:"
-			continue
 		}
-		parts[i] = id
 	}
-	return "i:" + strings.Join(parts, "\x00")
 }
 
 // isExpandedNode reports whether m, an object of an expanded document, is a

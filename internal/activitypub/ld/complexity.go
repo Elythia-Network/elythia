@@ -1,13 +1,8 @@
 package ld
 
 import (
-	"crypto/sha256"
-	"encoding/binary"
-	"encoding/hex"
 	"errors"
 	"fmt"
-	"sort"
-	"strconv"
 	"strings"
 )
 
@@ -19,34 +14,20 @@ const (
 	// maxBlankNodeLabels bounds how many DISTINCT explicit blank node labels
 	// (`_:xxx`) a document may carry.
 	//
-	// **これが主防御。** URDNA2015 の `hashNDegreeQuads` が全順列を列挙するのは
-	// **相互に参照し合う**非一意な blank node に対してで、孤立した同型ノードを
-	// いくら並べても爆発しない (実測: 同型ノード 32 個で 1.9ms、伸びない)。
-	// JSON はツリーなので、blank node 同士の相互参照は**明示ラベル
-	// (`{"@id":"_:b0"}`) でしか作れない**。ラベルの数を絞れば clique の大きさが
-	// 頭打ちになる。
+	// 明示ラベル (`{"@id":"_:b0"}`) を使うと、blank node 同士が互いを参照する
+	// 形 (clique) を小さな文書で作れる。URDNA2015 の作業量はその大きさで階乗に
+	// 伸びる (実測: n 個の clique で n=4 1.6ms / n=7 708ms / n=9 1m52s)。
+	// 正規化そのものにも作業量の上限 (urdna2015.Canonicalize) があるが、
+	// ラベルはここで安く弾く。
 	//
-	// 実測 (n 個の blank node が互いを指す clique、`@type: "@id"` の述語で接続):
-	// n=4 1.6ms / n=5 8.5ms / n=6 73ms / n=7 708ms / n=8 7.8s / n=9 1m52s。
-	// **1 段ごとにおよそ 10 倍**。document は n=7 で 956 バイトしかないので、
-	// 上限を置かないと 1KB で 1 コアを任意時間焼ける。
-	//
-	// 4 なら最悪 1.6ms。**Misskey も Mastodon も明示ラベルを出さない**
-	// (本家の renderer に `_:` は 1 件も無い) ので、正当な
-	// activity がここに掛かることはまず無い。ノート本文にたまたま `_:x` の
-	// 形が現れる可能性は残るが、4 個までは通る。
+	// **Misskey も Mastodon も明示ラベルを出さない** (本家の renderer に `_:` は
+	// 1 件も無い) ので、正当な activity がここに掛かることはまず無い。ノート
+	// 本文にたまたま `_:x` の形が現れる可能性は残るが、4 個までは通る。
 	maxBlankNodeLabels = 4
-
-	// maxIdenticalBlankNodes bounds how many structurally identical blank
-	// nodes a document may contain.
-	//
-	// 明示ラベルを絞ったうえでの保険。正規化そのものの作業量の上限
-	// (urdna2015.Canonicalize) より前に、安く弾くためのふるい。
-	maxIdenticalBlankNodes = 8
 
 	// maxBlankNodes bounds the total number of blank nodes.
 	//
-	// 同じく保険。upstream の受け入れ上限 (添付 16 / 絵文字タグ 128 /
+	// 保険。upstream の受け入れ上限 (添付 16 / 絵文字タグ 128 /
 	// プロフィール欄 16) の合計に余裕を持たせた値。
 	//
 	// **見積もりは下振れしうる。** `@id` / `id` を持つノードは blank node に
@@ -54,26 +35,31 @@ const (
 	// **document 側の `@context` 次第**。受信の LD-Signature 経路は
 	// ld.InboxCompactContext へ compact した文書を normalize するので `id` は
 	// AS2 の alias で `@id` になるが、compact を経ない呼び出しでは攻撃者が
-	// そこを決められる。だからこの上限を単独の防御とみなさないこと (主防御は
-	// maxBlankNodeLabels)。
+	// そこを決められる。だからこの上限を単独の防御とみなさないこと (作業量そのものは
+	// 正規化の上限 urdna2015.Canonicalize が抑え、展開した形でも数える)。
 	maxBlankNodes = 512
 
 	// maxComplexityDepth bounds how deep the estimator walks.
 	//
 	// JSON 自体に循環は無いので、これは病的に深い入力に対する保険。
 	// **超えたら拒否する (fail-closed)。** 打ち切って「見なかったことにする」と、
-	// payload を 33 段包むだけで**他の上限がまとめて無効になる** (実測: 同型
-	// blank node 1000 個を 40 段包むと素通りした)。
+	// payload を 33 段包むだけで**他の上限がまとめて無効になる** (実測: blank
+	// node 1000 個を 40 段包むと素通りした)。
 	maxComplexityDepth = 32
 )
 
-// CheckComplexity reports whether doc can be canonicalized in bounded time.
+// CheckComplexity reports whether doc is small enough to canonicalize.
 //
-// 正規化の**前**に呼ぶこと。判定は入力の JSON 構造に対する近似で、
-// URDNA2015 の非一意判定そのものではない。
+// 正規化の**前**に呼ぶこと。判定は入力の JSON 構造に対する近似で、正規化の
+// 作業量そのものは urdna2015.Canonicalize の上限が抑える。ここで数えるのは、
+// blank node の総数、明示ラベルの数、入れ子の深さ。
+//
+// **同じ形の blank node の数は数えない** (#4401)。以前は 8 個を超えると拒否して
+// いたが、近似なので、選択肢ごとに同じ形の票数を持つ投票 (9 択以上) のような
+// 正当な文書を拒否していた。作業量は正規化の上限が直接数える。
 func CheckComplexity(doc any) error {
-	c := &complexityCounter{groups: make(map[string]int), labels: make(map[string]struct{})}
-	if _, err := c.walk(doc, 0); err != nil {
+	c := &complexityCounter{labels: make(map[string]struct{})}
+	if err := c.walk(doc, 0); err != nil {
 		return err
 	}
 	if len(c.labels) > maxBlankNodeLabels {
@@ -83,18 +69,11 @@ func CheckComplexity(doc any) error {
 	if c.total > maxBlankNodes {
 		return fmt.Errorf("%w: %d blank nodes (limit %d)", ErrTooComplex, c.total, maxBlankNodes)
 	}
-	for key, n := range c.groups {
-		if n > maxIdenticalBlankNodes {
-			return fmt.Errorf("%w: %d identical blank nodes (limit %d, shape %s)",
-				ErrTooComplex, n, maxIdenticalBlankNodes, key)
-		}
-	}
 	return nil
 }
 
 type complexityCounter struct {
-	total  int
-	groups map[string]int
+	total int
 	// labels は明示的な blank node 識別子 (`_:xxx`) の集合。**位置を問わず
 	// 集める** — `@id` の値だけを見る形は、`@context` で `"@type": "@id"` を
 	// 宣言した述語の値 (`{"claim": "_:b0"}`) で迂回できる。upstream の
@@ -102,69 +81,36 @@ type complexityCounter struct {
 	labels map[string]struct{}
 }
 
-// walk returns a stable digest of the subtree rooted at v.
+// walk counts the blank nodes and the blank node labels of the subtree
+// rooted at v.
 //
-// `@id` を持つオブジェクトは blank node にならないので数えない。持たない
-// ものだけを、部分木の形 (キーと値をすべて含む) でグループ化する。
-func (c *complexityCounter) walk(v any, depth int) (string, error) {
+// `@id` を持つオブジェクトは blank node にならないので数えない。
+func (c *complexityCounter) walk(v any, depth int) error {
 	if depth > maxComplexityDepth {
-		return "", fmt.Errorf("%w: nesting deeper than %d", ErrTooComplex, maxComplexityDepth)
+		return fmt.Errorf("%w: nesting deeper than %d", ErrTooComplex, maxComplexityDepth)
 	}
 	switch t := v.(type) {
 	case map[string]any:
-		keys := make([]string, 0, len(t))
-		for k := range t {
-			keys = append(keys, k)
-		}
-		sort.Strings(keys)
-		h := sha256.New()
-		for _, k := range keys {
-			sub, err := c.walk(t[k], depth+1)
-			if err != nil {
-				return "", err
+		for _, sub := range t {
+			if err := c.walk(sub, depth+1); err != nil {
+				return err
 			}
-			h.Write([]byte(k))
-			h.Write([]byte{0})
-			h.Write([]byte(sub))
-			h.Write([]byte{0})
 		}
-		digest := hex.EncodeToString(h.Sum(nil)[:8])
 		if !hasIRIIdentity(t) {
 			c.total++
-			c.groups[digest]++
 		}
-		return digest, nil
 	case []any:
-		h := sha256.New()
 		for _, e := range t {
-			sub, err := c.walk(e, depth+1)
-			if err != nil {
-				return "", err
+			if err := c.walk(e, depth+1); err != nil {
+				return err
 			}
-			h.Write([]byte(sub))
-			h.Write([]byte{0})
 		}
-		return hex.EncodeToString(h.Sum(nil)[:8]), nil
 	case string:
 		if isBlankNodeLabel(t) {
 			c.labels[t] = struct{}{}
-			// **ラベルは形のダイジェストから外す。** URDNA2015 は入力ラベルを
-			// 捨てて正規化するので、`_:b0` と `_:b1` は同型。残すと clique の
-			// 各ノードが別グループに割れて同型カウントが立たない。
-			return "s:_:", nil
 		}
-		return "s:" + t, nil
-	case bool:
-		return "b:" + strconv.FormatBool(t), nil
-	case float64:
-		var buf [8]byte
-		binary.BigEndian.PutUint64(buf[:], uint64(int64(t*1e6)))
-		return "n:" + hex.EncodeToString(buf[:]), nil
-	case nil:
-		return "z", nil
-	default:
-		return fmt.Sprintf("o:%T", v), nil
 	}
+	return nil
 }
 
 // isBlankNodeLabel reports whether s is an explicit JSON-LD blank node

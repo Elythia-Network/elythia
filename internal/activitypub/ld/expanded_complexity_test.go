@@ -36,10 +36,10 @@ func TestNormalize_LabelsCountedAfterExpansion(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// Value objects (@value) of the expanded form are not nodes: many identical
-// literal values pass.
+// Value objects (@value) of the expanded form are not nodes: more literal
+// values than the blank node limit pass.
 func TestNormalize_ValueObjectsAreNotNodes(t *testing.T) {
-	values := make([]any, 3*maxIdenticalBlankNodes)
+	values := make([]any, maxBlankNodes+1)
 	for i := range values {
 		values[i] = "same"
 	}
@@ -47,21 +47,22 @@ func TestNormalize_ValueObjectsAreNotNodes(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// Identical blank nodes and the total of blank nodes are also counted after
-// expansion.
+// The total of blank nodes and the blank node labels are also counted after
+// expansion. Blank nodes of the same shape are not limited (#4401).
 func TestCheckExpandedComplexity_Limits(t *testing.T) {
-	same := make([]any, maxIdenticalBlankNodes+1)
+	same := make([]any, 100)
 	for i := range same {
 		same[i] = map[string]any{"https://remote.example/p": []any{map[string]any{"@value": "x"}}}
 	}
-	require.ErrorIs(t, checkExpandedComplexity([]any{map[string]any{"@id": "https://remote.example/a", "https://remote.example/q": same}}), ErrTooComplex)
-	require.NoError(t, checkExpandedComplexity([]any{map[string]any{"@id": "https://remote.example/a", "https://remote.example/q": same[:maxIdenticalBlankNodes]}}))
+	require.NoError(t, checkExpandedComplexity([]any{map[string]any{"@id": "https://remote.example/a", "https://remote.example/q": same}}), "blank nodes of the same shape")
 
-	many := make([]any, maxBlankNodes+1)
+	// 境界はリテラルで書く (定数を緩める変異に期待値が追従しないように)。
+	many := make([]any, 513)
 	for i := range many {
 		many[i] = map[string]any{"https://remote.example/p": []any{map[string]any{"@value": fmt.Sprintf("v%d", i)}}}
 	}
 	require.ErrorIs(t, checkExpandedComplexity([]any{map[string]any{"@id": "https://remote.example/a", "https://remote.example/q": many}}), ErrTooComplex)
+	require.NoError(t, checkExpandedComplexity([]any{map[string]any{"@id": "https://remote.example/a", "https://remote.example/q": many[:512]}}), "at the limit")
 
 	// IRI を持つ node は数えない。_: で始まるものは blank node。
 	iris := make([]any, maxBlankNodes+1)
@@ -77,21 +78,15 @@ func TestCheckExpandedComplexity_Limits(t *testing.T) {
 	require.ErrorIs(t, checkExpandedComplexity([]any{map[string]any{"@id": "https://remote.example/a", "@type": []any{"_:t0", "_:t1", "_:t2", "_:t3", "_:t4"}}}), ErrTooComplex, "labels in @type")
 }
 
-// The contents of a @json literal are not nodes.
+// The contents of a @json literal are not nodes, and their `@id` / `@type`
+// are not labels.
 func TestCheckExpandedComplexity_JSONLiteral(t *testing.T) {
-	same := make([]any, 3*maxIdenticalBlankNodes)
-	for i := range same {
-		same[i] = map[string]any{"k": "v", "@id": fmt.Sprintf("_:j%d", i)}
+	inner := make([]any, maxBlankNodes+1)
+	for i := range inner {
+		inner[i] = map[string]any{"k": "v", "@id": fmt.Sprintf("_:j%d", i)}
 	}
-	doc := []any{map[string]any{"@id": "https://remote.example/a", "https://remote.example/blob": []any{map[string]any{"@type": "@json", "@value": same}}}}
+	doc := []any{map[string]any{"@id": "https://remote.example/a", "https://remote.example/blob": []any{map[string]any{"@type": "@json", "@value": inner}}}}
 	require.NoError(t, checkExpandedComplexity(doc))
-
-	// 型だけが違う値を持つ node は、別の形として数える。
-	typed := make([]any, maxIdenticalBlankNodes+1)
-	for i := range typed {
-		typed[i] = map[string]any{"https://remote.example/p": []any{map[string]any{"@value": "1", "@type": fmt.Sprintf("https://remote.example/t%d", i)}}}
-	}
-	require.NoError(t, checkExpandedComplexity([]any{map[string]any{"@id": "https://remote.example/a", "https://remote.example/q": typed}}))
 }
 
 // Scoped contexts and too many nested contexts are rejected before the
