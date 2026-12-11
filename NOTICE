@@ -26,3 +26,14 @@ files are left unchanged.
 - The third-party components named in frontend/COPYING (RsaSignature2017 and
   the nsfwjs model) belong to the Misskey backend and are not included in
   frontend/.
+
+internal/activitypub/ld/urdna2015
+---------------------------------
+
+internal/activitypub/ld/urdna2015/canonicalize.go is derived from
+json-gold (https://github.com/piprate/json-gold) v0.8.0, Copyright 2015-2017
+Piprate Limited, licensed under the Apache License, Version 2.0
+(http://www.apache.org/licenses/LICENSE-2.0). It was modified to keep only
+the URDNA2015 algorithm and to bound the work of the canonicalization. The
+original copyright and license notice is kept at the top of the file, and
+the license is in internal/activitypub/ld/urdna2015/LICENSE.

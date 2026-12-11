@@ -40,9 +40,8 @@ const (
 	// maxIdenticalBlankNodes bounds how many structurally identical blank
 	// nodes a document may contain.
 	//
-	// 明示ラベルを絞ったうえでの保険。json-gold には作業量を打ち切る機構が
-	// 無い (upstream が使う rdf-canonize は `maxWorkFactor = 1` を既定で持つ)
-	// ので、見落とした形があっても総量で頭を押さえる。
+	// 明示ラベルを絞ったうえでの保険。正規化そのものの作業量の上限
+	// (urdna2015.Canonicalize) より前に、安く弾くためのふるい。
 	maxIdenticalBlankNodes = 8
 
 	// maxBlankNodes bounds the total number of blank nodes.
