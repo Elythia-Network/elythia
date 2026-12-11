@@ -24,7 +24,7 @@
  * 組み込むこと。
  */
 
-import { defineAsyncComponent } from 'vue';
+import { defineAsyncComponent, shallowRef } from 'vue';
 import type { Component } from 'vue';
 import type { entities } from 'misskey-js';
 import { FILE_TYPE_BROWSERSAFE } from '@@/js/const.js';
@@ -48,6 +48,7 @@ export { default as MkButton } from '@/components/MkButton.vue';
 export { default as MkFolder } from '@/components/MkFolder.vue';
 export { default as MkLoading } from '@/components/global/MkLoading.vue';
 export { default as MkSelect } from '@/components/MkSelect.vue';
+export { default as MkRadios } from '@/components/MkRadios.vue';
 export { default as MkSwitch } from '@/components/MkSwitch.vue';
 export { default as MkAvatar } from '@/components/global/MkAvatar.vue';
 export { default as MkUserName } from '@/components/global/MkUserName.vue';
@@ -193,10 +194,49 @@ export type NoteOptionDefinition = {
 	 * 省略すると null / undefined 以外を設定済みとみなす。
 	 */
 	isSet?: (value: unknown) => boolean;
+	/**
+	 * One line the post form shows while the value is set (#4405). 例:
+	 * 「指定したサーバーにだけ配送: 2サーバー・16人のフォロワー」。押すとダイアログを開き、
+	 * 横の外すボタンで値を消す。ダイアログの中でも、クリアの横に出す。省略するか null を返すと、行を出さない。
+	 */
+	summary?: (value: unknown) => string | null;
+	/**
+	 * Text shown next to the dialog's clear button while editing (#4405). 2行まで
+	 * (`\n` で改行する。超えた分は切る)。未設定の値 (null) でも呼ぶので、
+	 * 「何も絞らない」ことの説明にも使える。省略すると summary を使う。
+	 */
+	footer?: (value: unknown) => string | null;
 };
 
 /** A registered post form option. `plugin` is also its key in `pluginOptions`. */
 export type NoteOptionRegistration = NoteOptionDefinition & { plugin: string };
+
+/**
+ * What a note header badge receives about the note (#4405).
+ *
+ * **misskey-js の Note をそのまま渡さない。** 上流が Note の形を変えても、
+ * プラグインとの約束がここで止まるようにする。必要な項目が増えたら足す。
+ */
+export type BadgeNote = {
+	id: string;
+	userId: string;
+	/** The author's host. ローカルのノートでは null。 */
+	userHost: string | null;
+	visibility: 'public' | 'home' | 'followers' | 'specified';
+	localOnly: boolean;
+};
+
+/**
+ * A badge drawn next to the visibility and local-only icons of a note header
+ * (#4405). `component` は `note` ([BadgeNote]) を唯一の prop として受け取る。
+ * 何も出さないときは空の要素を描けばよい。
+ */
+export type NoteHeaderBadgeDefinition = {
+	component: SlotComponent;
+};
+
+/** A registered note header badge. */
+export type NoteHeaderBadgeRegistration = NoteHeaderBadgeDefinition & { plugin: string };
 
 /** A fetched media Blob owned by a plugin, rather than a drive file. */
 export type PluginMediaItem = {
@@ -396,6 +436,15 @@ export type PluginHost = {
 		registerNoteOption(option: NoteOptionDefinition): void;
 	};
 
+	/** Additions to how notes are drawn. */
+	readonly note: {
+		/**
+		 * Draws a badge in the note header, next to the local-only icon (#4405).
+		 * 1 つのプラグインにつき 1 つまで。並びはプラグイン名の昇順。
+		 */
+		registerHeaderBadge(badge: NoteHeaderBadgeDefinition): void;
+	};
+
 	/**
 	 * Calls an mk-go API endpoint.
 	 *
@@ -457,6 +506,53 @@ const registry = new Map<SlotName, Registration[]>();
 const previewRegistry = new Map<string, PreviewRegistration>();
 const pasteTransformRegistry = new Map<string, PasteTextRegistration>();
 const noteOptionRegistry = new Map<string, NoteOptionRegistration>();
+// バッジはノートの描画より後に登録されうる (プラグインの setup は非同期で、
+// バックエンドに問い合わせてから登録するものがある)。描画済みのノートにも出す
+// ため、反応する値に持つ。
+const noteHeaderBadgeRegistry = shallowRef<NoteHeaderBadgeRegistration[]>([]);
+
+function registerNoteHeaderBadge(plugin: string, badge: NoteHeaderBadgeDefinition): void {
+	if (badge == null || badge.component == null) {
+		throw new Error(`Note header badge needs a component: ${plugin}`);
+	}
+	if (noteHeaderBadgeRegistry.value.some(x => x.plugin === plugin)) {
+		throw new Error(`Note header badge is already registered: ${plugin}`);
+	}
+	noteHeaderBadgeRegistry.value = [...noteHeaderBadgeRegistry.value, { ...badge, plugin }]
+		.sort((a, b) => a.plugin < b.plugin ? -1 : a.plugin > b.plugin ? 1 : 0);
+}
+
+/** Returns the registered note header badges, ordered by plugin name. 反応する値から読むので、computed の中で呼べば登録に追従する。 */
+export function noteHeaderBadges(): NoteHeaderBadgeRegistration[] {
+	return noteHeaderBadgeRegistry.value;
+}
+
+/** Builds the shape a badge receives from a note of the API. */
+export function toBadgeNote(note: { id: string; userId: string; user: { host: string | null }; visibility: BadgeNote['visibility']; localOnly?: boolean }): BadgeNote {
+	return { id: note.id, userId: note.userId, userHost: note.user.host, visibility: note.visibility, localOnly: note.localOnly === true };
+}
+
+/** Returns the text next to the dialog's clear button, or null. footer が無ければ、値があるときだけ summary を使う。例外は null にする。 */
+export function noteOptionFooter(option: NoteOptionRegistration, value: unknown): string | null {
+	if (option.footer == null) return noteOptionSummary(option, value ?? undefined);
+	try {
+		const text = option.footer(value);
+		return typeof text === 'string' && text !== '' ? text : null;
+	} catch {
+		return null;
+	}
+}
+
+/** Returns the post form line of a set option, or null. 要約が例外を投げたら、行を出さない (投稿は止めない)。 */
+export function noteOptionSummary(option: NoteOptionRegistration, value: unknown): string | null {
+	if (value === undefined || option.summary == null) return null;
+	try {
+		const text = option.summary(value);
+		return typeof text === 'string' && text !== '' ? text : null;
+	} catch {
+		return null;
+	}
+}
 
 function registerNoteOption(plugin: string, option: NoteOptionDefinition): void {
 	if (noteOptionRegistry.has(plugin)) {
@@ -707,6 +803,11 @@ function buildHost(name: string, sensitive: SensitiveMediaJudge): PluginHost {
 				registerNoteOption(name, option);
 			},
 		},
+		note: {
+			registerHeaderBadge(badge) {
+				registerNoteHeaderBadge(name, badge);
+			},
+		},
 		slot(slotName, renderer) {
 			const list = registry.get(slotName) ?? [];
 			list.push({ plugin: name, renderer });
@@ -830,4 +931,9 @@ export function _resetPasteTransformsForTest(): void {
 /** Test hook: clears registered post form note options. */
 export function _resetNoteOptionsForTest(): void {
 	noteOptionRegistry.clear();
+}
+
+/** Test hook: clears registered note header badges. */
+export function _resetNoteHeaderBadgesForTest(): void {
+	noteHeaderBadgeRegistry.value = [];
 }

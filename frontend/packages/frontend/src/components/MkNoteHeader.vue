@@ -29,6 +29,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 			<i v-else-if="note.visibility === 'specified'" ref="specified" class="ti ti-mail"></i>
 		</span>
 		<span v-if="note.localOnly" style="margin-left: 0.5em;" :title="i18n.ts._visibility['disableFederation']"><i class="ti ti-rocket-off"></i></span>
+		<MkPluginNoteBadges :note="note"/>
 		<span v-if="note.channel" style="margin-left: 0.5em;" :title="note.channel.name"><i class="ti ti-device-tv"></i></span>
 		<MkNoteEditedAt :updatedAt="editedAt"/>
 	</div>
@@ -41,6 +42,7 @@ import * as Misskey from 'misskey-js';
 import type * as Elythia from 'elythia-js';
 import MkNoteEditedAt from '@/components/MkNoteEditedAt.vue';
 import { i18n } from '@/i18n.js';
+import MkPluginNoteBadges from '@/components/MkPluginNoteBadges.vue';
 import { notePage } from '@@/js/note.js';
 import { userPage } from '@@/js/user.js';
 import { DI } from '@/di.js';

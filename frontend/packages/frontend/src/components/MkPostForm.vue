@@ -52,6 +52,12 @@ SPDX-License-Identifier: AGPL-3.0-only
 	<MkInfo v-if="editTarget != null" data-testid="post-form-editing">{{ i18n.ts._noteEdit.editing }}</MkInfo>
 	<MkInfo v-if="isFederationOff && editTarget == null">{{ i18n.ts._localOnlyAccount.offPostForced }}</MkInfo>
 	<MkInfo v-if="isFederationOff && hasRemoteMention" warn>{{ i18n.ts._localOnlyAccount.remoteMentionWarning }}</MkInfo>
+	<template v-for="option in noteOptionEntries" :key="`summary-${option.plugin}`">
+		<div v-if="noteOptionSummary(option, pluginOptions[option.plugin]) != null" :class="$style.noteOptionSummary" :data-testid="`post-form-plugin-option-summary-${option.plugin}`">
+			<button class="_button" :class="$style.noteOptionSummaryText" @click="editNoteOption(option)"><i :class="option.icon"></i> {{ noteOptionSummary(option, pluginOptions[option.plugin]) }}</button>
+			<button class="_button" :class="$style.noteOptionSummaryClear" :aria-label="i18n.ts.clear" :data-testid="`post-form-plugin-option-summary-clear-${option.plugin}`" @click="clearNoteOption(option)"><i class="ti ti-x"></i></button>
+		</div>
+	</template>
 	<div v-if="quoteId" :class="$style.withQuote"><i class="ti ti-quote"></i> {{ i18n.ts.quoteAttached }}<button @click="quoteId = null; renoteTargetNote = null;"><i class="ti ti-x"></i></button></div>
 	<div v-if="visibility === 'specified' && editTarget == null" :class="$style.toSpecified">
 		<span style="margin-right: 8px;">{{ i18n.ts.recipient }}</span>
@@ -156,7 +162,7 @@ import { emojiPicker } from '@/utility/emoji-picker.js';
 import { mfmFunctionPicker } from '@/utility/mfm-function-picker.js';
 import { prefer } from '@/preferences.js';
 import { getPluginHandlers } from '@/plugin.js';
-import { transformPastedText, noteOptions, noteOptionLabel, isNoteOptionSet } from '@/plugin-api.js';
+import { transformPastedText, noteOptions, noteOptionLabel, isNoteOptionSet, noteOptionFooter, noteOptionSummary } from '@/plugin-api.js';
 import type { NoteOptionRegistration } from '@/plugin-api.js';
 import { DI } from '@/di.js';
 import { globalEvents } from '@/events.js';
@@ -1360,6 +1366,8 @@ async function editNoteOption(option: NoteOptionRegistration) {
 		title: noteOptionLabel(option),
 		component: markRaw(option.component),
 		initialValue: pluginOptions.value[option.plugin] ?? null,
+		// 編集中の値の説明を、ダイアログのクリアの横に出す。
+		footer: (value: unknown) => noteOptionFooter(option, value),
 	}, {
 		done: (result) => {
 			if (result.canceled) return;
@@ -1373,6 +1381,12 @@ async function editNoteOption(option: NoteOptionRegistration) {
 		},
 		closed: () => dispose(),
 	});
+}
+
+function clearNoteOption(option: NoteOptionRegistration) {
+	const next = { ...pluginOptions.value };
+	delete next[option.plugin];
+	pluginOptions.value = next;
 }
 
 function insertMention() {
@@ -1928,6 +1942,25 @@ html[data-color-scheme=light] .preview {
 	color: var(--MI_THEME-accent);
 }
 
+.noteOptionSummary {
+	display: flex;
+	align-items: center;
+	gap: 4px;
+	margin: 0 24px 8px 24px;
+	font-size: 0.9em;
+	color: var(--MI_THEME-accent);
+}
+
+.noteOptionSummaryText {
+	min-width: 0;
+	text-align: left;
+	overflow-wrap: anywhere;
+}
+
+.noteOptionSummaryClear {
+	padding: 4px 8px;
+}
+
 .toSpecified {
 	padding: 6px 24px;
 	margin-bottom: 8px;
@@ -2118,6 +2151,10 @@ html[data-color-scheme=light] .preview {
 
 	.toSpecified {
 		padding: 6px 16px;
+	}
+
+	.noteOptionSummary {
+		margin: 0 16px 8px 16px;
 	}
 
 	.preview {
