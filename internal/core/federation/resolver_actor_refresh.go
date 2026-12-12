@@ -137,6 +137,17 @@ func (r *Resolver) refreshActorInMove(existing *model.User, uri string, skipFeat
 	explorable := remoteExplorable(actor, existing.IsExplorable)
 	fields["isExplorable"] = explorable
 	existing.IsExplorable = explorable
+	// 本家 2026.12.0 の updatePerson と同じく、無いときは false / NULL で上書きする
+	// (#18242)。相手が設定を外したときに、こちらに古い値を残さない
+	requireSignin := actor.MisskeyRequireSigninToViewContents.Bool()
+	fields["requireSigninToViewContents"] = requireSignin
+	existing.RequireSigninToViewContents = requireSignin
+	followersOnlyBefore := remoteNoteCutoff(actor.MisskeyMakeNotesFollowersOnlyBefore)
+	fields["makeNotesFollowersOnlyBefore"] = followersOnlyBefore
+	existing.MakeNotesFollowersOnlyBefore = followersOnlyBefore
+	hiddenBefore := remoteNoteCutoff(actor.MisskeyMakeNotesHiddenBefore)
+	fields["makeNotesHiddenBefore"] = hiddenBefore
+	existing.MakeNotesHiddenBefore = hiddenBefore
 	// **由来 (#2973) を見て決める。** `local` = モデレーターの判断には触らず、
 	// `remote` = こちらが actor を見て凍結した行だけが発信元の解除に追従する。
 	// 記録が無い行は解除方向では `local` 扱い (安全側)。

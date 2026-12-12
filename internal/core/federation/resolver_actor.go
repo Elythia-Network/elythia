@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"regexp"
 	"strings"
 
@@ -256,6 +257,12 @@ func (r *Resolver) resolveActorOnceWithID(uri string, allowCrossHost bool, preas
 		IsCat:         actor.IsCat.Bool(),
 		IsExplorable:  remoteExplorable(actor, true),
 		LastFetchedAt: &now,
+		// 「コンテンツの表示にログインを必須にする」と、ノートを過去の分から
+		// 隠す・フォロワー限定にする設定 (本家 2026.12.0 #18242)。本家と同じく
+		// 作るときと更新するときの両方で読む
+		RequireSigninToViewContents:  actor.MisskeyRequireSigninToViewContents.Bool(),
+		MakeNotesFollowersOnlyBefore: remoteNoteCutoff(actor.MisskeyMakeNotesFollowersOnlyBefore),
+		MakeNotesHiddenBefore:        remoteNoteCutoff(actor.MisskeyMakeNotesHiddenBefore),
 		// **発信元が凍結を明示しているなら、作る時点で凍結しておく** (#2951)。
 		// Mastodon 系は凍結しても `Delete` を送らず actor に `suspended` を
 		// 立てるだけなので、読まないと「相手は切ったのにこちらでは生きている」
@@ -779,4 +786,22 @@ func extractRemoteDescription(actor *activitypub.Person) *string {
 		raw = string(runes[:maxLen])
 	}
 	return &raw
+}
+
+// remoteNoteCutoff reads `_misskey_makeNotesFollowersOnlyBefore` /
+// `_misskey_makeNotesHiddenBefore`. A value that is not readable as an integer
+// or does not fit the integer column is dropped (nil).
+//
+// 列は PostgreSQL の integer なので、範囲外の値をそのまま書くと actor の保存が
+// まるごと失敗する。本家はそのまま書いて失敗するが、ほかの欄まで巻き添えにしない。
+// 読めない値 (`false` や文字列など) も 0 にせず捨てる。0 は「全部隠す」の意味になる。
+func remoteNoteCutoff(v *activitypub.APOptionalInt) *int {
+	if v == nil || !v.Valid {
+		return nil
+	}
+	if v.Value < math.MinInt32 || v.Value > math.MaxInt32 {
+		return nil
+	}
+	n := int(v.Value)
+	return &n
 }
