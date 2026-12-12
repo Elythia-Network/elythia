@@ -604,8 +604,8 @@ func validRemoteUsername(name string) bool {
 // description まで巻き添えになる。description が 2048 文字で切っているのと
 // 同じ形で切る。
 //
-// fields の件数も upstream の analyzeAttachments には上限が無い。ローカルの
-// i/update は maxItems: 16 なので、リモートも同じ上限に揃える。上限が無いと
+// fields の件数は、ローカルの i/update の maxItems: 16 に揃える (本家も
+// 2026.12.0 から `MAX_REMOTE_PROFILE_FIELDS` = 16 で打ち切る)。上限が無いと
 // 任意件数を送り込める。
 //
 // 補足情報の名前と値は、ローカルの i/update と同じ長さ (256 / 1500 文字) で切る。

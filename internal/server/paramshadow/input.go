@@ -77,9 +77,8 @@ const DefaultMaxBody = 16 << 10
 // 数に上限を持たないので、多く並べたbodyは超えうる。超えたbodyは拒否せず
 // handlerへ渡す(#3748)。flash/create・updateも、scriptが約16KiBを超えると
 // 大きさの上限を超える(#3750)。gallery/posts/create・updateのdescriptionも
-// 本家に上限が無い(#3754)。channels/updateのpinnedNoteIdsも本家に上限が無く、
-// 同梱のfrontendが`i`と一緒に送るbodyでは236件からトークンの上限を超える(#3758)。
-// pages/create・updateも、本家がcontentの数にも文字列の長さにも上限を持たず、
+// 本家に上限が無い(#3754)。pages/create・updateも、本家のparamDefがcontentの数
+// (2026.12.0からpages/createは1024個まで)と文字列の長さに十分な上限を持たず、
 // 同梱のエディタのbodyではtextのブロック29個からトークンの上限を超える(#3772)。
 // users/showのuserIdsとusers/relationのuserIdの配列も本家に数の上限が無く、
 // `i`と一緒に送るbodyでは250件からトークンの上限を超える(#3837)。

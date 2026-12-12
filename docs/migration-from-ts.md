@@ -77,7 +77,7 @@ id: aidx             # Misskey-TS側のID生成方式と一致させること
 
 Elythiaの追加テーブルを作り、共有テーブルを upstream の形に揃える。**Misskey-TSが書いたデータは原則として保持される** (例外は `000081` / `000084` / `000085` / `000094`、後述)。`000082` も行を DELETE するが、対象は upstream Misskey に無い `transfer-ownership` が作った行だけで TS 由来のものは含まない。
 
-共有テーブルにも触るものが 54 件あるので、内容と、TS へ戻したときの影響 (保証はしない) を[破壊的なマイグレーション](#破壊的なマイグレーション)にまとめてある。**先に読むこと。**
+共有テーブルにも触るものが 55 件あるので、内容と、TS へ戻したときの影響 (保証はしない) を[破壊的なマイグレーション](#破壊的なマイグレーション)にまとめてある。**先に読むこと。**
 
 **適用する前に、データベースのバックアップを取ること。** down が何もしない (戻せない) ものがあり、戻す手段はバックアップだけになる。
 
@@ -93,7 +93,7 @@ docker compose exec app /app/elythia migrate -config .config/default.yml -direct
 
 ### 破壊的なマイグレーション
 
-「追加のみ」ではない。共有テーブルに触るものが 54 件ある。**うち 48 件は Elythia 側だけが作るもの (列 / FK / index / seed / 重複行 / 譲渡が残した membership) の除去、その初期化、upstream 追随、Elythia が使わない本家の index の除去 (`000157`〜`000179`)、または書き込みを減らすための index の置き換えと設定 (`000180`〜`000191`) で、Misskey-TS が書いた列の値には影響しない。残る 6 件 (`000081` / `000084` / `000085` / `000094` / `000121` / `000138`) は TS が書いた値にも当たる。ただし `000121` と `000138` が変えるのは値ではなく TS の列の型で、全行を書き直すが、TS が書いた値はそのまま残る (`000121` は `public`、`000138` は数を広い型へ移すだけ)。**
+「追加のみ」ではない。共有テーブルに触るものが 55 件ある。**うち 48 件は Elythia 側だけが作るもの (列 / FK / index / seed / 重複行 / 譲渡が残した membership) の除去、その初期化、upstream 追随、Elythia が使わない本家の index の除去 (`000157`〜`000179`)、または書き込みを減らすための index の置き換えと設定 (`000180`〜`000191`) で、Misskey-TS が書いた列の値には影響しない。残る 7 件 (`000081` / `000084` / `000085` / `000094` / `000121` / `000138` / `000196`) は TS が書いた値にも当たる。ただし `000121` と `000138` が変えるのは値ではなく TS の列の型で、全行を書き直すが、TS が書いた値はそのまま残る (`000121` は `public`、`000138` は数を広い型へ移すだけ)。**
 
 | migration | 内容 | 位置づけ |
 |---|---|---|
@@ -151,6 +151,7 @@ docker compose exec app /app/elythia migrate -config .config/default.yml -direct
 | `000189` | `note` の全体の GIN `IDX_note_tags` (`"tags"`) を `DROP INDEX CONCURRENTLY IF EXISTS` | **Elythia が作った index を、空でない配列だけの部分 index に置き換えたもの** (#4331)。部分 index (`IDX_note_tags_nonempty`) は先の migration で作ってある。名前で落とすので、無い DB では何もしない。down は同じ定義で作り直す |
 | `000190` | `note` の全体の GIN `IDX_NOTE_TAGS` (`"tags"`) を `DROP INDEX CONCURRENTLY IF EXISTS` | **本家の index を、空でない配列だけの部分 index に置き換えたもの** (#4331)。部分 index (`IDX_note_tags_nonempty`) は先の migration で作ってある。名前で落とすので、無い DB では何もしない。down は同じ定義で作り直す |
 | `000191` | `note` の全体の GIN `IDX_NOTE_VISIBLE_USER_IDS` (`"visibleUserIds"`) を `DROP INDEX CONCURRENTLY IF EXISTS` | **本家と同じ名前の index を、空でない配列だけの部分 index に置き換えたもの** (#4331)。部分 index (`IDX_note_visibleUserIds_nonempty`) は先の migration で作ってある。名前で落とすので、無い DB では何もしない。down は同じ定義で作り直す |
+| `000196` | `user.emojis` を、初出順に重複を除いてから 128 件に切り詰める (`UPDATE`、128 件を超える行だけ) | **upstream 追随であり、TS が書いた値にも当たる** (#4415)。本家 2026.12.0 の `TruncateUserEmojis1796020350111` と同じ書き換えで、本家の同じ版へ上げた TS も同じ値になる。Elythia は #4399 から、読むときも先頭 128 件に絞っていたので、表示は変わらない。切り捨てた名前は戻せない (down は no-op) |
 
 #### `000081` について
 
@@ -219,7 +220,7 @@ admin 画面 (全般 → 情報) で上書きする。
 
 #### down が no-op のもの
 
-`000053` / `000056` / `000067` / `000068` / `000074` / `000081` / `000082` / `000084` / `000085` / `000097` / `000107` / `000133` / `000135` / `000137` / `000143` / `000149` / `000152` の 17 本は down が `SELECT 1;` で、up を巻き戻せない。**データを不可逆に変えるのはこのうち 16 本**で、変えないのは index を落とすだけの `000068` だけ。`000152` が消すのは Elythia だけの表 `channel_note_unread` の行で、誰も読まない値なので失うものは無い (#4328)。`000135` / `000143` / `000149` は `000067` と同じく TypeORM の `migrations` テーブルへ seed した行を残す (TS が自分で書いた同名の行と区別できず、消すと TS で migration が再実行されるため)。`000143` は `meta` の 3 列の DEFAULT も true のまま残す (up の前の値を記録していないため)。`000137` は legacy local account に付けた初回参照印を down で消すと、不可逆な OFF 切替が可能になるため保持する。`000074` は backfill で入れた行とその後の実観測で入った行を区別できないので、消すと連合中に蓄積した観測まで巻き添えになる。`000084` / `000085` は未設定だった `meta.repositoryUrl` / `meta.feedbackUrl` を埋めるが、その後 operator が同じ値を明示設定した行と区別できないため戻せない。`000097` は「2FA を解除済みなのに `usePasswordLessLogin` が立ったまま」という壊れた状態を直すもので、どの行がそうだったかを記録していないので戻せない (落としたフラグは利用者が立て直せるのでデータ損失にはならない)。
+`000053` / `000056` / `000067` / `000068` / `000074` / `000081` / `000082` / `000084` / `000085` / `000097` / `000107` / `000133` / `000135` / `000137` / `000143` / `000149` / `000152` / `000196` / `000197` の 19 本は down が `SELECT 1;` で、up を巻き戻せない。**データを不可逆に変えるのはこのうち 18 本**で、変えないのは index を落とすだけの `000068` だけ。`000152` が消すのは Elythia だけの表 `channel_note_unread` の行で、誰も読まない値なので失うものは無い (#4328)。`000196` は `user.emojis` を 128 件に切り詰める (本家 2026.12.0 の `TruncateUserEmojis1796020350111` と同じ書き換え。#4415)。`000135` / `000143` / `000149` / `000197` は `000067` と同じく TypeORM の `migrations` テーブルへ seed した行を残す (TS が自分で書いた同名の行と区別できず、消すと TS で migration が再実行されるため)。`000143` は `meta` の 3 列の DEFAULT も true のまま残す (up の前の値を記録していないため)。`000137` は legacy local account に付けた初回参照印を down で消すと、不可逆な OFF 切替が可能になるため保持する。`000074` は backfill で入れた行とその後の実観測で入った行を区別できないので、消すと連合中に蓄積した観測まで巻き添えになる。`000084` / `000085` は未設定だった `meta.repositoryUrl` / `meta.feedbackUrl` を埋めるが、その後 operator が同じ値を明示設定した行と区別できないため戻せない。`000097` は「2FA を解除済みなのに `usePasswordLessLogin` が立ったまま」という壊れた状態を直すもので、どの行がそうだったかを記録していないので戻せない (落としたフラグは利用者が立て直せるのでデータ損失にはならない)。
 
 #### Elythia 内での切り戻し
 
@@ -360,7 +361,7 @@ Elythia のコンテナは Misskey-TS と同じ **UID/GID 991** で起動する�
 
 今の版でどこまで戻れるかは、`make dropin-elythia-born-test` (Elythia 生まれの DB を TS に引き渡す) と `make dropin-swap-test` の復路の段階 (TS → Elythia → TS) で**測っている**。どちらも守る対象ではなく、意図的な変更で通らなくなったら期待値を更新し、何が戻らなくなったかを下の「[戻らなくなったもの](#戻らなくなったもの)」に記録する (手順は [dropin-e2e.md](dropin-e2e.md#復路は測る対象-3191))。Elythia が追加したテーブルは Misskey-TS からは無視される。
 
-[破壊的なマイグレーション](#破壊的なマイグレーション) の 54 件は戻らない。うち 48 件は Elythia が自分で作ったものの除去・初期化か upstream 追随、Elythia が使わない本家の index の除去、または書き込みを減らすための index の置き換えで、**戻す必要が無い**か、down で戻せる。`000157`〜`000179` が落とした本家の index と、`000185`〜`000191` が落とした全体の GIN (本家の名前と Elythia の名前) は、流さずに TS へ戻すと TS の一部の問い合わせが遅くなる (動きは変わらない)。down を流すと、それより後の migration の down も先に流すことになるので、TS 版から移った DB を TS へ戻すときは、戻す前に次の SQL を手で流して作り直す。**1 文ずつ、transaction の外で流す** (`CREATE INDEX CONCURRENTLY` は transaction の中では流せない。`psql -1` や transaction で包む GUI では失敗する)。`CREATE` はどれも `IF NOT EXISTS` なので、ある index は何もしない。`noteChannelId` の列と `get_birthday_date` の関数は TS 版から移った DB にはある。`note` の 1 本は作り直さず、`000083` が作った同じ定義の index の名前を本家の名前に戻す (作り直すと同じ定義の index が 2 本になる)。Elythia で作った DB を TS へ渡すときは、`000157`〜`000179` の分は元から無いので流さなくてよいが、下の全体の GIN 4 本は流す (Elythia で作った DB にも以前は全体の GIN があり、`000185`〜`000191` が落としたため)。
+[破壊的なマイグレーション](#破壊的なマイグレーション) の 55 件は戻らない。うち 48 件は Elythia が自分で作ったものの除去・初期化か upstream 追随、Elythia が使わない本家の index の除去、または書き込みを減らすための index の置き換えで、**戻す必要が無い**か、down で戻せる。`000157`〜`000179` が落とした本家の index と、`000185`〜`000191` が落とした全体の GIN (本家の名前と Elythia の名前) は、流さずに TS へ戻すと TS の一部の問い合わせが遅くなる (動きは変わらない)。down を流すと、それより後の migration の down も先に流すことになるので、TS 版から移った DB を TS へ戻すときは、戻す前に次の SQL を手で流して作り直す。**1 文ずつ、transaction の外で流す** (`CREATE INDEX CONCURRENTLY` は transaction の中では流せない。`psql -1` や transaction で包む GUI では失敗する)。`CREATE` はどれも `IF NOT EXISTS` なので、ある index は何もしない。`noteChannelId` の列と `get_birthday_date` の関数は TS 版から移った DB にはある。`note` の 1 本は作り直さず、`000083` が作った同じ定義の index の名前を本家の名前に戻す (作り直すと同じ定義の index が 2 本になる)。Elythia で作った DB を TS へ渡すときは、`000157`〜`000179` の分は元から無いので流さなくてよいが、下の全体の GIN 4 本は流す (Elythia で作った DB にも以前は全体の GIN があり、`000185`〜`000191` が落としたため)。
 
 ```sql
 CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_80ca6e6ef65fb9ef34ea8c90f4" ON "user" ("updatedAt");
@@ -393,7 +394,7 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_NOTE_MENTIONS" ON "note" USING gin 
 CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_NOTE_TAGS" ON "note" USING gin ("tags");
 CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_NOTE_VISIBLE_USER_IDS" ON "note" USING gin ("visibleUserIds");
 ```
-`000056` / `000081` / `000082` が消した行と `000053` / `000067` / `000084` / `000085` が上書きした値は、down が `SELECT 1;` の no-op なので復元できない。`000137` が追加した初回参照印も安全のため保持する。`000138` は型を広げるだけなので、TS は down を流さなくてもそのまま読める。down で `smallint` へ戻すこともできるが、32767 を超えた値は切り詰められる (下記)。**`000094` は down を持つが、それでも戻らない** — 消すのは自分で足した列と index だけで、正規化した `ip` の値と統合で消えた行は復元できない (統合前の行数も個別の観測時刻も残っていない)。**`000084` / `000085` が書き換えるのは `meta."repositoryUrl"` と `meta."feedbackUrl"` なので、TS へ戻すときは admin 画面で設定し直すこと** (Elythia のリポジトリと issues を案内したままになる)。この経路を CI で測っているのは `make dropin-swap-test` (TS → Elythia → TS) で、`make dropin-elythia-born-test` は逆に Elythia 生まれの DB を TS に引き渡せるかを見ている。
+`000056` / `000081` / `000082` が消した行と `000053` / `000067` / `000084` / `000085` が上書きした値、`000196` が切り捨てた `user.emojis` の名前は、down が `SELECT 1;` の no-op なので復元できない (`000196` は本家 2026.12.0 の TS も同じ書き換えをするので、その版以降の TS へ戻すなら差は無い)。`000137` が追加した初回参照印も安全のため保持する。`000138` は型を広げるだけなので、TS は down を流さなくてもそのまま読める。down で `smallint` へ戻すこともできるが、32767 を超えた値は切り詰められる (下記)。**`000094` は down を持つが、それでも戻らない** — 消すのは自分で足した列と index だけで、正規化した `ip` の値と統合で消えた行は復元できない (統合前の行数も個別の観測時刻も残っていない)。**`000084` / `000085` が書き換えるのは `meta."repositoryUrl"` と `meta."feedbackUrl"` なので、TS へ戻すときは admin 画面で設定し直すこと** (Elythia のリポジトリと issues を案内したままになる)。この経路を CI で測っているのは `make dropin-swap-test` (TS → Elythia → TS) で、`make dropin-elythia-born-test` は逆に Elythia 生まれの DB を TS に引き渡せるかを見ている。
 
 migration の注記やコードのコメントには、TS へ戻せることを設計の理由にした記述が残っている。**それらは当時の判断の記録で、今は保証ではない。** 往路にも要る制約 (upstream 由来の index の名前を揃える、TS が書いた RSA 鍵のテーブルをそのまま読む、など) は、往路の理由で引き続き守る。upstream 由来の index は、Elythia が使わないことを確かめたもの (`000157`〜`000179`、#4330) か、空でない配列だけの部分 index に置き換えたもの (`000185`〜`000191`、#4331) に限って落とす。落とした後は、TS 生まれの DB と Elythia 生まれの DB のどちらにもその index が無い形に揃う。
 
@@ -451,7 +452,7 @@ Playwright spec (#744) を **301 ファイル / 40 directory** (directory は sp
 - **サーバーマシン統計** — `enableServerMachineStats` 有効時に gopsutil で CPU / メモリ / ディスク / ネットワークを 2 秒間隔で収集する。無効のあいだは収集も配信もせず、それまでの履歴も返さない。切り替えは再起動を待たずに、meta を更新したときに効く (本家は起動時にだけ見る。更新の知らせを取りこぼしても 1 分ごとに見直す、#4276)。**コンテナで動かしている場合、既定では host の値が返る** (gopsutil は cgroup の制限値ではなくホストを見る)。コンテナに割り当てたリソースを見たい場合は別途 cgroup を読む必要がある
 - **search backend** — `notes/search` の provider は `fulltextSearch.provider` で切替。既定 `sqlLike` で **Meilisearch 不要のまま動く** (`lower(text) LIKE` による部分一致。**ILIKE ではない** — pg_bigm の GIN index が効かなくなるため)。upstream TS strict-mode (400 UNAVAILABLE) で揃えたい operator は `provider: "none"` を opt-in で選べる (#877)。Meilisearch / pgroonga は optional
 - **promo は作成できても表示されない** — `admin/promo/create` は 204 を返し DB 行も増えるが、**利用者へ提示する経路が upstream にも Elythia にも無い** (#2781)。告知・露出の機能として使えると期待しないこと。詳細は [api-compatibility.md](api-compatibility.md) の「既知の制限」
-- **upstream 2026.11.1 まで追従済** — 2026.3.2 → 2026.5.1 → 2026.5.4 → 2026.6.0 → 2026.7.0 → 2026.9.0 → 2026.9.1 → 2026.10.0 → 2026.10.1 → 2026.11.0 → 2026.11.1 と段階的に追従した (**2026.8.0 に stable は無い**)。各 release の差分は [docs/update/](update/) を参照 (`<yyyymm><nn>diff.md`)
+- **upstream 2026.12.0 まで追従済** — 2026.3.2 → 2026.5.1 → 2026.5.4 → 2026.6.0 → 2026.7.0 → 2026.9.0 → 2026.9.1 → 2026.10.0 → 2026.10.1 → 2026.11.0 → 2026.11.1 → 2026.12.0 と段階的に追従した (**2026.8.0 に stable は無い**)。各 release の差分は [docs/update/](update/) を参照 (`<yyyymm><nn>diff.md`)
 
 差分の網羅的な一覧は [divergence.md](divergence.md) を参照。
 

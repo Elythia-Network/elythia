@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"unicode/utf8"
 
 	"github.com/elythia-network/elythia/internal/api/apierr"
@@ -409,6 +410,14 @@ func (h *Handler) Update(c *echo.Context) error {
 	// ピン留めは 50 件まで、重複なし。表示のたびに全部を引いて包むので、件数を
 	// 縛らないと 1 回の channels/show が重くなる。
 	if req.PinnedNoteIDs != nil && !corechannel.ValidPinnedNoteIDs(*req.PinnedNoteIDs) {
+		// pinnedNoteIds が多い body (同梱の frontend の body では 236 件から) はトークンの上限を超えて引数の検証を通らずにここへ届く
+		// ので、件数の超過は ajv と同じ位置と文を返す (本家 2026.12.0 の paramDef、
+		// #4415)。件数が上限以下の重複は、普通の大きさの body なら引数の検証が先に
+		// 断る (上限を超える大きさで届いたときだけ、ここで info の無い形になる)。
+		if len(*req.PinnedNoteIDs) > corechannel.MaxPinnedNotes {
+			return apierr.JSONInvalidParamClient(c, "#/properties/pinnedNoteIds/maxItems",
+				"must NOT have more than "+strconv.Itoa(corechannel.MaxPinnedNotes)+" items")
+		}
 		return apierr.JSONInvalidParam(c)
 	}
 	in := corechannel.UpdateInput{
