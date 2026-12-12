@@ -99,3 +99,35 @@ func TestFederation_UserIsCatDefault(t *testing.T) {
 		assert.False(t, isCat, "default isCat should be false")
 	}
 }
+
+// 本家 2026.12.0 の test-federation user.test.ts「$prop is federated」(#18242) の
+// うち、相手を最初に解決する (作る) ときの経路を見る。「コンテンツの表示に
+// ログインを必須にする」と、ノートを過去の分からフォロワー限定・非公開にする設定が、
+// 相手のサーバーの users/show に出る (#4415)。Update で届いたときの上書きは
+// internal/core/federation の実 DB のテストが見る。
+func TestFederation_UserVisibilitySettingsAreFederated(t *testing.T) {
+	resetDB(t, serverA)
+	resetDB(t, serverB)
+
+	alice := signup(t, serverA, "alice", nil)
+	bob := signup(t, serverB, "bob", nil)
+
+	resp := srvAPIPost(t, serverA, "i/update", map[string]any{
+		"i":                            alice.Token,
+		"requireSigninToViewContents":  true,
+		"makeNotesFollowersOnlyBefore": 1700000000,
+		"makeNotesHiddenBefore":        -86400,
+	})
+	resp.Body.Close()
+	require.True(t, resp.StatusCode >= 200 && resp.StatusCode < 300,
+		"i/update failed: %d", resp.StatusCode)
+
+	resolved := resolveRemoteUser(t, serverB, userURI(serverA, alice.ID), bob)
+	aliceInB := srvAPICall(t, serverB, "users/show", map[string]any{
+		"i":      bob.Token,
+		"userId": resolved["id"],
+	})
+	assert.Equal(t, true, aliceInB["requireSigninToViewContents"])
+	assert.EqualValues(t, 1700000000, aliceInB["makeNotesFollowersOnlyBefore"])
+	assert.EqualValues(t, -86400, aliceInB["makeNotesHiddenBefore"])
+}

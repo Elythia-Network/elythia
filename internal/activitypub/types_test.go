@@ -1123,7 +1123,7 @@ func TestPerson_LenientMisskeyExtensions(t *testing.T) {
 	require.NotNil(t, p.MisskeyCanChat)
 	assert.True(t, p.MisskeyCanChat.Bool())
 	require.NotNil(t, p.MisskeyMakeNotesHiddenBefore)
-	assert.Equal(t, 7, p.MisskeyMakeNotesHiddenBefore.Int())
+	assert.Equal(t, APOptionalInt{Value: 7, Valid: true}, *p.MisskeyMakeNotesHiddenBefore)
 	assert.Equal(t, "PEM", p.PublicKey.PublicKeyPEM.String())
 }
 
@@ -1421,4 +1421,43 @@ func TestImage_URLOrEmpty(t *testing.T) {
 	var p Person
 	require.NoError(t, json.Unmarshal([]byte(`{"type":"Person"}`), &p))
 	assert.Equal(t, "", p.Icon.URLOrEmpty())
+}
+
+// APOptionalInt は APLenientInt と同じ形を読むが、読めない値を 0 にせず Valid=false
+// にする (#4415)。`_misskey_makeNotesHiddenBefore` の 0 は「全部隠す」の意味になる。
+func TestAPOptionalInt_UnmarshalJSON(t *testing.T) {
+	for _, tc := range []struct {
+		in    string
+		want  int64
+		valid bool
+	}{
+		{`-3600`, -3600, true},
+		{`0`, 0, true},
+		{`1767225600`, 1767225600, true},
+		{`3.0`, 3, true},
+		{`"42"`, 42, true},
+		{`" 7 "`, 7, true},
+		{`false`, 0, false},
+		{`true`, 0, false},
+		{`"never"`, 0, false},
+		{`{}`, 0, false},
+		{`[{"@value":-3600}]`, 0, false},
+		{`1e400`, 0, false},
+	} {
+		t.Run(tc.in, func(t *testing.T) {
+			var v APOptionalInt
+			require.NoError(t, json.Unmarshal([]byte(tc.in), &v))
+			assert.Equal(t, APOptionalInt{Value: tc.want, Valid: tc.valid}, v)
+		})
+	}
+}
+
+func TestAPOptionalInt_MarshalJSON(t *testing.T) {
+	b, err := json.Marshal(struct {
+		A *APOptionalInt `json:"a,omitempty"`
+		B *APOptionalInt `json:"b,omitempty"`
+		C APOptionalInt  `json:"c"`
+	}{A: &APOptionalInt{Value: -60, Valid: true}, C: APOptionalInt{Value: 5}})
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"a":-60,"c":null}`, string(b))
 }

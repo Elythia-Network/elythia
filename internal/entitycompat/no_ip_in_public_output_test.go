@@ -497,6 +497,8 @@ func TestCustomJSONMarshalersAreKnown(t *testing.T) {
 	found := scanCustomMarshalers(t, filepath.Join(root, "internal"), root)
 	sort.Strings(found)
 	assert.Equal(t, []string{
+		// 整数か null を出すだけ (#4415)。IP は持たない。
+		"internal/activitypub/types.go#APOptionalInt.MarshalJSON",
 		// `[]Multikey` をそのまま出すだけ。IP は持たない。
 		"internal/activitypub/types.go#MultikeyList.MarshalJSON",
 		// /api.jsonの項目の順を保つためのJSONのobject (#3810)。中身は埋め込みの
