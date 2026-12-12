@@ -725,7 +725,7 @@ function showOtherSettings() {
 				text: i18n.ts.resetAreYouSure,
 			});
 			if (canceled) return;
-			clear();
+			clear({ resetHashtags: true });
 			// 投稿の後は残すが (pluginOptions の宣言を参照)、明示的なリセットでは消す。
 			// 次のフォームに引き継ぐために覚えた指定も消す (#4205)。
 			pluginOptions.value = {};
@@ -757,13 +757,17 @@ function removeVisibleUser(id: string) {
 	visibleUsers.value = visibleUsers.value.filter(u => u.id !== id);
 }
 
-function clear() {
+function clear(options: { resetHashtags?: boolean } = {}) {
 	text.value = '';
 	cw.value = null;
 	files.value = [];
 	poll.value = null;
 	quoteId.value = null;
 	scheduledAt.value = null;
+	if (options.resetHashtags) {
+		hashtags.value = '';
+		withHashtags.value = false;
+	}
 	uploader.reset();
 }
 
@@ -1131,6 +1135,7 @@ async function post(ev?: PointerEvent) {
 
 		await postAsScheduled();
 		clear();
+		emit('posted');
 		return;
 	}
 

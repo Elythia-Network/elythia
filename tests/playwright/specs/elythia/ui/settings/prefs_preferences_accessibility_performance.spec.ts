@@ -35,8 +35,8 @@ test.describe('settings: preferences (Accessibility, Performance)', () => {
     {
       key: 'animation', route: ROUTE, nth: 0, control: { kind: 'switch', on: true }, value: false,
       effect: async ({ page }) => {
-        // boot/common.ts が、アニメーションを切ると <html> に素のクラス _noAnimation_ を付ける
-        await expect(page.locator('html')).toHaveClass(/(^|\s)_noAnimation_(\s|$)/);
+        // boot/common.ts が、アニメーションを切ると未読の点滅の回数 (<html> の変数) を 0 にする
+        await expect.poll(() => page.evaluate(() => document.documentElement.style.getPropertyValue('--MI-indicator-blink-iterations'))).toBe('0');
       },
     },
     {

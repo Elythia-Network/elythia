@@ -64,6 +64,7 @@ export interface IPaginator<T = unknown, _T = T & MisskeyEntity> {
 	// mk-go: `init()` のたびに増える世代 (#3132)。
 	generation: number;
 	error: Ref<boolean>;
+	fetchOlderFailed: Ref<boolean>;
 	/** mk-go: 直近の取得がレート制限で拒否されたか (#2955)。 */
 	rateLimited: Ref<boolean>;
 	/** mk-go: レート制限で止めた向き (#2955)。 */
@@ -117,6 +118,7 @@ export class Paginator<
 	// mk-go: `init()` のたびに増える。詳細は init 側のコメント (#3132)。
 	public generation = 0;
 	public error = ref(false);
+	public fetchOlderFailed = ref(false);
 	/**
 	 * mk-go: set when the last fetch was rejected by the rate limiter (#2955).
 	 *
@@ -274,6 +276,12 @@ export class Paginator<
 		this.aheadQueue = [];
 		this.queuedAheadItemsCount.value = 0;
 		this.fetching.value = true;
+		this.fetchingOlder.value = false;
+		this.fetchingNewer.value = false;
+		// 古い世代の fetchNewer はもう数えない (finally で世代を見て減らさない)。
+		// 数え上げを残すと、新しい世代の取得が先に終わっても読み込み中の表示が残る。
+		this.fetchNewerCount = 0;
+		this.fetchOlderFailed.value = false;
 
 		const data: E['req'] = {
 			// `fetchNewer` と同じく「足すだけ」の位置 (理由はあちらのコメント)。
@@ -485,12 +493,20 @@ export class Paginator<
 			if (generation === this.generation) this.noteRateLimit(err, 'older');
 			return null;
 		})) as T[] | null;
+		// 古い一覧の取得は、新しい一覧の読み込み中の表示も変えない。init が落としているので、
+		// ここで落とすと新しい一覧で始まった取得の表示を消してしまう
+		if (generation !== this.generation) return;
 
 		this.fetchingOlder.value = false;
 
-		if (apiRes == null || generation !== this.generation) {
+		if (apiRes == null) {
+			// 本家 2026.12.0 (#18227): 失敗したら v-appear による自動の追い読みを止め、ボタンを押すまで待つ。
+			// 429 のときは noteRateLimit が canFetchOlder も落とす (#2955)
+			this.fetchOlderFailed.value = true;
 			return;
 		}
+
+		this.fetchOlderFailed.value = false;
 
 		for (let i = 0; i < apiRes.length; i++) {
 			const item = apiRes[i];
@@ -606,8 +622,10 @@ export class Paginator<
 			}
 		} finally {
 			if (this.inFlightFetchNewer.get(key) === request) this.inFlightFetchNewer.delete(key);
-			this.fetchNewerCount--;
-			this.fetchingNewer.value = this.fetchNewerCount > 0;
+			if (generation === this.generation) {
+				this.fetchNewerCount--;
+				this.fetchingNewer.value = this.fetchNewerCount > 0;
+			}
 		}
 	}
 

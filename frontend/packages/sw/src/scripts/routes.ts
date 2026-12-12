@@ -10,7 +10,8 @@
 // navigate から same-origin に変わり、Sec-Fetch-Site も Service Worker から見た値になるので、
 // サーバー (internal/server/flush.go) が、ページとしての遷移か、別のサイトから
 // 遷移させられたかを見分けられなくなる。/flush はブラウザが自分でネットワークへ送る。
-// 規則も判定もメソッドを見ないので、確かめるページのボタンが送る POST も同じく通さない。
+// 規則はメソッドを見ないので、確かめるページのボタンが送る POST も規則で通さない。
+// 判定は GET 以外を受けない (本家 2026.12.0 の #18213 と同じ)。
 
 /** The page that clears what the client stores (served by internal/server/flush.go). */
 export const FLUSH_PATHNAME = '/flush';
@@ -50,9 +51,10 @@ export function fallbackRules(makePattern: (init: URLPatternInit) => unknown): R
 
 /**
  * Whether the fetch handler answers the request (with respondWith). It answers
- * HTML requests only, and never /flush, so the browser sends that one itself.
+ * GET requests for HTML only, and never /flush, so the browser sends that one itself.
  */
-export function respondsToFetch(request: Pick<Request, 'url' | 'headers'>): boolean {
+export function respondsToFetch(request: Pick<Request, 'url' | 'headers' | 'method'>): boolean {
+	if (request.method !== 'GET') return false;
 	if (new URL(request.url).pathname === FLUSH_PATHNAME) return false;
 	if (request.headers.get('sec-fetch-dest') === 'document') return true;
 	if (request.headers.get('accept')?.includes('/html')) return true;
