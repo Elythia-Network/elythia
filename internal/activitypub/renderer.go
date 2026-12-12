@@ -601,8 +601,8 @@ func (r *Renderer) RenderPerson(u *model.User, profile *model.UserProfile, publi
 	// collection URI を入れる (pinned note を連合先へ公開する、#1876)。
 	p.Featured = APLenientID(r.urls.UserFeatured(u.ID))
 	p.MisskeyRequireSigninToViewContents = APLenientBool(u.RequireSigninToViewContents)
-	p.MisskeyMakeNotesFollowersOnlyBefore = lenientIntPtr(u.MakeNotesFollowersOnlyBefore)
-	p.MisskeyMakeNotesHiddenBefore = lenientIntPtr(u.MakeNotesHiddenBefore)
+	p.MisskeyMakeNotesFollowersOnlyBefore = optionalIntPtr(u.MakeNotesFollowersOnlyBefore)
+	p.MisskeyMakeNotesHiddenBefore = optionalIntPtr(u.MakeNotesHiddenBefore)
 	// `_misskey_canChat` は CherryPick 互換の chat 連合 capability flag。
 	// chatScope == "none" 以外なら true (everyone/followers/following/mutual)
 	// と公開する。granular な scope は受信側で local 強制されるので AP には

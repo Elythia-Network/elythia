@@ -160,5 +160,49 @@ describe('Paginator の init の古い応答', () => {
 		await n;
 		expect(p.rateLimited.value, '古い世代への 429 が新しい一覧の印になった').toBe(false);
 	});
+
+	test('古い世代の fetchNewer が残っていても、新しい世代の fetchNewer が終われば読み込み中の表示を消す', async () => {
+		h.api.mockResolvedValueOnce(items(3, 0));
+		const p = new Paginator('users/following' as never, { limit: 10 } as never);
+		await p.init();
+
+		const stale = deferred<unknown[]>();
+		const fresh = deferred<unknown[]>();
+		h.api.mockReturnValueOnce(stale.promise).mockResolvedValueOnce(items(2, 100)).mockReturnValueOnce(fresh.promise);
+		const n1 = p.fetchNewer({ toQueue: false });
+		await p.reload();
+		expect(p.fetchingNewer.value).toBe(false);
+
+		const n2 = p.fetchNewer({ toQueue: false });
+		expect(p.fetchingNewer.value).toBe(true);
+		fresh.resolve([]);
+		await n2;
+		expect(p.fetchingNewer.value, '古い世代の取得が数えられたまま、読み込み中の表示が残った').toBe(false);
+
+		stale.resolve([]);
+		await n1;
+		expect(p.fetchingNewer.value).toBe(false);
+	});
+
+	test('古い世代の fetchNewer が後から終わっても、新しい世代の読み込み中の表示を消さない', async () => {
+		h.api.mockResolvedValueOnce(items(3, 0));
+		const p = new Paginator('users/following' as never, { limit: 10 } as never);
+		await p.init();
+
+		const stale = deferred<unknown[]>();
+		const fresh = deferred<unknown[]>();
+		h.api.mockReturnValueOnce(stale.promise).mockResolvedValueOnce(items(2, 100)).mockReturnValueOnce(fresh.promise);
+		const n1 = p.fetchNewer({ toQueue: false });
+		await p.reload();
+		const n2 = p.fetchNewer({ toQueue: false });
+
+		stale.resolve([]);
+		await n1;
+		expect(p.fetchingNewer.value, '古い世代の取得の終わりで、新しい世代の読み込み中の表示が消えた').toBe(true);
+
+		fresh.resolve([]);
+		await n2;
+		expect(p.fetchingNewer.value).toBe(false);
+	});
 });
 

@@ -1150,7 +1150,7 @@ func TestRenderer_RenderPerson_MisskeyExtensionFields(t *testing.T) {
 	p := r.RenderPerson(u, nil, "PUBKEY", nil)
 	assert.True(t, p.MisskeyRequireSigninToViewContents.Bool())
 	require.NotNil(t, p.MisskeyMakeNotesFollowersOnlyBefore)
-	assert.Equal(t, 30, p.MisskeyMakeNotesFollowersOnlyBefore.Int())
+	assert.Equal(t, APOptionalInt{Value: 30, Valid: true}, *p.MisskeyMakeNotesFollowersOnlyBefore)
 	assert.Nil(t, p.MisskeyMakeNotesHiddenBefore)
 }
 

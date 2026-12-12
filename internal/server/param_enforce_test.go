@@ -29,7 +29,6 @@ import (
 
 	"github.com/elythia-network/elythia/internal/api/paramschema"
 	"github.com/elythia-network/elythia/internal/config"
-	corechannel "github.com/elythia-network/elythia/internal/core/channel"
 	corefederation "github.com/elythia-network/elythia/internal/core/federation"
 	"github.com/elythia-network/elythia/internal/core/remotecheck"
 	"github.com/elythia-network/elythia/internal/core/selfcheck"
@@ -185,26 +184,6 @@ var handlerStricterThanUpstream = map[string]stricterCase{
 	// corpus の userId は、置いたリモートの利用者 (abc123) を指す。
 	"admin/ip/related-accounts": {id: ajvInvalidParamID, match: func(in map[string]any) bool {
 		return in["userId"] == "abc123"
-	}},
-	// ピン留めは 50 件まで、重複なしにする (表示のたびに全部を引いて包むので)。
-	// paramDef では書かず、handler が 400 INVALID_PARAM にする。corpus の受理の
-	// 入力のうち、同じ id を並べたものがこれに当たる。
-	"channels/update": {id: ajvInvalidParamID, match: func(in map[string]any) bool {
-		ids, ok := in["pinnedNoteIds"].([]any)
-		if !ok {
-			return false
-		}
-		if len(ids) > corechannel.MaxPinnedNotes {
-			return true
-		}
-		seen := map[any]bool{}
-		for _, id := range ids {
-			if seen[id] {
-				return true
-			}
-			seen[id] = true
-		}
-		return false
 	}},
 	// 本家は絵文字を含まない reaction を normalizeEmojiString が素の Error で
 	// 投げて 500 にする (ChatService.react)。利用者の入力の誤りなので、Elythia は

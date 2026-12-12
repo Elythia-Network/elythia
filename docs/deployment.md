@@ -616,7 +616,7 @@ gh workflow run docker.yml -f tag=1.1.0
 TS版Misskeyのイメージからアセットをコピーすることも可能:
 
 ```dockerfile
-FROM misskey/misskey:2026.11.1 AS misskey-assets
+FROM misskey/misskey:2026.12.0 AS misskey-assets
 FROM ghcr.io/elythia-network/elythia:latest
 COPY --from=misskey-assets /misskey/built /frontend
 COPY --from=misskey-assets /misskey/packages/frontend/assets /client-assets
@@ -868,7 +868,7 @@ worker 数は既定値がキューごとに違い、`stuck 検出` は**キュ�
 ```
   ok    config.url   https://example.com
   ok    config.consistency 効いていない設定は無い
-  ok    database     接続 ok / migration version 195
+  ok    database     接続 ok / migration version 197
   ok    database-health dead tuple と VACUUM に問題なし (122 テーブル)
   ok    pg-stat-statements 使っていない (shared_preload_libraries に無い)
   ok    root user    meta.rootUserId 設定済み
@@ -1522,7 +1522,7 @@ upstream以外の設定はTCP構成と同じ。同梱の`deploy/uds/nginx/mkgo.c
 
 既存のMisskey (TypeScript版)からの移行手順は[TS版からの移行ガイド](migration-from-ts.md)を参照。
 
-ElythiaはTS版のPostgreSQL/Redisをそのまま引き継いで起動できる。設定の`id`をTS版と揃えること、`migrate up`の前にバックアップを取ることなどの条件は移行ガイドにある。TS版へ戻すことは保証しない (#3191)。マイグレーションはTS版テーブルに対して原則追加のみだが、例外が 54 件ある ([TS版からの移行](migration-from-ts.md#破壊的なマイグレーション))。
+ElythiaはTS版のPostgreSQL/Redisをそのまま引き継いで起動できる。設定の`id`をTS版と揃えること、`migrate up`の前にバックアップを取ることなどの条件は移行ガイドにある。TS版へ戻すことは保証しない (#3191)。マイグレーションはTS版テーブルに対して原則追加のみだが、例外が 55 件ある ([TS版からの移行](migration-from-ts.md#破壊的なマイグレーション))。
 
 ## アップデート
 
@@ -2599,7 +2599,10 @@ policy さえあればログイン IP が読める。**
 残っている記録の件数で、**同じ (利用者, IP) の観測は約 1 時間に 1 件へ丸めている**
 (毎リクエスト書くと書き込みが接続数に比例するため)。同じ IP から 1 時間に 100 回
 繋いでも 1 件にしかならないので、**回数の多寡を「よく使っている」の強さとして
-読まないこと。** 同じ理由で、この値はランキングの計算に一切入らない。
+読まないこと。** 同じ理由で、この値はランキングの計算に一切入らない。丸めに使う
+プロセス内の履歴は、1 時間の間も利用者 20,000 人・1 人あたり IP 32 個までで、
+溢れたら古いものから忘れる (本家 2026.12.0 と同じ上限)。忘れた組はもう一度数えるので、
+多くの IP を行き来する利用者や、利用者の多いサーバーでは、1 時間に 2 件以上になることがある。
 
 **同じ IP を使ったことは、同一人物であることを意味しない。** 家庭・会社・学校の
 共有回線、携帯の CGNAT、VPN、公衆 Wi-Fi はいずれも多数の利用者で IP を共有する。

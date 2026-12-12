@@ -178,7 +178,7 @@ var cacheEntries = map[string]cacheEntry{
 	"internal/core/instance.TouchBuffer": {kindWriteBuffer, "受信の時刻を溜めてDBへまとめて書く。メンテナンスでは世代を止めるときのCloseが書き出してからDBを戻す(4.4、#3802)",
 		[]string{"armCh", "clock", "closed", "doneCh", "flushIn", "mu", "onTimer", "pending", "started", "stopCh", "target"}, nil},
 	"internal/core/iplog.Service": {kindDropLocal, "",
-		[]string{"clearedAt", "dispatch", "meta", "mu", "now", "repo", "seen", "window"}, nil},
+		[]string{"clearedAt", "dispatch", "maxIPs", "maxUsers", "meta", "mu", "now", "repo", "seen", "users", "window"}, nil},
 	"internal/core/notedelivery.Registry": {kindNotCache, "起動時にsetupPluginsが登録するプラグインの一覧(#4199)。DBや外から読んだ値は持たず、ノートごとの条件は呼ぶたびにプラグインへ問い合わせる。timeoutはテストが期限を縮めるためのもの。forgetsRunningは裏で走っている片付けの数で、同時に走る数の上限に使う(#4202)。localHostは設定のurlから組み立てで作る自分のホスト(#4203)",
 		[]string{"forgetsRunning", "localHost", "mu", "providers", "timeout"}, nil},
 	"internal/core/notification.NoteSource": {kindPerCall, "1つの通知のstreamとWeb Pushで同じノートを1回だけ読むためのもの(#3611)。通知を送り終えれば捨てられる",

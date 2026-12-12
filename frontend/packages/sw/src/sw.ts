@@ -111,7 +111,7 @@ globalThis.addEventListener('activate', ev => {
 });
 
 globalThis.addEventListener('fetch', ev => {
-	// Elythia: 判定は scripts/routes.ts に置き、/flush は受けない。
+	// Elythia: 判定 (GET だけを受けるのも含む) は scripts/routes.ts に置き、/flush は受けない。
 	if (!respondsToFetch(ev.request)) return;
 	ev.respondWith(respondToNavigation(ev.request));
 });

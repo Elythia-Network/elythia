@@ -1942,11 +1942,12 @@ func TestProcess_AcceptFollowRelay_ForeignActorDropped(t *testing.T) {
 	}
 }
 
-// 本家 2026.10.0 updateRequestingRelayStatus: 同じ host でも、inbox /
-// sharedInbox が relay の inbox と完全一致しない actor は relay を動かせない
+// 本家 2026.12.0 updateRequestingRelayStatus: 同じ host でも、inbox /
+// sharedInbox が relay の inbox と一致しない actor は relay を動かせない
 // (マルチテナントな relay サーバーで隣の actor が status を倒す経路)。
-// sharedInbox が一致すれば relay 自身として扱う。
-func TestProcess_FollowRelay_ExactInboxMatch(t *testing.T) {
+// sharedInbox が一致すれば relay 自身として扱う。ホスト名の大文字小文字と
+// 既定のポートの違いは同じ inbox として扱う (#18241)。パスの違いは別の inbox。
+func TestProcess_FollowRelay_InboxMatch(t *testing.T) {
 	for _, tc := range []struct {
 		name               string
 		inbox, sharedInbox string
@@ -1957,6 +1958,10 @@ func TestProcess_FollowRelay_ExactInboxMatch(t *testing.T) {
 		{"trailing slash differs", "https://relay.example/inbox/", "", false},
 		{"no inbox at all", "", "", false},
 		{"shared inbox matches", "https://relay.example/users/relay/inbox", "https://relay.example/inbox", true},
+		{"inbox host case differs", "https://Relay.Example/inbox", "", true},
+		{"inbox with default port", "https://relay.example:443/inbox", "", true},
+		{"shared inbox host case differs", "https://relay.example/users/relay/inbox", "https://RELAY.example/inbox", true},
+		{"path case differs", "https://relay.example/Inbox", "", false},
 	} {
 		for _, kind := range []string{"Accept", "Reject"} {
 			t.Run(tc.name+"/"+kind, func(t *testing.T) {

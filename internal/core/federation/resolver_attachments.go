@@ -33,12 +33,13 @@ const maxRemoteAttachments = 16
 // maxRemoteEmojiTags bounds how many AP `tag` Emoji entries one inbound
 // document (Note or Person) can contribute.
 //
-// upstream に上限は無いが、1 件につき `emoji` の INSERT / UPDATE が走り、名前は
+// upstream は Note に上限を持たない (Person は 2026.12.0 から同じ 128 件)。1 件に
+// つき `emoji` の INSERT / UPDATE が走り、名前は
 // `note.emojis` / `user.emojis` (varchar(128)[]) にも載る。無制限だと 1 通で
 // 任意件数の書き込みを強制できる。
 //
 // **hashtag の 32 には揃えない (レビュー M3)。** あちらは upstream 自身が
-// `.splice(0, 32)` で切っているが、絵文字は upstream が切っていない。**絵文字を
+// `.splice(0, 32)` で切っているが、Note の絵文字は upstream が切っていない。**絵文字を
 // 33 種類以上使うノート (いわゆる絵文字アート) は珍しくなく**、32 にすると
 // 正当な投稿が目に見えて劣化する (超過分は `:name:` のリテラルで表示される)。
 // 実用上まず届かない値まで上げて、無制限の fan-out だけを止める。

@@ -255,17 +255,29 @@ func timestampValue(raw any) string {
 // だと **document ごと unmarshal に失敗する** (#2662)。読めない値は 0。
 type APLenientInt int
 
-// UnmarshalJSON never fails; unreadable shapes yield 0.
+// UnmarshalJSON never fails; unreadable shapes, and values outside the range
+// of int, yield 0.
 func (v *APLenientInt) UnmarshalJSON(data []byte) error {
-	*v = 0
+	n, _ := parseLenientInt(data)
+	// int が 32 ビットの環境では切り詰められるので、範囲外は読めない値と同じく
+	// 0 にする (64 ビットでは int64 と同じ範囲なので変わらない)。
+	if n < math.MinInt || n > math.MaxInt {
+		n = 0
+	}
+	*v = APLenientInt(n)
+	return nil
+}
+
+// parseLenientInt reads data as APLenientInt does and reports whether it was
+// readable as an integer.
+func parseLenientInt(data []byte) (int64, bool) {
 	var num json.Number
 	if err := json.Unmarshal(data, &num); err == nil {
 		// **整数として先に読む。** float64 を経由すると
 		// `9223372036854775807` のような値が精度を失い、範囲外は
 		// 実装依存の値になる (Go 仕様上 panic はしないが負値に化ける)。
 		if n, err := num.Int64(); err == nil {
-			*v = APLenientInt(n)
-			return nil
+			return n, true
 		}
 		// `3.0` のような小数表記も JS 由来では整数のつもりで来る。
 		// **上限だけ厳密不等号。** `f <= math.MaxInt64` と書くと定数が float64 に
@@ -273,9 +285,9 @@ func (v *APLenientInt) UnmarshalJSON(data []byte) error {
 		// 実装依存値 (負値) に化ける。下限の `math.MinInt64` は float64 で
 		// 厳密に表現できるので `>=` でよい (`>` にすると -2^63 が読めなくなる)。
 		if f, err := num.Float64(); err == nil && f >= math.MinInt64 && f < math.MaxInt64 {
-			*v = APLenientInt(int64(f))
+			return int64(f), true
 		}
-		return nil
+		return 0, false
 	}
 	// **JSON number literal でない文字列**も受ける (JS の `Number()` と同じ扱い)。
 	// `"3"` / `"3.0"` は `encoding/json` が `json.Number` に入れるので上で
@@ -284,26 +296,53 @@ func (v *APLenientInt) UnmarshalJSON(data []byte) error {
 	if err := json.Unmarshal(data, &str); err == nil {
 		str = strings.TrimSpace(str)
 		if n, err := strconv.ParseInt(str, 10, 64); err == nil {
-			*v = APLenientInt(n)
-			return nil
+			return n, true
 		}
 		if f, err := strconv.ParseFloat(str, 64); err == nil && f >= math.MinInt64 && f < math.MaxInt64 {
-			*v = APLenientInt(int64(f))
+			return int64(f), true
 		}
 	}
-	return nil
+	return 0, false
 }
 
 // Int returns the value as a plain int.
 func (v APLenientInt) Int() int { return int(v) }
 
-// lenientIntPtr converts an optional int to the lenient wire type.
-func lenientIntPtr(v *int) *APLenientInt {
+// APOptionalInt holds a JSON number read as APLenientInt does, but remembers
+// whether it was readable. An unreadable value is Valid == false instead of 0,
+// and marshals as null.
+//
+// `_misskey_makeNotesHiddenBefore` などは 0 にも意味がある (0 以下は「作成から
+// -v 秒で隠す」なので、0 は全部隠す)。読めない値を 0 に倒すと、相手が壊れた値を
+// 送っただけでその人のノートが全部隠れるので、読めなかったことを区別する。
+type APOptionalInt struct {
+	Value int64
+	Valid bool
+}
+
+// UnmarshalJSON never fails; unreadable shapes yield Valid == false.
+func (v *APOptionalInt) UnmarshalJSON(data []byte) error {
+	v.Value, v.Valid = parseLenientInt(data)
+	if !v.Valid {
+		v.Value = 0
+	}
+	return nil
+}
+
+// MarshalJSON writes the number, or null when it is not Valid.
+func (v APOptionalInt) MarshalJSON() ([]byte, error) {
+	if !v.Valid {
+		return []byte("null"), nil
+	}
+	return []byte(strconv.FormatInt(v.Value, 10)), nil
+}
+
+// optionalIntPtr converts an optional int to the optional wire type.
+func optionalIntPtr(v *int) *APOptionalInt {
 	if v == nil {
 		return nil
 	}
-	out := APLenientInt(*v)
-	return &out
+	return &APOptionalInt{Value: int64(*v), Valid: true}
 }
 
 // lenientStringPtr converts an optional string to the lenient wire type.
@@ -997,8 +1036,8 @@ type Person struct {
 	MisskeySummary                      *APLenientString `json:"_misskey_summary"`
 	MisskeyFollowedMessage              *APLenientString `json:"_misskey_followedMessage"`
 	MisskeyRequireSigninToViewContents  APLenientBool    `json:"_misskey_requireSigninToViewContents"`
-	MisskeyMakeNotesFollowersOnlyBefore *APLenientInt    `json:"_misskey_makeNotesFollowersOnlyBefore,omitempty"`
-	MisskeyMakeNotesHiddenBefore        *APLenientInt    `json:"_misskey_makeNotesHiddenBefore,omitempty"`
+	MisskeyMakeNotesFollowersOnlyBefore *APOptionalInt   `json:"_misskey_makeNotesFollowersOnlyBefore,omitempty"`
+	MisskeyMakeNotesHiddenBefore        *APOptionalInt   `json:"_misskey_makeNotesHiddenBefore,omitempty"`
 	// MisskeyCanChat は CherryPick の chat 連合 capability flag (#692)。
 	// 受信側 instance が DM を受け付けるか (false なら拒絶) を表す boolean。
 	// pointer で持つことで「未指定 (= 旧実装 / 互換) → 許可」を区別する。

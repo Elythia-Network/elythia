@@ -196,3 +196,31 @@ func TestRepairLegacyPuny(t *testing.T) {
 		assert.Equal(t, RepairLegacyPuny(in), RepairLegacyPuny(RepairLegacyPuny(in)), "idempotent: %s", in)
 	}
 }
+
+func TestSameURL(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		a, b string
+		want bool
+	}{
+		{"identical", "https://relay.example/inbox", "https://relay.example/inbox", true},
+		{"host case", "https://Relay.Example/inbox", "https://relay.example/inbox", true},
+		{"scheme case", "HTTPS://relay.example/inbox", "https://relay.example/inbox", true},
+		{"default https port", "https://relay.example:443/inbox", "https://relay.example/inbox", true},
+		{"default http port", "http://relay.example:80/inbox", "http://relay.example/inbox", true},
+		{"empty path", "https://relay.example", "https://relay.example/", true},
+		{"idn", "https://パイ.example/inbox", "https://xn--eckve.example/inbox", true},
+		{"path case differs", "https://relay.example/Inbox", "https://relay.example/inbox", false},
+		{"trailing slash differs", "https://relay.example/inbox/", "https://relay.example/inbox", false},
+		{"non-default port", "https://relay.example:8443/inbox", "https://relay.example/inbox", false},
+		{"other host", "https://relay.example/inbox", "https://other.example/inbox", false},
+		{"scheme differs", "http://relay.example/inbox", "https://relay.example/inbox", false},
+		{"no host never matches another", "inbox", "https://relay.example/inbox", false},
+		{"both without host", "a", "b", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.want, SameURL(tc.a, tc.b))
+			assert.Equal(t, tc.want, SameURL(tc.b, tc.a))
+		})
+	}
+}
