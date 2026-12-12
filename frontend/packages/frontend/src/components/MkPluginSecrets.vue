@@ -105,8 +105,9 @@ function errorMessage(err: unknown): string {
 async function load() {
 	try {
 		const res = await call<Elythia.PluginSecretList>('');
-		// 入力口が張られていないとき (プラグインが無効、宣言が無いなど) は、本体の
-		// catchall が 200 + {} を返す。空の一覧と取り違えないよう、形で見分ける。
+		// 入力口が張られていないとき (プラグインが無効、宣言が無いなど) は、ルートか
+		// peer の受け口を持つプラグインなら 404 (例外として下で拾う)、持たなければ
+		// 本体の catchall の 200 + {} になる。空の一覧と取り違えないよう、形で見分ける。
 		if (!Array.isArray(res?.secrets)) {
 			throw new Error(i18n.ts._mkgoPluginSecrets.noEndpoint);
 		}

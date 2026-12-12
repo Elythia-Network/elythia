@@ -275,7 +275,7 @@ DELETE FROM plugin_secret WHERE "pluginName" = '<name>';
 | | |
 |---|---|
 | DB | `plugin_<name>` schema のみ。`search_path` が固定されており、素直に書けば本体のテーブルに届かない |
-| 本体のデータ | Elythia の REST API 経由。可視性・権限・レート制限が自動的に効く |
+| 本体のデータ | Elythia の REST API 経由。可視性・権限が自動的に効く。レート制限は `AsUser` で呼んだときだけ、その利用者の枠で効く (ロールの `rateLimitFactor` が 0 以下の利用者を除く) |
 | ActivityPub | **公開していない**。連合に流れるものをプラグインが変えられると、不具合の症状が他人のサーバー側に出る |
 | 独自ページ | `/plugin/<name>/...` の名前空間のみ。本体のパスは取れない |
 | 管理画面 | `/admin/plugin/<name>/...`。表示はモデレーター以上に限られる |
