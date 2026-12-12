@@ -864,13 +864,21 @@ func (r *followingRepository) ListFollowingByBirthday(followerID string, beginMM
 		Joins(`JOIN "user_profile" p ON p."userId" = f."followeeId"`).
 		Where(`f."followerId" = ? AND p.birthday IS NOT NULL`, followerID)
 	if beginMMDD <= endMMDD {
-		q = q.Where(mmddExpr+` BETWEEN ? AND ?`, beginMMDD, endMMDD)
+		q = q.Where(mmddExpr+` BETWEEN ? AND ?`, beginMMDD, endMMDD).Order(mmddExpr + ` ASC`)
 	} else {
 		// 年跨ぎ (例: 12/25 -> 1/5) の場合は begin..1231 と 101..end を OR。
 		q = q.Where(`(`+mmddExpr+` BETWEEN ? AND 1231 OR `+mmddExpr+` BETWEEN 101 AND ?)`, beginMMDD, endMMDD)
+		// mmdd の昇順だけだと翌年の分 (1/1 など) が年内の分 (12/31 など) より先に
+		// 来るので、begin 以降 (年内) を先に並べてから mmdd の昇順にする
+		// (本家 2026.12.0 #18240)。
+		q = q.Order(clause.OrderBy{Expression: clause.Expr{
+			SQL:                `CASE WHEN ` + mmddExpr + ` >= ? THEN 0 ELSE 1 END, ` + mmddExpr + ` ASC`,
+			Vars:               []any{beginMMDD},
+			WithoutParentheses: true,
+		}})
 	}
 	var rows []model.FollowingBirthday
-	if err := q.Order(mmddExpr + ` ASC`).Limit(limit).Offset(offset).Scan(&rows).Error; err != nil {
+	if err := q.Limit(limit).Offset(offset).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
 	return rows, nil
