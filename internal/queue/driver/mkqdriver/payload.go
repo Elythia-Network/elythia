@@ -113,10 +113,11 @@ func (f framedPayload) MarshalJobData() ([]byte, error) {
 // 形、BullMQ など他の書き手のジョブ) と、途中で切れた data は json.Unmarshal で
 // 読む。中身は task の payload で、配送と受信は自分の UnmarshalJSON で読む。
 //
-// **読めない data でもエラーを返さない** (#4274)。mkq の
-// ListJobs は 1 件の失敗で全体を返さないので、返すと管理画面の一覧のその
-// ページが丸ごと読めなくなる。一覧には、その 1 件を中身を出さずに載せる
-// (unreadableJobData。task type は Job.name に落ちる)。worker は readErr で job を
+// **読めない data でもエラーを返さない** (#4274)。mkq v1.7.0 までの
+// ListJobs は 1 件の失敗で全体を返さず、管理画面の一覧のそのページが丸ごと
+// 読めなくなった。v1.8.0 からは ListedJob.Err に入れて一覧を返すが、Data は
+// ゼロ値になり、一覧に出すバイト数も分からない。一覧には、その 1 件を中身を
+// 出さずに載せる (unreadableJobData。task type は Job.name に落ちる)。worker は readErr で job を
 // 失敗にするので、処理の扱いは以前 (mkq の buildJob の失敗) と同じ。
 func (f *framedPayload) UnmarshalJobData(data []byte) error {
 	if head, _, value, ok := driver.SplitTrailingField(data, "bodyJson"); ok {
