@@ -255,9 +255,15 @@ func timestampValue(raw any) string {
 // だと **document ごと unmarshal に失敗する** (#2662)。読めない値は 0。
 type APLenientInt int
 
-// UnmarshalJSON never fails; unreadable shapes yield 0.
+// UnmarshalJSON never fails; unreadable shapes, and values outside the range
+// of int, yield 0.
 func (v *APLenientInt) UnmarshalJSON(data []byte) error {
 	n, _ := parseLenientInt(data)
+	// int が 32 ビットの環境では切り詰められるので、範囲外は読めない値と同じく
+	// 0 にする (64 ビットでは int64 と同じ範囲なので変わらない)。
+	if n < math.MinInt || n > math.MaxInt {
+		n = 0
+	}
 	*v = APLenientInt(n)
 	return nil
 }
