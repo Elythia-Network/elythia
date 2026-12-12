@@ -435,8 +435,8 @@ func (p *Processor) handleUndoAnnounce(act genericActivity, inner genericActivit
 // followerからのフォローリクエストを承認した場合に、フォロー関係を確立する。
 // inner.id が自ホストの follow-relay URI で、かつ送信元 actor がその relay
 // 自身であれば relay の Accept とみなし、RelayStatusMarker.MarkAccepted を
-// 呼び出す。actor の inbox / sharedInbox と relay の inbox の完全一致は本家
-// 2026.10.0 と同じで、id が自ホストの URI であることと actor の host の照合は
+// 呼び出す。actor の inbox / sharedInbox と relay の inbox の照合は本家
+// 2026.12.0 と同じで、id が自ホストの URI であることと actor の host の照合は
 // mk-go 側の追加。status が requesting の relay だけが動く (MarkAccepted 側)。
 func (p *Processor) handleAccept(act genericActivity) error {
 	// こちらが送った QuoteRequest への承認 (FEP-044f、#3234)。object が id だけの

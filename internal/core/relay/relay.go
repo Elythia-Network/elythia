@@ -17,6 +17,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/activitypub"
 	"github.com/elythia-network/elythia/internal/misc/id"
+	"github.com/elythia-network/elythia/internal/misc/idnhost"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
 )
@@ -436,10 +437,12 @@ func (s *Service) RelayIDOf(actor *model.User) (string, bool) {
 		if r.Inbox == "" {
 			continue
 		}
-		if actor.Inbox != nil && r.Inbox == *actor.Inbox {
+		// 本家 2026.12.0 の isRelayActor と同じく、ホスト名の大文字小文字などの
+		// 表記の揺れは同じ inbox として扱う (#18241)。
+		if actor.Inbox != nil && idnhost.SameURL(*actor.Inbox, r.Inbox) {
 			return r.ID, true
 		}
-		if actor.SharedInbox != nil && r.Inbox == *actor.SharedInbox {
+		if actor.SharedInbox != nil && idnhost.SameURL(*actor.SharedInbox, r.Inbox) {
 			return r.ID, true
 		}
 	}

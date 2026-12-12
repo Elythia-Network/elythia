@@ -187,3 +187,34 @@ func CanonicalURI(raw string) string {
 	u.Host = HostPort(u)
 	return u.String()
 }
+
+// SameURL reports whether a and b name the same URL once the scheme and the
+// authority are normalized as CanonicalURI does and an empty path is read as
+// "/". Identical strings always match; a string without a host matches only
+// itself.
+//
+// 本家 2026.12.0 のリレーの inbox の照合 (`isSameInboxUrl`、#18241) と同じく、
+// 完全一致しないときだけ正規化して比べる。本家は `new URL(url).href` で比べるので、
+// ホスト名の大文字小文字・既定のポート・空のパスの違いを同じ URL として扱う。
+func SameURL(a, b string) bool {
+	if a == b {
+		return true
+	}
+	ca, cb := sameURLForm(a), sameURLForm(b)
+	return ca != "" && ca == cb
+}
+
+func sameURLForm(raw string) string {
+	c := CanonicalURI(raw)
+	if c == "" {
+		return ""
+	}
+	u, err := url.Parse(c)
+	if err != nil {
+		return ""
+	}
+	if u.Path == "" && u.Opaque == "" {
+		u.Path = "/"
+	}
+	return u.String()
+}
