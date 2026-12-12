@@ -95,6 +95,10 @@ func (s *Server) newWorkersRelay() (*safehttp.WorkersRelay, error) {
 	for i, p := range s.config.WorkersRelay.Purposes {
 		purposes[i] = safehttp.Purpose(p)
 	}
+	preferFor := make([]safehttp.Purpose, len(s.config.WorkersRelay.PreferFor))
+	for i, p := range s.config.WorkersRelay.PreferFor {
+		preferFor[i] = safehttp.Purpose(p)
+	}
 	var counter safehttp.RelayDailyCounter
 	if s.redis != nil && s.redis.Default != nil {
 		counter = &redisRelayCounter{rdb: s.redis.Default, prefix: s.config.Redis.KeyPrefix()}
@@ -103,6 +107,7 @@ func (s *Server) newWorkersRelay() (*safehttp.WorkersRelay, error) {
 		Endpoint:               s.config.WorkersRelay.Endpoint,
 		Secrets:                s.config.WorkersRelay.Secrets,
 		Purposes:               purposes,
+		PreferFor:              preferFor,
 		DailyLimit:             s.config.WorkersRelay.DailyLimit,
 		Counter:                counter,
 		Transport:              tr,

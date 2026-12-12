@@ -287,6 +287,13 @@ id: 'aidx'
 # it; a request it could not send is resent through the next route. The destination is checked as
 # for a proxy before it is sent. Requests are counted per UTC day in Redis,
 # and the relay is not used after `dailyLimit` until 00:00 UTC.
+# `preferFor` (#4413; purposes of `purposes`; default: none) lists the
+# purposes whose requests try the relay before every proxy; when the relay
+# cannot be used, they try the proxies in the order of `proxies`. The other
+# purposes try the relay at its position in `proxies`. For example, with the
+# `proxies` below, changing the example to `purposes: [deliver, fetch]` and
+# `preferFor: [deliver]` sends deliveries through the relay first and fetches
+# through proxy-a first (with `preferFor: []` as below, nothing moves).
 #proxies:
 #  - http://proxy-a.example:3128
 #  - workers
@@ -295,6 +302,7 @@ id: 'aidx'
 #  secrets:
 #    - <the RELAY_SECRET of the Worker>
 #  purposes: [deliver]
+#  preferFor: []
 #  dailyLimit: 90000
 #  viaProxy: false
 

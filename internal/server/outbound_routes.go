@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -150,7 +151,7 @@ func outboundProcessID() string {
 }
 
 // outboundRouteStates returns the state of this process's routes, in the
-// order they are tried. It is empty when no forward proxy is configured
+// order of `proxies` (see safehttp.Routes.Status). It is empty when no forward proxy is configured
 // (every request goes direct).
 func (s *Server) outboundRouteStates() []outboundRouteStateJ {
 	routes := s.outboundRoutes()
@@ -231,7 +232,24 @@ type outboundMonitor struct {
 	prefix     string
 	relay      bool
 	dailyLimit int64
-	now        func() time.Time
+	// purposes と preferFor は中継を使う用途と、中継を先に使う用途 (#4413)。
+	purposes  []string
+	preferFor []string
+	now       func() time.Time
+}
+
+// newOutboundMonitor returns the reader of admin/outbound/status for the
+// config of s. s.redis.Default must be set.
+func (s *Server) newOutboundMonitor() *outboundMonitor {
+	return &outboundMonitor{
+		rdb:        s.redis.Default,
+		prefix:     s.config.Redis.KeyPrefix(),
+		relay:      s.outboundRelay() != nil,
+		dailyLimit: s.config.WorkersRelay.DailyLimit,
+		purposes:   s.config.WorkersRelay.Purposes,
+		preferFor:  s.config.WorkersRelay.PreferFor,
+		now:        time.Now,
+	}
 }
 
 // OutboundStatus implements apiadmin.OutboundMonitor.
@@ -241,6 +259,10 @@ func (m *outboundMonitor) OutboundStatus(ctx context.Context) (apiadmin.Outbound
 		Relay:     apiadmin.OutboundRelayStatus{Configured: m.relay, DailyLimit: m.dailyLimit},
 		Processes: []apiadmin.OutboundProcessStatus{},
 		Days:      make([]apiadmin.OutboundDayCounts, 0, outboundRouteCountDays),
+	}
+	if m.relay {
+		out.Relay.Purposes = slices.Clone(m.purposes)
+		out.Relay.PreferFor = slices.Clone(m.preferFor)
 	}
 	days := make([]string, outboundRouteCountDays)
 	countCmds := make([]*redis.MapStringStringCmd, outboundRouteCountDays)

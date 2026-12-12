@@ -284,7 +284,7 @@ var cacheEntries = map[string]cacheEntry{
 	"internal/safehttp.RequestCounter": {kindNotCache, "外向きの要求を用途と結果ごとに数えたもの(#4303)と、経路・用途・結果ごとに数えてRedisへ足すまで持つもの(routes、#4358)。要求を送るたびに足すだけの数で、DBやファイルから読んだ値を持たない。Serverが世代ごとに持ち、世代とともに作り直す",
 		[]string{"counts", "routes"}, nil},
 	"internal/safehttp.WorkersRelay": {kindThrottle, "中継Workerへの送り先の失敗で30秒避け、当日の件数を使い切ったらUTCの0時まで使わない(#4304)。Workerの応答と、Redisで数えた当日の件数で決まり、DBやファイルから来ない。当日の件数そのものはRedisにあり、ここは使い切った日の印だけを持つ。管理者が止めたか(isDisabled、#4358)は、Server.workersRelayDisabled(Serverが持つ写しを返す)を呼ぶ関数で、WorkersRelay自身は写しを持たない。設定は組み立てのときに読み、世代とともに作り直す",
-		[]string{"allowedNets", "bypass", "cache", "counter", "counterWarnedAt", "dailyLimit", "destCache", "down", "downAt", "endpoint", "isDisabled", "logger", "lookup", "mu", "next", "now", "purposes", "quotaDay", "retryAt", "secret", "secrets"}, nil},
+		[]string{"allowedNets", "bypass", "cache", "counter", "counterWarnedAt", "dailyLimit", "destCache", "down", "downAt", "endpoint", "isDisabled", "logger", "lookup", "mu", "next", "now", "preferFor", "purposes", "quotaDay", "retryAt", "secret", "secrets"}, nil},
 	"internal/server.relayDisabledFlag": {kindReloadOnDrop, "中継Workerを管理者が止めたか(meta.workersRelayDisabled、#4358)の写し。5秒より古くなったら裏でキャッシュ済みのmetaを読み直し、一覧の読み直しの項目(workersRelayDisabled)でもmetaから読み直す。metaUpdatedの購読とmetaの破棄のhookでも読み直すので、止めた・戻した操作は通常すぐに届く",
 		[]string{"loadedAt", "refreshing", "value"}, nil},
 	"internal/safehttp.routeCounts": {kindNotCache, "外向きの要求を経路・用途・結果ごとに数え、Redisへ足すまで持つもの(#4358)。送った数で、DBやファイルから読んだ値を持たない。足した分は取り出して空にする",

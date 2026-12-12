@@ -163,6 +163,7 @@ type relayRigOptions struct {
 	entries  []string
 	secrets  []string
 	purposes []Purpose
+	prefer   []Purpose
 	limit    int64
 	bypass   []string
 	allowed  []string
@@ -188,6 +189,7 @@ func newRelayRig(t *testing.T, w *fakeRelay, o relayRigOptions) *relayRig {
 		Endpoint:               o.endpoint,
 		Secrets:                o.secrets,
 		Purposes:               o.purposes,
+		PreferFor:              o.prefer,
 		DailyLimit:             o.limit,
 		Counter:                r.counter,
 		Transport:              relayTr,
@@ -936,4 +938,88 @@ func TestWorkersRelay_ViaProxyDoesNotReuseTheDestinationsProxy(t *testing.T) {
 	assert.Equal(t, int32(1), w.hits.Load())
 	assert.Equal(t, int32(1), bHits.Load(), "Worker へは使えるプロキシ (b) を通す")
 	assert.Equal(t, 1, r.net.dialCount(a.addr()), "止まった a を Worker への接続で使わない")
+}
+
+func getNote(t *testing.T, c *http.Client, u string) {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodGet, u, nil)
+	require.NoError(t, err)
+	req.Header.Set("Accept", "application/activity+json")
+	resp, err := c.Do(req)
+	if err == nil {
+		_, _ = io.Copy(io.Discard, resp.Body)
+		_ = resp.Body.Close()
+	}
+}
+
+// preferFor に挙げた用途は、プロキシが動いていても中継を先に使う。挙げていない
+// 用途は proxies の並びのまま、プロキシを先に使う (#4413)。
+func TestRouteFailover_PreferForMovesTheRelayFirstPerPurpose(t *testing.T) {
+	a := newTestProxy(t, nil)
+	w := newFakeRelay(t, "s1")
+	r := newRelayRig(t, w, relayRigOptions{
+		entries:  []string{a.srv.URL, RelayRouteName},
+		purposes: []Purpose{PurposeDeliver, PurposeFetch},
+		prefer:   []Purpose{PurposeDeliver},
+	})
+
+	resp, err := postDelivery(t, r.client(PurposeDeliver), "https://remote.example/inbox")
+	require.NoError(t, err)
+	assert.Equal(t, http.StatusAccepted, resp.StatusCode)
+	assert.Equal(t, int32(1), w.hits.Load(), "配送は中継を先に使う")
+	assert.Equal(t, int32(0), a.hits.Load())
+
+	getNote(t, r.client(PurposeFetch), "https://remote.example/note")
+	assert.Equal(t, int32(1), w.hits.Load(), "取得はプロキシを先に使う")
+	assert.Equal(t, int32(1), a.hits.Load())
+
+	// プロキシが止まれば、取得も後ろの中継を使う。
+	r.net.setDown(a.addr(), true)
+	getNote(t, r.client(PurposeFetch), "https://remote.example/note")
+	assert.Equal(t, int32(2), w.hits.Load(), "取得の予備として中継を使う")
+	reqs := w.requests()
+	require.Len(t, reqs, 2)
+	assert.Equal(t, http.MethodGet, reqs[1].method)
+	assert.Equal(t, "https://remote.example/note", reqs[1].header.Get(RelayHeaderURL))
+}
+
+// 中継を先に使う用途でも、中継が使えなければ proxies の並びのとおりに
+// プロキシを試す。繰り上げるのは中継だけで、プロキシ同士の順番は変えない。
+func TestRouteFailover_PreferForFallsBackToTheProxiesInOrder(t *testing.T) {
+	a := newTestProxy(t, nil)
+	b := newTestProxy(t, nil)
+	w := newFakeRelay(t, "s1")
+	w.setReply(relayError(relayErrUnreachable, http.StatusBadGateway))
+	r := newRelayRig(t, w, relayRigOptions{
+		entries: []string{a.srv.URL, b.srv.URL, RelayRouteName},
+		prefer:  []Purpose{PurposeDeliver},
+		limit:   2,
+	})
+	c := r.client(PurposeDeliver)
+
+	_, _ = postDelivery(t, c, "https://remote.example/inbox")
+	assert.Equal(t, int32(1), w.hits.Load(), "先に中継へ送る")
+	assert.Equal(t, int32(1), a.hits.Load(), "届かなければ先頭のプロキシで送り直す")
+	assert.Equal(t, int32(0), b.hits.Load())
+
+	// 日の上限に達したら、中継を飛ばして先頭のプロキシから使う。
+	_, _ = postDelivery(t, c, "https://remote.example/inbox")
+	_, _ = postDelivery(t, c, "https://remote.example/inbox")
+	assert.Equal(t, int32(2), w.hits.Load(), "上限を超えたら Worker へ送らない")
+	assert.Equal(t, int32(3), a.hits.Load())
+	assert.Equal(t, int32(0), b.hits.Load())
+}
+
+// purposes に無い用途は、preferFor に挙げても中継を使わない。
+func TestRouteFailover_PreferForNeedsThePurpose(t *testing.T) {
+	a := newTestProxy(t, nil)
+	w := newFakeRelay(t, "s1")
+	r := newRelayRig(t, w, relayRigOptions{
+		entries:  []string{a.srv.URL, RelayRouteName},
+		purposes: []Purpose{PurposeDeliver},
+		prefer:   []Purpose{PurposeDeliver, PurposeFetch},
+	})
+	getNote(t, r.client(PurposeFetch), "https://remote.example/note")
+	assert.Equal(t, int32(0), w.hits.Load())
+	assert.Equal(t, int32(1), a.hits.Load())
 }

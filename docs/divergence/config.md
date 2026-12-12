@@ -23,7 +23,7 @@
 | `bcryptCost` | account password のハッシュ強度 (既定 10、範囲 4-31)。upstream は全経路 cost 8 固定で設定不可 |
 | `crossOriginOpenerPolicy` | `Cross-Origin-Opener-Policy` の値 (既定 `off`)。upstream はテスト専用の cross-origin-isolation モードでしか出さない |
 | `proxies` | 外向きHTTPのプロキシを複数書き、止まったものを30秒避けて次を使う (#4291)。upstreamの`proxy`は1つだけで、止まると外向きの通信がすべて止まる。`proxy`はupstreamと同じ意味のまま残し、両方あれば`proxies`を使う。全部止まっても直接はつながない (docs/configuration.md) |
-| `workersRelay` | Cloudflare Workersで動かす中継を、`proxies`の経路の1つにする (#4304)。upstreamに無い。`proxies`に`workers`と書いたときだけ使い、既定では配送だけを、プロキシが止まったときなどに送る。直接はつながない (docs/configuration.md) |
+| `workersRelay` | Cloudflare Workersで動かす中継を、`proxies`の経路の1つにする (#4304)。upstreamに無い。`proxies`に`workers`と書いたときだけ使い、既定では配送だけに使い、`proxies`の位置の順に試す。`preferFor`に挙げた用途は、中継を先に試す (#4413)。直接はつながない (docs/configuration.md) |
 | `MK_*` 環境変数オーバーライド | upstream に同等機構なし |
 | `logging.access` を書かないとき | **アクセスログを全部書く** (#3089)。upstream は書かないと何も書かない。Elythia は前から全部の要求を書いていたので、合わせると設定を書いていないインスタンスで急に消える。書いたときの `statusClasses` の意味は upstream と同じ |
 | `logging.domains` の名前 | **ロガーの名前は、ログを書いた Go のパッケージから決まる** (#4371)。`activitypub`、`queue.processors`、`db` (GORM) のような名前で、upstream のドメイン名 (`core.boot`、`queue.deliver` など) とは一致しない。一致の規則 (最も長く一致した名前を使う) と値の検査は upstream と同じ。詳細は [configuration.md](../configuration.md#ロギング) |

@@ -1301,7 +1301,8 @@ func (c *Config) OutboundProxies() []string {
 
 // OutboundRoutes returns the outbound routes in the order they are tried: the
 // forward proxies of OutboundProxies, with RelayRouteName at the position of
-// the relay Worker when `proxies` names it (#4304).
+// the relay Worker when `proxies` names it (#4304). The requests of the
+// purposes of workersRelay.preferFor try the relay first (#4413).
 func (c *Config) OutboundRoutes() []string {
 	if len(c.Proxies) > 0 {
 		return c.Proxies

@@ -30,7 +30,7 @@ func TestOutboundStatus(t *testing.T) {
 	at := time.Date(2026, 12, 6, 1, 0, 0, 0, time.UTC)
 	retry := at.Add(30 * time.Second)
 	h.SetOutboundMonitor(&stubOutboundMonitor{st: admin.OutboundStatus{
-		Relay: admin.OutboundRelayStatus{Configured: true, DailyLimit: 90000, TodayCount: 12},
+		Relay: admin.OutboundRelayStatus{Configured: true, DailyLimit: 90000, TodayCount: 12, Purposes: []string{"deliver", "fetch"}, PreferFor: []string{"deliver"}},
 		Processes: []admin.OutboundProcessStatus{{ID: "host/1", Role: "both", UpdatedAt: at, Routes: []admin.OutboundRouteStatus{
 			{Name: "workers", Disabled: true, QuotaReached: true},
 			{Name: "proxy:p.example:3128", Down: true, DownSince: &at, RetryAt: &retry},
@@ -50,7 +50,7 @@ func TestOutboundStatus(t *testing.T) {
 	rec := doPost(h.OutboundStatus, `{}`, adminUser)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	assert.JSONEq(t, `{
-		"relay":{"configured":true,"disabled":true,"dailyLimit":90000,"todayCount":12},
+		"relay":{"configured":true,"disabled":true,"dailyLimit":90000,"todayCount":12,"purposes":["deliver","fetch"],"preferFor":["deliver"]},
 		"processes":[{"id":"host/1","role":"both","updatedAt":"2026-12-06T01:00:00.000Z","routes":[
 			{"kind":"workers","name":"","down":false,"downSince":null,"retryAt":null,"quotaReached":true,"disabled":true},
 			{"kind":"proxy","name":"p.example:3128","down":true,"downSince":"2026-12-06T01:00:00.000Z","retryAt":"2026-12-06T01:00:30.000Z","quotaReached":false,"disabled":false}
@@ -78,6 +78,8 @@ func TestOutboundStatus_EmptyArrays(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Contains(t, rec.Body.String(), `"routes":[]`)
 	assert.Contains(t, rec.Body.String(), `"days":[]`)
+	assert.Contains(t, rec.Body.String(), `"purposes":[]`, "中継の無い構成でも用途は null にしない (#4413)")
+	assert.Contains(t, rec.Body.String(), `"preferFor":[]`)
 }
 
 // 未配線、読み出しの失敗、meta の読み出しの失敗は 500 (空を返して「何も無い」と見せない)。

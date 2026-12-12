@@ -31,6 +31,11 @@ type OutboundRelayStatus struct {
 	// TodayCount is the number of requests sent to the relay Worker today
 	// (UTC), shared by every process.
 	TodayCount int64
+	// Purposes are the purposes whose requests may use the relay Worker, and
+	// PreferFor those of them that try it before every forward proxy
+	// (#4413). Both are empty when the relay is not configured.
+	Purposes  []string
+	PreferFor []string
 }
 
 // OutboundProcessStatus is the state of the routes of one process.
@@ -38,8 +43,9 @@ type OutboundProcessStatus struct {
 	ID        string
 	Role      string
 	UpdatedAt time.Time
-	// Routes are in the order they are tried. Empty when no forward proxy is
-	// configured.
+	// Routes are in the order of `proxies`, which is the order they are
+	// tried except that the purposes of OutboundRelayStatus.PreferFor try the
+	// relay Worker first. Empty when no forward proxy is configured.
 	Routes []OutboundRouteStatus
 }
 
@@ -112,6 +118,9 @@ type outboundStatusJSON struct {
 		Disabled   bool  `json:"disabled"`
 		DailyLimit int64 `json:"dailyLimit"`
 		TodayCount int64 `json:"todayCount"`
+		// Purposes と PreferFor は空でも [] で返す (null にしない)。
+		Purposes  []string `json:"purposes"`
+		PreferFor []string `json:"preferFor"`
 	} `json:"relay"`
 	Processes []outboundProcessJSON `json:"processes"`
 	Days      []outboundDayJSON     `json:"days"`
@@ -155,6 +164,8 @@ func (h *Handler) OutboundStatus(c *echo.Context) error {
 	out.Relay.Disabled = m.WorkersRelayDisabled
 	out.Relay.DailyLimit = st.Relay.DailyLimit
 	out.Relay.TodayCount = st.Relay.TodayCount
+	out.Relay.Purposes = append([]string{}, st.Relay.Purposes...)
+	out.Relay.PreferFor = append([]string{}, st.Relay.PreferFor...)
 	out.Processes = make([]outboundProcessJSON, len(st.Processes))
 	for i, p := range st.Processes {
 		routes := make([]outboundRouteJSON, len(p.Routes))

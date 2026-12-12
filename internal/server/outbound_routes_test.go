@@ -167,11 +167,13 @@ func TestOutboundMonitor_ReadsCountsAndStates(t *testing.T) {
 	gone, _ := json.Marshal(outboundProcessState{Role: "both", UpdatedAt: now.Add(-11 * time.Minute)})
 	mr.HSet("mk:outbound:routes", "b/2", string(fresh), "a/1", string(fresh2), "old/3", string(stale), "bad/4", "{", "dead/5", string(gone))
 
-	m := &outboundMonitor{rdb: rdb, prefix: "mk:", relay: true, dailyLimit: 90000, now: func() time.Time { return now }}
+	m := &outboundMonitor{rdb: rdb, prefix: "mk:", relay: true, dailyLimit: 90000,
+		purposes: []string{"deliver", "fetch"}, preferFor: []string{"deliver"}, now: func() time.Time { return now }}
 	got, err := m.OutboundStatus(context.Background())
 	require.NoError(t, err)
 
-	assert.Equal(t, apiadmin.OutboundRelayStatus{Configured: true, DailyLimit: 90000, TodayCount: 5}, got.Relay)
+	assert.Equal(t, apiadmin.OutboundRelayStatus{Configured: true, DailyLimit: 90000, TodayCount: 5,
+		Purposes: []string{"deliver", "fetch"}, PreferFor: []string{"deliver"}}, got.Relay)
 	require.Len(t, got.Days, outboundRouteCountDays)
 	assert.Equal(t, "2026-12-06", got.Days[0].Date)
 	assert.Equal(t, "2026-11-29", got.Days[7].Date)
@@ -204,6 +206,8 @@ func TestOutboundMonitor_ReadsCountsAndStates(t *testing.T) {
 	got, err = m.OutboundStatus(context.Background())
 	require.NoError(t, err)
 	assert.Zero(t, got.Relay.TodayCount, "中継を使わない構成では数を読まない")
+	assert.Empty(t, got.Relay.Purposes, "中継を使わない構成では用途を返さない")
+	assert.Empty(t, got.Relay.PreferFor)
 
 	mr.SetError("down")
 	_, err = m.OutboundStatus(context.Background())
@@ -278,4 +282,27 @@ func TestOutboundRouteStates_IncludesTheRelay(t *testing.T) {
 		{Name: safehttp.RelayRouteName, Disabled: true},
 		{Name: "proxy:127.0.0.1:1"},
 	}, s.outboundRouteStates())
+}
+
+// 管理画面の読み手は、中継の用途と中継を先に使う用途を設定から受け取る (#4413)。
+func TestServer_NewOutboundMonitorReadsTheRelayConfig(t *testing.T) {
+	_, rdb := newOutboundTestRedis(t)
+	s := &Server{
+		config: &config.Config{
+			Proxies: []string{"http://127.0.0.1:1", config.RelayRouteName},
+			Redis:   config.RedisOptions{Prefix: "mk"},
+			WorkersRelay: config.WorkersRelayOptions{
+				Endpoint: "https://relay.example", Secrets: []string{"s"}, DailyLimit: 10,
+				Purposes: []string{"deliver", "fetch"}, PreferFor: []string{"deliver"},
+			},
+		},
+		redis: &cache.RedisClients{Default: rdb},
+	}
+	m := s.newOutboundMonitor()
+	assert.True(t, m.relay)
+	assert.Equal(t, "mk:", m.prefix)
+	assert.Equal(t, int64(10), m.dailyLimit)
+	assert.Equal(t, []string{"deliver", "fetch"}, m.purposes)
+	assert.Equal(t, []string{"deliver"}, m.preferFor)
+	assert.NotNil(t, m.now)
 }

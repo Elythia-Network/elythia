@@ -36,7 +36,7 @@ test.describe('admin: outbound requests', () => {
     const sent: unknown[] = [];
     await page.route('**/api/admin/outbound/status', (route) => route.fulfill({
       json: {
-        relay: { configured: true, disabled, dailyLimit: 90000, todayCount: 12 },
+        relay: { configured: true, disabled, dailyLimit: 90000, todayCount: 12, purposes: ['deliver', 'fetch'], preferFor: ['deliver'] },
         processes: [{ id: 'pw/1', role: 'both', updatedAt: new Date().toISOString(), routes: [
           { kind: 'workers', name: '', down: false, downSince: null, retryAt: null, quotaReached: false, disabled },
           { kind: 'proxy', name: 'proxy.example:3128', down: true, downSince: new Date().toISOString(), retryAt: new Date(Date.now() + 30_000).toISOString(), quotaReached: false, disabled: false },
@@ -56,6 +56,10 @@ test.describe('admin: outbound requests', () => {
     await gotoRoute(page, baseURL!, '/admin/outbound');
     await expect(page.getByTestId('outbound-route')).toHaveCount(2);
     await expect(page.getByTestId('outbound-today-row')).toHaveCount(2);
+    // 用途ごとに、中継を先に使うか、proxies の並びのとおりかを出す (#4413)。
+    await expect(page.getByTestId('outbound-relay-purpose')).toHaveCount(2);
+    await expect(page.getByTestId('outbound-relay-purpose').nth(0)).toContainText(/中継Workerを先に使う|Relay Worker first/);
+    await expect(page.getByTestId('outbound-relay-purpose').nth(1)).toContainText(/proxiesの並びのとおりに使う|In the order of proxies/);
 
     await page.getByTestId('outbound-relay-disable').click();
     await page.getByTestId('modal-dialog-ok').click();

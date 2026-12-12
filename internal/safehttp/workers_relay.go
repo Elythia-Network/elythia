@@ -76,6 +76,10 @@ type WorkersRelayConfig struct {
 	Secrets []string
 	// Purposes are the purposes whose requests may use the relay.
 	Purposes []Purpose
+	// PreferFor are the purposes whose requests try the relay before every
+	// forward proxy (#4413). The others try it at its position in the
+	// routes. A purpose not in Purposes never uses the relay.
+	PreferFor []Purpose
 	// DailyLimit is the number of requests per UTC day after which the relay
 	// is not used until the next UTC day. 0 means no limit.
 	DailyLimit int64
@@ -113,6 +117,7 @@ type WorkersRelay struct {
 	endpoint    *url.URL
 	secrets     []string
 	purposes    map[Purpose]bool
+	preferFor   map[Purpose]bool
 	dailyLimit  int64
 	counter     RelayDailyCounter
 	next        http.RoundTripper
@@ -159,6 +164,7 @@ func NewWorkersRelay(cfg WorkersRelayConfig) (*WorkersRelay, error) {
 		endpoint:   u,
 		secrets:    cfg.Secrets,
 		purposes:   make(map[Purpose]bool, len(cfg.Purposes)),
+		preferFor:  make(map[Purpose]bool, len(cfg.PreferFor)),
 		dailyLimit: cfg.DailyLimit,
 		counter:    cfg.Counter,
 		next:       cfg.Transport,
@@ -170,6 +176,9 @@ func NewWorkersRelay(cfg WorkersRelayConfig) (*WorkersRelay, error) {
 	}
 	for _, p := range cfg.Purposes {
 		r.purposes[p] = true
+	}
+	for _, p := range cfg.PreferFor {
+		r.preferFor[p] = true
 	}
 	for _, cidr := range cfg.AllowedPrivateNetworks {
 		if _, n, err := net.ParseCIDR(cidr); err == nil {
@@ -230,6 +239,12 @@ func (r *WorkersRelay) eligible(req *http.Request) bool {
 	}
 	_, bypass := r.bypass[host]
 	return !bypass
+}
+
+// preferred reports whether the requests of req's purpose try the relay
+// before every forward proxy (#4413).
+func (r *WorkersRelay) preferred(req *http.Request) bool {
+	return r.preferFor[PurposeOf(req.Context())]
 }
 
 // bypassed reports whether req goes to a host of proxyBypassHosts.

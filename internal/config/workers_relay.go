@@ -34,6 +34,7 @@ type WorkersRelaySource struct {
 	Endpoint   string   `mapstructure:"endpoint"`
 	Secrets    []string `mapstructure:"secrets"`
 	Purposes   []string `mapstructure:"purposes"`
+	PreferFor  []string `mapstructure:"preferFor"`
 	DailyLimit *int64   `mapstructure:"dailyLimit"`
 	ViaProxy   bool     `mapstructure:"viaProxy"`
 }
@@ -46,6 +47,10 @@ type WorkersRelayOptions struct {
 	Secrets []string
 	// Purposes are the purposes whose requests may use the relay.
 	Purposes []string
+	// PreferFor are the purposes (a subset of Purposes) whose requests try
+	// the relay before every forward proxy (#4413). The requests of the other
+	// purposes try it at its position in `proxies`.
+	PreferFor []string
 	// DailyLimit is the number of requests per UTC day after which the relay
 	// is not used until the next UTC day.
 	DailyLimit int64
@@ -96,13 +101,25 @@ func resolveWorkersRelay(src WorkersRelaySource, proxies []string) (WorkersRelay
 			return WorkersRelayOptions{}, fmt.Errorf("invalid workersRelay.secrets[%d]: empty", i)
 		}
 	}
-	purposes := src.Purposes
+	for i, p := range src.Purposes {
+		if !slices.Contains(workersRelayPurposes, p) {
+			return WorkersRelayOptions{}, fmt.Errorf("invalid workersRelay.purposes[%d]: %q (supported: deliver, fetch)", i, p)
+		}
+	}
+	// 重複は 1 つにまとめる。管理画面と設定の一覧に同じ用途が 2 回出ないように。
+	purposes := uniqueStrings(src.Purposes)
 	if len(purposes) == 0 {
 		purposes = []string{"deliver"}
 	}
-	for i, p := range purposes {
-		if !slices.Contains(workersRelayPurposes, p) {
-			return WorkersRelayOptions{}, fmt.Errorf("invalid workersRelay.purposes[%d]: %q (supported: deliver, fetch)", i, p)
+	for i, p := range src.PreferFor {
+		if !slices.Contains(purposes, p) {
+			// purposes を書いていないと既定値と比べるので、書いていないキーを
+			// 名指しされても分かるように既定値を添える。
+			hint := ""
+			if len(src.Purposes) == 0 {
+				hint = " (default: deliver)"
+			}
+			return WorkersRelayOptions{}, fmt.Errorf("invalid workersRelay.preferFor[%d]: %q is not in workersRelay.purposes%s", i, p, hint)
 		}
 	}
 	limit := int64(DefaultWorkersRelayDailyLimit)
@@ -115,8 +132,21 @@ func resolveWorkersRelay(src WorkersRelaySource, proxies []string) (WorkersRelay
 	return WorkersRelayOptions{
 		Endpoint:   src.Endpoint,
 		Secrets:    slices.Clone(src.Secrets),
-		Purposes:   slices.Clone(purposes),
+		Purposes:   purposes,
+		PreferFor:  uniqueStrings(src.PreferFor),
 		DailyLimit: limit,
 		ViaProxy:   src.ViaProxy,
 	}, nil
+}
+
+// uniqueStrings returns a new slice of the elements of in without
+// duplicates, in the order they first appear. It returns nil for an empty in.
+func uniqueStrings(in []string) []string {
+	var out []string
+	for _, v := range in {
+		if !slices.Contains(out, v) {
+			out = append(out, v)
+		}
+	}
+	return out
 }

@@ -50,6 +50,8 @@ make workers-relay-test
        - <RELAY_SECRETと同じ値>
    ```
 
+   取得(`fetch`)にも使うときは、`purposes: [deliver, fetch]`を足す。用途ごとに中継を先に使うかは`preferFor`で選ぶ(#4413)。たとえば上の設定の`workersRelay`に`purposes: [deliver, fetch]`と`preferFor: [deliver]`を足すと、配送は中継が先、取得はプロキシが先で中継が予備になる
+
 無料プランの上限は1日10万リクエストで、UTCの0時に戻ります。Elythiaは自分で数え、`dailyLimit`(既定は90,000)を超えたら0時まで使いません。上限を超えたWorkerには、Cloudflareが要求を届けません(Error 1027)。Elythiaはこれを見分けて次の経路へ回します。
 
 ### シークレットの入れ替え
