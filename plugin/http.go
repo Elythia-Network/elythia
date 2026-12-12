@@ -19,7 +19,8 @@ import (
 //   - 権限。Router は認証の有無しか見ない。管理用のルートを張っただけでは
 //     誰でも叩けるので、ハンドラの先頭で IsModerator などを確認すること。
 //   - レート制限。本体の per-endpoint テーブルはプラグインのパスを持たない
-//     ので、**登録したルートには上限が掛からない**。重い処理や外部への
+//     ので、**登録したルートには一律の既定の上限 (PluginRouteDefaultLimit)
+//     しか掛からず、ルートごとに変えられない**。重い処理や外部への
 //     問い合わせを含むなら、自前で間隔を空けるか結果を持つこと。
 type Router interface {
 	// GET registers a handler. path is relative to the plugin's namespace and

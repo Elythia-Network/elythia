@@ -240,8 +240,7 @@ func routes(ctx plugin.Context, r plugin.Router) error {
 			return map[string]any{"items": []entry{}}, nil
 		}
 
-		// **1 回でまとめて引く。** 1 件ずつ呼ぶと利用者数だけリクエストが増え、
-		// レート制限にも掛かる。
+		// **1 回でまとめて引く。** 1 件ずつ呼ぶと利用者数だけリクエストが増える。
 		raw, err := ctx.API().Anonymous().Call(req.Context(), "users/show",
 			map[string]any{"userIds": ids})
 		if err != nil {
