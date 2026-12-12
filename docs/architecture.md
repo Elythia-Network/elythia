@@ -3378,9 +3378,9 @@ upstream に無い、または cherrypick 由来の加算機能（wire 互換を
 
 `MK_` プレフィックスの環境変数でオーバーライド可（例 `MK_DB_HOST`）。詳細は [configuration.md](configuration.md)。
 
-マイグレーション（`migration/`、golang-migrate、現在 195 本）:
+マイグレーション（`migration/`、golang-migrate、現在 197 本）:
 
-- TS Misskey の既存テーブルへは原則**追加のみ**。例外が 54 件あり、うち 48 件は Elythia が自分で作ったものの除去・初期化か upstream 追随、Elythia が使わない本家の index の除去、または書き込みを減らすための index の置き換え ([TS版からの移行](migration-from-ts.md#破壊的なマイグレーション))。Go 固有の追加列・テーブルは `IF NOT EXISTS`。
+- TS Misskey の既存テーブルへは原則**追加のみ**。例外が 55 件あり、うち 48 件は Elythia が自分で作ったものの除去・初期化か upstream 追随、Elythia が使わない本家の index の除去、または書き込みを減らすための index の置き換え ([TS版からの移行](migration-from-ts.md#破壊的なマイグレーション))。Go 固有の追加列・テーブルは `IF NOT EXISTS`。
 - drop-in テストで発見した補完列は専用マイグレーションで追加。
 - down スクリプトは必須（data loss する場合は `-- data loss:` で明記する）。**ただしこれは今後の規約で、既存の down は守れていない** — 宣言があるのは 41 本だけで、宣言が無いまま `DROP TABLE` / `DROP COLUMN` する down が 52 本ある (数え方は migration-from-ts.md と同じ)（[migration-from-ts.md](migration-from-ts.md#elythia-内での切り戻し)）。
 

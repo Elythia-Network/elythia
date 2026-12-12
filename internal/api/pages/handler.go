@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 
 	"github.com/elythia-network/elythia/internal/api/apierr"
 	"github.com/elythia-network/elythia/internal/api/jsnum"
@@ -168,8 +169,11 @@ func (h *Handler) Create(c *echo.Context) error {
 	}
 	// 最上位のブロックの数は、本家の paramDef (maxItems) と同じく引数の誤りにする
 	// (ファイルの有無などより先に)。入れ子を含めた数と形は service が見る。
+	// 1025 個の body はトークンの上限を超えて引数の検証を通らずにここへ届くので、
+	// ajv と同じ位置と文を返す (本家 2026.12.0 の paramDef、#4415)。
 	if corepage.TooManyTopLevelBlocks(req.Content) {
-		return apierr.JSONInvalidParam(c)
+		return apierr.JSONInvalidParamClient(c, "#/properties/content/maxItems",
+			"must NOT have more than "+strconv.Itoa(model.PageMaxBlocks)+" items")
 	}
 	// **enum 列へそのまま入る。** `page_visibility_enum` に無い値を渡すと
 	// INSERT が落ちて 500 になる (認証済みなら誰でも起こせた)。`visibility` は

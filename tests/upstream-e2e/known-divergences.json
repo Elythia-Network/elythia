@@ -85,13 +85,6 @@
 			"names": [
 				".well-known > webfinger"
 			]
-		},
-		{
-			"file": "test/e2e/users.ts",
-			"reason": "プロフィールの補足情報 (fields) の名前は 256 文字、値は 1500 文字までにしている (code point で数える。超えたら INVALID_PARAM)。#20 は名前と値に 3000 文字を入れて受理されることを見る行。",
-			"names": [
-				"ユーザー > を書き換えることができる($#) #20"
-			]
 		}
 	]
 }

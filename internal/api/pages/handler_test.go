@@ -1251,6 +1251,14 @@ func TestCreateUpdate_TooManyTopLevelBlocks(t *testing.T) {
 	require.NoError(t, h.Create(c))
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Contains(t, rec.Body.String(), "INVALID_PARAM")
+	// 引数の検証を通らずに届く大きさなので、handler が ajv と同じ info を返す。
+	var env struct {
+		Error struct {
+			Info json.RawMessage `json:"info"`
+		} `json:"error"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &env))
+	assert.JSONEq(t, `{"param":"#/properties/content/maxItems","reason":"must NOT have more than 1024 items"}`, string(env.Error.Info))
 	assert.Empty(t, repo.Pages)
 
 	repo.Pages["p1"] = &model.Page{ID: "p1", UserID: "alice", Name: "beta", Content: []byte(`[]`)}

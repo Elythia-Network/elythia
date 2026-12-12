@@ -1494,7 +1494,7 @@ func TestUpdate_PinnedNotesLimit(t *testing.T) {
 	ids := func(n int) []string {
 		out := make([]string, n)
 		for i := range out {
-			out[i] = fmt.Sprintf("n%02d", i)
+			out[i] = fmt.Sprintf("n%03d", i)
 		}
 		return out
 	}
@@ -1502,10 +1502,16 @@ func TestUpdate_PinnedNotesLimit(t *testing.T) {
 		name string
 		ids  []string
 		ok   bool
+		info string
 	}{
-		{"at the limit", ids(corechannel.MaxPinnedNotes), true},
-		{"over the limit", ids(corechannel.MaxPinnedNotes + 1), false},
-		{"a duplicate", []string{"n1", "n2", "n1"}, false},
+		{"at the limit", ids(corechannel.MaxPinnedNotes), true, ""},
+		// 本家 2026.12.0 の paramDef (maxItems) と同じ位置と文。236 件以上の body は
+		// 引数の検証を通らずに handler へ届くので、handler が返す
+		{"over the limit", ids(corechannel.MaxPinnedNotes + 1), false,
+			`{"param":"#/properties/pinnedNoteIds/maxItems","reason":"must NOT have more than 50 items"}`},
+		{"far over the limit", ids(240), false,
+			`{"param":"#/properties/pinnedNoteIds/maxItems","reason":"must NOT have more than 50 items"}`},
+		{"a duplicate", []string{"n1", "n2", "n1"}, false, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h, repo, _, _ := newHandler(t)
@@ -1524,6 +1530,15 @@ func TestUpdate_PinnedNotesLimit(t *testing.T) {
 			assert.Equal(t, http.StatusBadRequest, rec.Code)
 			assert.Contains(t, rec.Body.String(), "INVALID_PARAM")
 			assert.Empty(t, repo.Channels["c1"].PinnedNoteIDs, "nothing is saved")
+			if tc.info != "" {
+				var env struct {
+					Error struct {
+						Info json.RawMessage `json:"info"`
+					} `json:"error"`
+				}
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &env))
+				assert.JSONEq(t, tc.info, string(env.Error.Info))
+			}
 		})
 	}
 }

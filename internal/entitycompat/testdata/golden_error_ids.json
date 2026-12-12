@@ -729,8 +729,10 @@
     "NO_SUCH_PAGE": "4a13ad31-6729-46b4-b9af-e86b265c2e74"
   },
   "pages/create": {
+    "INVALID_CONTENT": "eb2230d1-2f65-4bdf-9c18-c40b9ede4216",
     "NAME_ALREADY_EXISTS": "4650348e-301c-499a-83c9-6aa988c66bc1",
-    "NO_SUCH_FILE": "b7b97489-0f66-4b12-a5ff-b21bd63f6e1c"
+    "NO_SUCH_FILE": "b7b97489-0f66-4b12-a5ff-b21bd63f6e1c",
+    "TOO_MANY_BLOCKS": "882bec8b-adc7-4e73-898e-ece40be6a00a"
   },
   "pages/delete": {
     "ACCESS_DENIED": "8b741b3e-2c22-44b3-a15f-29949aa1601e",
@@ -750,9 +752,11 @@
   },
   "pages/update": {
     "ACCESS_DENIED": "3c15cd52-3b4b-4274-967d-6456fc4f792b",
+    "INVALID_CONTENT": "bf44daaf-4105-438e-868c-7ad10d1ae6ac",
     "NAME_ALREADY_EXISTS": "2298a392-d4a1-44c5-9ebb-ac1aeaa5a9ab",
     "NO_SUCH_FILE": "cfc23c7c-3887-490e-af30-0ed576703c82",
-    "NO_SUCH_PAGE": "21149b9e-3616-4778-9592-c4ce89f5a864"
+    "NO_SUCH_PAGE": "21149b9e-3616-4778-9592-c4ce89f5a864",
+    "TOO_MANY_BLOCKS": "c39ec121-38e1-4eb2-be34-f706224df4df"
   },
   "promo/read": {
     "NO_SUCH_NOTE": "d785b897-fcd3-4fe9-8fc3-b85c26e6c932"

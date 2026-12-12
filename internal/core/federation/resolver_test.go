@@ -2571,8 +2571,8 @@ func TestResolveActor_ProfileExtrasTruncatesLocation(t *testing.T) {
 	assert.Equal(t, 128, len([]rune(*got)))
 }
 
-// fields の件数上限。upstream の analyzeAttachments には上限が無いが、
-// ローカルの i/update は maxItems: 16 なのでリモートも揃える。
+// fields の件数上限。ローカルの i/update の maxItems: 16 に揃える (本家も
+// 2026.12.0 から 16 件で打ち切る)。
 func TestResolveActor_ProfileExtrasCapsFieldCount(t *testing.T) {
 	repo := testutil.NewMockUserRepository()
 	noteRepo := testutil.NewMockNoteRepository()
