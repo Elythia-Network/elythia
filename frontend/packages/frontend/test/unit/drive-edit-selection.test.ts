@@ -159,7 +159,8 @@ describe('drive edit mode selection', () => {
 	});
 
 	test('a failed move keeps the selection', async () => {
-		// 失敗はダイアログ (apiWithDialog) が出し、クリックの処理からは Vue の errorHandler へ上がる。
+		// 失敗はダイアログ (apiWithDialog) が出す。本家 2026.12.0 から moveFilesBulk が握るので、
+		// Vue の errorHandler へは上がらない。
 		const errorHandler = vi.fn();
 		const view = await renderDrive({}, errorHandler);
 		mocks.selectDriveFolder.mockResolvedValue({ canceled: false, folders: [OTHER_FOLDER] });
@@ -169,7 +170,8 @@ describe('drive edit mode selection', () => {
 		await selectInEditMode(view, 'a', 'b');
 		await fireEvent.click(button(view, 'ti-folder-symlink'));
 		await waitFor(() => expect(mocks.apiWithDialog).toHaveBeenCalled());
-		await waitFor(() => expect(errorHandler).toHaveBeenCalledWith(failure, expect.anything(), expect.anything()));
+		await waitFor(() => expect((button(view, 'ti-folder-symlink')).disabled).toBe(false));
+		expect(errorHandler).not.toHaveBeenCalled();
 		expect(selectedIds(view)).toEqual(['a', 'b']);
 		expect(view.queryAllByTestId('drive-file')).toHaveLength(3);
 	});
@@ -187,8 +189,8 @@ describe('drive edit mode selection', () => {
 	});
 
 	test('a file selected in another folder stays selected when it is updated without moving', async () => {
-		// 選択はフォルダをまたいで残る。別のフォルダで選んだファイルの名前を変えても外さない。
-		// 今のフォルダの一覧に、別のフォルダのファイルとして c を出して選ぶ。
+		// 移ったかどうかは、選んだときのフォルダと比べる。今のフォルダと比べると、今のフォルダの
+		// 一覧に別のフォルダのファイルとして出ている c の名前を変えただけで外れてしまう。
 		const view = await renderDrive({}, undefined, [driveFile('a'), driveFile('b'), { ...driveFile('c'), folderId: OTHER_FOLDER.id, folder: OTHER_FOLDER }]);
 		await selectInEditMode(view, 'c');
 

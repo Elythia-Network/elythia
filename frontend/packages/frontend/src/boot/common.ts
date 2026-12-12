@@ -216,6 +216,10 @@ export async function common(createVue: () => Promise<App<Element>>) {
 		updateDeviceKind(kind);
 	}, { immediate: true });
 
+	watch(prefer.r.animation, enabled => {
+		html.style.setProperty('--MI-indicator-blink-iterations', enabled ? 'infinite' : '0');
+	}, { immediate: true });
+
 	watch(prefer.r.useBlurEffectForModal, v => {
 		window.document.documentElement.style.setProperty('--MI-modalBgFilter', v ? 'blur(4px)' : 'none');
 	}, { immediate: true });
@@ -226,12 +230,6 @@ export async function common(createVue: () => Promise<App<Element>>) {
 		} else {
 			window.document.documentElement.style.setProperty('--MI-blur', 'none');
 		}
-	}, { immediate: true });
-
-	// mk-go: 「アニメーション」の設定を CSS からも見えるようにする。未読の点滅 (_blink) は
-	// CSS だけで動いていて、設定を切っても止まらなかった (#3594)。
-	watch(prefer.r.animation, v => {
-		window.document.documentElement.classList.toggle('_noAnimation_', !v);
 	}, { immediate: true });
 
 	// Keep screen on

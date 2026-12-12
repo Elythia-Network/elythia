@@ -73,7 +73,7 @@ describe('routerRules', () => {
 });
 
 describe('respondsToFetch', () => {
-	const req = (url: string, headers: Record<string, string> = {}) => ({ url, headers: new Headers(headers) });
+	const req = (url: string, headers: Record<string, string> = {}, method = 'GET') => ({ url, headers: new Headers(headers), method });
 
 	it.each([
 		['a navigation', req('https://example.test/notes/abc', { 'sec-fetch-dest': 'document' }), true],
@@ -84,6 +84,10 @@ describe('respondsToFetch', () => {
 		['/flush with a query', req('https://example.test/flush?x=1', { 'sec-fetch-dest': 'document' }), false],
 		['a navigation to /flushx', req('https://example.test/flushx', { 'sec-fetch-dest': 'document' }), true],
 		['a navigation to /a/flush', req('https://example.test/a/flush', { 'sec-fetch-dest': 'document' }), true],
+		// GET 以外の遷移 (フォームの POST など) は中継しない (本家 2026.12.0 の #18213)。
+		['a POST navigation', req('https://example.test/notes/abc', { 'sec-fetch-dest': 'document', accept: 'text/html' }, 'POST'), false],
+		['a POST to a URL ending with /', req('https://example.test/admin/', {}, 'POST'), false],
+		['a HEAD request for HTML', req('https://example.test/notes/abc', { accept: 'text/html' }, 'HEAD'), false],
 	])('%s', (_label, request, want) => {
 		expect(respondsToFetch(request)).toBe(want);
 	});
