@@ -12,6 +12,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/elythia-network/mkq"
+
 	"github.com/elythia-network/elythia/internal/queue"
 	"github.com/elythia-network/elythia/internal/queue/driver"
 )
@@ -52,9 +54,9 @@ func TestFramedPayload_DeliverJobDataIsUnchangedThroughMkq(t *testing.T) {
 	assert.Equal(t, "u1", p.SignerUserID)
 }
 
-// **途中で切れた data の job は、今までどおり handler に渡さず、attempts を使い
-// 切るまで再試行してから failed にする** (#4274。mkq v1.5.3 の buildJob の失敗と
-// 同じ)。管理画面の一覧は、その 1 件のために全体を落とさず、中身を出さずに
+// **途中で切れた data の job は、handler に渡さず、attempts が残っていても
+// 再試行せずに failed にする** (#4407。#4274 では attempts を使い切るまで
+// 再試行していた)。管理画面の一覧は、その 1 件のために全体を落とさず、中身を出さずに
 // 大きさだけを出す (伏せる処理は payload の一番上の欄しか見ないため)。
 func TestFramedPayload_TruncatedJobDataIsNotHandled(t *testing.T) {
 	d := newDriver(t)
@@ -121,9 +123,10 @@ func TestFramedPayload_TruncatedJobDataIsNotHandled(t *testing.T) {
 	reason, err := testRedis.Client.HGet(ctx, brokenKey, "failedReason").Result()
 	require.NoError(t, err)
 	assert.Contains(t, reason, "unmarshal data")
+	assert.Contains(t, reason, mkq.ErrUnrecoverable.Error(), "the reason tells the job was not retried")
 	attempts, err := testRedis.Client.HGet(ctx, brokenKey, "atm").Result()
 	require.NoError(t, err)
-	assert.Equal(t, "2", attempts, "an unreadable job is retried until its attempts run out, as before")
+	assert.Equal(t, "1", attempts, "an unreadable job fails at once though it has attempts left")
 
 	failed, err := d.Inspector().ListFailedTasks("deliver", 1, 10)
 	require.NoError(t, err)

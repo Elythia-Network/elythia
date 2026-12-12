@@ -117,8 +117,8 @@ func (f framedPayload) MarshalJobData() ([]byte, error) {
 // ListJobs は 1 件の失敗で全体を返さず、管理画面の一覧のそのページが丸ごと
 // 読めなくなった。v1.8.0 からは ListedJob.Err に入れて一覧を返すが、Data は
 // ゼロ値になり、一覧に出すバイト数も分からない。一覧には、その 1 件を中身を
-// 出さずに載せる (unreadableJobData。task type は Job.name に落ちる)。worker は readErr で job を
-// 失敗にするので、処理の扱いは以前 (mkq の buildJob の失敗) と同じ。
+// 出さずに載せる (unreadableJobData。task type は Job.name に落ちる)。worker は
+// readErr で job を再試行せずに失敗にする (#4407)。
 func (f *framedPayload) UnmarshalJobData(data []byte) error {
 	if head, _, value, ok := driver.SplitTrailingField(data, "bodyJson"); ok {
 		// head が読めなければ data 全体も読めないので、下の json.Unmarshal に
