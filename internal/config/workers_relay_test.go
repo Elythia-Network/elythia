@@ -36,6 +36,20 @@ func TestLoad_WorkersRelay(t *testing.T) {
 		DailyLimit: 1000,
 		ViaProxy:   true,
 	}, cfg.WorkersRelay)
+
+	// preferFor は purposes の一部を選ぶ (#4413)。
+	cfg, err = Load(writeTestConfig(t, testYAML+"\nproxies:\n  - http://a.example:3128\n  - workers\n"+relayYAML+
+		"  purposes: [deliver, fetch]\n  preferFor: [deliver]\n"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"deliver", "fetch"}, cfg.WorkersRelay.Purposes)
+	assert.Equal(t, []string{"deliver"}, cfg.WorkersRelay.PreferFor)
+
+	// 重複は 1 つにまとめ、最初に出た順を保つ。
+	cfg, err = Load(writeTestConfig(t, testYAML+"\nproxies:\n  - http://a.example:3128\n  - workers\n"+relayYAML+
+		"  purposes: [fetch, deliver, fetch]\n  preferFor: [deliver, deliver]\n"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"fetch", "deliver"}, cfg.WorkersRelay.Purposes)
+	assert.Equal(t, []string{"deliver"}, cfg.WorkersRelay.PreferFor)
 }
 
 func TestLoad_WorkersRelayValidation(t *testing.T) {
@@ -59,6 +73,9 @@ func TestLoad_WorkersRelayValidation(t *testing.T) {
 		{name: "unknown purpose", yaml: proxies + relayYAML + "  purposes: [deliver, inbox]\n", wantErr: "invalid workersRelay.purposes[1]"},
 		{name: "media purpose", yaml: proxies + relayYAML + "  purposes: [media]\n", wantErr: "invalid workersRelay.purposes[0]"},
 		{name: "other purpose", yaml: proxies + relayYAML + "  purposes: [fetch, other]\n", wantErr: "invalid workersRelay.purposes[1]"},
+		{name: "preferFor outside purposes", yaml: proxies + relayYAML + "  purposes: [deliver]\n  preferFor: [deliver, fetch]\n", wantErr: `invalid workersRelay.preferFor[1]: "fetch" is not in workersRelay.purposes`},
+		{name: "preferFor outside the default purposes", yaml: proxies + relayYAML + "  preferFor: [fetch]\n", wantErr: "invalid workersRelay.preferFor[0]: \"fetch\" is not in workersRelay.purposes (default: deliver)"},
+		{name: "preferFor media", yaml: proxies + relayYAML + "  preferFor: [media]\n", wantErr: "invalid workersRelay.preferFor[0]"},
 		{name: "zero limit", yaml: proxies + relayYAML + "  dailyLimit: 0\n", wantErr: "invalid workersRelay.dailyLimit"},
 	}
 	for _, tt := range tests {
@@ -104,8 +121,34 @@ func TestLoad_WorkersRelayFromEnv(t *testing.T) {
 	assert.True(t, cfg.WorkersRelay.ViaProxy)
 }
 
+// preferFor は purposes と同じく、設定ファイルにキーがあるときだけ MK_ で
+// 上書きできる (#4413)。
+func TestLoad_WorkersRelayPreferForFromEnv(t *testing.T) {
+	const base = "\nproxies:\n  - http://a.example:3128\n  - workers\n" + relayYAML + "  purposes: [deliver, fetch]\n"
+	t.Setenv("MK_WORKERSRELAY_PREFERFOR", "deliver,fetch")
+	cfg, err := Load(writeTestConfig(t, testYAML+base+"  preferFor: [deliver]\n"))
+	require.NoError(t, err)
+	assert.Equal(t, []string{"deliver", "fetch"}, cfg.WorkersRelay.PreferFor)
+
+	cfg, err = Load(writeTestConfig(t, testYAML+base))
+	require.NoError(t, err)
+	assert.Empty(t, cfg.WorkersRelay.PreferFor, "キーが無ければ MK_ は読まない")
+}
+
 func TestConfig_OutboundRoutesOnLiteral(t *testing.T) {
 	assert.Nil(t, (&Config{}).OutboundRoutes())
 	assert.Equal(t, []string{"http://a.example"}, (&Config{Proxy: "http://a.example"}).OutboundRoutes())
 	assert.False(t, (&Config{Proxy: "http://a.example"}).UsesWorkersRelay())
+}
+
+// purposes を書いていないときだけ、preferFor のエラーに既定値を添える。
+func TestLoad_WorkersRelayPreferForErrorHint(t *testing.T) {
+	const proxies = "\nproxies:\n  - http://a.example:3128\n  - workers\n"
+	_, err := Load(writeTestConfig(t, testYAML+proxies+relayYAML+"  purposes: [deliver]\n  preferFor: [fetch]\n"))
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), "default", "書いた purposes と比べたときは既定値を添えない")
+
+	_, err = Load(writeTestConfig(t, testYAML+proxies+relayYAML+"  preferFor: [fetch]\n"))
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "(default: deliver)")
 }

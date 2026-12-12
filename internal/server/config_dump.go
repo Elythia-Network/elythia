@@ -77,7 +77,7 @@ func redactURLUserinfo(raw string) string {
 }
 
 // redactURLList renders the proxies list with redactURLUserinfo applied to
-// each entry, in the order they are tried.
+// each entry, in the order of the config.
 func redactURLList(raw []string) string {
 	if len(raw) == 0 {
 		return unsetPlaceholder
@@ -140,6 +140,8 @@ func BuildConfigDump(cfg *config.Config, role config.ProcessRole) ConfigDump {
 		}
 		add(&d.Settings, "workersRelay.secrets", strings.Join(secrets, ", "), "")
 		add(&d.Settings, "workersRelay.purposes", strings.Join(cfg.WorkersRelay.Purposes, ", "), "")
+		add(&d.Settings, "workersRelay.preferFor", orUnset(strings.Join(cfg.WorkersRelay.PreferFor, ", ")),
+			"挙げた用途は中継を先に使う。ほかは proxies の並びのとおり (#4413)")
 		add(&d.Settings, "workersRelay.dailyLimit", fmt.Sprintf("%d", cfg.WorkersRelay.DailyLimit), "")
 		add(&d.Settings, "workersRelay.viaProxy", fmt.Sprintf("%t", cfg.WorkersRelay.ViaProxy), "")
 	}

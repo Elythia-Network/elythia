@@ -252,8 +252,10 @@ type RouteStatus struct {
 	Disabled bool
 }
 
-// Status returns the state of the routes in the order they are tried. relay
-// is the relay Worker of the routes, or nil when it could not be built.
+// Status returns the state of the routes in the order of the routes (the
+// order they are tried, except that the purposes the relay prefers try it
+// first). relay is the relay Worker of the routes, or nil when it could not
+// be built.
 func (r *Routes) Status(relay *WorkersRelay) []RouteStatus {
 	proxies := r.pool.status()
 	out := make([]RouteStatus, 0, len(proxies)+1)

@@ -33,9 +33,10 @@ func secretBearingConfig() *config.Config {
 		Proxies:           []string{"http://user:LEAK-proxies-pass@a.internal:3128", "socks5://LEAK-proxies-user@b.internal:1080", config.RelayRouteName},
 		ProxySMTP:         "http://user:LEAK-smtp-pass@smtp-proxy.internal:3128",
 		WorkersRelay: config.WorkersRelayOptions{
-			Endpoint: "https://relay.internal",
-			Secrets:  []string{"LEAK-relay-secret-1", "LEAK-relay-secret-2"},
-			Purposes: []string{"deliver"},
+			Endpoint:  "https://relay.internal",
+			Secrets:   []string{"LEAK-relay-secret-1", "LEAK-relay-secret-2"},
+			Purposes:  []string{"deliver", "fetch"},
+			PreferFor: []string{"deliver"},
 		},
 	}
 }
@@ -418,6 +419,9 @@ func TestBuildConfigDump_WorkersRelay(t *testing.T) {
 	assert.Contains(t, rendered, "workersRelay.endpoint")
 	assert.Contains(t, rendered, "https://relay.internal")
 	assert.Contains(t, rendered, redactedPlaceholder+", "+redactedPlaceholder)
+	assert.Contains(t, rendered, "workersRelay.purposes")
+	assert.Contains(t, rendered, "deliver, fetch")
+	assert.Regexp(t, `workersRelay\.preferFor\s+deliver\b`, rendered)
 
 	bare := &config.Config{URL: "https://example.com", Port: 3000}
 	assert.NotContains(t, RenderConfigDump(BuildConfigDump(bare, config.RoleBoth)), "workersRelay")

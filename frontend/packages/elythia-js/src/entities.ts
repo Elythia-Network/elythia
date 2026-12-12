@@ -666,7 +666,7 @@ export type OutboundRoute = {
 	disabled: boolean;
 };
 
-/** The routes of one running process, in the order they are tried. */
+/** The routes of one running process, in the order of `proxies` (the purposes of `relay.preferFor` try the relay Worker first). */
 export type OutboundProcess = {
 	/** host/pid of the process. */
 	id: string;
@@ -705,6 +705,10 @@ export type OutboundStatus = {
 		dailyLimit: number;
 		/** Requests sent to the relay Worker today (UTC), every process together. */
 		todayCount: number;
+		/** The purposes whose requests may use the relay Worker (`workersRelay.purposes`). Empty when it is not configured. */
+		purposes: ('deliver' | 'fetch')[];
+		/** The purposes that try the relay Worker before every forward proxy (`workersRelay.preferFor`, #4413). */
+		preferFor: ('deliver' | 'fetch')[];
 	};
 	/** The processes that reported their routes in the last minute. */
 	processes: OutboundProcess[];

@@ -273,13 +273,7 @@ func (s *Server) wireAdmin(d adminDeps) (*apiadmin.Handler, *emojiapplication.Se
 	// 外向きの通信の経路の状態と件数 (#4358)。Redis が無ければ配線しない
 	// (admin/outbound/status は 500)。
 	if s.redis != nil && s.redis.Default != nil {
-		adminHandler.SetOutboundMonitor(&outboundMonitor{
-			rdb:        s.redis.Default,
-			prefix:     s.config.Redis.KeyPrefix(),
-			relay:      s.outboundRelay() != nil,
-			dailyLimit: s.config.WorkersRelay.DailyLimit,
-			now:        time.Now,
-		})
+		adminHandler.SetOutboundMonitor(s.newOutboundMonitor())
 	}
 	adminHandler.SetIPLookupLogRepo(ipLookupLogRepo)
 	// ドライブ使用量の集計 (#3053)。**この行を落とすと admin/drive/usage が

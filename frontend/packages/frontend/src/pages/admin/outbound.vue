@@ -24,6 +24,13 @@ SPDX-License-Identifier: AGPL-3.0-only
 					<div v-if="!status.relay.configured" :class="$style.caption">{{ i18n.ts._outbound.relayNotConfigured }}</div>
 					<div v-else class="_gaps_s">
 						<div>{{ i18n.tsx._outbound.relayTodayCount({ count: number(status.relay.todayCount), limit: number(status.relay.dailyLimit) }) }}</div>
+						<div v-if="status.relay.purposes.length > 0" data-testid="outbound-relay-purposes">
+							<div :class="$style.sub">{{ i18n.ts._outbound.relayPurposes }}</div>
+							<div v-for="pu in status.relay.purposes" :key="pu" :class="$style.row" data-testid="outbound-relay-purpose">
+								<span :class="$style.name">{{ purposeLabel(pu) }}</span>
+								<span>{{ status.relay.preferFor.includes(pu) ? i18n.ts._outbound.relayPreferred : i18n.ts._outbound.relayInOrder }}</span>
+							</div>
+						</div>
 						<div class="_buttons">
 							<MkButton v-if="status.relay.disabled" primary :disabled="busy" data-testid="outbound-relay-enable" @click="setRelayDisabled(false)"><i class="ti ti-player-play"></i> {{ i18n.ts._outbound.relayEnable }}</MkButton>
 							<MkButton v-else danger :disabled="busy" data-testid="outbound-relay-disable" @click="setRelayDisabled(true)"><i class="ti ti-player-pause"></i> {{ i18n.ts._outbound.relayDisable }}</MkButton>

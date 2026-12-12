@@ -173,3 +173,62 @@ func TestOutboundRoutes_FallsBackToProxiesOnBadConfig(t *testing.T) {
 	assert.Nil(t, s.outboundRoutes(), "プロキシの無い並び")
 	assert.Nil(t, s.outboundRelay())
 }
+
+// preferFor に挙げた用途 (配送) はプロキシが動いていても中継を先に使い、挙げて
+// いない用途 (取得) は proxies の並びのとおりプロキシを先に使う (#4413)。
+func TestOutboundClients_PreferForPerPurpose(t *testing.T) {
+	var workerHits atomic.Int32
+	worker := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		workerHits.Add(1)
+		_, _ = io.Copy(io.Discard, r.Body)
+		w.Header().Set(safehttp.RelayHeaderOK, "ok")
+		w.WriteHeader(http.StatusAccepted)
+	}))
+	t.Cleanup(worker.Close)
+	// 動いているプロキシ: CONNECT を受けたことだけ数えて断る。
+	var proxyHits atomic.Int32
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		proxyHits.Add(1)
+		w.WriteHeader(http.StatusForbidden)
+	}))
+	t.Cleanup(proxy.Close)
+
+	s := &Server{
+		config: &config.Config{
+			AllowedPrivateNetworks: []string{"127.0.0.1/32"},
+			Proxies:                []string{proxy.URL, config.RelayRouteName},
+			WorkersRelay: config.WorkersRelayOptions{
+				Endpoint:   worker.URL,
+				Secrets:    []string{"secret"},
+				Purposes:   []string{"deliver", "fetch"},
+				PreferFor:  []string{"deliver"},
+				DailyLimit: 10,
+			},
+		},
+		outboundLookup: func(_ context.Context, host string) ([]net.IPAddr, error) {
+			if ip := net.ParseIP(host); ip != nil {
+				return []net.IPAddr{{IP: ip}}, nil
+			}
+			if host == "remote.example" {
+				return []net.IPAddr{{IP: net.ParseIP("93.184.215.14")}}, nil
+			}
+			return nil, &net.DNSError{Err: "no such host", Name: host, IsNotFound: true}
+		},
+	}
+	t.Cleanup(func() { s.outboundTransport().CloseIdleConnections() })
+
+	resp, err := s.outboundClient(safehttp.PurposeDeliver, 5*time.Second).Post("https://remote.example/inbox", "application/activity+json", strings.NewReader(`{}`))
+	require.NoError(t, err)
+	drain(t, resp, nil)
+	assert.Equal(t, http.StatusAccepted, resp.StatusCode)
+	assert.Equal(t, int32(1), workerHits.Load(), "配送は中継を先に使う")
+	assert.Equal(t, int32(0), proxyHits.Load())
+
+	resp, err = s.outboundClient(safehttp.PurposeFetch, 5*time.Second).Get("https://remote.example/note")
+	if err == nil {
+		_ = resp.Body.Close()
+	}
+	require.Error(t, err, "プロキシが CONNECT を断る")
+	assert.Equal(t, int32(1), proxyHits.Load(), "取得はプロキシを先に使う")
+	assert.Equal(t, int32(1), workerHits.Load())
+}

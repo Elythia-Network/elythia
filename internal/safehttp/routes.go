@@ -62,12 +62,13 @@ const (
 
 // choose returns the first route in order that att has not given up on and
 // that is usable now, claiming its retry when it is due. A chosen proxy is
-// pinned to att. relayOK is false when the relay is not to be used for this
-// request.
-func (r *Routes) choose(att *proxyAttempt, relay *WorkersRelay, relayOK bool) route {
+// pinned to att. relayAt is the position of the relay for this request
+// (r.relayAt, or 0 when its purpose prefers the relay). relayOK is false when
+// the relay is not to be used for this request.
+func (r *Routes) choose(att *proxyAttempt, relay *WorkersRelay, relayAt int, relayOK bool) route {
 	n := len(r.pool.endpoints)
 	for i := 0; i <= n; i++ {
-		if i == r.relayAt && relayOK && relay.usable(att) {
+		if i == relayAt && relayOK && relay.usable(att) {
 			return routeRelay
 		}
 		if i < n && r.pool.claimAt(att, i) {
@@ -84,9 +85,11 @@ func (r *Routes) choose(att *proxyAttempt, relay *WorkersRelay, relayOK bool) ro
 //
 // A request goes through the relay only when the relay accepts it (purpose,
 // https, method, host; see WorkersRelay) and no proxy before the relay is
-// usable. It is sent again only after a failure that did not reach the
-// destination: a failed connection to a proxy (as ProxyFailover), or a
-// failure of the relay that the relay reports as not delivered. When no route
+// usable. For the purposes the relay prefers (WorkersRelayConfig.PreferFor),
+// the relay comes before every proxy. A request is sent again only after a
+// failure that did not reach the destination: a failed connection to a proxy
+// (as ProxyFailover), or a failure of the relay that the relay reports as not
+// delivered. When no route
 // is usable, the first attempt goes through the transport, which picks a down
 // proxy as without the relay; it never connects directly.
 //
@@ -130,11 +133,18 @@ func (f *routeFailover) RoundTrip(req *http.Request) (*http.Response, error) {
 	att := newProxyAttempt()
 	ctx := context.WithValue(req.Context(), proxyAttemptKey{}, att)
 	relayOK := f.relay.eligible(req)
+	relayAt := f.routes.relayAt
+	if f.relay.preferred(req) {
+		// 用途ごとに中継を先頭へ繰り上げる (#4413)。繰り上げるのは中継の位置
+		// だけで、プロキシ同士の並びは変えない。中継が使えなければ、残りは
+		// proxies の並びのとおりに試す。
+		relayAt = 0
+	}
 	r := req.WithContext(ctx)
 	var lastResp *http.Response
 	var lastErr error
 	for first := true; ; first = false {
-		switch f.routes.choose(att, f.relay, relayOK) {
+		switch f.routes.choose(att, f.relay, relayAt, relayOK) {
 		case routeRelay:
 			relayOK = false
 			traceRoute(r.Context(), RelayRouteName)

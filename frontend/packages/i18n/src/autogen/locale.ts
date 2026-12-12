@@ -17792,11 +17792,23 @@ export interface Locale extends ILocale {
          */
         "relayNotConfigured": string;
         /**
+         * 中継Workerを使う用途
+         */
+        "relayPurposes": string;
+        /**
+         * 中継Workerを先に使う
+         */
+        "relayPreferred": string;
+        /**
+         * proxiesの並びのとおりに使う
+         */
+        "relayInOrder": string;
+        /**
          * 経路の状態
          */
         "routes": string;
         /**
-         * プロセスごとに、試す順に並べています。各プロセスが15秒ごとに書き込んだ状態です。
+         * プロセスごとに、設定ファイルのproxiesの並びで表示しています。中継Workerを先に使う用途では、中継Workerを先頭にして試します。各プロセスが15秒ごとに書き込んだ状態です。
          */
         "routesCaption": string;
         /**
