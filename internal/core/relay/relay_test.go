@@ -387,6 +387,18 @@ func TestIsRelayActor(t *testing.T) {
 		assert.True(t, svc.IsRelayActor(&model.User{ID: "u4", Inbox: &other, SharedInbox: &shared}),
 			"actor.SharedInbox が登録済み relay の Inbox と一致 → true")
 	})
+
+	// 本家 2026.12.0 の isRelayActor と同じく、ホスト名の大文字小文字と既定の
+	// ポートの違いは同じ inbox として扱う (#18241)。パスの違いは別の inbox。
+	t.Run("actor_inbox_spelled_differently", func(t *testing.T) {
+		inbox := "https://Relay.Example:443/inbox"
+		assert.True(t, svc.IsRelayActor(&model.User{ID: "u5", Inbox: &inbox}))
+		shared := "https://RELAY.example/inbox"
+		other := "https://relay.example/users/relay/inbox"
+		assert.True(t, svc.IsRelayActor(&model.User{ID: "u6", Inbox: &other, SharedInbox: &shared}))
+		path := "https://relay.example/Inbox"
+		assert.False(t, svc.IsRelayActor(&model.User{ID: "u7", Inbox: &path}))
+	})
 }
 
 // RelayIDOf はどのリレーかを返す (#3059)。inbox と sharedInbox のどちらで一致しても、

@@ -18,6 +18,7 @@ import (
 	corereaction "github.com/elythia-network/elythia/internal/core/reaction"
 	corereversi "github.com/elythia-network/elythia/internal/core/reversi"
 	"github.com/elythia-network/elythia/internal/misc/id"
+	"github.com/elythia-network/elythia/internal/misc/idnhost"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/queue"
 	"github.com/elythia-network/elythia/internal/repository"
@@ -46,7 +47,7 @@ type RelayStatusMarker interface {
 	//
 	// status を書き換える前に「送信元 actor がその relay 自身か」を確かめる
 	// ために要る。行が持っている identity は inbox URI だけなので、actor の
-	// inbox / sharedInbox との完全一致 (relayActorInboxMatches) で突き合わせる。
+	// inbox / sharedInbox との一致 (relayActorInboxMatches) で突き合わせる。
 	FindByID(ctx context.Context, id string) (*model.Relay, error)
 }
 
@@ -1062,7 +1063,7 @@ func matchFollowRelayID(uri, localBaseURL string) string {
 // port は host の一部として扱う (別 authority を同一視しない安全側)。
 //
 // これは前段の安価な絞り込みで、本判定は relayActorInboxMatches (本家と同じ
-// inbox / sharedInbox の完全一致)。host だけだと、relay と同じ host に別 actor
+// inbox / sharedInbox の一致)。host だけだと、relay と同じ host に別 actor
 // を立てられる相手 (マルチテナントな relay サーバー) が status を動かせる。
 func relayActorOwnsRelay(actorURI string, rel *model.Relay) bool {
 	if rel == nil || rel.Inbox == "" || actorURI == "" {
@@ -1080,22 +1081,22 @@ func relayActorOwnsRelay(actorURI string, rel *model.Relay) bool {
 }
 
 // relayActorInboxMatches reports whether the actor's inbox or sharedInbox is
-// exactly the inbox registered for the relay.
+// the inbox registered for the relay, compared as idnhost.SameURL does.
 //
-// 本家 2026.10.0 RelayService.updateRequestingRelayStatus の
-// `actor.inbox === relay.inbox || actor.sharedInbox === relay.inbox` と同じ
-// 完全一致にする。actor の inbox / sharedInbox は取り込み時に actor の host へ
+// 本家 2026.12.0 RelayService.updateRequestingRelayStatus の `isSameInboxUrl`
+// (#18241) と同じく、ホスト名の大文字小文字・既定のポート・空のパスの違いは
+// 同じ inbox として扱う。パスの違い (末尾のスラッシュなど) は本家と同じく別の
+// inbox のまま。actor の inbox / sharedInbox は取り込み時に actor の host へ
 // 縛られている (resolver の validateActor 相当) ので、他 host の actor が relay
-// の inbox を名乗ることはできない。末尾スラッシュなどの表記揺れで一致しない
-// relay は本家でも requesting のまま止まるので、互換の範囲では緩めない。
+// の inbox を名乗ることはできない。
 func relayActorInboxMatches(actor *model.User, rel *model.Relay) bool {
 	if actor == nil || rel == nil || rel.Inbox == "" {
 		return false
 	}
-	if actor.Inbox != nil && *actor.Inbox == rel.Inbox {
+	if actor.Inbox != nil && idnhost.SameURL(*actor.Inbox, rel.Inbox) {
 		return true
 	}
-	return actor.SharedInbox != nil && *actor.SharedInbox == rel.Inbox
+	return actor.SharedInbox != nil && idnhost.SameURL(*actor.SharedInbox, rel.Inbox)
 }
 
 // relayStatusChangeAllowed reports whether the actor that signed an inbound
