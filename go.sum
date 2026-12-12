@@ -110,6 +110,8 @@ github.com/elythia-network/mkq v1.6.0 h1:qQnffvgyYrS5F9QNRQDo6hO2Bot9t/+jKDEfT8B
 github.com/elythia-network/mkq v1.6.0/go.mod h1:CEZlPZ6ENTnR/W6X4tGv4P+lMgKcssC10VQ0Hn/WvfI=
 github.com/elythia-network/mkq v1.7.0 h1:wb+JRRFfxOLy6BvDX0sq7r2DEPB0W3kj2n+a/huA2KI=
 github.com/elythia-network/mkq v1.7.0/go.mod h1:HGMJ8pONVkZ1LlgPNpbVQ/wS1h+NjW254KLaqpyCDU0=
+github.com/elythia-network/mkq v1.8.0 h1:QkDL1jZK/qnuVDN5fFe7wsmqDZAsf/g1D3S/MOdaIgI=
+github.com/elythia-network/mkq v1.8.0/go.mod h1:T6i/IBEhOcIUp+eDQ8DRSQP8MFDT9iPgAmsj0FnbHO8=
 github.com/felixge/httpsnoop v1.0.4 h1:NFTV2Zj1bL4mc9sqWACXbQFVBBg2W3GPvqp8/ESS2Wg=
 github.com/felixge/httpsnoop v1.0.4/go.mod h1:m8KPJKqk1gH5J9DgRY2ASl2lWCfGKXixSwevea8zH2U=
 github.com/forPelevin/gomoji v1.4.1 h1:7U+Bl8o6RV/dOQz7coQFWj/jX6Ram6/cWFOuFDEPEUo=
