@@ -58,3 +58,35 @@ func TestRecordClientIP_SkipsInternalCalls(t *testing.T) {
 	require.Equal(t, []string{"u1@127.0.0.1"}, run(false),
 		"通常のリクエストは従来どおり記録すること")
 }
+
+// 印に載せた呼び出し元の名前 (#4398)。名前の無い印は内部呼び出しではあるが、
+// どのプラグインとしても見えない。
+func TestInternalCaller(t *testing.T) {
+	t.Parallel()
+
+	req := httptest.NewRequest(http.MethodPost, "/api/plugin/b/who", nil)
+	name, ok := InternalCaller(req.Context())
+	require.False(t, ok, "素のリクエストには呼び出し元が無い")
+	require.Empty(t, name)
+
+	host := MarkInternalCall(req)
+	require.True(t, IsInternalCall(host.Context()))
+	_, ok = InternalCaller(host.Context())
+	require.False(t, ok, "本体からの呼び出しには呼び出し元が無い")
+
+	fromA := MarkInternalCallFrom(req, "a")
+	require.True(t, IsInternalCall(fromA.Context()), "名前付きの印も内部呼び出しであること")
+	name, ok = InternalCaller(fromA.Context())
+	require.True(t, ok)
+	require.Equal(t, "a", name)
+
+	// 前の印は上書きされること。
+	name, ok = InternalCaller(MarkInternalCallFrom(fromA, "b").Context())
+	require.True(t, ok)
+	require.Equal(t, "b", name)
+	_, ok = InternalCaller(MarkInternalCall(fromA).Context())
+	require.False(t, ok, "本体の印で上書きしたら、前のプラグインの名前は残らない")
+
+	_, ok = InternalCaller(nil) //nolint:staticcheck // SA1012: nil Context を渡す挙動そのものを固定している
+	require.False(t, ok)
+}

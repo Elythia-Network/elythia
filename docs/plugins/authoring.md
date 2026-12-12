@@ -197,6 +197,46 @@ upstream が `kind` を宣言しない資格情報必須エンドポイントで
 
 非 2xx は `*plugin.APIError` になる。本文が入っているので Misskey のエラーコードで分岐できる。
 
+### 呼び出し元のプラグインを確かめる
+
+`ctx.API()`は、他のプラグインのルート(`plugin/<名前>/...`)も呼べる。呼ばれた側は
+`plugin.InternalCaller(req)`で、呼び出し元のプラグインの名前を確かめられる(#4398)。
+プラグインの間でだけ使わせたいルートは、これで守る。**`Call`はPOSTで送るので、そのルートは
+`r.POST`で登録する。** `r.GET`で登録すると、プロセス内からは届かない。
+
+```go
+caller, ok := plugin.InternalCaller(req)
+if !ok || caller != "allowed-plugin" {
+	return nil, plugin.Errorf(http.StatusForbidden, "not allowed")
+}
+```
+
+- **ブラウザなど外部から来たリクエストでは、必ず`ok`が`false`になる。** 名前は本体が
+  プロセス内の呼び出しにだけ付けるもので、ヘッダーなどで名乗ることはできない。本体自身の
+  プロセス内の呼び出しも`ok`は`false`になる
+- **同じプロセスで動くプラグイン同士を隔離するものではない。** 協調する同梱のプラグインの
+  間で、呼び出し元を見分けるためのもの
+- **名前は、直前に呼んだプラグインのもの。** Bが、Aから受けたリクエストの`req.Context()`の
+  ままCを呼んでも、Cから見える呼び出し元はBになる
+- **名前は利用者の認可の代わりにならない。** `AsUser`で呼ばれたときは`req.UserID()`も
+  入っているので、利用者についての判定は別に行う
+- **`Anonymous()`での呼び出しは、レート制限が事実上かからない。** 利用者がいないうえ、
+  プロセス内の呼び出しはIPごとの制限からも外れるため。他のプラグインに枠を貸すルートは、
+  呼び出し元の名前ごとに自前の上限を持つこと
+- **呼び先のルートが無くても、エラーにならないことがある。** queueの役割だけのプロセスには
+  プラグインのルートが無く、呼び先のプラグインが無効・未導入のときも同じになる。そこへのPOSTは
+  本体のAPIのcatchallに落ち、エラーではなく`200 {}`が返る(GET以外の未登録エンドポイントと
+  同じ扱い)。呼ばれる側は必ずフィールドを持つ応答(例: `{"ok":true}`)を返し、呼ぶ側は
+  そのフィールドを確かめる。`{}`は届かなかったものとして扱うこと
+
+テストでは、`plugintest.Request`の`InternalCaller`に呼び出し元の名前を入れる。
+
+```go
+routes := plugintest.New(t).Routes(def)
+_, err := routes.Call(t, "POST /lend", plugintest.Request{InternalCaller: "allowed-plugin"})
+require.NoError(t, err)
+```
+
 ### ロールの付与を確認する
 
 利用者に特定のロールが**手動で付与されているか**を、メンバー一覧を走査せずに 1 回で確認できる。条件つきロールは対象外（後述）。
@@ -1723,6 +1763,12 @@ func BindStrict(Request, any) error
 type CheckedRolePolicyRequest interface
   Request
   CheckedRolePolicies(...string) (map[string]any, error)
+
+type InternalCallerRequest interface
+  Request
+  InternalCaller() (string, bool)
+
+func InternalCaller(Request) (string, bool)
 
 type Storage interface
   DB() *sql.DB

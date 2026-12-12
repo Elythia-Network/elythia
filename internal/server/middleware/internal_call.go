@@ -8,6 +8,12 @@ import (
 // internalCallKey marks a request that did not arrive over the network.
 type internalCallKey struct{}
 
+// internalCall is the value stored under internalCallKey.
+type internalCall struct {
+	// caller はプロセス内から呼んだプラグインの名前。本体からの呼び出しでは空。
+	caller string
+}
+
 // MarkInternalCall returns a request tagged as originating inside the process.
 //
 // **プラグインの in-process API 呼び出しで使う。** `pluginCaller.Call` は
@@ -23,7 +29,17 @@ type internalCallKey struct{}
 //
 // という 2 つの副作用が出る。印を付けて両方から外す。
 func MarkInternalCall(req *http.Request) *http.Request {
-	return req.WithContext(context.WithValue(req.Context(), internalCallKey{}, true))
+	return MarkInternalCallFrom(req, "")
+}
+
+// MarkInternalCallFrom is MarkInternalCall that also records the name of the
+// plugin making the call. An empty caller means the call came from the host.
+//
+// **前の印は必ず上書きする (#4398)。** プラグインBが、Aから受けたリクエストの
+// context のままCを呼ぶと、context にはAの印が残っている。上書きしないと、
+// CからはBではなくAが呼んだように見える。
+func MarkInternalCallFrom(req *http.Request, caller string) *http.Request {
+	return req.WithContext(context.WithValue(req.Context(), internalCallKey{}, internalCall{caller: caller}))
 }
 
 // IsInternalCall reports whether ctx belongs to an in-process API call.
@@ -31,6 +47,24 @@ func IsInternalCall(ctx context.Context) bool {
 	if ctx == nil {
 		return false
 	}
-	v, _ := ctx.Value(internalCallKey{}).(bool)
-	return v
+	_, ok := ctx.Value(internalCallKey{}).(internalCall)
+	return ok
+}
+
+// InternalCaller returns the name of the plugin that made the in-process call
+// ctx belongs to. ok is false for requests from the network and for in-process
+// calls made by the host itself.
+//
+// **印の型はこのパッケージの外から作れない。** プラグインは別の module なので
+// `internal/` を import できず、外から来たリクエストはヘッダーなどでこの値を
+// 名乗れない。
+func InternalCaller(ctx context.Context) (name string, ok bool) {
+	if ctx == nil {
+		return "", false
+	}
+	v, _ := ctx.Value(internalCallKey{}).(internalCall)
+	if v.caller == "" {
+		return "", false
+	}
+	return v.caller, true
 }

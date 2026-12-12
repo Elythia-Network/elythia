@@ -613,3 +613,27 @@ func TestHarness_WithHTTPClient(t *testing.T) {
 	defer res.Body.Close() //nolint:errcheck // テスト
 	assert.Equal(t, http.StatusOK, res.StatusCode)
 }
+
+// Request.InternalCaller が plugin.InternalCaller にそのまま届くこと (#4398)。
+func TestRequest_InternalCaller(t *testing.T) {
+	type reply struct {
+		Name string
+		OK   bool
+	}
+	def := plugin.Definition{Routes: func(_ plugin.Context, router plugin.Router) error {
+		router.POST("/who", func(req plugin.Request) (any, error) {
+			name, ok := plugin.InternalCaller(req)
+			return reply{Name: name, OK: ok}, nil
+		})
+		return nil
+	}}
+	h := plugintest.New(t).Routes(def)
+
+	got, err := h.Call(t, "POST /who", plugintest.Request{InternalCaller: "a"})
+	require.NoError(t, err)
+	assert.Equal(t, reply{Name: "a", OK: true}, got)
+
+	got, err = h.Call(t, "POST /who", plugintest.Request{})
+	require.NoError(t, err)
+	assert.Equal(t, reply{}, got, "空なら外部からのリクエストとして扱う")
+}
