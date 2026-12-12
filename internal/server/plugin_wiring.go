@@ -92,7 +92,9 @@ func (s *Server) setupPlugins(api *echo.Group, plugins []plugin.Definition, open
 				slog.String("plugin", def.Name),
 				slog.String("pluginVersion", def.Version),
 			),
-			api:    &pluginAPI{echo: s.echo, userRepo: s.userRepo, host: requestHostFor(s.config.URL)},
+			// **名前はここで固定する (#4398)。** 呼ばれたルートは、この名前で
+			// 呼び出し元のプラグインを確かめる。
+			api:    &pluginAPI{echo: s.echo, userRepo: s.userRepo, host: requestHostFor(s.config.URL), name: def.Name},
 			config: pluginConfig(settings),
 			// **名前はここで固定する (#3468)。** 他のプラグインのアカウントを
 			// 操作できないようにする。
@@ -991,6 +993,14 @@ func (r *pluginRequest) CheckedRolePolicies(keys ...string) (map[string]any, err
 
 var _ plugin.CheckedRolePolicyRequest = (*pluginRequest)(nil)
 
+// InternalCaller returns the name of the plugin that called this route
+// in-process. ok is false for requests from the network.
+func (r *pluginRequest) InternalCaller() (string, bool) {
+	return middleware.InternalCaller(r.Context())
+}
+
+var _ plugin.InternalCallerRequest = (*pluginRequest)(nil)
+
 func projectCheckedRolePolicies(policies map[string]any, keys ...string) map[string]any {
 	projected := make(map[string]any, len(keys))
 	for _, key := range keys {
@@ -1007,6 +1017,8 @@ type pluginAPI struct {
 	echo     *echo.Echo
 	userRepo repository.UserRepository
 	host     string
+	// name は呼び出し元のプラグインの名前。本体が使う口では空。
+	name string
 }
 
 func (a *pluginAPI) Anonymous() plugin.Caller {
@@ -1062,7 +1074,8 @@ func (c *pluginCaller) Call(ctx context.Context, endpoint string, params any) (j
 	// **ただしこの IP は実在しない。** そのままだと利用者の `user_ip` に
 	// `127.0.0.1` が入って関連アカウント検索の材料が汚れ、レート制限の
 	// IP バケットも全利用者で共有される。印を付けて両方から外す。
-	req = middleware.MarkInternalCall(req)
+	// 印には呼び出し元のプラグインの名前も載せる (#4398)。
+	req = middleware.MarkInternalCallFrom(req, c.api.name)
 
 	if c.userID != "" {
 		token, err := c.nativeToken()

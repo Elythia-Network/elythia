@@ -133,6 +133,38 @@ type CheckedRolePolicyRequest interface {
 	CheckedRolePolicies(keys ...string) (map[string]any, error)
 }
 
+// InternalCallerRequest is an optional request extension that reports which
+// plugin called the route in-process through [API]. Use [InternalCaller]
+// rather than asserting it directly.
+type InternalCallerRequest interface {
+	Request
+	InternalCaller() (name string, ok bool)
+}
+
+// InternalCaller returns the name of the plugin that called req's route
+// in-process through [API]. ok is false for requests from the network, for
+// in-process calls made by the host itself, and when the host does not support
+// the extension.
+//
+// The name cannot be forged by an external request. It tells cooperating
+// plugins apart; it does not isolate plugins running in the same process. It
+// identifies the calling plugin only; a call made with [API.AsUser] still carries that user's
+// identity, which must be authorized separately.
+//
+// 外部から来たリクエストでは必ず ok=false になる。名前は「どのプラグインが
+// 呼んだか」だけを表し、利用者の認可の代わりにはならない。
+func InternalCaller(req Request) (name string, ok bool) {
+	r, ok := req.(InternalCallerRequest)
+	if !ok {
+		return "", false
+	}
+	name, ok = r.InternalCaller()
+	if !ok || name == "" {
+		return "", false
+	}
+	return name, true
+}
+
 // StatusError lets a handler choose the HTTP status of an error response.
 // Plain errors become 500 with a generic message.
 type StatusError struct {

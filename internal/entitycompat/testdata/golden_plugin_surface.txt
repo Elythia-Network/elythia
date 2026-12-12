@@ -37,6 +37,7 @@ plugin/plugintest:   field Request.Body string
 plugin/plugintest:   field Request.CheckedRolePolicies map[string]any
 plugin/plugintest:   field Request.CheckedRolePolicyError error
 plugin/plugintest:   field Request.Ctx context.Context
+plugin/plugintest:   field Request.InternalCaller string
 plugin/plugintest:   field Request.Moderator bool
 plugin/plugintest:   field Request.Params map[string]string
 plugin/plugintest:   field Request.Query map[string]string
@@ -190,6 +191,7 @@ plugin:   method Context.Secrets() Secrets
 plugin:   method Context.Storage() Storage
 plugin:   method EffectivePolicyInvalidator.InvalidateRole(context.Context, string) error
 plugin:   method EffectivePolicyInvalidator.InvalidateUser(context.Context, string) error
+plugin:   method InternalCallerRequest.InternalCaller() (string, bool)
 plugin:   method Jobs.Handle(string, JobHandler)
 plugin:   method Jobs.Schedule(string, string, any)
 plugin:   method Notifications.Handle(NotificationHandler)
@@ -242,6 +244,7 @@ plugin: func BindStrict(Request, any) error
 plugin: func ErrNotFound(string, ...any) *StatusError
 plugin: func Errorf(int, string, ...any) *StatusError
 plugin: func ExtractStatusError(error) (*StatusError, string)
+plugin: func InternalCaller(Request) (string, bool)
 plugin: func NewCodedStatusError(int, string, string) error
 plugin: func NoRetry(error) error
 plugin: func Register(Definition)
@@ -276,6 +279,7 @@ plugin: type EnqueueOption func
 plugin: type EnqueueOptions struct
 plugin: type Handler func
 plugin: type Image struct
+plugin: type InternalCallerRequest interface
 plugin: type JobHandler func
 plugin: type Jobs interface
 plugin: type Migration struct
