@@ -94,6 +94,18 @@ test.describe('admin: the Elythia endpoints that read answer as declared', () =>
     expect(((await both.json()) as { error: { code: string } }).error.code).toBe('BOTH_HOST_AND_IP');
   });
 
+  // 連合の失敗の記録 (#4419)。受信・送信の失敗が 1 分ごとにまとめて書かれるので、ほかの spec の
+  // 配送で増え減りする。絞らない形と絞る形を、宣言で照合する
+  test('the failures of the federation', async ({ request }) => {
+    const { token } = rootFixture();
+    await callWithRows(request, 'admin/federation/errors', { i: token });
+    await callWithRows(request, 'admin/federation/errors', { i: token, host: HOST, direction: 'outbound', reason: 'server_error', limit: 5, untilId: null });
+    // 知らない相手の @user@host は、空の一覧にせず専用のエラーで断る
+    const unknown = await callApi(request, 'admin/federation/errors', { i: token, actor: `@nobody@${HOST}` });
+    expect(unknown.status()).toBe(400);
+    expect(((await unknown.json()) as { error: { code: string } }).error.code).toBe('NO_SUCH_ACTOR');
+  });
+
   // 定期処理の一覧と最後の実行 (#3050)。このスタックは spec の準備で Redis を FLUSHDB するので、
   // cron の一覧 (と mkq の cron の登録) が消えて空のことが多い。宣言との照合だけを見る
   test('the periodic jobs', async ({ request }) => {

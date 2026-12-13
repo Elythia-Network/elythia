@@ -31,3 +31,19 @@ func TestFederationErrorRetentionIsWired(t *testing.T) {
 		"cleanGenericProcessor.SetFederationErrorPruner(repository.NewFederationErrorRepository(s.db))",
 		"連合の失敗の記録が永久に残る (#4419)")
 }
+
+// 照会の読み出し元が配線されていること (#4419)。無いと admin/federation/errors が 500。
+func TestFederationErrorReaderIsWired(t *testing.T) {
+	assertWired(t, serverPkg,
+		"adminHandler.SetFederationErrorReader(repository.NewFederationErrorRepository(s.db))",
+		"admin/federation/errors が 500 を返し、連合の失敗を管理画面で見られなくなる (#4419)")
+}
+
+// 連合の失敗の照会はモデレーター以上 (#4419)。
+func TestFederationErrorRouteIsModeratorOnly(t *testing.T) {
+	assertRouteRegisteredBy(t, "routes_admin.go", "registerAdminRoutes",
+		`api.POST("/admin/federation/errors", adminHandler.FederationErrors, `+
+			`middleware.RequireModerator(roleService), middleware.RequireScope("read:admin:server-info"))`,
+		"admin/federation/errors が 404 になる、あるいはモデレーターの限定が外れて\n"+
+			"一般の利用者が連合の失敗の記録を読めるようになる (#4419)")
+}
