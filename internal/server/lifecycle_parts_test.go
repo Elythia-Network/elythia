@@ -167,6 +167,7 @@ var lifecyclePartTypes = map[string]string{
 	"instanceTouchBuffer":         "*instance.TouchBuffer",
 	"tokenLastUsed":               "*accesstoken.LastUsedBuffer",
 	"sigCapBuffer":                "*instance.CapabilityBuffer",
+	"fedErrBuffer":                "*federrlog.Buffer",
 	"reactionFlushWorker":         "<nil>",
 	"outboundRequestLog":          "<nil>",
 	"outboundRouteCounts":         "<nil>",
@@ -208,7 +209,7 @@ func assertPartTypes(t *testing.T, s *Server) {
 // 値を持つ部品の名前のすべて。両方のroleの組の13個と、プラグインの組が開く2つの
 // store。
 var valuePartsInspected = []string{
-	"fedRuleHits", "metadataRefresher", "instanceTouchBuffer", "tokenLastUsed", "sigCapBuffer", "instanceCounterBuffer",
+	"fedRuleHits", "metadataRefresher", "instanceTouchBuffer", "tokenLastUsed", "sigCapBuffer", "fedErrBuffer", "instanceCounterBuffer",
 	"deliveryHealth", "inboxHealth", "relayHealth", "hashtagService", "emojiInvalidationQueue",
 	"serverStatsPub", "queueStatsPub", "pluginStorage:lifecyclea", "pluginStorage:lifecycleb",
 }
@@ -346,7 +347,7 @@ func TestNewServer_ShutdownStopsThePartsInTheirOrder(t *testing.T) {
 			role: config.RoleBoth,
 			want: []string{
 				"pollExpiryWorker", "fedRuleHits", "metadataRefresher", "instanceTouchBuffer", "tokenLastUsed",
-				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "outboundRouteCounts", "outboundRouteStatus", "instanceCounterBuffer", "deliveryHealth",
+				"sigCapBuffer", "fedErrBuffer", "reactionFlushWorker", "outboundRequestLog", "outboundRouteCounts", "outboundRouteStatus", "instanceCounterBuffer", "deliveryHealth",
 				"inboxHealth", "relayHealth", "hashtagService", "retentionAggregateAtStartup",
 				"emojiInvalidationQueue", "userCacheLink", "serverStatsPub", "queueStatsPub",
 			},
@@ -356,7 +357,7 @@ func TestNewServer_ShutdownStopsThePartsInTheirOrder(t *testing.T) {
 			role: config.RoleServer,
 			want: []string{
 				"fedRuleHits", "metadataRefresher", "instanceTouchBuffer", "tokenLastUsed",
-				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "outboundRouteCounts", "outboundRouteStatus", "instanceCounterBuffer",
+				"sigCapBuffer", "fedErrBuffer", "reactionFlushWorker", "outboundRequestLog", "outboundRouteCounts", "outboundRouteStatus", "instanceCounterBuffer",
 				"hashtagService",
 				"emojiInvalidationQueue", "userCacheLink", "serverStatsPub", "queueStatsPub",
 			},
@@ -366,7 +367,7 @@ func TestNewServer_ShutdownStopsThePartsInTheirOrder(t *testing.T) {
 			role: config.RoleQueue,
 			want: []string{
 				"pollExpiryWorker", "fedRuleHits", "metadataRefresher", "instanceTouchBuffer", "tokenLastUsed",
-				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "outboundRouteCounts", "outboundRouteStatus", "instanceCounterBuffer", "deliveryHealth",
+				"sigCapBuffer", "fedErrBuffer", "reactionFlushWorker", "outboundRequestLog", "outboundRouteCounts", "outboundRouteStatus", "instanceCounterBuffer", "deliveryHealth",
 				"inboxHealth", "relayHealth", "hashtagService", "retentionAggregateAtStartup",
 				"emojiInvalidationQueue", "userCacheLink",
 			},
@@ -377,7 +378,7 @@ func TestNewServer_ShutdownStopsThePartsInTheirOrder(t *testing.T) {
 			noInspector: true,
 			want: []string{
 				"fedRuleHits", "metadataRefresher", "instanceTouchBuffer", "tokenLastUsed",
-				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "outboundRouteCounts", "outboundRouteStatus", "instanceCounterBuffer",
+				"sigCapBuffer", "fedErrBuffer", "reactionFlushWorker", "outboundRequestLog", "outboundRouteCounts", "outboundRouteStatus", "instanceCounterBuffer",
 				"hashtagService",
 				"emojiInvalidationQueue", "userCacheLink", "serverStatsPub",
 			},
@@ -388,7 +389,7 @@ func TestNewServer_ShutdownStopsThePartsInTheirOrder(t *testing.T) {
 			plugins: []string{"lifecyclea", "lifecycleb"},
 			want: []string{
 				"pollExpiryWorker", "fedRuleHits", "metadataRefresher", "instanceTouchBuffer", "tokenLastUsed",
-				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "outboundRouteCounts", "outboundRouteStatus", "instanceCounterBuffer", "deliveryHealth",
+				"sigCapBuffer", "fedErrBuffer", "reactionFlushWorker", "outboundRequestLog", "outboundRouteCounts", "outboundRouteStatus", "instanceCounterBuffer", "deliveryHealth",
 				"inboxHealth", "relayHealth", "hashtagService", "retentionAggregateAtStartup",
 				"emojiInvalidationQueue", "userCacheLink", "serverStatsPub", "queueStatsPub",
 				"pluginStorage:lifecyclea", "pluginStorage:lifecycleb",
@@ -400,7 +401,7 @@ func TestNewServer_ShutdownStopsThePartsInTheirOrder(t *testing.T) {
 			plugins: []string{"lifecyclea"},
 			want: []string{
 				"pollExpiryWorker", "fedRuleHits", "metadataRefresher", "instanceTouchBuffer", "tokenLastUsed",
-				"sigCapBuffer", "reactionFlushWorker", "outboundRequestLog", "outboundRouteCounts", "outboundRouteStatus", "instanceCounterBuffer", "deliveryHealth",
+				"sigCapBuffer", "fedErrBuffer", "reactionFlushWorker", "outboundRequestLog", "outboundRouteCounts", "outboundRouteStatus", "instanceCounterBuffer", "deliveryHealth",
 				"inboxHealth", "relayHealth", "hashtagService", "retentionAggregateAtStartup",
 				"emojiInvalidationQueue", "userCacheLink", "pluginStorage:lifecyclea",
 			},

@@ -32,6 +32,7 @@ func (f fixedCount) DeleteOlderThan(string) (int64, error)                 { ret
 func (f fixedCount) DeleteExpired(time.Time) (int64, error)                { return f.n, nil }
 func (f fixedCount) DeleteLastSeenBefore(time.Time) (int64, error)         { return f.n, nil }
 func (f fixedCount) PurgeDeletedUserCharts(context.Context) (int64, error) { return f.n, nil }
+func (f fixedCount) DeleteCreatedBefore(time.Time) (int64, error)          { return f.n, nil }
 
 type fixedIPLookupLog struct{ n int64 }
 
@@ -88,9 +89,10 @@ func TestCleanupProcessors_ReportProcessed(t *testing.T) {
 				p.SetFederationInboundIPPruner(fixedCount{n: 128})
 				p.SetDeletedUserChartPurger(fixedCount{n: 256})
 				p.SetOutdatedFederatedGameCanceler(fixedFedCanceler{n: 512})
+				p.SetFederationErrorPruner(fixedCount{n: 1024})
 				return p.Handle(ctx, driver.RawTask{})
 			},
-			want: countPtr(int64(1023)),
+			want: countPtr(int64(2047)),
 		},
 		"clean with nothing to prune": {
 			run: func(ctx context.Context) error {

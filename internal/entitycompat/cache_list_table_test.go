@@ -160,6 +160,8 @@ var cacheEntries = map[string]cacheEntry{
 		}},
 	"internal/core/fedrule.compiledRule": {kindDroppedByOwner, "連合のルールの集合(set)の中身。fedrule.Service.DropLocalが集合を古いことにし、次の評価で読み直した集合に置き換わる(4.4)",
 		[]string{"patterns", "rule", "tags", "types"}, nil},
+	"internal/core/federrlog.Buffer": {kindWriteBuffer, "連合の失敗(#4419)を溜めてDBへまとめて書く。DBから読んだ値は持たない。メンテナンスでは世代を止めるときのCloseが書き出す(#3802)",
+		[]string{"clock", "closeOnce", "closed", "doneCh", "dropped", "flushIn", "idGen", "inboundActors", "keys", "mu", "pending", "started", "stopCh", "target"}, nil},
 	"internal/core/gonecleanup.Service": {kindNotCache, "片付け中のホストの印。同じホストを並行して片付けないための排他",
 		[]string{"instances", "mu", "repo", "running", "unfollower"}, nil},
 	"internal/core/inboundipblock.Checker": {kindContentKeyed, "受信を止めるIPの一覧(#4340)を、毎回meta(キャッシュ済みのMetaRepository)から読み、一覧の中身をそのまま鍵にして解析の結果を覚える。一覧が変われば解析し直すので古くならない。loggedは止めた受信のログを間引くための時刻で、捨ててもログが1回増えるだけ",
