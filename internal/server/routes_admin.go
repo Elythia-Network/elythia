@@ -222,6 +222,9 @@ func registerAdminRoutes(api apiRoutes, adminHandler *apiadmin.Handler, announce
 	// サーバーでは個人の自宅を指すことがあるので、モデレーターには開かない。scope は
 	// 連合の読み取りの既存のもの (`internal/misc/permissions` は misskey-js と一致させる契約)。
 	api.POST("/admin/federation/inbound-ips", adminHandler.FederationInboundIPs, middleware.RequireAdmin(roleService), middleware.RequireScope("read:admin:server-info"))
+	// 連合の失敗の記録 (#4419、Elythia 独自)。モデレーター以上。IP と本文は残していない
+	// ので、ほかの連合の読み取り (check-host など) と同じ権限と scope にする。
+	api.POST("/admin/federation/errors", adminHandler.FederationErrors, middleware.RequireModerator(roleService), middleware.RequireScope("read:admin:server-info"))
 	// アクセストークンの棚卸し (#3065、Elythia 独自)。**管理者だけ** — どの利用者が
 	// 管理の権限を持つトークンを持っているかは、アカウントの機微に当たる。scope は本家で
 	// 管理者だけのアカウントの読み取り (admin/accounts/find-by-email) と同じものを使う

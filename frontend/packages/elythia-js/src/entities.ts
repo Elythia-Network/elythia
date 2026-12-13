@@ -648,6 +648,73 @@ export type FederationInboundIPs = {
 	items: FederationInboundIP[];
 };
 
+/** The direction of a recorded federation failure (#4419). `key_fetch` is a fetch of a remote actor's public key. */
+export type FederationErrorDirection = 'inbound' | 'outbound' | 'key_fetch';
+
+/** Why a federation failure was recorded (#4419). */
+export type FederationErrorReason =
+	| 'signature_malformed'
+	| 'header_unsigned'
+	| 'host_header_mismatch'
+	| 'digest_missing'
+	| 'digest_invalid'
+	| 'digest_mismatch'
+	| 'date_skew'
+	| 'signed_headers_too_large'
+	| 'no_actor'
+	| 'key_fetch_failed'
+	| 'keyid_host_mismatch'
+	| 'key_not_found'
+	| 'key_unreadable'
+	| 'signature_invalid'
+	| 'actor_mismatch'
+	| 'activity_id_host_mismatch'
+	| 'invalid_activity'
+	| 'ld_signature_failed'
+	| 'processing_failed'
+	| 'unauthorized'
+	| 'forbidden'
+	| 'client_error'
+	| 'ed25519_rejected'
+	| 'server_error'
+	| 'timeout'
+	| 'connection_failed';
+
+/** Failures of federation with the same remote server, actor, local user and reason within one minute (#4419). */
+export type FederationError = {
+	id: string;
+	/** When the first failure of the minute happened. */
+	createdAt: string;
+	lastSeenAt: string;
+	/** How many failures the minute had. */
+	count: number;
+	direction: FederationErrorDirection;
+	/** The remote server. For an inbound failure before the signature was verified, the host the keyId claims. */
+	host: string;
+	/** The remote actor, when known. For an inbound failure whose signature was not verified, the actor the keyId resolved to, or else the keyId without its fragment (a claim, see verified). Null for outbound deliveries. */
+	actorUri: string | null;
+	/** The local user involved: the signer of an outbound delivery, or the owner of the personal inbox of an inbound one (only when that user exists). */
+	localUserId: string | null;
+	/** The type of the activity of the last failure, when known. */
+	activityType: string | null;
+	activityId: string | null;
+	reason: FederationErrorReason;
+	/** The remote server's response status, when there was a response. */
+	httpStatus: number | null;
+	/** A short error message, without IP addresses or control characters. */
+	message: string;
+	/** Whether host and actorUri were verified (a verified signature, or a delivery or key fetch this server made). When false they are what an unverified request claimed, which anyone can forge; the row does not mean that server failed. activityType and activityId of inbound rows are read from the body the sender sent and are not verified. */
+	verified: boolean;
+};
+
+/** What `admin/federation/errors` returns. */
+export type FederationErrors = {
+	/** Days a record is kept. Older failures are not listed. */
+	retentionDays: number;
+	/** Newest first (oldest first when only sinceId is given). Rows are written up to a minute late, per process, so tailing with sinceId can miss rows written later with older ids. */
+	items: FederationError[];
+};
+
 /** The kind of an outbound route (#4358). `none` counts requests refused before a route was chosen. */
 export type OutboundRouteKind = 'proxy' | 'workers' | 'direct' | 'none' | 'unknown';
 

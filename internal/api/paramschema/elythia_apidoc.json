@@ -584,6 +584,21 @@
 				}
 			}
 		},
+		"admin/federation/errors": {
+			"meta": {
+				"requireCredential": true,
+				"requireModerator": true,
+				"kind": "read:admin:server-info"
+			},
+			"doc": {
+				"res": {
+					"type": "object",
+					"optional": false,
+					"nullable": false,
+					"ref": "FederationErrors"
+				}
+			}
+		},
 		"admin/federation/gone-instances": {
 			"meta": {
 				"requireCredential": true,
@@ -3246,6 +3261,139 @@
 						"optional": false,
 						"nullable": false,
 						"ref": "FederationInboundIP"
+					}
+				}
+			}
+		},
+		"FederationError": {
+			"type": "object",
+			"properties": {
+				"id": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"format": "id"
+				},
+				"createdAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"format": "date-time"
+				},
+				"lastSeenAt": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"format": "date-time"
+				},
+				"count": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				},
+				"direction": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"enum": [
+						"inbound",
+						"outbound",
+						"key_fetch"
+					]
+				},
+				"host": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"actorUri": {
+					"type": "string",
+					"optional": false,
+					"nullable": true
+				},
+				"localUserId": {
+					"type": "string",
+					"optional": false,
+					"nullable": true,
+					"format": "id"
+				},
+				"activityType": {
+					"type": "string",
+					"optional": false,
+					"nullable": true
+				},
+				"activityId": {
+					"type": "string",
+					"optional": false,
+					"nullable": true
+				},
+				"reason": {
+					"type": "string",
+					"optional": false,
+					"nullable": false,
+					"enum": [
+						"signature_malformed",
+						"header_unsigned",
+						"host_header_mismatch",
+						"digest_missing",
+						"digest_invalid",
+						"digest_mismatch",
+						"date_skew",
+						"signed_headers_too_large",
+						"no_actor",
+						"key_fetch_failed",
+						"keyid_host_mismatch",
+						"key_not_found",
+						"key_unreadable",
+						"signature_invalid",
+						"actor_mismatch",
+						"activity_id_host_mismatch",
+						"invalid_activity",
+						"ld_signature_failed",
+						"processing_failed",
+						"unauthorized",
+						"forbidden",
+						"client_error",
+						"ed25519_rejected",
+						"server_error",
+						"timeout",
+						"connection_failed"
+					]
+				},
+				"httpStatus": {
+					"type": "integer",
+					"optional": false,
+					"nullable": true
+				},
+				"message": {
+					"type": "string",
+					"optional": false,
+					"nullable": false
+				},
+				"verified": {
+					"type": "boolean",
+					"optional": false,
+					"nullable": false
+				}
+			}
+		},
+		"FederationErrors": {
+			"type": "object",
+			"properties": {
+				"retentionDays": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				},
+				"items": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "object",
+						"optional": false,
+						"nullable": false,
+						"ref": "FederationError"
 					}
 				}
 			}

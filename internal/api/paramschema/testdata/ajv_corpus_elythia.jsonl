@@ -1,4 +1,4 @@
-{"misskeyVersion":"2026.12.0","ajv":"8.20.0","paramdefsSha256":"a2c196dc3160d48af4d812547dd5803e8729dbff06e941db4cb9107c9da6de31","elythiaParamdefsSha256":"d698fa4e7e0e6324a65ad75f7ae014c4b885cda57b07d7665ed35e199cd0c7ca","cases":4357}
+{"misskeyVersion":"2026.12.0","ajv":"8.20.0","paramdefsSha256":"a2c196dc3160d48af4d812547dd5803e8729dbff06e941db4cb9107c9da6de31","elythiaParamdefsSha256":"36ff1a959b87d4b9f9321dafd6adf4b90a3722c39ebcfc20bc9b58ae2bbdc79d","cases":4482}
 {"ep":"admin/access-tokens/admin-scoped"}
 {"in":{},"ok":true}
 {"in":null,"ok":false,"path":"#/type","msg":"must be object"}
@@ -1174,6 +1174,132 @@
 {"in":{"windowSeconds":3600.5},"ok":false,"path":"#/properties/windowSeconds/type","msg":"must be integer"}
 {"in":{"windowSeconds":3600e0},"ok":true}
 {"in":{"windowSeconds":-1},"ok":false,"path":"#/properties/windowSeconds/minimum","msg":"must be >= 1"}
+{"ep":"admin/federation/errors"}
+{"in":{},"ok":true}
+{"in":null,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":[],"ok":false,"path":"#/type","msg":"must be object"}
+{"in":"x","ok":false,"path":"#/type","msg":"must be object"}
+{"in":1,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":true,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":1.0,"ok":false,"path":"#/type","msg":"must be object"}
+{"in":{"unknownProperty":1},"ok":true}
+{"in":{"host":null},"ok":false,"path":"#/properties/host/type","msg":"must be string"}
+{"in":{"host":123},"ok":false,"path":"#/properties/host/type","msg":"must be string"}
+{"in":{"host":true},"ok":false,"path":"#/properties/host/type","msg":"must be string"}
+{"in":{"host":[]},"ok":false,"path":"#/properties/host/type","msg":"must be string"}
+{"in":{"host":""},"ok":true}
+{"in":{"host":"x-y"},"ok":true}
+{"in":{"host":"hello"},"ok":true}
+{"in":{"actor":null},"ok":false,"path":"#/properties/actor/type","msg":"must be string"}
+{"in":{"actor":123},"ok":false,"path":"#/properties/actor/type","msg":"must be string"}
+{"in":{"actor":true},"ok":false,"path":"#/properties/actor/type","msg":"must be string"}
+{"in":{"actor":[]},"ok":false,"path":"#/properties/actor/type","msg":"must be string"}
+{"in":{"actor":""},"ok":true}
+{"in":{"actor":"x-y"},"ok":true}
+{"in":{"actor":"hello"},"ok":true}
+{"in":{"userId":null},"ok":true}
+{"in":{"userId":123},"ok":false,"path":"#/properties/userId/type","msg":"must be string"}
+{"in":{"userId":true},"ok":false,"path":"#/properties/userId/type","msg":"must be string"}
+{"in":{"userId":[]},"ok":false,"path":"#/properties/userId/type","msg":"must be string"}
+{"in":{"userId":""},"ok":false,"path":"#/properties/userId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"x-y"},"ok":false,"path":"#/properties/userId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"abc123"},"ok":true}
+{"in":{"userId":"ABC"},"ok":true}
+{"in":{"userId":"0"},"ok":true}
+{"in":{"userId":"a_b"},"ok":false,"path":"#/properties/userId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"a-b"},"ok":false,"path":"#/properties/userId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"a b"},"ok":false,"path":"#/properties/userId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":" abc"},"ok":false,"path":"#/properties/userId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"abc\n"},"ok":false,"path":"#/properties/userId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"日本"},"ok":false,"path":"#/properties/userId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"ａｂｃ"},"ok":false,"path":"#/properties/userId/format","msg":"must match format \"misskey:id\""}
+{"in":{"userId":"abc\u0000"},"ok":false,"path":"#/properties/userId/format","msg":"must match format \"misskey:id\""}
+{"in":{"direction":null},"ok":false,"path":"#/properties/direction/type","msg":"must be string"}
+{"in":{"direction":123},"ok":false,"path":"#/properties/direction/type","msg":"must be string"}
+{"in":{"direction":true},"ok":false,"path":"#/properties/direction/type","msg":"must be string"}
+{"in":{"direction":[]},"ok":false,"path":"#/properties/direction/type","msg":"must be string"}
+{"in":{"direction":"inbound"},"ok":true}
+{"in":{"direction":"outbound"},"ok":true}
+{"in":{"direction":"key_fetch"},"ok":true}
+{"in":{"direction":""},"ok":false,"path":"#/properties/direction/enum","msg":"must be equal to one of the allowed values"}
+{"in":{"direction":"x-y"},"ok":false,"path":"#/properties/direction/enum","msg":"must be equal to one of the allowed values"}
+{"in":{"reason":null},"ok":false,"path":"#/properties/reason/type","msg":"must be string"}
+{"in":{"reason":123},"ok":false,"path":"#/properties/reason/type","msg":"must be string"}
+{"in":{"reason":true},"ok":false,"path":"#/properties/reason/type","msg":"must be string"}
+{"in":{"reason":[]},"ok":false,"path":"#/properties/reason/type","msg":"must be string"}
+{"in":{"reason":"signature_malformed"},"ok":true}
+{"in":{"reason":"header_unsigned"},"ok":true}
+{"in":{"reason":"host_header_mismatch"},"ok":true}
+{"in":{"reason":"server_error"},"ok":true}
+{"in":{"reason":"timeout"},"ok":true}
+{"in":{"reason":"connection_failed"},"ok":true}
+{"in":{"reason":""},"ok":false,"path":"#/properties/reason/enum","msg":"must be equal to one of the allowed values"}
+{"in":{"reason":"x-y"},"ok":false,"path":"#/properties/reason/enum","msg":"must be equal to one of the allowed values"}
+{"in":{"sinceId":null},"ok":true}
+{"in":{"sinceId":123},"ok":false,"path":"#/properties/sinceId/type","msg":"must be string"}
+{"in":{"sinceId":true},"ok":false,"path":"#/properties/sinceId/type","msg":"must be string"}
+{"in":{"sinceId":[]},"ok":false,"path":"#/properties/sinceId/type","msg":"must be string"}
+{"in":{"sinceId":""},"ok":false,"path":"#/properties/sinceId/format","msg":"must match format \"misskey:id\""}
+{"in":{"sinceId":"x-y"},"ok":false,"path":"#/properties/sinceId/format","msg":"must match format \"misskey:id\""}
+{"in":{"sinceId":"abc123"},"ok":true}
+{"in":{"sinceId":"ABC"},"ok":true}
+{"in":{"sinceId":"0"},"ok":true}
+{"in":{"sinceId":"a_b"},"ok":false,"path":"#/properties/sinceId/format","msg":"must match format \"misskey:id\""}
+{"in":{"sinceId":"a-b"},"ok":false,"path":"#/properties/sinceId/format","msg":"must match format \"misskey:id\""}
+{"in":{"sinceId":"a b"},"ok":false,"path":"#/properties/sinceId/format","msg":"must match format \"misskey:id\""}
+{"in":{"sinceId":" abc"},"ok":false,"path":"#/properties/sinceId/format","msg":"must match format \"misskey:id\""}
+{"in":{"sinceId":"abc\n"},"ok":false,"path":"#/properties/sinceId/format","msg":"must match format \"misskey:id\""}
+{"in":{"sinceId":"日本"},"ok":false,"path":"#/properties/sinceId/format","msg":"must match format \"misskey:id\""}
+{"in":{"sinceId":"ａｂｃ"},"ok":false,"path":"#/properties/sinceId/format","msg":"must match format \"misskey:id\""}
+{"in":{"sinceId":"abc\u0000"},"ok":false,"path":"#/properties/sinceId/format","msg":"must match format \"misskey:id\""}
+{"in":{"untilId":null},"ok":true}
+{"in":{"untilId":123},"ok":false,"path":"#/properties/untilId/type","msg":"must be string"}
+{"in":{"untilId":true},"ok":false,"path":"#/properties/untilId/type","msg":"must be string"}
+{"in":{"untilId":[]},"ok":false,"path":"#/properties/untilId/type","msg":"must be string"}
+{"in":{"untilId":""},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"untilId":"x-y"},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"untilId":"abc123"},"ok":true}
+{"in":{"untilId":"ABC"},"ok":true}
+{"in":{"untilId":"0"},"ok":true}
+{"in":{"untilId":"a_b"},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"untilId":"a-b"},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"untilId":"a b"},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"untilId":" abc"},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"untilId":"abc\n"},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"untilId":"日本"},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"untilId":"ａｂｃ"},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"untilId":"abc\u0000"},"ok":false,"path":"#/properties/untilId/format","msg":"must match format \"misskey:id\""}
+{"in":{"limit":null},"ok":false,"path":"#/properties/limit/type","msg":"must be integer"}
+{"in":{"limit":1.5},"ok":false,"path":"#/properties/limit/type","msg":"must be integer"}
+{"in":{"limit":10.0},"ok":true}
+{"in":{"limit":1e1},"ok":true}
+{"in":{"limit":1e400},"ok":false,"path":"#/properties/limit/type","msg":"must be integer"}
+{"in":{"limit":-0},"ok":false,"path":"#/properties/limit/minimum","msg":"must be >= 1"}
+{"in":{"limit":"1"},"ok":false,"path":"#/properties/limit/type","msg":"must be integer"}
+{"in":{"limit":true},"ok":false,"path":"#/properties/limit/type","msg":"must be integer"}
+{"in":{"limit":1},"ok":true}
+{"in":{"limit":0},"ok":false,"path":"#/properties/limit/minimum","msg":"must be >= 1"}
+{"in":{"limit":0.5},"ok":false,"path":"#/properties/limit/type","msg":"must be integer"}
+{"in":{"limit":1.0},"ok":true}
+{"in":{"limit":100},"ok":true}
+{"in":{"limit":101},"ok":false,"path":"#/properties/limit/maximum","msg":"must be <= 100"}
+{"in":{"limit":100.5},"ok":false,"path":"#/properties/limit/type","msg":"must be integer"}
+{"in":{"limit":100e0},"ok":true}
+{"in":{"limit":-1},"ok":false,"path":"#/properties/limit/minimum","msg":"must be >= 1"}
+{"in":{"host":{"bad":1},"actor":{"bad":1}},"ok":false,"path":"#/properties/host/type","msg":"must be string"}
+{"in":{"actor":{"bad":1},"host":{"bad":1}},"ok":false,"path":"#/properties/host/type","msg":"must be string"}
+{"in":{"actor":{"bad":1},"userId":{"bad":1}},"ok":false,"path":"#/properties/actor/type","msg":"must be string"}
+{"in":{"userId":{"bad":1},"actor":{"bad":1}},"ok":false,"path":"#/properties/actor/type","msg":"must be string"}
+{"in":{"userId":{"bad":1},"direction":{"bad":1}},"ok":false,"path":"#/properties/userId/type","msg":"must be string"}
+{"in":{"direction":{"bad":1},"userId":{"bad":1}},"ok":false,"path":"#/properties/userId/type","msg":"must be string"}
+{"in":{"direction":{"bad":1},"reason":{"bad":1}},"ok":false,"path":"#/properties/direction/type","msg":"must be string"}
+{"in":{"reason":{"bad":1},"direction":{"bad":1}},"ok":false,"path":"#/properties/direction/type","msg":"must be string"}
+{"in":{"reason":{"bad":1},"sinceId":{"bad":1}},"ok":false,"path":"#/properties/reason/type","msg":"must be string"}
+{"in":{"sinceId":{"bad":1},"reason":{"bad":1}},"ok":false,"path":"#/properties/reason/type","msg":"must be string"}
+{"in":{"sinceId":{"bad":1},"untilId":{"bad":1}},"ok":false,"path":"#/properties/sinceId/type","msg":"must be string"}
+{"in":{"untilId":{"bad":1},"sinceId":{"bad":1}},"ok":false,"path":"#/properties/sinceId/type","msg":"must be string"}
+{"in":{"untilId":{"bad":1},"limit":{"bad":1}},"ok":false,"path":"#/properties/untilId/type","msg":"must be string"}
+{"in":{"limit":{"bad":1},"untilId":{"bad":1}},"ok":false,"path":"#/properties/untilId/type","msg":"must be string"}
 {"ep":"admin/federation/gone-instances"}
 {"in":{},"ok":true}
 {"in":null,"ok":false,"path":"#/type","msg":"must be object"}

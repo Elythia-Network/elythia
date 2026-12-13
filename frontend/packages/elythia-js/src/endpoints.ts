@@ -42,6 +42,9 @@ import type {
 	FederationRuleHit,
 	GoneInstance,
 	FederationInboundIPs,
+	FederationErrorDirection,
+	FederationErrorReason,
+	FederationErrors,
 	GoneInstanceCleanResult,
 	InboxOutcomeClass,
 	IPAccountsResult,
@@ -317,6 +320,23 @@ export type ElythiaEndpoints = {
 			windowSeconds?: number;
 		};
 		res: FederationHealthReport<DeliveryOutcomeClass>;
+	};
+	'admin/federation/errors': {
+		req: {
+			/** Only the failures with this remote server. */
+			host?: string;
+			/** Only the failures with this remote actor: `@user@host` of a known remote user (NO_SUCH_ACTOR when unknown), or an actor URI or keyId (the fragment is ignored). For a known remote user, rows recorded under the keyIds of its known keys (without the fragment) match too. */
+			actor?: string;
+			/** Only the failures involving this local user. */
+			userId?: string | null;
+			direction?: FederationErrorDirection;
+			reason?: FederationErrorReason;
+			sinceId?: string | null;
+			untilId?: string | null;
+			/** Defaults to 30. Outside 1-100 is rejected. */
+			limit?: number;
+		};
+		res: FederationErrors;
 	};
 	'admin/federation/gone-instances': {
 		req: Misskey.entities.EmptyRequest;
