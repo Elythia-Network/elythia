@@ -15,6 +15,7 @@ import (
 	"github.com/elythia-network/elythia/internal/activitypub"
 	"github.com/elythia-network/elythia/internal/activitypub/mfm"
 	"github.com/elythia-network/elythia/internal/bgwork"
+	"github.com/elythia-network/elythia/internal/core/federrlog"
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/misc/keyword"
 	"github.com/elythia-network/elythia/internal/model"
@@ -501,6 +502,8 @@ type Resolver struct {
 	// sync.Map を 2 つ (ingesting / resolvingNotes) 置いていたが、プロセス全体で
 	// 共有されるため「自分の祖先が握っている」と「無関係な goroutine が握って
 	// いる」を区別できなかった。
+	// errorLog は公開鍵の取得の失敗を連合の失敗として残す (#4419)。nil なら残さない。
+	errorLog federrlog.Recorder
 }
 
 // NewResolver constructs a Resolver.
@@ -630,6 +633,12 @@ type SignatureCapabilityDeclarer interface {
 // Ed25519 capability declarations (#2393). 未配線なら宣言は記録されない。
 func (r *Resolver) SetSignatureCapabilityDeclarer(d SignatureCapabilityDeclarer) {
 	r.capabilities = d
+}
+
+// SetFederationErrorRecorder wires the log of federation failures (#4419).
+// nil records nothing.
+func (r *Resolver) SetFederationErrorRecorder(rec federrlog.Recorder) {
+	r.errorLog = rec
 }
 
 // SetPublickeyExtraRepo attaches a PublickeyExtraStore for persistent

@@ -115,7 +115,7 @@ var cacheEntries = map[string]cacheEntry{
 	"internal/core/federation.RemoteUserResolver": {kindNotCache, "groupは同じacctへの並行な解決を1回にまとめるsingleflightで、呼び出しが終われば何も残さない",
 		[]string{"group", "hostBlocker", "localHost", "now", "resolver", "softwareBlocker", "userRepo", "webfinger"}, nil},
 	"internal/core/federation.Resolver": {kindDropLocal, "",
-		[]string{"actorTTL", "attachmentProbeClient", "background", "capabilities", "chartHook", "clock", "driveFileRepo", "emojiRepo", "ephemeralSink", "ephemeralTimeline", "fetcher", "followingRepo", "hashtagHook", "hostBlocker", "idGen", "instanceTracker", "keyFetchFailures", "keys", "keysGen", "keysMu", "localFederationObserver", "localReferenceCache", "mediaSilencedChecker", "mentionFetch", "missingExtra", "moveProcessor", "noteChartHook", "noteRepo", "pinningIDGen", "pinningRepo", "pollRepo", "pollVoter", "probeBudget", "publickeyExtraRepo", "publickeyRepo", "relayObserved", "resolveActorGroup", "resolveNoteGroup", "rolePolicyProvider", "rules", "silencedChecker", "softwareBlocker", "suspensionOriginRepo", "urls", "userRepo", "waits"}, map[string]string{
+		[]string{"actorTTL", "attachmentProbeClient", "background", "capabilities", "chartHook", "clock", "driveFileRepo", "emojiRepo", "ephemeralSink", "ephemeralTimeline", "errorLog", "fetcher", "followingRepo", "hashtagHook", "hostBlocker", "idGen", "instanceTracker", "keyFetchFailures", "keys", "keysGen", "keysMu", "localFederationObserver", "localReferenceCache", "mediaSilencedChecker", "mentionFetch", "missingExtra", "moveProcessor", "noteChartHook", "noteRepo", "pinningIDGen", "pinningRepo", "pollRepo", "pollVoter", "probeBudget", "publickeyExtraRepo", "publickeyRepo", "relayObserved", "resolveActorGroup", "resolveNoteGroup", "rolePolicyProvider", "rules", "silencedChecker", "softwareBlocker", "suspensionOriginRepo", "urls", "userRepo", "waits"}, map[string]string{
 			"keyFetchFailures":    "鍵の取得の失敗のbackoff(4.4)",
 			"localReferenceCache": "外部参照済み利用者は永久にON。note tupleは作者の参照済みとprimaryのlocalOnly=false確認後だけ積むので、DropLocal後もTTL内の肯定結果を保持できる",
 			"mentionFetch":        "mentionの相手の取得の同時数と間引き",
@@ -256,7 +256,7 @@ var cacheEntries = map[string]cacheEntry{
 	"internal/queue/metrics.driverCollector": {kindNotCache, "Prometheusへ出すscrapeの失敗の累計(Metricsのmapを指す)",
 		[]string{"driver", "scrapeErrs"}, nil},
 	"internal/queue/processors.DeliverProcessor": {kindDropLocal, "",
-		[]string{"breaker", "capabilities", "chartHook", "deliveryGate", "keyCache", "keyGen", "keyMu", "keySource", "metadataRefresher", "redis", "responseHook", "signer", "statsEnabled", "suspendedChecker", "telemetry"}, nil},
+		[]string{"breaker", "capabilities", "chartHook", "deliveryGate", "errorLog", "keyCache", "keyGen", "keyMu", "keySource", "metadataRefresher", "redis", "responseHook", "signer", "statsEnabled", "suspendedChecker", "telemetry"}, nil},
 	"internal/queue/runtimestats.Recorder": {kindNotCache, "queueのworkerの動きをこのプロセスで観測した記録。DBから読んだ値ではない",
 		[]string{"mu", "now", "queues"}, nil},
 	"internal/repository.CachedAdRepository": {kindDropLocal, "",

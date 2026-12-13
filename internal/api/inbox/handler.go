@@ -13,6 +13,7 @@ import (
 	"github.com/elythia-network/elythia/internal/activitypub"
 	"github.com/elythia-network/elythia/internal/api/apierr"
 	"github.com/elythia-network/elythia/internal/core/federation"
+	"github.com/elythia-network/elythia/internal/core/federrlog"
 	corelocalfederation "github.com/elythia-network/elythia/internal/core/localfederation"
 	"github.com/elythia-network/elythia/internal/misc/colfit"
 	"github.com/elythia-network/elythia/internal/misc/ipnorm"
@@ -107,6 +108,8 @@ type Handler struct {
 	localFederationObserver activitypub.LocalFederationObserver
 	userRepo                repository.UserRepository
 	noteRepo                repository.NoteRepository
+	// errorLog は受付で断った受信を連合の失敗として残す (#4419)。nil なら残さない。
+	errorLog federrlog.Recorder
 }
 
 func (h *Handler) SetLocalFederationObserver(observer activitypub.LocalFederationObserver) {
@@ -168,6 +171,12 @@ type InboundIPBlocker interface {
 // refuses nothing.
 func (h *Handler) SetInboundIPBlocker(b InboundIPBlocker) {
 	h.ipBlocker = b
+}
+
+// SetFederationErrorRecorder wires the log of federation failures (#4419).
+// nil records nothing.
+func (h *Handler) SetFederationErrorRecorder(r federrlog.Recorder) {
+	h.errorLog = r
 }
 
 // SetChartHook attaches a ChartHook invoked after each successfully
@@ -347,6 +356,7 @@ func (h *Handler) Inbox(c *echo.Context) error {
 		// 使わない。ここで出せるのは相手の申告した keyId でしかない。
 		slog.Warn("inbox admission rejected",
 			"host", signerHostOf(parsed), "keyId", signerKeyIDOf(parsed), "err", err)
+		h.recordRejected(c, parsed, federrlog.AdmissionReason(err), err)
 		return c.NoContent(http.StatusUnauthorized)
 	}
 
@@ -364,6 +374,7 @@ func (h *Handler) Inbox(c *echo.Context) error {
 		// から捨てているので出しようが無く、相手を示せるのは署名側だけ (#2725)。
 		slog.Warn("inbox rejected: activity has no actor",
 			"host", signerHostOf(parsed), "keyId", signerKeyIDOf(parsed))
+		h.recordRejected(c, parsed, federrlog.ReasonNoActor, nil)
 		return c.NoContent(http.StatusBadRequest)
 	}
 
@@ -392,6 +403,7 @@ func (h *Handler) Inbox(c *echo.Context) error {
 			// 捨てる経路なので相手を出す (#2725)。
 			slog.Warn("inbox: rejecting a signature over too many or too large headers",
 				"host", signerHostOf(parsed), "keyId", signerKeyIDOf(parsed))
+			h.recordRejected(c, parsed, federrlog.ReasonSignedHeadersTooLarge, nil)
 			return c.NoContent(http.StatusUnauthorized)
 		}
 		payload := queue.InboxPayload{
@@ -534,6 +546,52 @@ func signerHostOf(parsed *activitypub.ParsedSignature) string {
 		return ""
 	}
 	return colfit.TruncateRunes(u.Host, maxLoggedSignerLen)
+}
+
+// recordRejected records an inbox request refused before its signature was
+// verified (#4419).
+//
+// 相手は keyId から読んだ actor の URI とホストで残す。**確かめた値ではない** (誰でも
+// 名乗れる)。本文は読まない (この経路は無認証で誰でも届くので、解析の回数を相手に
+// 押させない。破棄のログと同じ)。宛先が個人の inbox なら、こちらの利用者として残す。
+func (h *Handler) recordRejected(c *echo.Context, parsed *activitypub.ParsedSignature, reason string, err error) {
+	if h.errorLog == nil || parsed == nil {
+		return
+	}
+	actorURI, host := federrlog.FromKeyID(parsed.KeyID)
+	// 連合しないホスト (ブロック・許可リストの外) と自ホストを名乗る受信は残さない
+	// (worker と鍵の取得も、これらは取りに行かず残さない)。
+	if host == "" || h.isClaimedHostExcluded(host) {
+		return
+	}
+	localUserID := ""
+	// path の id は相手が好きに書けるので、確かめたローカルの利用者だけを残す。無認証の
+	// 経路なので DB は引かず、observeLocalInboxPathTarget が確かめた参照のキャッシュに
+	// あるときだけ残す。
+	if id := c.Param("id"); id != "" && h.resolver.KnownLocalUser(id) {
+		localUserID = id
+	}
+	h.errorLog.Record(federrlog.Entry{
+		Direction:   federrlog.DirectionInbound,
+		Host:        host,
+		ActorURI:    actorURI,
+		LocalUserID: localUserID,
+		Reason:      reason,
+		Err:         err,
+	})
+}
+
+// isClaimedHostExcluded reports whether the host a keyId claims is one this
+// server does not federate with (blocked, or outside the allowlist) or this
+// server itself.
+func (h *Handler) isClaimedHostExcluded(host string) bool {
+	if h.expectedHost != "" && strings.EqualFold(strings.TrimSuffix(h.expectedHost, "."), host) {
+		return true
+	}
+	if h.hostBlocker == nil {
+		return false
+	}
+	return h.hostBlocker.IsBlocked(host) || !h.hostBlocker.IsAllowed(host)
 }
 
 // signerKeyIDOf returns the keyId the request signed with, bounded for logging.

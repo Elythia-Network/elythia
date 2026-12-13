@@ -81,6 +81,17 @@ func (r *Resolver) ObserveLocalInboxPathTarget(userID, host string) error {
 	return r.ObserveLocalInboxBodyReferences([]string{userID}, nil, host)
 }
 
+// KnownLocalUser reports whether userID is a local user that an inbound
+// reference already confirmed (the in-memory cache only; it never queries the
+// database). The federation error log uses it to record the owner of a
+// personal inbox without a lookup per failure (#4419).
+func (r *Resolver) KnownLocalUser(userID string) bool {
+	if r == nil || userID == "" {
+		return false
+	}
+	return r.localReferenceCache.hasUser(userID, r.clock())
+}
+
 // ObserveLocalInboxBodyReferences validates all referenced rows before making
 // first-reference writes. Note metadata and users are loaded in bounded batch
 // queries; cached entries contain only confirmed, available positive results.

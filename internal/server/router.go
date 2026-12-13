@@ -1214,6 +1214,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// まとめて書く。
 	fedErrBuffer := federrlog.NewBuffer(repository.NewFederationErrorRepository(s.db), idGen, time.Minute)
 	s.addStartCloser(context.Background(), "fedErrBuffer", fedErrBuffer)
+	federationResolver.SetFederationErrorRecorder(fedErrBuffer)
 
 	// AP delivery: DeliverService + フック登録 + queue processor 登録。
 	// deliverService と配送の hook は buildFederation で作る (#3688)。host のブロックの
@@ -1330,6 +1331,9 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// Ed25519 署名の配送が 2xx を返した (= 同期的には拒否されなかった) ことを
 	// 記録する (#2393)。
 	deliverProcessor.SetSignatureCapabilityRecorder(sigCapBuffer)
+	// 401・403・そのほかの 4xx・5xx・タイムアウト・接続の失敗と、Ed25519 から RSA への
+	// 切り替えを残す (#4419)。404・410・429 は残さない。
+	deliverProcessor.SetFederationErrorRecorder(fedErrBuffer)
 
 	// Inbox (#534 / #565): HTTP handler は body+signature 関連 header を
 	// payload に詰めて 202 即返し。worker 側 (本 processor) で signature
@@ -1359,6 +1363,11 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	relaySvc.SetAcceptedHook(s.markRelayAccepted)
 	inboxProcessor.SetInstanceTracker(instanceTouchBuffer)
 	inboxProcessor.SetSignatureCapabilityRecorder(sigCapBuffer)
+	// 署名を確かめられない受信と、処理の失敗を残す (#4419)。
+	inboxProcessor.SetFederationErrorRecorder(fedErrBuffer)
+	// 記録に残す個人の inbox の持ち主は、受付で確かめた参照のキャッシュにある利用者だけに
+	// する (#4419)。失敗のたびに DB は引かない。
+	inboxProcessor.SetFederationErrorLocalUsers(federationResolver)
 	// LD-Signature verifier (#1164 Phase D)。inbound activity body に signature
 	// field があれば RsaSignature2017 + 2026.5.4 hardening を実行する。signature
 	// 無し / verify pass の activity は素通し、verify fail は drop。
@@ -2217,6 +2226,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 		federationResolver:      federationResolver,
 		federationProcessor:     federationProcessor,
 		sigCapBuffer:            sigCapBuffer,
+		fedErrBuffer:            fedErrBuffer,
 		rateLimiter:             rateLimiter,
 		setupDetector:           setupDetector,
 		adRepo:                  adRepo,

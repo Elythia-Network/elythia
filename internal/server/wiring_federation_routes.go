@@ -15,6 +15,7 @@ import (
 	"github.com/elythia-network/elythia/internal/api/wellknown"
 	"github.com/elythia-network/elythia/internal/core/chart/charthook"
 	corefederation "github.com/elythia-network/elythia/internal/core/federation"
+	"github.com/elythia-network/elythia/internal/core/federrlog"
 	"github.com/elythia-network/elythia/internal/core/inboundipblock"
 	coreinstance "github.com/elythia-network/elythia/internal/core/instance"
 	corerole "github.com/elythia-network/elythia/internal/core/role"
@@ -71,6 +72,7 @@ type federationRoutesDeps struct {
 	federationResolver      *corefederation.Resolver
 	federationProcessor     *corefederation.Processor
 	sigCapBuffer            *coreinstance.CapabilityBuffer
+	fedErrBuffer            *federrlog.Buffer
 	rateLimiter             *middleware.RateLimiter
 	setupDetector           *meta.SetupDetector
 	adRepo                  repository.AdRepository
@@ -129,6 +131,7 @@ func (s *Server) wireFederationRoutes(d federationRoutesDeps) (*ssrMetaHandler, 
 	federationResolver := d.federationResolver
 	federationProcessor := d.federationProcessor
 	sigCapBuffer := d.sigCapBuffer
+	fedErrBuffer := d.fedErrBuffer
 	rateLimiter := d.rateLimiter
 	setupDetector := d.setupDetector
 	adRepo := d.adRepo
@@ -403,6 +406,8 @@ func (s *Server) wireFederationRoutes(d federationRoutesDeps) (*ssrMetaHandler, 
 	inboxHandler.SetNoteRepo(noteRepo)
 	inboxHandler.SetInstanceTracker(instanceService)
 	inboxHandler.SetSignatureCapabilityRecorder(sigCapBuffer)
+	// 受付で断った受信を、連合の失敗として残す (#4419)。
+	inboxHandler.SetFederationErrorRecorder(fedErrBuffer)
 	inboxHandler.SetChartHook(chartHooks)
 	// 管理者が指定した IP からの受信を、本文を読む前に断る (#4340)。
 	inboxHandler.SetInboundIPBlocker(inboundipblock.NewChecker(metaRepo))

@@ -1,6 +1,7 @@
 package federation
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
@@ -9,6 +10,7 @@ import (
 	"log/slog"
 
 	"github.com/elythia-network/elythia/internal/activitypub"
+	"github.com/elythia-network/elythia/internal/core/federrlog"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
 )
@@ -40,6 +42,17 @@ func (r *Resolver) refreshPublicKey(userID, uri string) {
 	actor, err := r.fetchActor(uri, false)
 	if err != nil {
 		r.markKeyFetchFailed(userID)
+		// 連合しないホスト (ブロック・許可リストの外) と自ホストは、取りに行っていない。
+		// 失敗ではなくこちらの決めたことなので残さない。
+		// 404・410 (相手が消えた) も残さない (送信と同じ)。
+		if errors.Is(err, ErrHostNotAllowed) || errors.Is(err, ErrLocalActor) || federrlog.IsGone(err) {
+			return
+		}
+		reason := federrlog.ReasonKeyFetchFailed
+		if errors.Is(err, ErrObjectHostMismatch) {
+			reason = federrlog.ReasonKeyIDHostMismatch
+		}
+		r.recordKeyFetchFailure(uri, reason, err)
 		return
 	}
 	// **fetch は成功したが鍵が読めない場合も backoff に載せる。** この経路は
@@ -50,6 +63,11 @@ func (r *Resolver) refreshPublicKey(userID, uri string) {
 	pem := actor.PublicKey.PublicKeyPEM.String()
 	if pem == "" {
 		r.markKeyFetchFailed(userID)
+		// Ed25519 の鍵だけを出す相手は publicKey を持たない (不正ではない)。どちらの
+		// 鍵も読めないときだけ残す。
+		if len(actor.AssertionMethod.Keys) == 0 {
+			r.recordKeyFetchFailure(uri, federrlog.ReasonKeyUnreadable, errNoReadablePublicKey)
+		}
 		r.cacheAssertionMethods(userID, actor.ID, actor.AssertionMethod)
 		return
 	}
@@ -58,6 +76,33 @@ func (r *Resolver) refreshPublicKey(userID, uri string) {
 	r.keysMu.Unlock()
 	r.cachePublicKey(userID, actor.PublicKey.ID, pem)
 	r.cacheAssertionMethods(userID, actor.ID, actor.AssertionMethod)
+}
+
+// Causes of the key fetch failures recorded without an error of their own
+// (#4419).
+var (
+	errNoReadablePublicKey         = errors.New("actor has neither a readable publicKey nor an Ed25519 assertionMethod")
+	errPublicKeyTooLarge           = errors.New("public key does not fit user_publickey")
+	errAssertionMethodHostMismatch = errors.New("assertionMethod keyId is on another host than the actor")
+)
+
+// recordKeyFetchFailure records a failed fetch of actorURI's public key
+// (#4419). 公開鍵の取得は失敗しても backoff に載るので (keyFetchBackoff)、記録の
+// 回数も相手が押せる量にはならない。
+func (r *Resolver) recordKeyFetchFailure(actorURI, reason string, err error) {
+	if r.errorLog == nil {
+		return
+	}
+	r.errorLog.Record(federrlog.Entry{
+		Direction:  federrlog.DirectionKeyFetch,
+		Host:       federrlog.HostOf(actorURI),
+		ActorURI:   actorURI,
+		Reason:     reason,
+		HTTPStatus: federrlog.HTTPStatusOf(err),
+		Err:        err,
+		// こちらが取りに行った actor の失敗なので、相手は確かめた値。
+		Verified: true,
+	})
 }
 
 // markKeyFetchFailed records a failed key refresh so refreshPublicKey backs off.
@@ -113,6 +158,8 @@ func (r *Resolver) cachePublicKey(userID, keyID, pem string) {
 		if !fitsColumn(keyID, publicKeyKeyIDMaxRunes) || !fitsColumn(pem, publicKeyPEMMaxRunes) {
 			slog.Warn("federation: public key does not fit user_publickey; not persisted",
 				"userID", userID, "keyID", truncateRunes(keyID, publicKeyKeyIDMaxRunes))
+			actorURI, _ := federrlog.FromKeyID(keyID)
+			r.recordKeyFetchFailure(actorURI, federrlog.ReasonKeyUnreadable, errPublicKeyTooLarge)
 			return
 		}
 		if err := r.publickeyRepo.Upsert(&model.UserPublickey{
@@ -204,6 +251,7 @@ func (r *Resolver) cacheAssertionMethods(userID, actorURI string, ams activitypu
 		if !sameDeliveryHost(am.ID, actorURI) {
 			slog.Warn("assertionMethod keyId host mismatch",
 				"userID", userID, "actorURI", actorURI, "keyID", am.ID)
+			r.recordKeyFetchFailure(actorURI, federrlog.ReasonKeyIDHostMismatch, errAssertionMethodHostMismatch)
 			continue
 		}
 		// keyId は `user_publickey_extra.keyId` (varchar(256)) の PK 構成要素。
@@ -219,6 +267,7 @@ func (r *Resolver) cacheAssertionMethods(userID, actorURI string, ams activitypu
 		if err != nil {
 			slog.Warn("assertionMethod decode failed",
 				"userID", userID, "keyID", am.ID, "error", err)
+			r.recordKeyFetchFailure(actorURI, federrlog.ReasonKeyUnreadable, err)
 			continue
 		}
 		pemStr, err := activitypub.MarshalEd25519PublicKeyPEM(pub)
