@@ -242,6 +242,12 @@ const menuDef = computed<SuperMenuDef[]>(() => [{
 		to: '/admin/federation',
 		active: currentPage.value?.route.name === 'federation',
 	}, {
+		// Elythia: 連合の失敗の記録 (#4420)。API がモデレーター以上なので、連合と並べて出す。
+		icon: 'ti ti-alert-triangle',
+		text: i18n.ts._federationErrors.title,
+		to: '/admin/federation-errors',
+		active: currentPage.value?.route.name === 'federation-errors',
+	}, {
 		icon: 'ti ti-clock-play',
 		text: i18n.ts.federationJobs,
 		to: '/admin/federation-job-queue',

@@ -18036,4 +18036,254 @@ export interface Locale extends ILocale {
          */
         "run": string;
     };
+    "_federationErrors": {
+        /**
+         * 連合のエラー
+         */
+        "title": string;
+        /**
+         * 他のサーバーとの連合の失敗(受信・送信・公開鍵の取得)を新しい順に表示します。同じ相手・同じ理由の1分間の失敗を1行にまとめています。相手が消えたことによる失敗(404・410)、送信の429、ブロックや配信停止による見送りは記録していません。
+         */
+        "description": string;
+        /**
+         * {days}日より古い記録は消えます。記録は最大1分遅れて表示されます。
+         */
+        "retention": ParameterizedString<"days">;
+        /**
+         * 再読み込み
+         */
+        "reload": string;
+        /**
+         * 取得できませんでした。
+         */
+        "unavailable": string;
+        /**
+         * 条件に合う記録はありません。
+         */
+        "empty": string;
+        /**
+         * 絞り込み
+         */
+        "filters": string;
+        /**
+         * 相手
+         */
+        "actor": string;
+        /**
+         * @user@host か、actorのURIを入力します。
+         */
+        "actorCaption": string;
+        /**
+         * こちらの利用者
+         */
+        "localUser": string;
+        /**
+         * 利用者を選ぶ
+         */
+        "selectUser": string;
+        /**
+         * 選択を外す
+         */
+        "clearUser": string;
+        /**
+         * 向き
+         */
+        "direction": string;
+        /**
+         * 理由
+         */
+        "reason": string;
+        /**
+         * すべて
+         */
+        "any": string;
+        /**
+         * 絞り込む
+         */
+        "apply": string;
+        /**
+         * 条件を消す
+         */
+        "clear": string;
+        /**
+         * その利用者はこのサーバーに知られていません。actorのURIで探してください。
+         */
+        "noSuchActor": string;
+        /**
+         * ホストとして読めません。
+         */
+        "invalidHost": string;
+        /**
+         * @user@host か、http(s)のURIを入力してください。
+         */
+        "invalidActor": string;
+        /**
+         * {n}回
+         */
+        "count": ParameterizedString<"n">;
+        /**
+         * 未確認
+         */
+        "unverified": string;
+        /**
+         * 署名を確かめる前の受信です。ホストと相手は送り手の申告で、誰でも名乗れます。そのサーバーが失敗したとは限りません。
+         */
+        "unverifiedNote": string;
+        /**
+         * (相手は不明)
+         */
+        "unknownActor": string;
+        /**
+         * (見つからない利用者)
+         */
+        "missingUser": string;
+        /**
+         * 最初
+         */
+        "firstAt": string;
+        /**
+         * 最後
+         */
+        "lastAt": string;
+        /**
+         * activityの種類
+         */
+        "activityType": string;
+        /**
+         * activityのid
+         */
+        "activityId": string;
+        /**
+         * HTTPのstatus
+         */
+        "httpStatus": string;
+        /**
+         * エラー文
+         */
+        "message": string;
+        /**
+         * もっと見る
+         */
+        "loadMore": string;
+        "_direction": {
+            /**
+             * 受信
+             */
+            "inbound": string;
+            /**
+             * 送信
+             */
+            "outbound": string;
+            /**
+             * 鍵の取得
+             */
+            "key_fetch": string;
+        };
+        "_reason": {
+            /**
+             * 署名のヘッダーが無いか、読めない
+             */
+            "signature_malformed": string;
+            /**
+             * 必要なヘッダーが署名されていない
+             */
+            "header_unsigned": string;
+            /**
+             * 署名されたHostがこのサーバーではない
+             */
+            "host_header_mismatch": string;
+            /**
+             * Digestのヘッダーが無い
+             */
+            "digest_missing": string;
+            /**
+             * Digestのヘッダーが読めない
+             */
+            "digest_invalid": string;
+            /**
+             * Digestが本文と一致しない
+             */
+            "digest_mismatch": string;
+            /**
+             * 署名の日時がずれている
+             */
+            "date_skew": string;
+            /**
+             * 署名したヘッダーが多すぎるか、大きすぎる
+             */
+            "signed_headers_too_large": string;
+            /**
+             * activityにactorが無い
+             */
+            "no_actor": string;
+            /**
+             * 相手の公開鍵を取得できない
+             */
+            "key_fetch_failed": string;
+            /**
+             * 鍵のidとactorのホストが違う
+             */
+            "keyid_host_mismatch": string;
+            /**
+             * actorにkeyIdの鍵が無い
+             */
+            "key_not_found": string;
+            /**
+             * 公開鍵の形が読めない
+             */
+            "key_unreadable": string;
+            /**
+             * 署名が正しくない
+             */
+            "signature_invalid": string;
+            /**
+             * 署名した相手とactorが違う
+             */
+            "actor_mismatch": string;
+            /**
+             * activityのidがactorのホストに無い
+             */
+            "activity_id_host_mismatch": string;
+            /**
+             * activityのactorかidが読めない
+             */
+            "invalid_activity": string;
+            /**
+             * LD署名を確かめられない
+             */
+            "ld_signature_failed": string;
+            /**
+             * 受け取ったactivityの処理に失敗した
+             */
+            "processing_failed": string;
+            /**
+             * こちらの署名を拒否された(401)
+             */
+            "unauthorized": string;
+            /**
+             * 拒否された(403)
+             */
+            "forbidden": string;
+            /**
+             * 相手がエラーを返した(4xx)
+             */
+            "client_error": string;
+            /**
+             * Ed25519の署名を拒否され、RSAで送り直した
+             */
+            "ed25519_rejected": string;
+            /**
+             * 相手のサーバーのエラー(5xx)
+             */
+            "server_error": string;
+            /**
+             * 時間切れ
+             */
+            "timeout": string;
+            /**
+             * 接続できない(DNS・TCP・TLS)
+             */
+            "connection_failed": string;
+        };
+    };
 }
