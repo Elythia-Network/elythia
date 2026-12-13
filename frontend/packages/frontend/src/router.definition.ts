@@ -451,6 +451,21 @@ export const ROUTE_DEF = [{
 		name: 'federation',
 		component: page(() => import('@/pages/admin/federation.vue')),
 	}, {
+		// Elythia: 連合の失敗の記録 (#4420)。モデレーター以上。利用者の画面・サーバーの画面から
+		// 絞り込んで開けるよう、条件を query で受ける (#4421)。nirax は query の値を
+		// URLSearchParams の後にもう一度 decodeURIComponent するので、`%` を含む actor の URI は
+		// 元の値に戻らない。actor は `@user@host` で渡す。
+		path: '/federation-errors',
+		name: 'federation-errors',
+		component: page(() => import('@/pages/admin/federation-errors.vue')),
+		query: {
+			host: 'host',
+			actor: 'actor',
+			userId: 'userId',
+			direction: 'direction',
+			reason: 'reason',
+		},
+	}, {
 		path: '/announcements',
 		name: 'announcements',
 		component: page(() => import('@/pages/admin/announcements.vue')),

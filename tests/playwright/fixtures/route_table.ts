@@ -200,6 +200,7 @@ export const ROUTE_TABLE: RouteEntry[] = [
   { route: '/admin/job-queue', kind: 'moderator', area: 'admin', path: at('/admin/job-queue'), marker: () => ({ title: 'Control Panel', text: 'Job Queue' }) },
   { route: '/admin/files', kind: 'moderator', area: 'admin', path: at('/admin/files'), marker: () => ({ title: 'Control Panel', api: 'admin/drive/files' }) },
   { route: '/admin/federation', kind: 'moderator', area: 'admin', path: at('/admin/federation'), marker: () => ({ title: 'Control Panel', api: 'federation/instances' }) },
+  { route: '/admin/federation-errors', kind: 'moderator', area: 'admin', path: at('/admin/federation-errors'), marker: () => ({ title: 'Control Panel', api: 'admin/federation/errors' }) },
   { route: '/admin/announcements', kind: 'moderator', area: 'admin', path: at('/admin/announcements'), marker: (s) => ({ title: 'Control Panel', text: s.announcementTitle }) },
   { route: '/admin/ads', kind: 'moderator', area: 'admin', path: at('/admin/ads'), marker: () => ({ title: 'Control Panel', api: 'admin/ad/list' }) },
   { route: '/admin/roles', kind: 'moderator', area: 'admin', path: at('/admin/roles'), marker: (s) => ({ title: 'Control Panel', text: s.roleName }) },
