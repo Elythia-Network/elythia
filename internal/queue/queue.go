@@ -687,6 +687,24 @@ func (c *Client) EnqueueUnblock(payload UnblockPayload) error {
 	return c.enqueueRelationship(TaskTypeUnblock, body)
 }
 
+// importResolveBackoff is the base of the exponential retry delay of an
+// import-resolve job (5, 10, 20 minutes).
+//
+// 一時的な失敗は相手のサーバーが落ちているときに出る。すぐに試し直しても同じなので、
+// 間隔を空けて、少しの間落ちていた相手なら行を失わずに取り込めるようにする。
+// 時間切れになったドメインを覚えている間のジョブは、試行を使わずに後へ回す
+// (core/transfer の HostBackoffError → driver.Delay) ので、この回数には数えない。
+const importResolveBackoff = 5 * time.Minute
+
+// EnqueueImportResolve schedules one import-resolve job (#4426). 再試行は
+// ほかの relationship のジョブと同じ回数で、恒久的な失敗は処理の側が
+// 再試行せずに終える。
+func (c *Client) EnqueueImportResolve(payload ImportResolvePayload) error {
+	body := mustMarshal(payload)
+	return c.enqueueRelationship(TaskTypeImportResolve, body,
+		driver.WithBackoff(driver.BackoffExponential, importResolveBackoff))
+}
+
 // enqueueRelationship is the shared enqueue path for the per-pair
 // relationship jobs (follow / unfollow / block / unblock)。
 func (c *Client) enqueueRelationship(taskType string, body []byte, opts ...driver.EnqueueOption) error {

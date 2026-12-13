@@ -43,6 +43,7 @@ type queueProcs struct {
 	unfollowProcessor            *processors.UnfollowProcessor
 	followProcessor              *processors.FollowProcessor
 	blockProcessor               *processors.BlockProcessor
+	importResolveProcessor       *processors.ImportResolveProcessor
 	unblockProcessor             *processors.UnblockProcessor
 	retentionProc                *processors.RetentionAggregateProcessor
 }
@@ -184,6 +185,8 @@ func (s *Server) buildQueue(w *wiring, coreSvcs core, idGen id.Generator) queueP
 	// Applied/Skipped 集計を保つため同期適用を維持する (core/transfer)。
 	followProcessor := processors.NewFollowProcessor(followingService)
 	blockProcessor := processors.NewBlockProcessor(blockingService)
+	// インポートの行のうち、DB にいないリモートの利用者を取り込んでから適用する (#4426)。
+	importResolveProcessor := processors.NewImportResolveProcessor(importer)
 	unblockProcessor := processors.NewUnblockProcessor(blockingService)
 
 	// Daily retention aggregation (#421)。
@@ -206,6 +209,7 @@ func (s *Server) buildQueue(w *wiring, coreSvcs core, idGen id.Generator) queueP
 		unfollowProcessor:            unfollowProcessor,
 		followProcessor:              followProcessor,
 		blockProcessor:               blockProcessor,
+		importResolveProcessor:       importResolveProcessor,
 		unblockProcessor:             unblockProcessor,
 		retentionProc:                retentionProc,
 	}
@@ -242,6 +246,7 @@ type queueHandlerProcs struct {
 	unfollow                *processors.UnfollowProcessor
 	follow                  *processors.FollowProcessor
 	block                   *processors.BlockProcessor
+	importResolve           *processors.ImportResolveProcessor
 	unblock                 *processors.UnblockProcessor
 	chart                   *processors.ChartProcessor
 	instanceRefresh         *processors.InstanceRefreshProcessor
@@ -291,6 +296,7 @@ func builtinQueueHandlers(p queueHandlerProcs) []queueHandler {
 		{queue.TaskTypeUnfollow, p.unfollow.Handle},
 		{queue.TaskTypeFollow, p.follow.Handle},
 		{queue.TaskTypeBlock, p.block.Handle},
+		{queue.TaskTypeImportResolve, p.importResolve.Handle},
 		{queue.TaskTypeUnblock, p.unblock.Handle},
 		{queue.TaskTypeChartTick, p.chart.HandleTick},
 		{queue.TaskTypeChartResync, p.chart.HandleResync},

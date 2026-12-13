@@ -976,6 +976,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	unfollowProcessor := queueSvcs.unfollowProcessor
 	followProcessor := queueSvcs.followProcessor
 	blockProcessor := queueSvcs.blockProcessor
+	importResolveProcessor := queueSvcs.importResolveProcessor
 	unblockProcessor := queueSvcs.unblockProcessor
 	retentionProc := queueSvcs.retentionProc
 
@@ -1149,6 +1150,11 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	)
 	userService.SetRemoteUserResolver(remoteUserResolver)
 	noteCreateService.SetRemoteUserResolver(remoteUserResolver)
+	// インポートで DB にいないリモートの利用者を、行ごとのジョブで取り込む (#4426)。
+	// キューが無い構成 (一部のテスト) では今までどおり飛ばす。
+	if s.queueClient != nil {
+		coreSvcs.importer.SetRemoteResolution(remoteUserResolver, importResolveQueue{client: s.queueClient})
+	}
 
 	// Instance management (Phase 3 Step H)。instanceService は先頭近くで作る (#3676)。
 	// goneSuspended になった時刻を残す (#3067)。消えたインスタンスとのフォロー関係を
@@ -2515,6 +2521,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 		unfollow:                unfollowProcessor,
 		follow:                  followProcessor,
 		block:                   blockProcessor,
+		importResolve:           importResolveProcessor,
 		unblock:                 unblockProcessor,
 		chart:                   chartProcessor,
 		instanceRefresh:         instanceRefreshProc,
@@ -2992,6 +2999,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 		postScheduledNoteProcessor: postScheduledNoteProcessor,
 		deliverProcessor:           deliverProcessor,
 		inboxProcessor:             inboxProcessor,
+		importResolveProcessor:     importResolveProcessor,
 
 		notes: notesHandler,
 

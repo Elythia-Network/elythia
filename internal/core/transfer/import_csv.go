@@ -9,7 +9,8 @@ import (
 )
 
 // importFollowing parses a CSV body of `acct[,key=value...]` lines and applies
-// a follow for each. Remote users must already exist locally.
+// a follow for each. A remote user that is not in the database is queued to
+// be resolved and followed by its own job (#4426).
 //
 // Supported optional fields (key=value form, comma-separated after the acct):
 //   - `withReplies=true|false`: initial value for `following.withReplies`. Any
@@ -22,17 +23,17 @@ import (
 // バグがあり 2-fields export と整合しないが、mk-go は `parts[1:]` から parse して
 // 実 export format と一致させる。
 //
-// 設計判断 (#1605): upstream は行ごとに relationshipQueue へ follow job を
-// enqueue するが、mk-go は同期 loop を維持する。完了通知に載せる
-// Applied/Skipped 集計が per-pair 非同期化では「enqueue 数」しか数えられず
-// 不正確になるため (#1563 review)。queue surface (TaskTypeFollow /
-// EnqueueFollowBulk) は用意済みなので、集計を再設計する場合はそちらへ移行する。
+// 設計判断 (#1605): upstream は行ごとに follow job を enqueue するが、
+// Elythia は DB にいる行を 1 つのジョブの中で順に処理する。外へ問い合わせる
+// 必要のある行 (DB にいないリモートの利用者) だけを、行ごとの取り込みの
+// ジョブに回す (#4426、import_resolve.go)。
 func (i *Importer) importFollowing(user *model.User, body []byte, jobWithReplies bool) (*ImportResult, error) {
 	if i.deps.Following == nil {
 		return nil, fmt.Errorf("following service not configured")
 	}
 	lines := scanCSV(body)
 	res := &ImportResult{Total: len(lines)}
+	seen := make(map[string]struct{})
 	for _, line := range lines {
 		acctStr, opts, withRepliesSet := parseFollowingCSVLine(line)
 		// CSV row が withReplies を省略していたら job-level の値を fallback に
@@ -40,26 +41,20 @@ func (i *Importer) importFollowing(user *model.User, body []byte, jobWithReplies
 		if !withRepliesSet {
 			opts.WithReplies = jobWithReplies
 		}
-		// 本家 ImportFollowingProcessorService は silent: true でフォローを積む
-		// (取り込んだ件数だけ本人の main stream と Webhook に follow を出さない)。
-		opts.Silent = true
-		target, err := i.resolveTargetUser(acctStr)
-		if err != nil || target == nil {
+		target, remote, err := i.lookupTarget(acctStr)
+		if err != nil {
 			res.Skipped++
 			logSkip(ImportFollowing, acctStr, err)
 			continue
 		}
-		if target.ID == user.ID {
-			res.Skipped++
+		if remote != nil {
+			i.deferResolve(res, seen, ResolveRequest{UserID: user.ID, Type: ImportFollowing,
+				Username: remote.username, Host: remote.host, WithReplies: opts.WithReplies})
 			continue
 		}
-		if _, err := i.deps.Following.Follow(user.ID, target.ID, opts); err != nil {
-			res.Skipped++
-			logSkip(ImportFollowing, acctStr, err)
-			continue
-		}
-		res.Applied++
+		logApplyResult(res, ImportFollowing, acctStr, i.apply(user, ImportFollowing, "", target, opts.WithReplies))
 	}
+	logDeferred(ImportFollowing, user.ID, res)
 	return res, nil
 }
 
@@ -93,33 +88,12 @@ func parseFollowingCSVLine(line string) (string, FollowOptions, bool) {
 }
 
 // importBlocking parses `acct` lines and applies a block per entry.
-// 同期 loop を維持する理由は importFollowing の設計判断 (#1605) と同じ
-// (upstream は createBlockJob で per-pair enqueue)。
+// 行の扱いは importFollowing と同じ (#1605、#4426)。
 func (i *Importer) importBlocking(user *model.User, body []byte) (*ImportResult, error) {
 	if i.deps.Blocking == nil {
 		return nil, fmt.Errorf("blocking service not configured")
 	}
-	lines := scanCSV(body)
-	res := &ImportResult{Total: len(lines)}
-	for _, line := range lines {
-		target, err := i.resolveTargetUser(line)
-		if err != nil || target == nil {
-			res.Skipped++
-			logSkip(ImportBlocking, line, err)
-			continue
-		}
-		if target.ID == user.ID {
-			res.Skipped++
-			continue
-		}
-		if _, err := i.deps.Blocking.BlockSilent(user.ID, target.ID); err != nil {
-			res.Skipped++
-			logSkip(ImportBlocking, line, err)
-			continue
-		}
-		res.Applied++
-	}
-	return res, nil
+	return i.importAcctLines(user, body, ImportBlocking), nil
 }
 
 // importMuting parses `acct` lines and applies a permanent mute per entry.
@@ -128,28 +102,33 @@ func (i *Importer) importMuting(user *model.User, body []byte) (*ImportResult, e
 	if i.deps.Muting == nil {
 		return nil, fmt.Errorf("muting service not configured")
 	}
+	return i.importAcctLines(user, body, ImportMuting), nil
+}
+
+// importAcctLines applies importType to every `acct` line of body.
+func (i *Importer) importAcctLines(user *model.User, body []byte, importType string) *ImportResult {
 	lines := scanCSV(body)
 	res := &ImportResult{Total: len(lines)}
-	var noExpire *time.Time
+	seen := make(map[string]struct{})
 	for _, line := range lines {
-		target, err := i.resolveTargetUser(line)
-		if err != nil || target == nil {
+		// 本家と同じく最初の欄だけを acct として読む (`line.split(',')[0]`)。
+		// Mastodon のミュートの書き出しは `acct,通知もミュートするか` の 2 欄。
+		acct := strings.TrimSpace(strings.Split(line, ",")[0])
+		target, remote, err := i.lookupTarget(acct)
+		if err != nil {
 			res.Skipped++
-			logSkip(ImportMuting, line, err)
+			logSkip(importType, acct, err)
 			continue
 		}
-		if target.ID == user.ID {
-			res.Skipped++
+		if remote != nil {
+			i.deferResolve(res, seen, ResolveRequest{UserID: user.ID, Type: importType,
+				Username: remote.username, Host: remote.host})
 			continue
 		}
-		if _, err := i.deps.Muting.Mute(user.ID, target.ID, noExpire); err != nil {
-			res.Skipped++
-			logSkip(ImportMuting, line, err)
-			continue
-		}
-		res.Applied++
+		logApplyResult(res, importType, acct, i.apply(user, importType, "", target, false))
 	}
-	return res, nil
+	logDeferred(importType, user.ID, res)
+	return res
 }
 
 // importUserLists parses `listName,acct[,withReplies=bool]` lines and creates
@@ -157,6 +136,7 @@ func (i *Importer) importMuting(user *model.User, body []byte) (*ImportResult, e
 func (i *Importer) importUserLists(user *model.User, body []byte) (*ImportResult, error) {
 	lines := scanCSV(body)
 	res := &ImportResult{Total: len(lines)}
+	seen := make(map[string]struct{})
 
 	// 既存の (name -> *UserList) キャッシュ。同じ名前のリストは共有する。
 	cache := make(map[string]*model.UserList)
@@ -167,7 +147,7 @@ func (i *Importer) importUserLists(user *model.User, body []byte) (*ImportResult
 	}
 
 	for _, line := range lines {
-		parts := strings.SplitN(line, ",", 3)
+		parts := strings.Split(line, ",")
 		if len(parts) < 2 {
 			res.Skipped++
 			continue
@@ -178,6 +158,9 @@ func (i *Importer) importUserLists(user *model.User, body []byte) (*ImportResult
 			res.Skipped++
 			continue
 		}
+		// 書き出しは `listName,acct,withReplies=bool` (本家
+		// ExportUserListsProcessorService)。省略は false (本家の import と同じ)。
+		withReplies, _ := withRepliesField(parts[2:])
 
 		list, ok := cache[listName]
 		if !ok {
@@ -194,23 +177,19 @@ func (i *Importer) importUserLists(user *model.User, body []byte) (*ImportResult
 			cache[listName] = list
 		}
 
-		target, err := i.resolveTargetUser(acctStr)
-		if err != nil || target == nil {
+		target, remote, err := i.lookupTarget(acctStr)
+		if err != nil {
 			res.Skipped++
 			logSkip(ImportUserLists, acctStr, err)
 			continue
 		}
-		membership := &model.UserListMembership{
-			ID:         i.deps.IDGen.Generate(time.Now()),
-			UserListID: list.ID,
-			UserID:     target.ID,
-		}
-		if err := i.deps.UserListRepo.AddMember(membership); err != nil {
-			res.Skipped++
-			logSkip(ImportUserLists, acctStr, err)
+		if remote != nil {
+			i.deferResolve(res, seen, ResolveRequest{UserID: user.ID, Type: ImportUserLists, ListID: list.ID,
+				Username: remote.username, Host: remote.host, WithReplies: withReplies})
 			continue
 		}
-		res.Applied++
+		logApplyResult(res, ImportUserLists, acctStr, i.apply(user, ImportUserLists, list.ID, target, withReplies))
 	}
+	logDeferred(ImportUserLists, user.ID, res)
 	return res, nil
 }

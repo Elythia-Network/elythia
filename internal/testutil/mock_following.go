@@ -707,6 +707,9 @@ func paginateRequestsCursor(rows []*model.FollowRequest, limit int, sinceID, unt
 type MockUserListRepository struct {
 	Lists   map[string]*model.UserList
 	Members []*model.UserListMembership
+	// AddMemberFn replaces AddMember when set (e.g. to reject duplicates as
+	// the real repository does).
+	AddMemberFn func(*model.UserListMembership) error
 }
 
 func NewMockUserListRepository() *MockUserListRepository {
@@ -752,6 +755,9 @@ func (m *MockUserListRepository) Delete(id string) error {
 }
 
 func (m *MockUserListRepository) AddMember(mem *model.UserListMembership) error {
+	if m.AddMemberFn != nil {
+		return m.AddMemberFn(mem)
+	}
 	m.Members = append(m.Members, mem)
 	return nil
 }

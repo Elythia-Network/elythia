@@ -12,6 +12,33 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
+// WebFingerStatusError is returned by LookupActorURI when the WebFinger
+// endpoint answers with a non-2xx status, so callers can tell a permanent
+// answer (404 and other 4xx) from a transient one.
+//
+// StatusError (client.go) と型を分けるのは、StatusError を errors.As で見て
+// 恒久的な失敗とする呼び出し元 (受信の処理など) の判定を変えないため。
+type WebFingerStatusError struct {
+	StatusCode int
+}
+
+// Error keeps the message the lookup returned before the type existed.
+func (e *WebFingerStatusError) Error() string {
+	return fmt.Sprintf("webfinger: unexpected status %d", e.StatusCode)
+}
+
+// ErrWebFingerNoSelfLink is returned when the WebFinger response has no
+// rel="self" link of an ActivityPub type.
+var ErrWebFingerNoSelfLink = errors.New("webfinger: no self link with ActivityPub type")
+
+// ErrWebFingerInvalidResponse is returned when the WebFinger response body
+// is not a JSON resource descriptor.
+var ErrWebFingerInvalidResponse = errors.New("webfinger: parse response")
+
+// ErrWebFingerInvalidHost is returned when the host cannot be placed into
+// the WebFinger URL as is.
+var ErrWebFingerInvalidHost = errors.New("webfinger: invalid host")
+
 // WebFingerLink models a single link entry in an RFC 7033 response.
 type WebFingerLink struct {
 	Rel      string `json:"rel"`
@@ -83,7 +110,7 @@ func (c *WebFingerClient) LookupActorURI(username, host string) (string, error) 
 	// 書いているが、その前提がここで初めて成立する)。パッケージを跨いで
 	// 共有すると `activitypub` → `core` の逆向き依存になるので規則だけ揃える。
 	if !isPlainHost(host) {
-		return "", fmt.Errorf("webfinger: invalid host %q", host)
+		return "", fmt.Errorf("%w %q", ErrWebFingerInvalidHost, host)
 	}
 	// 同一 acct への並行 lookup は singleflight で collapse (#300 3-7)。
 	// inbox / 検索画面で同じ remote handle が連続して resolve されるケース
@@ -120,7 +147,7 @@ func (c *WebFingerClient) lookupActorURIOnce(host, resource string) (string, err
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return "", fmt.Errorf("webfinger: unexpected status %d", resp.StatusCode)
+		return "", &WebFingerStatusError{StatusCode: resp.StatusCode}
 	}
 	body, err := safehttp.ReadAllLimit(resp.Body, MaxBodyBytes)
 	if err != nil {
@@ -128,7 +155,7 @@ func (c *WebFingerClient) lookupActorURIOnce(host, resource string) (string, err
 	}
 	var wf WebFingerResponse
 	if err := json.Unmarshal(body, &wf); err != nil {
-		return "", fmt.Errorf("webfinger: parse response: %w", err)
+		return "", fmt.Errorf("%w: %w", ErrWebFingerInvalidResponse, err)
 	}
 	for _, link := range wf.Links {
 		if link.Rel != "self" {
@@ -148,7 +175,7 @@ func (c *WebFingerClient) lookupActorURIOnce(host, resource string) (string, err
 			return link.Href, nil
 		}
 	}
-	return "", errors.New("webfinger: no self link with ActivityPub type")
+	return "", ErrWebFingerNoSelfLink
 }
 
 // endpoint returns the WebFinger endpoint URL for a host. The default is

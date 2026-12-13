@@ -60,25 +60,51 @@ type ImporterDeps struct {
 	Notifier     NotificationDispatcher
 	IDGen        id.Generator
 	SelfHost     string // instance host for detecting local acct entries
+
+	// Resolver and ResolveQueue bring in remote users that are not in the
+	// database (#4426): rows pointing at them are queued as their own jobs.
+	// When either is nil those rows are skipped.
+	Resolver     RemoteUserResolver
+	ResolveQueue ResolveEnqueuer
+	// ListProxyFollow follows remote list members with the proxy account.
+	ListProxyFollow ListProxyFollower
+	// Policies reads the list owner's userEachUserListsLimit. nil skips the
+	// check.
+	Policies PolicyReader
 }
 
 // Importer reads a previously-uploaded DriveFile and applies the contained
 // operations to the requesting user's account.
 type Importer struct {
-	deps ImporterDeps
+	deps     ImporterDeps
+	timeouts hostTimeouts
 }
 
 // NewImporter constructs an Importer from the given dependencies.
 func NewImporter(deps ImporterDeps) *Importer {
-	return &Importer{deps: deps}
+	return &Importer{deps: deps, timeouts: hostTimeouts{now: time.Now}}
 }
 
-// ImportResult captures per-item counters returned to the caller and included
-// in the completion notification.
+// SetRemoteResolution wires the remote user resolver and the queue for rows
+// whose remote user is not in the database (#4426).
+func (i *Importer) SetRemoteResolution(resolver RemoteUserResolver, queue ResolveEnqueuer) {
+	i.deps.Resolver = resolver
+	i.deps.ResolveQueue = queue
+}
+
+// SetListProxyFollow wires the proxy follow for remote list members.
+func (i *Importer) SetListProxyFollow(p ListProxyFollower) {
+	i.deps.ListProxyFollow = p
+}
+
+// ImportResult captures per-item counters returned to the caller. 本家と同じく
+// 完了の通知は出さない (#2106) ので、読むのはテストとログだけ。
 type ImportResult struct {
 	Total   int
 	Applied int
 	Skipped int
+	// Deferred counts rows queued to resolve a remote user first (#4426).
+	Deferred int
 }
 
 // importConfig carries per-call options threaded through Import via functional
@@ -162,21 +188,6 @@ func parseAcct(s string) (username string, host *string, err error) {
 		return "", nil, errors.New("malformed acct")
 	}
 	return username, &h, nil
-}
-
-// resolveTargetUser looks up a user by acct. Remote users must already exist
-// locally; webfinger-based resolution is intentionally out of scope for this
-// package (documented limitation).
-func (i *Importer) resolveTargetUser(acct string) (*model.User, error) {
-	username, host, err := parseAcct(acct)
-	if err != nil {
-		return nil, err
-	}
-	// selfHost と一致するホストは local 扱いにする
-	if host != nil && i.deps.SelfHost != "" && *host == strings.ToLower(i.deps.SelfHost) {
-		host = nil
-	}
-	return i.deps.UserRepo.FindByUsernameLower(username, host)
 }
 
 // scanCSV yields non-empty trimmed lines from a CSV body.

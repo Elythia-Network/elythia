@@ -162,6 +162,7 @@ func TestBuiltinQueueHandlersBindTheExpectedMethods(t *testing.T) {
 		queue.TaskTypeUnfollow:                       "(*UnfollowProcessor).Handle",
 		queue.TaskTypeFollow:                         "(*FollowProcessor).Handle",
 		queue.TaskTypeBlock:                          "(*BlockProcessor).Handle",
+		queue.TaskTypeImportResolve:                  "(*ImportResolveProcessor).Handle",
 		queue.TaskTypeUnblock:                        "(*UnblockProcessor).Handle",
 		queue.TaskTypeChartTick:                      "(*ChartProcessor).HandleTick",
 		queue.TaskTypeChartResync:                    "(*ChartProcessor).HandleResync",
