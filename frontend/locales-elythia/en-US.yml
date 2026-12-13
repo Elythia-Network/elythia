@@ -1248,6 +1248,11 @@ _federationErrors:
   httpStatus: "HTTP status"
   message: "Error message"
   loadMore: "Load more"
+  entryCount: "×{n} in the last {days} days"
+  entryUnavailable: "Could not count"
+  entryActor: "Federation errors with this remote user (inbound, key fetch)"
+  entryHost: "Federation errors with {host}"
+  entryUser: "Federation errors involving this user"
   _direction:
     inbound: "Inbound"
     outbound: "Outbound"

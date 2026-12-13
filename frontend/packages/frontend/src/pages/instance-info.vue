@@ -62,6 +62,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 					<MkSwitch v-model="isSilenced" :disabled="!meta || !instance" @update:modelValue="toggleSilenced">{{ i18n.ts.silenceThisInstance }}</MkSwitch>
 					<MkSwitch v-model="isMediaSilenced" :disabled="!meta || !instance" @update:modelValue="toggleMediaSilenced">{{ i18n.ts.mediaSilenceThisInstance }}</MkSwitch>
 					<MkButton @click="refreshMetadata"><i class="ti ti-refresh"></i> Refresh metadata</MkButton>
+					<!-- Elythia: このサーバーとの連合の失敗 (#4421)。失敗が無ければ出ない -->
+					<MkFederationErrorsLink :host="host"/>
 					<MkTextarea v-model="moderationNote" manualSave>
 						<template #label>{{ i18n.ts.moderationNote }}</template>
 						<template #caption>{{ i18n.ts.moderationNoteDescription }}</template>
@@ -224,6 +226,7 @@ import MkTextarea from '@/components/MkTextarea.vue';
 import { Paginator } from '@/utility/paginator.js';
 import { signatureCapabilityOf } from '@/utility/signature-capability.js';
 import MkFederationInboundIPs from '@/components/MkFederationInboundIPs.vue';
+import MkFederationErrorsLink from '@/components/MkFederationErrorsLink.vue';
 
 const props = defineProps<{
 	host: string;

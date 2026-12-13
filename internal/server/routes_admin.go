@@ -225,6 +225,8 @@ func registerAdminRoutes(api apiRoutes, adminHandler *apiadmin.Handler, announce
 	// 連合の失敗の記録 (#4419、Elythia 独自)。モデレーター以上。IP と本文は残していない
 	// ので、ほかの連合の読み取り (check-host など) と同じ権限と scope にする。
 	api.POST("/admin/federation/errors", adminHandler.FederationErrors, middleware.RequireModerator(roleService), middleware.RequireScope("read:admin:server-info"))
+	// 同じ絞り込みでの件数 (#4421)。利用者・サーバーの画面が入り口を出すかを決める。
+	api.POST("/admin/federation/errors/summary", adminHandler.FederationErrorsSummary, middleware.RequireModerator(roleService), middleware.RequireScope("read:admin:server-info"))
 	// アクセストークンの棚卸し (#3065、Elythia 独自)。**管理者だけ** — どの利用者が
 	// 管理の権限を持つトークンを持っているかは、アカウントの機微に当たる。scope は本家で
 	// 管理者だけのアカウントの読み取り (admin/accounts/find-by-email) と同じものを使う

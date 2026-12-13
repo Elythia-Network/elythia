@@ -23,6 +23,14 @@ SPDX-License-Identifier: AGPL-3.0-only
 			<MkInfo v-if="isSystem">{{ i18n.ts.isSystemAccount }}</MkInfo>
 
 			<FormLink v-if="user.host" :to="`/instance-info/${user.host}`">{{ i18n.ts.instanceInfo }}</FormLink>
+			<!-- Elythia: この相手との連合の失敗 (#4421)。リモートなら相手として、ローカルならこちらの利用者として絞る。
+				相手で数えるのは受信と鍵の取得だけなので、リモートにはホストで数える入り口も並べる (送信はホストでしか引けない)。
+				ローカルはシステムアカウントにも置く (リレーなどが署名した配送の失敗が残る) -->
+			<template v-if="user.host">
+				<MkFederationErrorsLink :actor="`@${user.username}@${user.host}`"/>
+				<MkFederationErrorsLink :host="user.host"/>
+			</template>
+			<MkFederationErrorsLink v-else :userId="user.id"/>
 
 			<div style="display: flex; flex-direction: column; gap: 1em;">
 				<MkKeyValue :copy="user.id" oneline>
@@ -266,6 +274,7 @@ import MkObjectView from '@/components/MkObjectView.vue';
 import MkTextarea from '@/components/MkTextarea.vue';
 import MkSwitch from '@/components/MkSwitch.vue';
 import FormLink from '@/components/form/link.vue';
+import MkFederationErrorsLink from '@/components/MkFederationErrorsLink.vue';
 import FormSection from '@/components/form/section.vue';
 import MkButton from '@/components/MkButton.vue';
 import MkFolder from '@/components/MkFolder.vue';

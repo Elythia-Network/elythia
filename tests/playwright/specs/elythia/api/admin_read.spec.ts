@@ -106,6 +106,16 @@ test.describe('admin: the Elythia endpoints that read answer as declared', () =>
     expect(((await unknown.json()) as { error: { code: string } }).error.code).toBe('NO_SUCH_ACTOR');
   });
 
+  // 同じ絞り込みでの件数 (#4421)。ほかの spec の配送で増え減りするので、形を宣言で照合する
+  test('the count of the failures of the federation', async ({ request }) => {
+    const { token } = rootFixture();
+    await callWithRows(request, 'admin/federation/errors/summary', { i: token });
+    await callWithRows(request, 'admin/federation/errors/summary', { i: token, host: HOST, direction: 'outbound', reason: 'server_error' });
+    const unknown = await callApi(request, 'admin/federation/errors/summary', { i: token, actor: `@nobody@${HOST}` });
+    expect(unknown.status()).toBe(400);
+    expect(((await unknown.json()) as { error: { code: string } }).error.code).toBe('NO_SUCH_ACTOR');
+  });
+
   // 定期処理の一覧と最後の実行 (#3050)。このスタックは spec の準備で Redis を FLUSHDB するので、
   // cron の一覧 (と mkq の cron の登録) が消えて空のことが多い。宣言との照合だけを見る
   test('the periodic jobs', async ({ request }) => {

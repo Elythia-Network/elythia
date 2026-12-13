@@ -18165,6 +18165,26 @@ export interface Locale extends ILocale {
          * もっと見る
          */
         "loadMore": string;
+        /**
+         * 直近{days}日で{n}回
+         */
+        "entryCount": ParameterizedString<"days" | "n">;
+        /**
+         * 件数を取得できませんでした
+         */
+        "entryUnavailable": string;
+        /**
+         * この相手との連合のエラー(受信・鍵の取得)
+         */
+        "entryActor": string;
+        /**
+         * {host}との連合のエラー
+         */
+        "entryHost": ParameterizedString<"host">;
+        /**
+         * この利用者が関わる連合のエラー
+         */
+        "entryUser": string;
         "_direction": {
             /**
              * 受信

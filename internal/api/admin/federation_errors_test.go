@@ -14,11 +14,20 @@ import (
 )
 
 type stubFederationErrorReader struct {
-	rows    []model.FederationError
-	err     error
-	got     []repository.FederationErrorFilter
-	keyIDs  map[string][]string
-	keysErr error
+	rows     []model.FederationError
+	err      error
+	got      []repository.FederationErrorFilter
+	keyIDs   map[string][]string
+	keysErr  error
+	summary  repository.FederationErrorSummary
+	sumErr   error
+	sumSince []time.Time
+}
+
+func (s *stubFederationErrorReader) Summarize(f repository.FederationErrorFilter, since time.Time) (repository.FederationErrorSummary, error) {
+	s.got = append(s.got, f)
+	s.sumSince = append(s.sumSince, since)
+	return s.summary, s.sumErr
 }
 
 func (s *stubFederationErrorReader) KeyIDsOfUser(userID string) ([]string, error) {
@@ -192,4 +201,65 @@ func TestFederationErrors_ActorURIWithFragmentOrNonASCII(t *testing.T) {
 	got := r.last().ActorURIs
 	require.NotEmpty(t, got)
 	assert.Equal(t, unknown, got[0], "知らない URI は # の前で切った値で引く")
+}
+
+// 件数は一覧と同じ絞り込みで、保持期間 (7 日) の分を数える (#4421)。
+func TestFederationErrorsSummary(t *testing.T) {
+	h, userRepo, _, _ := newTestHandler(t)
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	h.SetClockForTest(func() time.Time { return now })
+	r := &stubFederationErrorReader{summary: repository.FederationErrorSummary{Rows: 3, Failures: 17}}
+	h.SetFederationErrorReader(r)
+
+	rec := doPost(h.FederationErrorsSummary, `{"host":"Remote.Example","userId":"u1","direction":"outbound","reason":"unauthorized"}`, adminUser)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.JSONEq(t, `{"retentionDays":7,"rows":3,"failures":17}`, rec.Body.String())
+	assert.Equal(t, repository.FederationErrorFilter{Host: "remote.example", LocalUserID: "u1", Direction: "outbound", Reason: "unauthorized"}, r.last())
+	assert.Equal(t, now.Add(-7*24*time.Hour), r.sumSince[len(r.sumSince)-1], "数えるのは保持期間の分だけ")
+
+	host := "remote.example"
+	carolURI := "https://remote.example/users/carol"
+	require.NoError(t, userRepo.Create(&model.User{ID: "rcarol", Username: "carol", UsernameLower: "carol", Host: &host, URI: &carolURI}))
+	r.keyIDs = map[string][]string{"rcarol": {carolURI + "/main-key"}}
+	rec = doPost(h.FederationErrorsSummary, `{"actor":"@carol@remote.example"}`, adminUser)
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	assert.Equal(t, []string{carolURI, carolURI + "/main-key"}, r.last().ActorURIs, "相手の解決は一覧と同じ")
+
+	r.summary = repository.FederationErrorSummary{}
+	rec = doPost(h.FederationErrorsSummary, `{}`, adminUser)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.JSONEq(t, `{"retentionDays":7,"rows":0,"failures":0}`, rec.Body.String())
+}
+
+// 件数の引数の誤りは一覧と同じエラー、未配線と読めないときは 500 (0 件と見せない)。
+func TestFederationErrorsSummary_Errors(t *testing.T) {
+	h, _, _, _ := newTestHandler(t)
+	rec := doPost(h.FederationErrorsSummary, `{}`, adminUser)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code, "未配線")
+
+	r := &stubFederationErrorReader{}
+	h.SetFederationErrorReader(r)
+	for name, body := range map[string]string{
+		"direction":  `{"direction":"sideways"}`,
+		"reason":     `{"reason":"no_such_reason"}`,
+		"host type":  `{"host":1}`,
+		"unbindable": `[`,
+	} {
+		rec := doPost(h.FederationErrorsSummary, body, adminUser)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, name)
+	}
+	for body, code := range map[string]string{
+		`{"host":"   x y"}`:                  "INVALID_HOST",
+		`{"actor":"@alice"}`:                 "INVALID_ACTOR",
+		`{"actor":"@nobody@remote.example"}`: "NO_SUCH_ACTOR",
+	} {
+		rec := doPost(h.FederationErrorsSummary, body, adminUser)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, body)
+		assert.Contains(t, rec.Body.String(), `"code":"`+code+`"`, body)
+	}
+	assert.Empty(t, r.got, "誤った引数では数えない")
+
+	r.sumErr = errors.New("db down")
+	rec = doPost(h.FederationErrorsSummary, `{}`, adminUser)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code, "数えられないときは 500")
 }

@@ -45,6 +45,7 @@ import type {
 	FederationErrorDirection,
 	FederationErrorReason,
 	FederationErrors,
+	FederationErrorsSummary,
 	GoneInstanceCleanResult,
 	InboxOutcomeClass,
 	IPAccountsResult,
@@ -337,6 +338,17 @@ export type ElythiaEndpoints = {
 			limit?: number;
 		};
 		res: FederationErrors;
+	};
+	'admin/federation/errors/summary': {
+		/** The same filters as admin/federation/errors, without paging. */
+		req: {
+			host?: string;
+			actor?: string;
+			userId?: string | null;
+			direction?: FederationErrorDirection;
+			reason?: FederationErrorReason;
+		};
+		res: FederationErrorsSummary;
 	};
 	'admin/federation/gone-instances': {
 		req: Misskey.entities.EmptyRequest;
