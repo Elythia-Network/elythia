@@ -47,6 +47,7 @@ import (
 	coreemojiimport "github.com/elythia-network/elythia/internal/core/emojiimport"
 	"github.com/elythia-network/elythia/internal/core/event"
 	corefederation "github.com/elythia-network/elythia/internal/core/federation"
+	"github.com/elythia-network/elythia/internal/core/federrlog"
 	"github.com/elythia-network/elythia/internal/core/fedrule"
 	corefollowing "github.com/elythia-network/elythia/internal/core/following"
 	coreinstance "github.com/elythia-network/elythia/internal/core/instance"
@@ -1208,6 +1209,11 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// 宣言 (assertionMethod の Ed25519) も buffer に通す。actor を取り直すたびに
 	// 同じホストの行へ時刻だけを書き直していたため (#4334)。
 	federationResolver.SetSignatureCapabilityDeclarer(sigCapBuffer)
+	// 連合の失敗 (受信・送信・公開鍵の取得) の記録 (#4419)。受信・送信の処理の中で
+	// 呼ばれるので DB には書かずに溜め、同じ相手・同じ理由の失敗を 1 分ごとに 1 行に
+	// まとめて書く。
+	fedErrBuffer := federrlog.NewBuffer(repository.NewFederationErrorRepository(s.db), idGen, time.Minute)
+	s.addStartCloser(context.Background(), "fedErrBuffer", fedErrBuffer)
 
 	// AP delivery: DeliverService + フック登録 + queue processor 登録。
 	// deliverService と配送の hook は buildFederation で作る (#3688)。host のブロックの

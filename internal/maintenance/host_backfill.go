@@ -93,6 +93,9 @@ var metaHostColumns = []HostColumn{
 	// (host, ip) なので host だけではページ送りの鍵にならない。古い表記の行が残っても
 	// 90 日で消える。
 	{Table: "federation_inbound_ip", KeysetColumn: "host", Column: "host"},
+	// 連合の失敗の記録 (#4419)。値は記録した時点で正規化したホストで、古い表記の行が
+	// 残っても 7 日で消える。
+	{Table: "federation_error", KeysetColumn: "id", Column: "host"},
 }
 
 // HostBackfillResult reports the outcome of one keyset batch.

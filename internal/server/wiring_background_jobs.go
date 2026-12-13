@@ -122,6 +122,8 @@ func (s *Server) wireBackgroundJobs(d backgroundJobsDeps) (*processors.ReactionF
 	// 連合の配送元の IP は、最後に見てから 90 日で消す (#4339)。この行が無いと、IP が
 	// 永久に残る (1 人で運営しているサーバーでは個人の自宅を指すことがある)。
 	cleanGenericProcessor.SetFederationInboundIPPruner(repository.NewFederationInboundIPRepository(s.db))
+	// 連合の失敗の記録は 7 日で消す (#4419)。この行が無いと、記録が永久に残る。
+	cleanGenericProcessor.SetFederationErrorPruner(repository.NewFederationErrorRepository(s.db))
 
 	// Reaction flush (issue #57): buffered writer 使用時は 30 秒ごとに flush。
 	flushProcessor := processors.NewReactionFlushProcessor(reactionCountWriter)

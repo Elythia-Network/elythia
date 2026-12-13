@@ -34,6 +34,7 @@ var partsStartedByStartBackground = map[string]bool{
 	"instanceTouchBuffer":         true,
 	"tokenLastUsed":               true,
 	"sigCapBuffer":                true,
+	"fedErrBuffer":                true,
 	"reactionFlushWorker":         true,
 	"outboundRequestLog":          true,
 	"outboundRouteCounts":         true,

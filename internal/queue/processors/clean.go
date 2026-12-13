@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/elythia-network/elythia/internal/core/bubbleversus"
+	"github.com/elythia-network/elythia/internal/core/federrlog"
 	coreinstance "github.com/elythia-network/elythia/internal/core/instance"
 	"github.com/elythia-network/elythia/internal/core/iplog"
 	"github.com/elythia-network/elythia/internal/core/iplookuplog"
@@ -71,6 +72,11 @@ type (
 	FederationInboundIPPruner interface {
 		DeleteLastSeenBefore(t time.Time) (int64, error)
 	}
+	// FederationErrorPruner removes the recorded federation failures older
+	// than the retention (repository.FederationErrorRepository, #4419).
+	FederationErrorPruner interface {
+		DeleteCreatedBefore(t time.Time) (int64, error)
+	}
 	// DeletedUserChartPurger removes the per-user chart rows of deleted users
 	// (repository.DeletedUserChartPurger, #4335).
 	DeletedUserChartPurger interface {
@@ -93,6 +99,9 @@ const (
 	// federationInboundIPRetention は連合の配送元の IP を残す期間。**定義は
 	// `core/instance` に 1 つ** (理由は ipLookupLogRetention と同じ、#4339)。
 	federationInboundIPRetention = coreinstance.InboundIPRetention
+	// federationErrorRetention は連合の失敗の記録を残す期間。**定義は
+	// `core/federrlog` に 1 つ** (理由は ipLookupLogRetention と同じ、#4419)。
+	federationErrorRetention = federrlog.Retention
 	// reversiOutdatedAfter は開始されないまま放置された reversi game を outdated
 	// と見なす猶予。upstream cleanOutdatedGames は now-10min の id を閾値にする。
 	reversiOutdatedAfter = 10 * time.Minute
@@ -141,6 +150,7 @@ type CleanProcessor struct {
 	bubbleVersus     BubbleVersusRecordPruner
 	userCharts       DeletedUserChartPurger
 	inboundIP        FederationInboundIPPruner
+	federationErrors FederationErrorPruner
 }
 
 // SetIPLookupLogPruner wires the IP lookup audit retention (#3106).
@@ -160,6 +170,12 @@ func (p *CleanProcessor) SetBubbleVersusRecordPruner(pr BubbleVersusRecordPruner
 // of remote servers (#4339). nil makes the sub-task a no-op.
 func (p *CleanProcessor) SetFederationInboundIPPruner(pr FederationInboundIPPruner) {
 	p.inboundIP = pr
+}
+
+// SetFederationErrorPruner wires the retention of the recorded federation
+// failures (#4419). nil makes the sub-task a no-op.
+func (p *CleanProcessor) SetFederationErrorPruner(pr FederationErrorPruner) {
+	p.federationErrors = pr
 }
 
 // SetDeletedUserChartPurger wires the removal of the per-user chart rows of
@@ -247,6 +263,14 @@ func (p *CleanProcessor) Handle(ctx context.Context, _ driver.Task) error {
 			slog.Warn("clean: prune federation inbound IPs failed", "err", err)
 		} else if counted(ctx, n) {
 			slog.Info("clean: pruned federation inbound IPs", "count", n)
+		}
+	}
+
+	if p.federationErrors != nil {
+		if n, err := p.federationErrors.DeleteCreatedBefore(now.Add(-federationErrorRetention)); err != nil {
+			slog.Warn("clean: prune federation errors failed", "err", err)
+		} else if counted(ctx, n) {
+			slog.Info("clean: pruned federation errors", "count", n)
 		}
 	}
 
