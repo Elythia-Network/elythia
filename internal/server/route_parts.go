@@ -84,6 +84,8 @@ type routeParts struct {
 	postScheduledNoteProcessor *processors.PostScheduledNoteProcessor
 	deliverProcessor           *processors.DeliverProcessor
 	inboxProcessor             *processors.InboxProcessor
+	// インポートの行のうち、DB にいないリモートの利用者を取り込むジョブ (#4426)。
+	importResolveProcessor *processors.ImportResolveProcessor
 
 	// notes の handler (#3831)。buildHandlers より前、setupRoutes の本文で作る。
 	notes *notes.Handler

@@ -207,6 +207,8 @@ var cacheEntries = map[string]cacheEntry{
 		[]string{"logger", "occurrences"}, nil},
 	"internal/core/strongauth.DBVerifier": {kindNotCache, "同時に走る照合の上限のsemaphoreを1回だけ作る。照合のたびにDBを開き直すので、本体のキャッシュのような古い値を持たない",
 		[]string{"Guard", "IDGen", "MaxChecks", "Open", "Passkeys", "Replay", "sem", "semOnce"}, nil},
+	"internal/core/transfer.hostTimeouts": {kindThrottle, "インポートの取り込みのジョブで、WebFingerかactorの取得が時間切れになった登録ドメイン(eTLD+1)を10分覚え、その間は同じドメインを問い合わせずにジョブを後へ回す(#4426)。外への問い合わせの結果で決まり、DBやファイルから来ない。捨てても、次の行でそのドメインへ1回問い合わせ直すだけ。DropLocalは持たない",
+		[]string{"mu", "now", "until"}, nil},
 	"internal/core/urlpreview.Fetcher": {kindDropLocal, "",
 		[]string{"cache", "cfg", "cfgProvider", "client", "proxyClient", "sensitiveList"}, nil},
 	"internal/core/urlpreview.previewCache": {kindDroppedByOwner, "URLごとのプレビュー。urlpreview.Fetcher.DropLocalがlruを捨て、genを進める",

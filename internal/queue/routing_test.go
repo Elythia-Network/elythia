@@ -113,6 +113,10 @@ func TestClient_EnqueueRouting(t *testing.T) {
 			return c.EnqueueBlock(queue.BlockPayload{BlockerID: "a", BlockeeID: "b"})
 		}, queue.TaskTypeBlock, queue.RelationshipQueueName},
 
+		{"import resolve", func(c *queue.Client) error {
+			return c.EnqueueImportResolve(queue.ImportResolvePayload{UserID: "a", Type: "following", Username: "b", Host: "remote.example"})
+		}, queue.TaskTypeImportResolve, queue.RelationshipQueueName},
+
 		{"unblock", func(c *queue.Client) error {
 			return c.EnqueueUnblock(queue.UnblockPayload{BlockerID: "a", BlockeeID: "b"})
 		}, queue.TaskTypeUnblock, queue.RelationshipQueueName},

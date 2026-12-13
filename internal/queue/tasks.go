@@ -596,6 +596,42 @@ func DecodeFollowPayload(body []byte) (FollowPayload, error) {
 	return p, nil
 }
 
+// TaskTypeImportResolve is the task type for one import row whose remote
+// user is not in the database (#4426). The job resolves the user (WebFinger,
+// then the actor) and applies the row. 本家は行ごとに importFollowingToDb など
+// を積むが、Elythia は DB にいる行をインポートのジョブの中で処理し、取り込みが
+// 要る行だけをこのジョブにする。relationship キューに載せるので、同時に外へ
+// 問い合わせる数は relationship の worker の数で絞られる。
+const TaskTypeImportResolve = "relationship:importResolve"
+
+// ImportResolvePayload is the body of an import-resolve job.
+type ImportResolvePayload struct {
+	UserID      string `json:"userId"`
+	Type        string `json:"type"`
+	Username    string `json:"username"`
+	Host        string `json:"host"`
+	ListID      string `json:"listId,omitempty"`
+	WithReplies bool   `json:"withReplies,omitempty"`
+	// QueuedAt is when the row was queued, in Unix milliseconds. 0 means
+	// unknown.
+	QueuedAt int64 `json:"queuedAt,omitempty"`
+}
+
+// NewImportResolveTask serializes an ImportResolvePayload into a driver.Task.
+func NewImportResolveTask(payload ImportResolvePayload) driver.Task {
+	body, _ := json.Marshal(payload)
+	return driver.RawTask{TypeName: TaskTypeImportResolve, Body: body}
+}
+
+// DecodeImportResolvePayload extracts an ImportResolvePayload from a task body.
+func DecodeImportResolvePayload(body []byte) (ImportResolvePayload, error) {
+	var p ImportResolvePayload
+	if err := json.Unmarshal(body, &p); err != nil {
+		return ImportResolvePayload{}, err
+	}
+	return p, nil
+}
+
 // TaskTypeBlock is the task type for the per-pair Block queue job.
 // Misskey TS の relationshipQueue の `block` job 名と一致 (#1605)。
 const TaskTypeBlock = "relationship:block"

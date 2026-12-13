@@ -325,11 +325,15 @@ func (s *Server) buildCore(w *wiring, idGen id.Generator, roleService *corerole.
 		Notifier:     notificationService,
 		IDGen:        idGen,
 		SelfHost:     s.config.Host,
+		// リストのインポートで、持ち主の userEachUserListsLimit を見る (#4426)。
+		Policies: policyReaderOf(roleService),
 	})
 	sysAcctSvc := coresystemaccount.NewService(userRepo, keypairRepo, systemAccountRepo, idGen)
 	// #1704: list に remote user を追加したとき proxy account がフォローして連合
-	// 投稿を受信できるようにする enqueuer。push / create-from-public で使う。
+	// 投稿を受信できるようにする enqueuer。push / create-from-public と、
+	// リストのインポート (#4426) で使う。
 	listProxyFollow := coreuserlist.NewProxyFollower(sysAcctSvc, s.queueClient)
+	importer.SetListProxyFollow(listProxyFollow)
 	retentionSvc := coreretention.NewService(userRepo, retentionRepo, idGen)
 	// #1762: local note を favorite されたとき著者に myNoteFavorited1 を付与する
 	// server-side achievement infra。claim-achievement と同じ profile.achievements

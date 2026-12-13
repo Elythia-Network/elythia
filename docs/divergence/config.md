@@ -122,6 +122,17 @@ cron の多重実行防止は **job option ではなく mkq の job ID 設計**�
 
 `relationship` は #2403 まで `deliver` に相乗りしていたが、専用 queue に分離した。大量 follow (アカウント移行 / import) が `deliver` の worker を占有して AP 配信そのものを詰まらせ、片方を絞るともう片方も絞られる状態だったため。worker 数は 4 で、upstream の 16 とは違う。relationship job は DB bound (following 行 + カウンタ + stream publish) で外向き HTTP は `deliver` へ再 enqueue されるだけなので、`db.maxOpenConns` (既定 25) を HTTP 経路と共有する以上 16 を割くと Web 側のテールレイテンシに響く。`relationshipJobConcurrency` / `relationshipJobPerSec` はこの分離で初めて実効を持つようになった (それ以前は config として読むだけの no-op)。
 
+**フォロー・ブロック・ミュート・リストのインポートで DB にいないリモートの利用者は、`relationship` の `relationship:importResolve` を行ごとに積んで取り込む (#4426)。** 本家は、DB にいなければ `remoteUserResolveService.resolveUser` で取り込む。フォローとブロックは DB にいるかどうかに関係なく行ごとのジョブ (`importFollowingToDb` / `importBlockingToDb`、`db` queue) を積み、ミュートとリストは 1 つのジョブの中で行を順に処理する。Elythia は 1 つの `import` ジョブの中で全部の行を処理し (#1605)、DB にいる行はその場で適用して、外へ問い合わせる行 (WebFinger と actor の取得) だけをジョブにする。違いは次のとおり。
+
+- **同じインポートの中で同じ相手が何度出てきても、ジョブは 1 つ** (種類・リスト・acct が同じもの)。本家は行の数だけ積む
+- **取り込みの失敗を分ける。** 4xx (408 と 429 を除く)、ActivityPub の self link が無い WebFinger、連合しないホスト、actor として読めない応答などは、何度試しても変わらないので再試行しない。ネットワークの失敗・5xx・408・429 と、分類できない失敗は再試行する (最大 3 回。間隔は 5 分からの指数で、5・10・20 分)。判定は `internal/core/federation/remote_user_resolve_error.go`。本家は取り込みの失敗を警告のログに残すだけで、どの種類も再試行しない (相手が一時的に落ちていた行も失われる)
+- 取り込めた後の適用 (フォローなど) の失敗は、DB にいた行と同じく再試行しない。既にフォロー・ブロック・ミュート・リストに入っているものは成功として扱う
+- **問い合わせが時間切れになったドメイン (登録できるドメイン、eTLD+1) は、プロセスごとに 10 分覚え、その間は同じドメインの行を問い合わせずに、試行の回数を使わずに後へ回す。** 応答しないホストは 1 件ごとに WebFinger の timeout (10 秒) まで worker を握るので、同じドメインの acct を並べたファイル (サブドメインを 1 行ずつ変えたものを含む) で `relationship` の worker がふさがらないようにする (移行のフォローとリストのプロキシのフォローも同じキューに載る)。拒否や 5xx はすぐ返るので覚えない。後へ回り続けた行は、積んでから 24 時間で捨てる。同じドメインの別のサーバーの行も覚えている間は後へ回り、応答しない行が少なければ数十分遅れるだけだが、同じドメインで応答しない行が大量に積まれていると覚え直しが続き、24 時間で捨てられることがある。IP アドレスのホストは、そのアドレスだけを覚える
+- ジョブは問い合わせる前に DB を引き、積んだ後に別の経路で相手が DB に入っていれば、問い合わせずに適用する (本家の `resolveUser` も DB を先に引く)
+- **リストのインポートは、本家の `UserListService.addMember` と同じくメンバーにリストの持ち主と `withReplies` を記録し、リモートのメンバーをプロキシのアカウントでフォローし、持ち主のポリシー `userEachUserListsLimit` に達したリストには足さない** (#1704)。上限は DB にいた行を先に (ファイルの順に)、取り込みのジョブの行を後に数える。取り込みのジョブは並行して走るので、数えてから足すまでの間に、上限を worker の数 - 1 人まで超えることがある (本家は 1 つのジョブの中で順に足すので超えない)。#4426 より前は、DB にいたメンバーもこの 4 つを抜かしていた。本家と違い、streamの `userAdded` は流さない (インポートの間は画面を開いていない前提)
+- 上の段落のとおり `relationship` の job は外向きの HTTP を持たない前提だったが、このジョブだけは WebFinger と actor の取得を持つ。同時に問い合わせる数は `relationship` の worker の数 (既定は 4。`jobQueueAutoScale` を有効にして `relationshipJobConcurrency` を書かなければ、負荷に応じて増える) で絞られる。インポートの完了の通知を出さないのは本家と同じ (#2106)
+- ブロックとミュートの行は、本家と同じく最初の欄だけを acct として読む (Mastodon のミュートの書き出しは 2 欄)。#4426 より前は行全体を acct として読み、2 欄の行を取り込めなかった
+
 `objectStorage` の worker 数だけは upstream の 16 に対し Elythia は 4。実体削除は S3 への I/O 待ちが主で 1 worker あたりの効率が良く、一括削除の並列度を job 数で稼ぐ設計でもないため、`deliver` と同じ理由 (全 worker が忙しいときの Redis 接続数が worker 数に比例する) で抑えている。
 
 **流量の上限 (`<queue>JobPerSec`) は、設定しなければ設けない (#4141)。** 本家は設定が無くても上限を設ける (2026.10.1 の `QueueProcessorService.ts`)。
