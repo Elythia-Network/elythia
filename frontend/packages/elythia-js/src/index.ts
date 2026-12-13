@@ -95,6 +95,7 @@ export type {
 	FederationErrorDirection,
 	FederationErrorReason,
 	FederationErrors,
+	FederationErrorsSummary,
 	GoneInstance,
 	GoneInstanceCleanResult,
 	InboxOutcomeClass,

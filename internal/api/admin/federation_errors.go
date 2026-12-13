@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/labstack/echo/v5"
 
@@ -25,6 +26,7 @@ import (
 // (repository.FederationErrorRepository, #4419).
 type FederationErrorReader interface {
 	List(f repository.FederationErrorFilter) ([]model.FederationError, error)
+	Summarize(f repository.FederationErrorFilter, since time.Time) (repository.FederationErrorSummary, error)
 	KeyIDsOfUser(userID string) ([]string, error)
 }
 
@@ -98,52 +100,18 @@ func (h *Handler) FederationErrors(c *echo.Context) error {
 	if !ok {
 		return apierr.JSONInvalidParam(c)
 	}
-	// 向きと理由は宣言 (elythia_paramdefs.json) の enum が先に弾く。宣言を通らない経路
-	// (テストなど) のための守り。
-	if req.Direction != "" && !slices.Contains(federrlog.Directions(), req.Direction) {
-		return apierr.JSONInvalidParam(c)
-	}
-	if req.Reason != "" && !slices.Contains(federrlog.Reasons(), req.Reason) {
-		return apierr.JSONInvalidParam(c)
-	}
 	// 列に入らないカーソルは 400 (#3025)。
 	sinceID, untilID, cursorOK := id.NormalizeCursor(req.SinceID, req.UntilID, nil, nil)
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}
-	f := repository.FederationErrorFilter{
-		Direction:   req.Direction,
-		Reason:      req.Reason,
-		LocalUserID: req.UserID,
-		SinceID:     sinceID,
-		UntilID:     untilID,
-		Limit:       limit,
+	f, errResp := h.federationErrorFilter(c, "admin/federation/errors", req.Host, req.Actor, req.UserID, req.Direction, req.Reason)
+	if errResp != nil {
+		return errResp()
 	}
-	if strings.TrimSpace(req.Host) != "" {
-		host := normalizeRequestHost(req.Host)
-		if host == "" {
-			// 宣言は通る値なので、INVALID_PARAM にしない (param-shadow.md)。
-			return c.JSON(http.StatusBadRequest, apierr.Error("INVALID_HOST", "The host is not a host name.", "c8713a92-3079-4ea1-8b4e-d04b688bd720"))
-		}
-		f.Host = host
-	}
-	if actor := strings.TrimSpace(req.Actor); actor != "" {
-		uris, err := h.resolveFederationErrorActor(actor)
-		switch {
-		case errors.Is(err, errInvalidActor):
-			return c.JSON(http.StatusBadRequest, apierr.Error("INVALID_ACTOR", "The actor is neither @user@host nor an actor URI.", "b11aac3d-e15e-4868-8494-7df370428a80"))
-		case errors.Is(err, repository.ErrNotFound):
-			// acct から URI を引けない相手は、記録があっても絞れない (署名を確かめる前の
-			// 失敗は、利用者の行が無いまま keyId の URI で残る)。空の一覧を返すと
-			// 「失敗は無い」と取り違えるので、引けないことを返す。actor の URI で引けば
-			// 絞れる。
-			return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_ACTOR", "No known remote user has this acct. Pass the actor URI or the keyId instead.", "d2aa07ff-919c-436f-9693-58bd605deade"))
-		case err != nil:
-			slog.Error("admin/federation/errors: actor lookup failed", "error", err)
-			return apierr.JSONInternalError(c)
-		}
-		f.ActorURIs = uris
-	}
+	f.SinceID = sinceID
+	f.UntilID = untilID
+	f.Limit = limit
 
 	rows, err := h.federationErrorReader.List(f)
 	if err != nil {
@@ -173,6 +141,105 @@ func (h *Handler) FederationErrors(c *echo.Context) error {
 		})
 	}
 	return c.JSON(http.StatusOK, out)
+}
+
+// federationErrorFilter reads the filters shared by admin/federation/errors
+// and admin/federation/errors/summary. When the request is invalid it
+// returns a function that writes the error response.
+func (h *Handler) federationErrorFilter(c *echo.Context, endpoint, host, actor, userID, direction, reason string) (repository.FederationErrorFilter, func() error) {
+	// 向きと理由は宣言 (elythia_paramdefs.json) の enum が先に弾く。宣言を通らない経路
+	// (テストなど) のための守り。
+	if direction != "" && !slices.Contains(federrlog.Directions(), direction) {
+		return repository.FederationErrorFilter{}, func() error { return apierr.JSONInvalidParam(c) }
+	}
+	if reason != "" && !slices.Contains(federrlog.Reasons(), reason) {
+		return repository.FederationErrorFilter{}, func() error { return apierr.JSONInvalidParam(c) }
+	}
+	f := repository.FederationErrorFilter{
+		Direction:   direction,
+		Reason:      reason,
+		LocalUserID: userID,
+	}
+	if strings.TrimSpace(host) != "" {
+		nh := normalizeRequestHost(host)
+		if nh == "" {
+			// 宣言は通る値なので、INVALID_PARAM にしない (param-shadow.md)。
+			return f, func() error {
+				return c.JSON(http.StatusBadRequest, apierr.Error("INVALID_HOST", "The host is not a host name.", "c8713a92-3079-4ea1-8b4e-d04b688bd720"))
+			}
+		}
+		f.Host = nh
+	}
+	if actor := strings.TrimSpace(actor); actor != "" {
+		uris, err := h.resolveFederationErrorActor(actor)
+		switch {
+		case errors.Is(err, errInvalidActor):
+			return f, func() error {
+				return c.JSON(http.StatusBadRequest, apierr.Error("INVALID_ACTOR", "The actor is neither @user@host nor an actor URI.", "b11aac3d-e15e-4868-8494-7df370428a80"))
+			}
+		case errors.Is(err, repository.ErrNotFound):
+			// acct から URI を引けない相手は、記録があっても絞れない (署名を確かめる前の
+			// 失敗は、利用者の行が無いまま keyId の URI で残る)。空の一覧を返すと
+			// 「失敗は無い」と取り違えるので、引けないことを返す。actor の URI で引けば
+			// 絞れる。
+			return f, func() error {
+				return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_ACTOR", "No known remote user has this acct. Pass the actor URI or the keyId instead.", "d2aa07ff-919c-436f-9693-58bd605deade"))
+			}
+		case err != nil:
+			slog.Error(endpoint+": actor lookup failed", "error", err)
+			return f, func() error { return apierr.JSONInternalError(c) }
+		}
+		f.ActorURIs = uris
+	}
+	return f, nil
+}
+
+type federationErrorsSummaryResponse struct {
+	// RetentionDays is the period counted: the failures first seen within it.
+	RetentionDays int `json:"retentionDays"`
+	// Rows is how many records (one per remote, reason and minute) match.
+	Rows int64 `json:"rows"`
+	// Failures is the sum of their counts.
+	Failures int64 `json:"failures"`
+}
+
+// FederationErrorsSummary handles POST /api/admin/federation/errors/summary.
+//
+// **Elythia 独自 endpoint** (#4421)。admin/federation/errors と同じ絞り込みで、保持期間
+// (7 日) の記録の行の数と、失敗の回数の合計を返す。利用者の管理画面とサーバーの情報の
+// 画面が、その相手との失敗があるときだけ入り口を出すために使う。一覧を引いて数えると、
+// 1 回で引ける 100 行を超えた分を数えられない。
+func (h *Handler) FederationErrorsSummary(c *echo.Context) error {
+	if h.federationErrorReader == nil || h.userRepo == nil {
+		// **0 件を返さない。** 「失敗は無い」という誤った事実になる (#2792)。
+		slog.Error("admin/federation/errors/summary: dependencies are not wired")
+		return apierr.JSONInternalError(c)
+	}
+	var req struct {
+		Host      string `json:"host"`
+		Actor     string `json:"actor"`
+		UserID    string `json:"userId"`
+		Direction string `json:"direction"`
+		Reason    string `json:"reason"`
+	}
+	if err := c.Bind(&req); err != nil {
+		return apierr.JSONInvalidParam(c)
+	}
+	f, errResp := h.federationErrorFilter(c, "admin/federation/errors/summary", req.Host, req.Actor, req.UserID, req.Direction, req.Reason)
+	if errResp != nil {
+		return errResp()
+	}
+	// 毎日の掃除までは 7 日より古い行も残っているので、数える範囲は時刻で切る。
+	sum, err := h.federationErrorReader.Summarize(f, h.now().Add(-federrlog.Retention))
+	if err != nil {
+		slog.Error("admin/federation/errors/summary: summarize failed", "error", err)
+		return apierr.JSONInternalError(c)
+	}
+	return c.JSON(http.StatusOK, federationErrorsSummaryResponse{
+		RetentionDays: retentionDays(federrlog.Retention),
+		Rows:          sum.Rows,
+		Failures:      sum.Failures,
+	})
 }
 
 var errInvalidActor = errors.New("invalid actor")

@@ -1241,6 +1241,11 @@ _federationErrors:
   httpStatus: "HTTPのstatus"
   message: "エラー文"
   loadMore: "もっと見る"
+  entryCount: "直近{days}日で{n}回"
+  entryUnavailable: "件数を取得できませんでした"
+  entryActor: "この相手との連合のエラー(受信・鍵の取得)"
+  entryHost: "{host}との連合のエラー"
+  entryUser: "この利用者が関わる連合のエラー"
   _direction:
     inbound: "受信"
     outbound: "送信"

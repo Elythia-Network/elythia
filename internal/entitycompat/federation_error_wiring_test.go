@@ -46,4 +46,9 @@ func TestFederationErrorRouteIsModeratorOnly(t *testing.T) {
 			`middleware.RequireModerator(roleService), middleware.RequireScope("read:admin:server-info"))`,
 		"admin/federation/errors が 404 になる、あるいはモデレーターの限定が外れて\n"+
 			"一般の利用者が連合の失敗の記録を読めるようになる (#4419)")
+	assertRouteRegisteredBy(t, "routes_admin.go", "registerAdminRoutes",
+		`api.POST("/admin/federation/errors/summary", adminHandler.FederationErrorsSummary, `+
+			`middleware.RequireModerator(roleService), middleware.RequireScope("read:admin:server-info"))`,
+		"admin/federation/errors/summary が 404 になり利用者・サーバーの画面に入り口が出ない、あるいは\n"+
+			"モデレーターの限定が外れて一般の利用者が相手ごとの失敗の件数を読めるようになる (#4421)")
 }

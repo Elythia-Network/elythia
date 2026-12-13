@@ -104,6 +104,8 @@ export type ParamDefChecks = [
 	Check<Equal<RequiredKeys<Req<'admin/federation/delivery-health'>>, never>>,
 	Check<Equal<Keys<Req<'admin/federation/errors'>>, 'actor' | 'direction' | 'host' | 'limit' | 'reason' | 'sinceId' | 'untilId' | 'userId'>>,
 	Check<Equal<RequiredKeys<Req<'admin/federation/errors'>>, never>>,
+	Check<Equal<Keys<Req<'admin/federation/errors/summary'>>, 'actor' | 'direction' | 'host' | 'reason' | 'userId'>>,
+	Check<Equal<RequiredKeys<Req<'admin/federation/errors/summary'>>, never>>,
 	Check<Equal<Keys<Req<'admin/federation/gone-instances'>>, never>>,
 	Check<Equal<RequiredKeys<Req<'admin/federation/gone-instances'>>, never>>,
 	Check<Equal<Keys<Member<Req<'admin/federation/inbound-ips'>, 'host'>>, 'host' | 'ip' | 'limit'>>,

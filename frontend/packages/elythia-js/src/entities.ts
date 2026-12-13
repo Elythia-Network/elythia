@@ -715,6 +715,16 @@ export type FederationErrors = {
 	items: FederationError[];
 };
 
+/** What `admin/federation/errors/summary` returns (#4421). */
+export type FederationErrorsSummary = {
+	/** Days counted: the failures first seen within them. */
+	retentionDays: number;
+	/** How many records (one per remote, reason and minute) match. */
+	rows: number;
+	/** The sum of their counts. */
+	failures: number;
+};
+
 /** The kind of an outbound route (#4358). `none` counts requests refused before a route was chosen. */
 export type OutboundRouteKind = 'proxy' | 'workers' | 'direct' | 'none' | 'unknown';
 

@@ -130,3 +130,39 @@ func TestFederationErrorRepository_DeleteCreatedBefore(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{"feold0000002"}, fedErrIDs(got), "7日より新しい行は残す")
 }
+
+// 件数は絞り込みと時刻の下限を守り、行の数と回数の合計を返す (#4421)。
+func TestFederationErrorRepository_Summarize(t *testing.T) {
+	repo := NewFederationErrorRepository(testDB)
+	cleanupFederationError(t, "fs-a.example", "fs-b.example")
+	t0 := time.Date(2026, 12, 10, 0, 0, 0, 0, time.UTC)
+	alice := "https://fs-a.example/users/alice"
+	require.NoError(t, repo.InsertFederationErrors([]model.FederationError{
+		// 下限より古い行は数えない
+		{ID: "fs0000000001", CreatedAt: t0.Add(-time.Minute), LastSeenAt: t0, Count: 100, Direction: "inbound", Host: "fs-a.example", ActorURI: &alice, Reason: "signature_invalid"},
+		{ID: "fs0000000002", CreatedAt: t0, LastSeenAt: t0, Count: 4, Direction: "inbound", Host: "fs-a.example", ActorURI: &alice, Reason: "signature_invalid"},
+		{ID: "fs0000000003", CreatedAt: t0.Add(time.Minute), LastSeenAt: t0, Count: 3, Direction: "outbound", Host: "fs-a.example", LocalUserID: strp("fsuser1"), Reason: "unauthorized"},
+		{ID: "fs0000000004", CreatedAt: t0.Add(2 * time.Minute), LastSeenAt: t0, Count: 7, Direction: "key_fetch", Host: "fs-b.example", Reason: "key_fetch_failed"},
+	}))
+	sum := func(f FederationErrorFilter) FederationErrorSummary {
+		t.Helper()
+		got, err := repo.Summarize(f, t0)
+		require.NoError(t, err)
+		return got
+	}
+	assert.Equal(t, FederationErrorSummary{Rows: 2, Failures: 7}, sum(FederationErrorFilter{Host: "fs-a.example"}))
+	assert.Equal(t, FederationErrorSummary{Rows: 1, Failures: 4}, sum(FederationErrorFilter{ActorURIs: []string{alice}}))
+	assert.Equal(t, FederationErrorSummary{Rows: 1, Failures: 3}, sum(FederationErrorFilter{LocalUserID: "fsuser1"}))
+	assert.Equal(t, FederationErrorSummary{Rows: 1, Failures: 3}, sum(FederationErrorFilter{Host: "fs-a.example", Direction: "outbound"}))
+	assert.Equal(t, FederationErrorSummary{Rows: 1, Failures: 7}, sum(FederationErrorFilter{Host: "fs-b.example", Reason: "key_fetch_failed"}))
+	// カーソルと件数の上限は数え方に効かない
+	assert.Equal(t, FederationErrorSummary{Rows: 2, Failures: 7}, sum(FederationErrorFilter{Host: "fs-a.example", UntilID: "fs0000000003", Limit: 1}))
+	assert.Equal(t, FederationErrorSummary{Rows: 2, Failures: 7}, sum(FederationErrorFilter{Host: "fs-a.example", UntilID: "bad\x00"}), "列に入らないカーソルも数え方に効かない")
+	// 一覧では、列に入らないカーソルは DB を落とさずに空の結果にする
+	got, err := repo.List(FederationErrorFilter{Host: "fs-a.example", UntilID: "bad\x00", Limit: 10})
+	require.NoError(t, err)
+	assert.Empty(t, got)
+	assert.Equal(t, FederationErrorSummary{}, sum(FederationErrorFilter{Host: "fs-none.example"}), "一致しなければ 0")
+	assert.Equal(t, FederationErrorSummary{}, sum(FederationErrorFilter{Host: "fs-a.example\x00"}), "列に入らない値は 0")
+	assert.Equal(t, FederationErrorSummary{}, sum(FederationErrorFilter{ActorURIs: []string{"bad\x00"}}), "全部落ちたら絞り込みを外さない")
+}

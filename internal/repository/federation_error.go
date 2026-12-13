@@ -21,6 +21,14 @@ type FederationErrorFilter struct {
 	Limit       int
 }
 
+// FederationErrorSummary is what FederationErrorRepository.Summarize counts.
+type FederationErrorSummary struct {
+	// Rows is how many records match.
+	Rows int64
+	// Failures is the sum of their counts.
+	Failures int64
+}
+
 // FederationErrorRepository stores the recorded federation failures (#4419).
 type FederationErrorRepository interface {
 	// InsertFederationErrors inserts the rows a flush window coalesced.
@@ -28,6 +36,9 @@ type FederationErrorRepository interface {
 	// List returns the rows matching f, newest first (oldest first when only
 	// SinceID is given, as upstream's makePaginationQuery does).
 	List(f FederationErrorFilter) ([]model.FederationError, error)
+	// Summarize counts the rows matching f (its cursor and limit are ignored)
+	// first seen at or after since.
+	Summarize(f FederationErrorFilter, since time.Time) (FederationErrorSummary, error)
 	// DeleteCreatedBefore deletes the rows first seen before t.
 	DeleteCreatedBefore(t time.Time) (int64, error)
 	// KeyIDsOfUser returns the keyIds of userID's known public keys
@@ -55,22 +66,23 @@ func (r *federationErrorRepository) InsertFederationErrors(rows []model.Federati
 	return r.db.CreateInBatches(rows, federationErrorInsertBatch).Error
 }
 
-func (r *federationErrorRepository) List(f FederationErrorFilter) ([]model.FederationError, error) {
-	var rows []model.FederationError
+// filtered builds the query for f's filters (not its cursor). ok is false
+// when f cannot match any row.
+func (r *federationErrorRepository) filtered(f FederationErrorFilter) (q *gorm.DB, ok bool) {
 	// 列に入らない値はどの行とも一致しない(storable)。投げると DB が落ちるので、
 	// 引く前に空の結果にする。
-	for _, v := range []string{f.Host, f.LocalUserID, f.Direction, f.Reason, f.SinceID, f.UntilID} {
+	for _, v := range []string{f.Host, f.LocalUserID, f.Direction, f.Reason} {
 		if !storable(v) {
-			return rows, nil
+			return nil, false
 		}
 	}
 	// actor の候補は 1 つずつ落とす (storableIDs)。指定があって全部落ちたら、どの行とも
 	// 一致しない (絞り込みを外して全件を返さない)。
 	actors := storableIDs(f.ActorURIs)
 	if len(f.ActorURIs) > 0 && len(actors) == 0 {
-		return rows, nil
+		return nil, false
 	}
-	q := r.db.Model(&model.FederationError{})
+	q = r.db.Model(&model.FederationError{})
 	if f.Host != "" {
 		q = q.Where(`"host" = ?`, f.Host)
 	}
@@ -86,6 +98,15 @@ func (r *federationErrorRepository) List(f FederationErrorFilter) ([]model.Feder
 	if f.Reason != "" {
 		q = q.Where(`"reason" = ?`, f.Reason)
 	}
+	return q, true
+}
+
+func (r *federationErrorRepository) List(f FederationErrorFilter) ([]model.FederationError, error) {
+	var rows []model.FederationError
+	q, ok := r.filtered(f)
+	if !ok || !storable(f.SinceID) || !storable(f.UntilID) {
+		return rows, nil
+	}
 	if f.SinceID != "" {
 		q = q.Where(`"id" > ?`, f.SinceID)
 	}
@@ -94,6 +115,20 @@ func (r *federationErrorRepository) List(f FederationErrorFilter) ([]model.Feder
 	}
 	err := q.Order(paginationOrder(f.SinceID, f.UntilID, `"id"`)).Limit(f.Limit).Find(&rows).Error
 	return rows, err
+}
+
+func (r *federationErrorRepository) Summarize(f FederationErrorFilter, since time.Time) (FederationErrorSummary, error) {
+	var sum FederationErrorSummary
+	q, ok := r.filtered(f)
+	if !ok {
+		return sum, nil
+	}
+	// 行は 1 つの絞り込みにつき高々 7 日分 (相手ごと・理由ごと・1 分ごとに 1 行) なので、
+	// 索引で絞った後に数える。
+	err := q.Where(`"createdAt" >= ?`, since).
+		Select(`COUNT(*) AS "rows", COALESCE(SUM("count"), 0) AS "failures"`).
+		Scan(&sum).Error
+	return sum, err
 }
 
 func (r *federationErrorRepository) DeleteCreatedBefore(t time.Time) (int64, error) {

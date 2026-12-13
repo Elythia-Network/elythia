@@ -599,6 +599,21 @@
 				}
 			}
 		},
+		"admin/federation/errors/summary": {
+			"meta": {
+				"requireCredential": true,
+				"requireModerator": true,
+				"kind": "read:admin:server-info"
+			},
+			"doc": {
+				"res": {
+					"type": "object",
+					"optional": false,
+					"nullable": false,
+					"ref": "FederationErrorsSummary"
+				}
+			}
+		},
 		"admin/federation/gone-instances": {
 			"meta": {
 				"requireCredential": true,
@@ -3395,6 +3410,26 @@
 						"nullable": false,
 						"ref": "FederationError"
 					}
+				}
+			}
+		},
+		"FederationErrorsSummary": {
+			"type": "object",
+			"properties": {
+				"retentionDays": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				},
+				"rows": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
+				},
+				"failures": {
+					"type": "integer",
+					"optional": false,
+					"nullable": false
 				}
 			}
 		},
