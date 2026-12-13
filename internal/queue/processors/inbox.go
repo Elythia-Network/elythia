@@ -17,6 +17,7 @@ import (
 	"github.com/elythia-network/elythia/internal/activitypub"
 	"github.com/elythia-network/elythia/internal/core/deliveryhealth"
 	"github.com/elythia-network/elythia/internal/core/federation"
+	"github.com/elythia-network/elythia/internal/core/federrlog"
 	"github.com/elythia-network/elythia/internal/misc/idnhost"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/queue"
@@ -235,6 +236,11 @@ type InboxProcessor struct {
 	// 同一 remote actor からの連続 activity で x509 パースを 1 回に集約できる
 	// (#1436 の DeliverProcessor.keyCache と対になる inbound 側最適化)。
 	keyCache *activitypub.PublicKeyCache
+	// errorLog は受信の失敗を連合の失敗として残す (#4419)。nil なら残さない。
+	errorLog federrlog.Recorder
+	// errorLocalUsers は、記録に残す個人の inbox の持ち主が確かめ済みのローカルの利用者かを
+	// キャッシュだけで見る (#4419)。nil なら持ち主を残さない。
+	errorLocalUsers KnownLocalUsers
 }
 
 // NewInboxProcessor constructs an InboxProcessor wrapping the supplied
@@ -428,6 +434,9 @@ func (p *InboxProcessor) Handle(ctx context.Context, t driver.Task) error {
 			slog.Warn("inbox: signature verification failed in worker",
 				"host", host, "err", err)
 			p.recordInboxTelemetry(host, deliveryhealth.ClassSignatureFailed, started, err.Error())
+			// actor は、keyId から解決できたが署名を確かめられなかった相手 (解決できなければ nil)。
+			// 理由が付いていない失敗 (連合しないホスト・自ホストの keyId) は残さない。
+			p.recordInboxFailure(payload, actor, false, nil, reasonOf(err, ""), err)
 			return nil
 		}
 		if p.isBlocked(actor) {
@@ -489,6 +498,9 @@ func (p *InboxProcessor) Handle(ctx context.Context, t driver.Task) error {
 				"activityType", fields.Type,
 				"err", err)
 			p.recordInboxTelemetry(host, deliveryhealth.ClassActorUnauthorized, started, err.Error())
+			// ブロックした相手の LD 署名で止めたもの (理由が付いていない) は残さない。
+			// ブロックは失敗ではなく、こちらが決めたことなので。
+			p.recordInboxFailure(payload, actor, true, &fields, reasonOf(err, ""), err)
 			return nil
 		}
 		// **以降は authorizeActor が返した本文を使う。** 転送経路では LD-Signature が
@@ -556,6 +568,7 @@ func (p *InboxProcessor) Handle(ctx context.Context, t driver.Task) error {
 			slog.Warn("inbox: LD-Signature verification failed, dropping activity",
 				"host", host, "err", err)
 			p.recordInboxTelemetry(host, deliveryhealth.ClassLDSignatureFailed, started, err.Error())
+			p.recordInboxFailure(payload, nil, false, nil, federrlog.ReasonLDSignatureFailed, err)
 			return nil
 		}
 		if present {
@@ -576,6 +589,16 @@ func (p *InboxProcessor) Handle(ctx context.Context, t driver.Task) error {
 			return nil
 		}
 		p.recordInboxTelemetry(host, deliveryhealth.ClassProcessingError, started, err.Error())
+		var fields *federation.ActivityFields
+		if normalized != nil {
+			f := normalized.Fields()
+			fields = &f
+		}
+		// 失敗したジョブは再試行されるので、試行のたびに数える (1分ごとに1行にまとまる)。
+		// こちらの DB の障害は相手の失敗ではないので残さない。
+		if !isLocalInfraError(err) {
+			p.recordInboxFailure(payload, signer, signer != nil, fields, federrlog.ReasonProcessingFailed, err)
+		}
 		return fmt.Errorf("process inbox activity: %w", err)
 	}
 	// **成功してから覚える。** 先に覚えると、処理が落ちてキューが再試行した
@@ -651,30 +674,47 @@ func (p *InboxProcessor) rememberActivity(replayKey, activityID string) {
 // 戻り値の KeyType は検証に成功した鍵の種別で、署名方式の観測記録に使う
 // (#2393、err != nil のとき無意味)。digestSigned は、検証した署名が SHA-256 の
 // Digest ヘッダーを覆っているか (再投函の鍵に使えるか。requestReplayKey)。
+//
+// 失敗には、失敗した段の理由 (federrlog) を付ける (#4419。reasonOf で読む)。
+// actor を解決した後の失敗では、解決した actor も返す (記録の相手に使う。確かめては
+// いないので認可には使わない)。
 func (p *InboxProcessor) verifyPayload(payload queue.InboxPayload) (actor *model.User, kt activitypub.KeyType, digestSigned bool, err error) {
 	parsed, err := activitypub.ParseSignatureHeader(payload.Headers["Signature"])
 	if err != nil {
-		return nil, 0, false, err
+		return nil, 0, false, withReason(federrlog.ReasonSignatureMalformed, err)
 	}
 	actorURI := activitypub.ResolveKeyURL(parsed.KeyID)
 	actor, err = p.verifier.ResolveActor(actorURI)
 	if err != nil {
-		return nil, 0, false, err
+		// 連合しないホスト (ブロック・許可リストの外) と自ホストの keyId は、取りに行って
+		// いない。失敗ではなくこちらの決めたことなので、理由を付けない (記録しない)。
+		//
+		// 404・410 (相手が消えた。消えたアカウントの Delete など) も、送信と同じく残さない。
+		// こちらの DB の障害も相手の失敗ではないので残さない (再試行は呼び出し側が決める)。
+		if errors.Is(err, federation.ErrHostNotAllowed) || errors.Is(err, federation.ErrLocalActor) || federrlog.IsGone(err) ||
+			isLocalInfraError(err) {
+			return nil, 0, false, err
+		}
+		// 取ってきた actor の id が keyId と別のホストを指すものは、取得の失敗と分ける。
+		if errors.Is(err, federation.ErrObjectHostMismatch) {
+			return nil, 0, false, withReason(federrlog.ReasonKeyIDHostMismatch, err)
+		}
+		return nil, 0, false, withReason(federrlog.ReasonKeyFetchFailed, err)
 	}
 	// keyId fragment ベースで Ed25519 / RSA を dispatch する (#1067 / #1070)。
 	pem, err := p.verifier.PublicKeyForKeyID(actor.ID, parsed.KeyID)
 	if err != nil {
-		return nil, 0, false, err
+		return actor, 0, false, withReason(federrlog.ReasonKeyNotFound, err)
 	}
 	req, err := buildSignedRequest(payload)
 	if err != nil {
-		return nil, 0, false, err
+		return actor, 0, false, withReason(federrlog.ReasonSignatureMalformed, err)
 	}
 	// keyCache 経由で verify することで、同一 (keyId, PEM) の x509 パースを
 	// worker 横断で 1 回に集約する (#1426)。挙動は VerifyRequest と等価。
 	kt, err = p.keyCache.VerifyRequestCached(req, parsed.KeyID, pem)
 	if err != nil {
-		return nil, 0, false, err
+		return actor, 0, false, withReason(federrlog.ReasonSignatureInvalid, err)
 	}
 	return actor, kt, activitypub.IsSignedSHA256Digest(parsed, payload.Headers["Digest"]), nil
 }
@@ -725,7 +765,7 @@ func (p *InboxProcessor) authorizeActor(body []byte, signer *model.User) (federa
 		// 覚えられた**。有効な鍵を持つ任意のリモートが `"actor": ""` の本文に
 		// 被害者の将来の id を付けて 1 本送るだけで、本物の活動が重複として
 		// 捨てられる (2026-10-31 の監査)。
-		return raw, fmt.Errorf("activity has no actor")
+		return raw, withReason(federrlog.ReasonInvalidActivity, fmt.Errorf("activity has no actor"))
 	}
 	// activity.id host gate (upstream InboxProcessorService): activity.id は文字列
 	// 必須で、その host は actor の host と一致しなければならない。これが無いと、
@@ -734,10 +774,10 @@ func (p *InboxProcessor) authorizeActor(body []byte, signer *model.User) (federa
 	// (#1779)。署名検証後 (= 認証済み actor) に評価する。
 	activityID := fields.ID
 	if activityID == "" {
-		return raw, fmt.Errorf("activity id is not a string")
+		return raw, withReason(federrlog.ReasonInvalidActivity, fmt.Errorf("activity id is not a string"))
 	}
 	if idHost, actorHost := uriHost(activityID), uriHost(bodyActor); idHost == "" || idHost != actorHost {
-		return raw, fmt.Errorf("signerHost != activity.id host: actor=%q id=%q", bodyActor, activityID)
+		return raw, withReason(federrlog.ReasonActivityIDHostMismatch, fmt.Errorf("signerHost != activity.id host: actor=%q id=%q", bodyActor, activityID))
 	}
 	signerURI := signerURIOf(signer)
 
@@ -749,7 +789,7 @@ func (p *InboxProcessor) authorizeActor(body []byte, signer *model.User) (federa
 		// activity を drop しないようにする。
 		if p.ldVerifier != nil {
 			if err := p.ldVerifier.CheckForbiddenDirectivesInSource(raw); err != nil {
-				return raw, err
+				return raw, withReason(federrlog.ReasonLDSignatureFailed, err)
 			}
 			return raw, nil
 		}
@@ -758,12 +798,12 @@ func (p *InboxProcessor) authorizeActor(body []byte, signer *model.User) (federa
 
 	// 署名者 != actor: 転送活動の可能性。LD-Signature による actor 認証が必須。
 	if p.ldVerifier == nil {
-		return raw, fmt.Errorf("actor mismatch and no LD verifier: signer=%q actor=%q", signerURI, bodyActor)
+		return raw, withReason(federrlog.ReasonActorMismatch, fmt.Errorf("actor mismatch and no LD verifier: signer=%q actor=%q", signerURI, bodyActor))
 	}
 	// LD-Signature の creator (鍵 URI) を body から読む。
 	creatorKeyID := extractLDCreator(body)
 	if creatorKeyID == "" {
-		return raw, fmt.Errorf("actor mismatch and no LD-signature: signer=%q actor=%q", signerURI, bodyActor)
+		return raw, withReason(federrlog.ReasonActorMismatch, fmt.Errorf("actor mismatch and no LD-signature: signer=%q actor=%q", signerURI, bodyActor))
 	}
 	// 検証より先に creator actor を解決して鍵を取得/永続化する。VerifyAndCompact
 	// は FindByKeyID の純粋 DB read で、先に解決しておかないと未知 origin actor
@@ -771,7 +811,15 @@ func (p *InboxProcessor) authorizeActor(body []byte, signer *model.User) (federa
 	// getAuthUserFromKeyId は未知 actor を fetch する挙動と整合)。
 	ldUser, err := p.resolveLDCreator(activitypub.ResolveKeyURL(creatorKeyID), signer)
 	if err != nil {
-		return raw, fmt.Errorf("resolve ld-signature creator %q: %w", creatorKeyID, err)
+		err = fmt.Errorf("resolve ld-signature creator %q: %w", creatorKeyID, err)
+		// 連合しないホスト・自ホストの creator は取りに行っていない。失敗ではなく
+		// こちらの決めたことなので、理由を付けない (記録しない)。
+		// 消えた creator (404・410) と、こちらの DB の障害も残さない。
+		if errors.Is(err, federation.ErrHostNotAllowed) || errors.Is(err, federation.ErrLocalActor) ||
+			federrlog.IsGone(err) || isLocalInfraError(err) {
+			return raw, err
+		}
+		return raw, withReason(federrlog.ReasonLDSignatureFailed, err)
 	}
 	// 鍵が DB に載った状態で LD-Signature 本体を検証する。
 	verified, present, err := p.ldVerifier.VerifyAndCompact(body)
@@ -780,9 +828,9 @@ func (p *InboxProcessor) authorizeActor(body []byte, signer *model.User) (federa
 		// 重ねる必要が無い。重ねると `LastError.Message` の 200 rune 切り詰めで
 		// **原因 (crypto/rsa: verification error) が落ちる** — 診断のための PR が
 		// 別の診断面を下げることになる (#2724 review MEDIUM-1)。
-		return raw, fmt.Errorf("ld-signature verify failed (creator=%q): %w", creatorKeyID, err)
+		return raw, withReason(federrlog.ReasonLDSignatureFailed, fmt.Errorf("ld-signature verify failed (creator=%q): %w", creatorKeyID, err))
 	} else if !present {
-		return raw, fmt.Errorf("actor mismatch and no LD-signature: signer=%q actor=%q", signerURI, bodyActor)
+		return raw, withReason(federrlog.ReasonActorMismatch, fmt.Errorf("actor mismatch and no LD-signature: signer=%q actor=%q", signerURI, bodyActor))
 	}
 	// LD-Signature の creator (鍵) の owner URI が activity.actor と一致するか
 	// 確認する。一致しなければ「自分の鍵で署名したが他人を actor に詐称」した
@@ -792,7 +840,7 @@ func (p *InboxProcessor) authorizeActor(body []byte, signer *model.User) (federa
 		ldURI = *ldUser.URI
 	}
 	if ldURI == "" || ldURI != bodyActor {
-		return raw, fmt.Errorf("ld-signature signer %q != activity.actor %q", ldURI, bodyActor)
+		return raw, withReason(federrlog.ReasonActorMismatch, fmt.Errorf("ld-signature signer %q != activity.actor %q", ldURI, bodyActor))
 	}
 	// **以降は compact 済みの文書で判定し直す** (upstream の「もう一度actorチェック」)。
 	// 処理に渡すのは verified.Body なので、ゲートが見た actor / id と handler が
@@ -801,10 +849,10 @@ func (p *InboxProcessor) authorizeActor(body []byte, signer *model.User) (federa
 	compact := federation.NormalizeActivity(verified.Body)
 	compactFields := compact.Fields()
 	if compactFields.Actor != ldURI {
-		return raw, fmt.Errorf("ld-signature signer %q != compacted activity.actor %q", ldURI, compactFields.Actor)
+		return raw, withReason(federrlog.ReasonActorMismatch, fmt.Errorf("ld-signature signer %q != compacted activity.actor %q", ldURI, compactFields.Actor))
 	}
 	if idHost := uriHost(compactFields.ID); idHost == "" || idHost != uriHost(compactFields.Actor) {
-		return raw, fmt.Errorf("signerHost != compacted activity.id host: actor=%q id=%q", compactFields.Actor, compactFields.ID)
+		return raw, withReason(federrlog.ReasonActivityIDHostMismatch, fmt.Errorf("signerHost != compacted activity.id host: actor=%q id=%q", compactFields.Actor, compactFields.ID))
 	}
 	// **転送された actor 側の連合可否も見る。**
 	//
