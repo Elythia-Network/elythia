@@ -66,9 +66,9 @@ func (s *stubUserRepo) RemoveBackupCode(_, _ string) error                      
 func (s *stubUserRepo) UpdatePasswordIfCurrent(string, string, string) (bool, error) {
 	return false, nil
 }
-func (s *stubUserRepo) CreateProfile(*model.UserProfile) error                { return nil }
-func (s *stubUserRepo) ListUsers(model.UserListFilter) ([]*model.User, error) { return nil, nil }
-func (s *stubUserRepo) ListRemoteInboxes() ([]model.RemoteInbox, error)       { return nil, nil }
+func (s *stubUserRepo) CreateProfile(*model.UserProfile) error                 { return nil }
+func (s *stubUserRepo) ListUsers(model.UserListFilter) ([]*model.User, error)  { return nil, nil }
+func (s *stubUserRepo) ListRelatedRemoteInboxes() ([]model.RemoteInbox, error) { return nil, nil }
 func (s *stubUserRepo) FindProfileByVerifyCode(string) (*model.UserProfile, error) {
 	return nil, nil
 }

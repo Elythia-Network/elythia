@@ -3,11 +3,13 @@ package federation_test
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/elythia-network/elythia/internal/activitypub"
 	"github.com/elythia-network/elythia/internal/core/federation"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/testutil"
+	"github.com/elythia-network/elythia/plugin"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -44,7 +46,7 @@ func newDeleteHookWithNotes(t *testing.T) (
 	deliver := federation.NewDeliverService(enq, userRepo, followingRepo, keypairRepo, urls, nil)
 	renderer := activitypub.NewRenderer(urls)
 	renderer.SetNoteResolver(noteRepo)
-	hook := federation.NewNoteDeleteDeliveryHook(deliver, renderer, urls, nil, nil)
+	hook := federation.NewNoteDeleteDeliveryHook(deliver, renderer, urls, nil, nil, nil, nil)
 	return hook, enq, userRepo, followingRepo, keypairRepo, noteRepo
 }
 
@@ -123,161 +125,102 @@ func TestNoteDeleteHook_DeliverErrorDoesNotPanic(t *testing.T) {
 	hook.OnNoteDeleted(author, note)
 }
 
-func TestNoteDeleteHook_BroadcastToRemoteInboxes(t *testing.T) {
-	hook, enq, userRepo, _, keypairRepo := newDeleteHook(t)
-	hook = hook.WithRepos(userRepo, nil)
+// public の削除は、関係の無い既知のリモートには届けない (#4432)。届くのは
+// フォロワーだけ (この例ではメンションも renote / reply も無い)。
+func TestNoteDeleteHook_PublicDoesNotReachUnrelatedServers(t *testing.T) {
+	for _, vis := range []model.NoteVisibility{model.NoteVisibilityPublic, model.NoteVisibilityHome, model.NoteVisibilityFollowers} {
+		t.Run(string(vis), func(t *testing.T) {
+			hook, enq, userRepo, followingRepo, keypairRepo := newDeleteHook(t)
+			hook = hook.WithRepos(userRepo, nil)
+			author := &model.User{ID: "alice", Username: "alice"}
+			userRepo.Users["alice"] = author
+			keypairRepo.Keypairs["alice"] = &model.UserKeypair{UserID: "alice", PrivateKey: "PEM"}
 
-	author := &model.User{ID: "alice", Username: "alice"}
-	userRepo.Users["alice"] = author
-	keypairRepo.Keypairs["alice"] = &model.UserKeypair{UserID: "alice", PrivateKey: "PEM"}
+			// フォロワー (shared inbox 持ち) と、フォローしていない既知リモート 2 つ
+			// (他の利用者とはフォロー関係があるものも含む)。
+			host := "remote.example"
+			sharedInbox := "https://remote.example/inbox"
+			userRepo.Users["bob"] = &model.User{ID: "bob", Host: &host, SharedInbox: &sharedInbox}
+			h1, s1 := "unrelated1.example", "https://unrelated1.example/inbox"
+			userRepo.Users["r1"] = &model.User{ID: "r1", Host: &h1, SharedInbox: &s1}
+			h2, i2 := "unrelated2.example", "https://unrelated2.example/users/x/inbox"
+			userRepo.Users["r2"] = &model.User{ID: "r2", Host: &h2, Inbox: &i2}
+			userRepo.Related = map[string]bool{"bob": true, "r1": true, "r2": true}
+			followingRepo.RemoteInboxes["alice"] = []string{sharedInbox}
+			followingRepo.RemoteSharedInboxes[sharedInbox] = true
 
-	// 既知のリモートインスタンスを 2 つ追加。片方は sharedInbox 優先、もう片方は inbox。
-	h := "remote1.example"
-	shared := "https://remote1.example/inbox"
-	userRepo.Users["r1"] = &model.User{ID: "r1", Host: &h, SharedInbox: &shared}
-	h2 := "remote2.example"
-	inbox := "https://remote2.example/users/bob/inbox"
-	userRepo.Users["r2"] = &model.User{ID: "r2", Host: &h2, Inbox: &inbox}
+			hook.OnNoteDeleted(author, &model.Note{ID: "n1", UserID: "alice", Visibility: vis})
 
-	note := &model.Note{ID: "n1", UserID: "alice", Visibility: model.NoteVisibilityPublic}
-	hook.OnNoteDeleted(author, note)
-
-	// Followers への配信 0 件 + 全リモート 2 件 = 2 件 enqueued.
-	require.Len(t, enq.calls, 2)
-	inboxes := []string{enq.calls[0].Inbox, enq.calls[1].Inbox}
-	assert.Contains(t, inboxes, shared)
-	assert.Contains(t, inboxes, inbox)
-}
-
-func TestNoteDeleteHook_BroadcastSkippedForFollowersVisibility(t *testing.T) {
-	hook, enq, userRepo, _, keypairRepo := newDeleteHook(t)
-	hook = hook.WithRepos(userRepo, nil)
-
-	author := &model.User{ID: "alice"}
-	userRepo.Users["alice"] = author
-	keypairRepo.Keypairs["alice"] = &model.UserKeypair{UserID: "alice", PrivateKey: "PEM"}
-
-	h := "remote.example"
-	shared := "https://remote.example/inbox"
-	userRepo.Users["r1"] = &model.User{ID: "r1", Host: &h, SharedInbox: &shared}
-
-	note := &model.Note{ID: "n1", UserID: "alice", Visibility: model.NoteVisibilityFollowers}
-	hook.OnNoteDeleted(author, note)
-
-	// Followers 可視性では broadcast しないため、フォロワー 0 人分の 0 件。
-	assert.Empty(t, enq.calls)
-}
-
-func TestNoteDeleteHook_BroadcastEmptyInboxes(t *testing.T) {
-	hook, enq, userRepo, _, keypairRepo := newDeleteHook(t)
-	hook = hook.WithRepos(userRepo, nil)
-
-	author := &model.User{ID: "alice"}
-	userRepo.Users["alice"] = author
-	keypairRepo.Keypairs["alice"] = &model.UserKeypair{UserID: "alice", PrivateKey: "PEM"}
-
-	note := &model.Note{ID: "n1", UserID: "alice", Visibility: model.NoteVisibilityPublic}
-	hook.OnNoteDeleted(author, note)
-	// 既知リモート 0 件で broadcast はスキップされる。
-	assert.Empty(t, enq.calls)
-}
-
-// failingListInboxes makes ListRemoteInboxes return an error to exercise the
-// error-logging branch in the delete delivery hook.
-type failingListInboxes struct{ *testutil.MockUserRepository }
-
-func (f *failingListInboxes) ListRemoteInboxes() ([]model.RemoteInbox, error) {
-	return nil, assert.AnError
-}
-
-func TestNoteDeleteHook_BroadcastListError(t *testing.T) {
-	hook, enq, userRepo, _, keypairRepo := newDeleteHook(t)
-	hook = hook.WithRepos(&failingListInboxes{MockUserRepository: userRepo}, nil)
-
-	author := &model.User{ID: "alice"}
-	userRepo.Users["alice"] = author
-	keypairRepo.Keypairs["alice"] = &model.UserKeypair{UserID: "alice", PrivateKey: "PEM"}
-
-	note := &model.Note{ID: "n1", UserID: "alice", Visibility: model.NoteVisibilityPublic}
-	hook.OnNoteDeleted(author, note)
-	// エラー時は broadcast されない。
-	assert.Empty(t, enq.calls)
-}
-
-func TestNoteDeleteHook_BroadcastDeliverError_DoesNotPanic(t *testing.T) {
-	hook, _, userRepo, _, _ := newDeleteHook(t)
-	hook = hook.WithRepos(userRepo, nil)
-
-	author := &model.User{ID: "alice"}
-	userRepo.Users["alice"] = author
-	// keypair なしで DeliverActivity 側が署名失敗 → panic しないこと。
-	h := "remote.example"
-	shared := "https://remote.example/inbox"
-	userRepo.Users["r1"] = &model.User{ID: "r1", Host: &h, SharedInbox: &shared}
-
-	note := &model.Note{ID: "n1", UserID: "alice", Visibility: model.NoteVisibilityPublic}
-	hook.OnNoteDeleted(author, note)
-}
-
-// フォロワーは既知リモートの部分集合 (どちらも sharedInbox 優先で解決する) なので、
-// フォロワー配送と broadcast を重ねると全フォロワーが同じ Delete を同じ URL に
-// 2 回受け取る (#2575)。
-func TestNoteDeleteHook_DoesNotDoubleDeliverToFollowers(t *testing.T) {
-	hook, enq, userRepo, followingRepo, keypairRepo := newDeleteHook(t)
-	hook = hook.WithRepos(userRepo, nil)
-
-	author := &model.User{ID: "alice", Username: "alice"}
-	userRepo.Users["alice"] = author
-	keypairRepo.Keypairs["alice"] = &model.UserKeypair{UserID: "alice", PrivateKey: "PEM"}
-
-	// フォロワー (shared inbox 持ち) と、フォローしていない既知リモート。
-	host := "remote.example"
-	sharedInbox := "https://remote.example/inbox"
-	follower := &model.User{ID: "bob", Host: &host, SharedInbox: &sharedInbox}
-	userRepo.Users["bob"] = follower
-	otherHost := "other.example"
-	otherInbox := "https://other.example/users/x/inbox"
-	userRepo.Users["carol"] = &model.User{ID: "carol", Host: &otherHost, Inbox: &otherInbox}
-	followingRepo.RemoteInboxes["alice"] = []string{sharedInbox}
-	followingRepo.RemoteSharedInboxes[sharedInbox] = true
-
-	hook.OnNoteDeleted(author, &model.Note{
-		ID: "n1", UserID: "alice", Visibility: model.NoteVisibilityPublic,
-	})
-
-	byInbox := map[string]int{}
-	shared := map[string]bool{}
-	for _, c := range enq.calls {
-		byInbox[c.Inbox]++
-		shared[c.Inbox] = c.IsSharedInbox
+			require.Len(t, enq.calls, 1)
+			assert.Equal(t, sharedInbox, enq.calls[0].Inbox)
+			// **shared フラグを落とさない。** 410 Gone でインスタンス全体を suspend
+			// する判定 (#1811) がこれを見る。
+			assert.True(t, enq.calls[0].IsSharedInbox)
+		})
 	}
-	assert.Equal(t, 1, byInbox[sharedInbox], "フォロワーの inbox は 1 回だけ")
-	assert.Equal(t, 1, byInbox[otherInbox], "フォローしていない既知リモートにも届く")
-	// **shared フラグを落とさない。** 410 Gone でインスタンス全体を suspend する
-	// 判定 (#1811) がこれを見る。従来 broadcast は常に false で送っていた。
-	assert.True(t, shared[sharedInbox], "shared inbox は IsSharedInbox=true")
-	assert.False(t, shared[otherInbox], "個別 inbox は IsSharedInbox=false")
 }
 
-// 一覧が引けないときはフォロワーには届ける。**何も送らないのは今より悪い。**
-func TestNoteDeleteHook_FallsBackToFollowersWhenListFails(t *testing.T) {
-	hook, enq, userRepo, followingRepo, keypairRepo := newDeleteHook(t)
-	hook = hook.WithRepos(&failingListInboxes{MockUserRepository: userRepo}, nil)
+// 削除は、public の note と、編集したことのある note (public から公開範囲を
+// 下げる編集をした note にもリレーへ Update を流している) だけをリレーへ送る。
+// 一度もリレーへ流していない home / followers・specified・純粋なリノート
+// (Announce をリレーへ流していない)・プラグインが配送先を絞った note は送らない。
+func TestNoteDeleteHook_RelaysForPublicOrEditedNotes(t *testing.T) {
+	src := &ruleSource{}
+	renoteID := "orig"
+	for _, tc := range []struct {
+		name       string
+		vis        model.NoteVisibility
+		restricted bool
+		pureRenote bool
+		edited     bool
+		want       int
+	}{
+		{"public", model.NoteVisibilityPublic, false, false, false, 1},
+		{"home", model.NoteVisibilityHome, false, false, false, 0},
+		{"followers", model.NoteVisibilityFollowers, false, false, false, 0},
+		{"edited followers", model.NoteVisibilityFollowers, false, false, true, 0},
+		{"edited home", model.NoteVisibilityHome, false, false, true, 1},
+		{"specified", model.NoteVisibilitySpecified, false, false, true, 0},
+		{"restricted public", model.NoteVisibilityPublic, true, false, false, 0},
+		{"pure renote", model.NoteVisibilityPublic, false, true, false, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hook, _, userRepo, _, keypairRepo := newDeleteHook(t)
+			relay := &fakeRelayBroadcaster{}
+			hook = hook.WithRepos(userRepo, nil).WithRelay(relay, src.registry(t))
+			author := &model.User{ID: "alice", Username: "alice"}
+			userRepo.Users["alice"] = author
+			keypairRepo.Keypairs["alice"] = &model.UserKeypair{UserID: "alice", PrivateKey: "PEM"}
+			src.set(nil, false)
+			if tc.restricted {
+				src.set(map[string]plugin.DeliveryTargets{
+					"n1": {Mode: plugin.DeliveryTargetsInclude, Hosts: []string{"a.example"}},
+				}, false)
+			}
 
-	author := &model.User{ID: "alice", Username: "alice"}
-	userRepo.Users["alice"] = author
-	keypairRepo.Keypairs["alice"] = &model.UserKeypair{UserID: "alice", PrivateKey: "PEM"}
-	followingRepo.RemoteInboxes["alice"] = []string{"https://remote.example/inbox"}
+			note := &model.Note{ID: "n1", UserID: "alice", Visibility: tc.vis}
+			if tc.pureRenote {
+				note.RenoteID = &renoteID
+			}
+			if tc.edited {
+				edited := time.Now()
+				note.UpdatedAt = &edited
+			}
+			hook.OnNoteDeleted(author, note)
 
-	hook.OnNoteDeleted(author, &model.Note{
-		ID: "n1", UserID: "alice", Visibility: model.NoteVisibilityPublic,
-	})
-
-	require.Len(t, enq.calls, 1)
-	assert.Equal(t, "https://remote.example/inbox", enq.calls[0].Inbox)
+			require.Len(t, relay.calls, tc.want)
+			if tc.want > 0 {
+				assert.Equal(t, "alice", relay.calls[0].SignerID)
+				raw, err := json.Marshal(relay.calls[0].Activity)
+				require.NoError(t, err)
+				assert.Contains(t, string(raw), `"type":"Delete"`)
+			}
+		})
+	}
 }
 
-// Public / Home 以外は broadcast しないので、従来どおりフォロワーだけ。
+// Public / Home / Followers は同じくフォロワーだけ (メンションも renote / reply も
+// 無いとき)。
 func TestNoteDeleteHook_NonPublicStaysFollowersOnly(t *testing.T) {
 	hook, enq, userRepo, followingRepo, keypairRepo := newDeleteHook(t)
 	hook = hook.WithRepos(userRepo, nil)
@@ -292,26 +235,6 @@ func TestNoteDeleteHook_NonPublicStaysFollowersOnly(t *testing.T) {
 
 	hook.OnNoteDeleted(author, &model.Note{
 		ID: "n1", UserID: "alice", Visibility: model.NoteVisibilityFollowers,
-	})
-
-	require.Len(t, enq.calls, 1)
-	assert.Equal(t, "https://remote.example/inbox", enq.calls[0].Inbox)
-}
-
-// 既知リモートが 0 件でもフォロワー配送は走る。**0 件を「送るものが無い」と
-// 解釈すると、片方のクエリだけが変わったときに黙って配送が消える。**
-func TestNoteDeleteHook_EmptyBroadcastListStillDeliversToFollowers(t *testing.T) {
-	hook, enq, userRepo, followingRepo, keypairRepo := newDeleteHook(t)
-	hook = hook.WithRepos(userRepo, nil)
-
-	author := &model.User{ID: "alice", Username: "alice"}
-	userRepo.Users["alice"] = author
-	keypairRepo.Keypairs["alice"] = &model.UserKeypair{UserID: "alice", PrivateKey: "PEM"}
-	// userRepo にリモートユーザーを入れないので ListRemoteInboxes は空。
-	followingRepo.RemoteInboxes["alice"] = []string{"https://remote.example/inbox"}
-
-	hook.OnNoteDeleted(author, &model.Note{
-		ID: "n1", UserID: "alice", Visibility: model.NoteVisibilityPublic,
 	})
 
 	require.Len(t, enq.calls, 1)
@@ -382,6 +305,35 @@ func TestNoteDeleteHook_QuoteRenoteStillSendsDelete(t *testing.T) {
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(enq.calls[0].Body, &got))
 	assert.Equal(t, "Delete", got["type"])
+}
+
+// 引用元・リノート元の作者には、フォロワーでなくても削除を届ける (#4432)。作成時に
+// Create / Announce を直接送っているので、届けないと引用が相手に残る。
+func TestNoteDeleteHook_ReachesQuotedOrRenotedAuthor(t *testing.T) {
+	for _, quote := range []bool{true, false} {
+		hook, enq, userRepo, followingRepo, keypairRepo, noteRepo := newDeleteHookWithNotes(t)
+		hook = hook.WithRepos(userRepo, nil)
+		author := seedDeleteSigner(t, userRepo, keypairRepo)
+		followingRepo.RemoteInboxes["alice"] = []string{"https://r.example/inbox"}
+		seedRemoteRecipient(userRepo, "bob", "quoted.example", "https://quoted.example/inbox")
+		targetURI := "https://quoted.example/notes/orig"
+		noteRepo.Notes["orig"] = &model.Note{ID: "orig", UserID: "bob", URI: &targetURI}
+
+		renoteID, bobID := "orig", "bob"
+		note := &model.Note{ID: "n1", UserID: "alice", RenoteID: &renoteID, RenoteUserID: &bobID,
+			Visibility: model.NoteVisibilityPublic}
+		if quote {
+			text := "quoting"
+			note.Text = &text
+		}
+		hook.OnNoteDeleted(author, note)
+
+		inboxes := []string{}
+		for _, c := range enq.calls {
+			inboxes = append(inboxes, c.Inbox)
+		}
+		assert.ElementsMatch(t, []string{"https://r.example/inbox", "https://quoted.example/inbox"}, inboxes, "quote=%v", quote)
+	}
 }
 
 // specified な pure renote は Announce 自体を連合していない (#1886) ので、
@@ -655,4 +607,66 @@ func TestNoteDeleteHook_SharedInboxFollower_Deduped(t *testing.T) {
 	require.Len(t, enq.calls, 1,
 		"sharedInbox を持つフォロワー宛に同じ Delete が 2 通出ている (exclude が効いていない)")
 	assert.Equal(t, shared, enq.calls[0].Inbox)
+}
+
+// DM (specified) の引用では、宛先でない引用元の作者に削除を送らない (宛先でない
+// 相手に DM の URI を見せない)。
+func TestNoteDeleteHook_SpecifiedQuoteDoesNotReachQuotedAuthor(t *testing.T) {
+	hook, enq, userRepo, _, keypairRepo, noteRepo := newDeleteHookWithNotes(t)
+	hook = hook.WithRepos(userRepo, nil)
+	author := seedDeleteSigner(t, userRepo, keypairRepo)
+	seedRemoteRecipient(userRepo, "bob", "quoted.example", "https://quoted.example/inbox")
+	seedRemoteRecipient(userRepo, "dmpeer", "dmpeer.example", "https://dmpeer.example/inbox")
+	noteRepo.Notes["orig"] = &model.Note{ID: "orig", UserID: "bob"}
+	renoteID, bobID, text := "orig", "bob", "quoting"
+	hook.OnNoteDeleted(author, &model.Note{ID: "n1", UserID: "alice", RenoteID: &renoteID, RenoteUserID: &bobID, Text: &text,
+		Visibility: model.NoteVisibilitySpecified, VisibleUserIDs: model.StringArray{"dmpeer"}})
+	inboxes := []string{}
+	for _, c := range enq.calls {
+		inboxes = append(inboxes, c.Inbox)
+	}
+	assert.Equal(t, []string{"https://dmpeer.example/inbox"}, inboxes)
+}
+
+// プラグインが配送先を絞った引用は、外したホストの引用元の作者へ削除を送らない
+// (Create も送っていない)。
+func TestNoteDeleteHook_RestrictedQuoteSkipsExcludedQuotedAuthor(t *testing.T) {
+	src := &ruleSource{}
+	hook, enq, userRepo, _, keypairRepo, noteRepo := newDeleteHookWithNotes(t)
+	hook = hook.WithRepos(userRepo, nil).WithRelay(&fakeRelayBroadcaster{}, src.registry(t))
+	author := seedDeleteSigner(t, userRepo, keypairRepo)
+	seedRemoteRecipient(userRepo, "bob", "quoted.example", "https://quoted.example/inbox")
+	seedRemoteRecipient(userRepo, "carol", "a.example", "https://a.example/inbox")
+	noteRepo.Notes["orig"] = &model.Note{ID: "orig", UserID: "bob"}
+	src.set(map[string]plugin.DeliveryTargets{
+		"n1": {Mode: plugin.DeliveryTargetsInclude, Hosts: []string{"a.example"}},
+	}, false)
+	renoteID, bobID, text := "orig", "bob", "quoting"
+	hook.OnNoteDeleted(author, &model.Note{ID: "n1", UserID: "alice", RenoteID: &renoteID, RenoteUserID: &bobID, Text: &text,
+		Mentions: model.StringArray{"carol"}, Visibility: model.NoteVisibilityPublic})
+	inboxes := []string{}
+	for _, c := range enq.calls {
+		inboxes = append(inboxes, c.Inbox)
+	}
+	assert.Equal(t, []string{"https://a.example/inbox"}, inboxes)
+}
+
+// プラグインの照会に失敗しても、直接の宛先には削除を届ける (Create を受け取って
+// いる相手に本文が残らないように)。リレーには送らない。
+func TestNoteDeleteHook_RuleUnavailableStillReachesDirectRecipients(t *testing.T) {
+	src := &ruleSource{}
+	relay := &fakeRelayBroadcaster{}
+	hook, enq, userRepo, _, keypairRepo, _ := newDeleteHookWithNotes(t)
+	hook = hook.WithRepos(userRepo, nil).WithRelay(relay, src.registry(t))
+	author := seedDeleteSigner(t, userRepo, keypairRepo)
+	seedRemoteRecipient(userRepo, "carol", "mentioned.example", "https://mentioned.example/inbox")
+	src.set(nil, true)
+	hook.OnNoteDeleted(author, &model.Note{ID: "n1", UserID: "alice", Mentions: model.StringArray{"carol"},
+		Visibility: model.NoteVisibilityPublic})
+	inboxes := []string{}
+	for _, c := range enq.calls {
+		inboxes = append(inboxes, c.Inbox)
+	}
+	assert.Equal(t, []string{"https://mentioned.example/inbox"}, inboxes)
+	assert.Empty(t, relay.calls)
 }

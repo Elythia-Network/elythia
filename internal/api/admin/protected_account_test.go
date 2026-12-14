@@ -13,8 +13,8 @@ import (
 
 // **system アカウントを凍結させないこと。**
 //
-// 凍結すると `OnUserDeleted` が既知の全リモート inbox へ `Delete(actor)` を
-// 配る。system アカウントはロールを持たないので `RolePrivileges` の判定を
+// 凍結すると `OnUserDeleted` がフォロー関係のある全リモート inbox へ
+// `Delete(actor)` を配る (#4432 より前は既知の全リモート)。system アカウントはロールを持たないので `RolePrivileges` の判定を
 // 素通りしていた。削除経路と資格情報リセット経路は既に塞いである。
 func TestSuspendUser_RefusesSystemAccount(t *testing.T) {
 	h, users, _, _ := newTestHandler(t)

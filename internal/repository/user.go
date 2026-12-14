@@ -84,7 +84,7 @@ type UserRepository interface {
 	RemoveBackupCode(userID, code string) error
 	CreateProfile(profile *model.UserProfile) error
 	ListUsers(filter model.UserListFilter) ([]*model.User, error)
-	ListRemoteInboxes() ([]model.RemoteInbox, error)
+	ListRelatedRemoteInboxes() ([]model.RemoteInbox, error)
 	FindProfileByVerifyCode(code string) (*model.UserProfile, error)
 	FindProfileByEmail(email string) (*model.UserProfile, error)
 	// EmailVerifiedInUse reports whether a confirmed account already uses
@@ -670,22 +670,33 @@ func (r *userRepository) EmailVerifiedInUse(email string) (bool, error) {
 	return count > 0, nil
 }
 
-// ListRemoteInboxes returns a deduplicated list of inbox URLs belonging to
-// every known remote user. sharedInbox を優先し、無ければ個別 inbox を採用
-// する。Public なアクティビティ (Delete 等) の broadcast に使う。
+// ListRelatedRemoteInboxes returns a deduplicated list of inbox URLs of the
+// remote users that follow, or are followed by, a local user. sharedInbox を
+// 優先し、無ければ個別 inbox を採用する。利用者の凍結・削除の Delete の配送先
+// (#4432)。
 //
-// SELECT DISTINCT で PostgreSQL 側 dedup させるのでリモートユーザー数が
-// 数十万規模でも Go 側でマップを持たずに済む。空文字は NULLIF で NULL 化して
-// WHERE inbox IS NOT NULL で除外している。
-func (r *userRepository) ListRemoteInboxes() ([]model.RemoteInbox, error) {
+// **フォロー関係 (どちら向きでも) のある利用者だけ。** 以前は DB に一度でも
+// 現れた全リモートの利用者へ配っていて、本番 (2026-12) では既知のサーバー
+// 1,227 のほとんどが関係の無いサーバーだった。止まっている・受け付けない
+// サーバーへの配送が worker を埋め、他の配送を詰まらせる。本家の
+// UserSuspendService / DeleteAccountService も、フォロー関係の sharedInbox に
+// だけ配る。
+//
+// SELECT DISTINCT で PostgreSQL 側 dedup させるので、Go 側でマップを持たずに済む。
+// 空文字は NULLIF で NULL 化して除外している。
+func (r *userRepository) ListRelatedRemoteInboxes() ([]model.RemoteInbox, error) {
 	// shared フラグはフォロワー側 (ListRemoteFollowerInboxes) と**同じ式**で出す。
 	// 揃えないと、同じ inbox がどちらの経路を通ったかで 410 Gone の扱いが変わる
 	// (#1811 の goneSuspended は IsSharedInbox を見る)。
-	const query = `SELECT DISTINCT COALESCE(NULLIF("sharedInbox", ''), inbox) AS inbox,
-       ("sharedInbox" IS NOT NULL AND "sharedInbox" != '') AS shared
-FROM "user"
-WHERE host IS NOT NULL
-  AND (COALESCE(NULLIF("sharedInbox", ''), inbox)) IS NOT NULL`
+	const query = `SELECT DISTINCT COALESCE(NULLIF(u."sharedInbox", ''), u.inbox) AS inbox,
+       (u."sharedInbox" IS NOT NULL AND u."sharedInbox" != '') AS shared
+FROM "user" u
+WHERE u.host IS NOT NULL
+  AND (COALESCE(NULLIF(u."sharedInbox", ''), u.inbox)) IS NOT NULL
+  AND (EXISTS (SELECT 1 FROM "following" f JOIN "user" l ON l.id = f."followeeId" AND l.host IS NULL
+               WHERE f."followerId" = u.id)
+    OR EXISTS (SELECT 1 FROM "following" f JOIN "user" l ON l.id = f."followerId" AND l.host IS NULL
+               WHERE f."followeeId" = u.id))`
 	var rows []struct {
 		Inbox  string
 		Shared bool

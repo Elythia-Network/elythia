@@ -286,7 +286,7 @@ func TestErrorPaths_CancelledContext(t *testing.T) {
 	assert.Error(t, err)
 	_, err = NewUserListRepository(db).ListsContainingMember("x", "y")
 	assert.Error(t, err)
-	_, err = NewUserRepository(db).ListRemoteInboxes()
+	_, err = NewUserRepository(db).ListRelatedRemoteInboxes()
 	assert.Error(t, err)
 	_, err = nr.DeleteByUserBatch("x", 10)
 	assert.Error(t, err)

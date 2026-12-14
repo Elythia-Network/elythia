@@ -1,12 +1,14 @@
 package federation
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 
 	"github.com/elythia-network/elythia/internal/bgwork"
 	coreblocking "github.com/elythia-network/elythia/internal/core/blocking"
+	"github.com/elythia-network/elythia/internal/core/notedelivery"
 	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/elythia-network/elythia/internal/testutil"
 )
@@ -53,9 +55,13 @@ func TestNewDeliverServiceKeepsDependencies(t *testing.T) {
 func TestNewNoteDeleteDeliveryHookKeepsDependencies(t *testing.T) {
 	users := testutil.NewMockUserRepository()
 	notes := testutil.NewMockNoteRepository()
-	h := NewNoteDeleteDeliveryHook(nil, nil, nil, users, notes)
+	relay := &relaySpy{}
+	rules := notedelivery.New()
+	h := NewNoteDeleteDeliveryHook(nil, nil, nil, users, notes, relay, rules)
 	assert.Same(t, users, h.userRepo)
 	assert.Same(t, notes, h.noteRepo)
+	assert.Same(t, relay, h.relay)
+	assert.Same(t, rules, h.rules)
 }
 
 func TestNewProcessorKeepsDependencies(t *testing.T) {
@@ -82,3 +88,8 @@ func TestNewResolverKeepsDependencies(t *testing.T) {
 	assert.Same(t, origins, r.suspensionOriginRepo)
 	assert.Same(t, g, r.background)
 }
+
+// relaySpy is a RelayBroadcaster that does nothing (identity checks only).
+type relaySpy struct{}
+
+func (*relaySpy) DeliverToAccepted(context.Context, string, any) error { return nil }

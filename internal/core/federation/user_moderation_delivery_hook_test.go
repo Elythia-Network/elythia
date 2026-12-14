@@ -77,8 +77,8 @@ func TestUserModHook_RemoteUserSkipped(t *testing.T) {
 	assert.Empty(t, enq.calls, "remote user must not trigger delivery")
 }
 
-// フォロワーは既知リモートの部分集合なので、重ねると全フォロワーが同じ activity を
-// 2 回受け取る (#2575)。
+// フォロワーはフォロー関係のあるリモートの部分集合なので、重ねると全フォロワーが
+// 同じ activity を 2 回受け取る (#2575)。
 func TestUserModHook_DoesNotDoubleDeliverToFollowers(t *testing.T) {
 	hook, enq, userRepo, followingRepo, keypairRepo := newUserModHook(t)
 	u := &model.User{ID: "alice", Username: "alice"}
@@ -88,6 +88,7 @@ func TestUserModHook_DoesNotDoubleDeliverToFollowers(t *testing.T) {
 	host := "remote.example"
 	sharedInbox := "https://remote.example/inbox"
 	userRepo.Users["bob"] = &model.User{ID: "bob", Host: &host, SharedInbox: &sharedInbox}
+	userRepo.Related = map[string]bool{"bob": true}
 	followingRepo.RemoteInboxes["alice"] = []string{sharedInbox}
 	followingRepo.RemoteSharedInboxes[sharedInbox] = true
 
@@ -102,4 +103,33 @@ func TestUserModHook_DoesNotDoubleDeliverToFollowers(t *testing.T) {
 	assert.Equal(t, 1, byInbox[sharedInbox], "フォロワーの inbox は 1 回だけ")
 	// **shared フラグを落とさない** (#1811 の goneSuspended が見る)。
 	assert.True(t, shared[sharedInbox])
+}
+
+// 凍結・削除の Delete は、このサーバーの誰かとフォロー関係のあるリモートに
+// 届き、関係の無いリモートには届かない (#4432)。本人のフォロワーでなくても、
+// 他の利用者とフォロー関係があれば届く (本家と同じ範囲)。
+func TestUserModHook_ReachesOnlyRelatedServers(t *testing.T) {
+	for _, restore := range []bool{false, true} {
+		hook, enq, userRepo, _, keypairRepo := newUserModHook(t)
+		u := &model.User{ID: "alice", Username: "alice"}
+		userRepo.Users["alice"] = u
+		keypairRepo.Keypairs["alice"] = &model.UserKeypair{UserID: "alice", PrivateKey: "PEM"}
+		rh, rs := "related.example", "https://related.example/inbox"
+		userRepo.Users["carol"] = &model.User{ID: "carol", Host: &rh, SharedInbox: &rs}
+		uh, us := "unrelated.example", "https://unrelated.example/inbox"
+		userRepo.Users["dave"] = &model.User{ID: "dave", Host: &uh, SharedInbox: &us}
+		userRepo.Related = map[string]bool{"carol": true}
+
+		if restore {
+			hook.OnUserRestored(u)
+		} else {
+			hook.OnUserDeleted(u)
+		}
+
+		inboxes := []string{}
+		for _, c := range enq.calls {
+			inboxes = append(inboxes, c.Inbox)
+		}
+		assert.Equal(t, []string{rs}, inboxes, "restore=%v", restore)
+	}
 }

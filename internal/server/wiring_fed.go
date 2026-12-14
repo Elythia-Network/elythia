@@ -96,9 +96,11 @@ func (s *Server) buildFederation(w *wiring, coreSvcs core, idGen id.Generator) f
 	// QuoteRequest への応答 (#3234)。QuoteRequest の handler と、ブロックで承認を
 	// 取り消す QuoteRevoker が共有する。配送の service と renderer しか持たない (#3688)。
 	quoteRequestDeliveryHook := corefederation.NewQuoteRequestDeliveryHook(deliverService, apRenderer)
-	// userRepo は DM の宛先と既知のリモート inbox を、noteRepo は renote / reply した
-	// リモート user を引く (#2995)。構築子の必須の引数 (#3833)。
-	noteDeleteHook := corefederation.NewNoteDeleteDeliveryHook(deliverService, apRenderer, apURLs, userRepo, noteRepo)
+	// userRepo は DM の宛先を、noteRepo は renote / reply したリモート user を引く
+	// (#2995)。relaySvc は note の Delete をリレーへ、s.noteDelivery は
+	// 配送先を絞った note をリレーへ送らないのに使う (#4432)。構築子の必須の
+	// 引数 (#3833)。
+	noteDeleteHook := corefederation.NewNoteDeleteDeliveryHook(deliverService, apRenderer, apURLs, userRepo, noteRepo, relaySvc, s.noteDelivery)
 	// 落ちた配送先へのブレーカー (#3048)。状態は Redis に置くので、作るだけなら
 	// Redis に触らない。
 	deliveryBreaker := deliveryhealth.NewBreaker(s.redis.Default)

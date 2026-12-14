@@ -12,14 +12,15 @@ import (
 // UserModerationDeliveryHook emits AP Delete / Undo(Delete) activities for a
 // local user's actor when the account is suspended, deleted, or unsuspended
 // (#1759). Mirrors upstream UserSuspendService / DeleteAccountService, which
-// deliver Delete(actor) to every known sharedInbox on suspend/delete and
-// Undo(Delete) on unsuspend.
+// deliver Delete(actor) on suspend/delete and Undo(Delete) on unsuspend to the
+// sharedInboxes of the remote users related to this server by a follow.
 //
-// 配信ルール (NoteDeleteDeliveryHook と同方針):
+// 配信ルール:
 //   - user がリモート → 配信不要 (当該インスタンスが発火元)
-//   - それ以外 → フォロワー (リモート) + 既知のリモートインスタンス全体
-//     (sharedInbox 単位) に配信する。フォロー関係に無い instance も ap/show
-//     で actor を pull 済みのことがあるためブロードキャストで補償する。
+//   - それ以外 → このサーバーの誰かとフォロー関係 (どちら向きでも) のある
+//     リモートの利用者の inbox (sharedInbox 単位) に配信する。本家と同じ範囲。
+//     以前は DB に現れた全リモートへ配っていたが、関係の無い・止まっている
+//     サーバーへの配送が worker を埋めて他の配送を詰まらせるのでやめた (#4432)。
 type UserModerationDeliveryHook struct {
 	deliver  *DeliverService
 	renderer *activitypub.Renderer
@@ -53,7 +54,7 @@ func (h *UserModerationDeliveryHook) OnUserRestored(user *model.User) {
 }
 
 // broadcast signs the activity with the user's key and delivers it to the
-// user's remote followers plus every known remote sharedInbox. Errors are
+// remote users related to this server by a follow (either direction). Errors are
 // best-effort logged (moderation actions must not fail on delivery hiccups).
 func (h *UserModerationDeliveryHook) broadcast(user *model.User, activity any) {
 	if h.deliver == nil || !user.IsLocal() {
@@ -64,9 +65,10 @@ func (h *UserModerationDeliveryHook) broadcast(user *model.User, activity any) {
 		slog.Warn("user moderation delivery: marshal failed", "userId", user.ID, "err", err)
 		return
 	}
-	// **フォロワー配送と重ねない (#2575)。** 既知リモートはフォロワーの上位集合
-	// (どちらも COALESCE(NULLIF(sharedInbox,''), inbox) で解決する) なので、両方
-	// 走らせると全フォロワーが同じ activity を同じ URL に 2 回受け取る。
+	// **フォロワー配送と重ねない (#2575)。** フォロー関係のあるリモートは
+	// フォロワーの上位集合 (どちらも COALESCE(NULLIF(sharedInbox,''), inbox) で
+	// 解決する) なので、両方走らせると全フォロワーが同じ activity を同じ URL に
+	// 2 回受け取る。
 	//
 	// 一覧が引けないときはフォロワーには送る。何も送らないのは今より悪い。
 	if h.broadcast_(user, body) {
@@ -77,21 +79,21 @@ func (h *UserModerationDeliveryHook) broadcast(user *model.User, activity any) {
 	}
 }
 
-// broadcast_ sends to every known remote inbox, reporting whether it took over
-// delivery.
+// broadcast_ sends to every related remote inbox, reporting whether it took
+// over delivery.
 func (h *UserModerationDeliveryHook) broadcast_(user *model.User, body []byte) bool {
 	if h.userRepo == nil {
 		return false
 	}
-	inboxes, err := h.userRepo.ListRemoteInboxes()
+	inboxes, err := h.userRepo.ListRelatedRemoteInboxes()
 	if err != nil {
-		slog.Warn("user moderation delivery: list remote inboxes failed", "userId", user.ID, "err", err)
+		slog.Warn("user moderation delivery: list related remote inboxes failed", "userId", user.ID, "err", err)
 		return false
 	}
 	if len(inboxes) == 0 {
-		// **0 件を「送るものが無い」と解釈しない。** 既知リモートがフォロワーの
-		// 上位集合であることに寄りかかると、片方のクエリだけが変わったときに
-		// 黙って配送が消える。空ならフォロワー配送に任せる。
+		// **0 件を「送るものが無い」と解釈しない。** フォロー関係のあるリモートが
+		// フォロワーの上位集合であることに寄りかかると、片方のクエリだけが
+		// 変わったときに黙って配送が消える。空ならフォロワー配送に任せる。
 		return false
 	}
 	if err := h.deliver.DeliverToInboxes(user.ID, body, inboxes); err != nil {
