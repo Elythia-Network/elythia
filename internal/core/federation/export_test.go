@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/elythia-network/elythia/internal/activitypub"
+	"github.com/elythia-network/elythia/internal/core/notedelivery"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
 )
@@ -128,7 +129,13 @@ func (r *RemoteUserResolver) SetSoftwareSuspensionCheckerForTest(c SoftwareSuspe
 //
 // 外部テストは作った後でフィールドへ代入できないので、構築子で作り直す。
 func (h *NoteDeleteDeliveryHook) WithRepos(userRepo repository.UserRepository, noteRepo repository.NoteRepository) *NoteDeleteDeliveryHook {
-	return NewNoteDeleteDeliveryHook(h.deliver, h.renderer, h.urls, userRepo, noteRepo)
+	return NewNoteDeleteDeliveryHook(h.deliver, h.renderer, h.urls, userRepo, noteRepo, h.relay, h.rules)
+}
+
+// WithRelay returns a hook built by NewNoteDeleteDeliveryHook from h's other
+// arguments and the given relay and delivery rules (#4432).
+func (h *NoteDeleteDeliveryHook) WithRelay(relay RelayBroadcaster, rules *notedelivery.Registry) *NoteDeleteDeliveryHook {
+	return NewNoteDeleteDeliveryHook(h.deliver, h.renderer, h.urls, h.userRepo, h.noteRepo, relay, rules)
 }
 
 // ExtractRemoteFields exposes the unexported extractRemoteFields for external tests.

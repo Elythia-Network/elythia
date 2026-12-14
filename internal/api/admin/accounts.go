@@ -143,8 +143,8 @@ func (h *Handler) DeleteAccount(c *echo.Context) error {
 		h.revokeUserStreams(req.UserID)
 		h.logUserAction(c, moderationlog.LogDeleteAccount, req.UserID)
 	}
-	// upstream DeleteAccountService: local user は物理削除 job の前に全 sharedInbox
-	// へ Delete(actor) を配信する (#1759)。deliver は cascade より先に enqueue され、
+	// upstream DeleteAccountService: local user は物理削除 job の前に、フォロー関係の
+	// あるリモートの inbox へ Delete(actor) を配信する (#1759、#4432)。deliver は cascade より先に enqueue され、
 	// cascade も note purge を先に行うため実運用では署名鍵が生存した状態で配信される
 	// (別 queue ゆえ厳密な順序保証は無い best-effort、upstream も同構造)。
 	if user != nil && h.userModerationFed != nil {

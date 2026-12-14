@@ -22,8 +22,12 @@ type MockUserRepository struct {
 	// CountLocalUsersErr forces CountLocalUsers to fail (fail-closed の枝用)。
 	CountLocalUsersErr error
 	// EmailInUseErr forces EmailVerifiedInUse to fail (fail-closed の枝用)。
-	EmailInUseErr             error
-	Users                     map[string]*model.User        // keyed by ID
+	EmailInUseErr error
+	Users         map[string]*model.User // keyed by ID
+	// Related are the IDs of remote users that follow, or are followed by, a
+	// local user. ListRelatedRemoteInboxes はこの利用者の inbox だけを返す
+	// (本物は following を引く。#4432)。
+	Related                   map[string]bool
 	Tokens                    map[string]*model.User        // keyed by token
 	Profiles                  map[string]*model.UserProfile // keyed by userID
 	FindByUsernameLowerFn     func(username string, host *string) (*model.User, error)
@@ -721,13 +725,13 @@ func (m *MockUserRepository) ListUsers(filter model.UserListFilter) ([]*model.Us
 	return result[offset:end], nil
 }
 
-// ListRemoteInboxes returns dedup'd inbox URLs for every remote user in the
-// mock store. sharedInbox を優先。
-func (m *MockUserRepository) ListRemoteInboxes() ([]model.RemoteInbox, error) {
+// ListRelatedRemoteInboxes returns dedup'd inbox URLs of the remote users in
+// Related. sharedInbox を優先。
+func (m *MockUserRepository) ListRelatedRemoteInboxes() ([]model.RemoteInbox, error) {
 	seen := make(map[string]struct{})
 	var out []model.RemoteInbox
 	for _, u := range m.Users {
-		if u.Host == nil {
+		if u.Host == nil || !m.Related[u.ID] {
 			continue
 		}
 		var inbox string

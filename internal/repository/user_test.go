@@ -1356,84 +1356,67 @@ func TestUserRepository_ListUsers_LimitCap(t *testing.T) {
 	assert.LessOrEqual(t, len(users), 100)
 }
 
-func TestUserRepository_ListRemoteInboxes(t *testing.T) {
+// ListRelatedRemoteInboxes は、ローカルの利用者とフォロー関係 (どちら向きでも)
+// のあるリモートの利用者の inbox だけを返す (#4432)。
+func TestUserRepository_ListRelatedRemoteInboxes(t *testing.T) {
 	repo := NewUserRepository(testDB)
+	followingRepo := NewFollowingRepository(testDB)
 
-	// ローカルユーザー (inbox なし) は含まれない。
 	local := insertTestUser(t, "lri_local", "lri_local")
 	defer cleanupUser(t, local.ID)
 
-	// リモートユーザー A: sharedInbox あり → sharedInbox が使われる。
-	hostA := "remote-a.example"
-	inboxA := "https://remote-a.example/users/a/inbox"
+	mk := func(id, host string, inbox, shared *string) *model.User {
+		h := host
+		u := &model.User{ID: id, Username: id, UsernameLower: id, Host: &h, Inbox: inbox, SharedInbox: shared,
+			AvatarDecorations: datatypes.JSON([]byte("[]"))}
+		require.NoError(t, repo.Create(u))
+		t.Cleanup(func() { cleanupUser(t, id) })
+		return u
+	}
+	str := func(s string) *string { return &s }
+	follow := func(id, follower, followee string) {
+		require.NoError(t, followingRepo.Create(&model.Following{ID: id, FollowerID: follower, FolloweeID: followee}))
+		t.Cleanup(func() { testDB.Exec(`DELETE FROM "following" WHERE id = ?`, id) })
+	}
+
+	// A: ローカルをフォローしている。sharedInbox が使われる。
 	sharedA := "https://remote-a.example/inbox"
-	a := &model.User{
-		ID:                "lri_a",
-		Username:          "lri_a",
-		UsernameLower:     "lri_a",
-		Host:              &hostA,
-		Inbox:             &inboxA,
-		SharedInbox:       &sharedA,
-		AvatarDecorations: datatypes.JSON([]byte("[]")),
-	}
-	require.NoError(t, repo.Create(a))
-	defer cleanupUser(t, a.ID)
-
-	// リモートユーザー B: sharedInbox なし → inbox が使われる。
-	hostB := "remote-b.example"
+	a := mk("lri_a", "remote-a.example", str("https://remote-a.example/users/a/inbox"), &sharedA)
+	follow("lri_f1", a.ID, local.ID)
+	// B: ローカルにフォローされている。sharedInbox なし → inbox が使われる。
 	inboxB := "https://remote-b.example/users/b/inbox"
-	b := &model.User{
-		ID:                "lri_b",
-		Username:          "lri_b",
-		UsernameLower:     "lri_b",
-		Host:              &hostB,
-		Inbox:             &inboxB,
-		AvatarDecorations: datatypes.JSON([]byte("[]")),
-	}
-	require.NoError(t, repo.Create(b))
-	defer cleanupUser(t, b.ID)
+	b := mk("lri_b", "remote-b.example", &inboxB, nil)
+	follow("lri_f2", local.ID, b.ID)
+	// C: A と同じ sharedInbox で、ローカルをフォローしている → dedup される。
+	c := mk("lri_c", "remote-a.example", nil, &sharedA)
+	follow("lri_f3", c.ID, local.ID)
+	// D: フォロー関係が無い → 含まれない。
+	mk("lri_d", "remote-d.example", nil, str("https://remote-d.example/inbox"))
+	// E: リモート同士のフォローだけ (A をフォロー) → 含まれない。
+	e := mk("lri_e", "remote-e.example", nil, str("https://remote-e.example/inbox"))
+	follow("lri_f4", e.ID, a.ID)
+	// G: リモート (E) からだけフォローされている → 含まれない。
+	g := mk("lri_g", "remote-g.example", nil, str("https://remote-g.example/inbox"))
+	follow("lri_f6", e.ID, g.ID)
+	// F: ローカルをフォローしているが inbox が空 → スキップされる。
+	f := mk("lri_f", "remote-f.example", nil, nil)
+	follow("lri_f5", f.ID, local.ID)
 
-	// リモートユーザー C: A と同じ sharedInbox → dedup される。
-	c := &model.User{
-		ID:                "lri_c",
-		Username:          "lri_c",
-		UsernameLower:     "lri_c",
-		Host:              &hostA,
-		SharedInbox:       &sharedA,
-		AvatarDecorations: datatypes.JSON([]byte("[]")),
-	}
-	require.NoError(t, repo.Create(c))
-	defer cleanupUser(t, c.ID)
-
-	// リモートユーザー D: inbox も sharedInbox も空 → スキップされる。
-	hostD := "remote-d.example"
-	d := &model.User{
-		ID:                "lri_d",
-		Username:          "lri_d",
-		UsernameLower:     "lri_d",
-		Host:              &hostD,
-		AvatarDecorations: datatypes.JSON([]byte("[]")),
-	}
-	require.NoError(t, repo.Create(d))
-	defer cleanupUser(t, d.ID)
-
-	inboxes, err := repo.ListRemoteInboxes()
+	inboxes, err := repo.ListRelatedRemoteInboxes()
 	require.NoError(t, err)
 
-	// sharedA と inboxB が含まれる (localは host=NULL で除外、D は空でスキップ、
-	// C は A と同じ sharedInbox なので dedup)。
+	// このテストの host だけを見る (同じ schema に他のテストの行が残っていても
+	// 落ちないように)。
 	byInbox := make(map[string]int)
 	shared := make(map[string]bool)
 	for _, ib := range inboxes {
+		if !strings.Contains(ib.Inbox, "://remote-") {
+			continue
+		}
 		byInbox[ib.Inbox]++
 		shared[ib.Inbox] = ib.Shared
 	}
-	assert.Contains(t, byInbox, sharedA)
-	assert.Contains(t, byInbox, inboxB)
-	// inboxA は shared が優先されるので出ない。
-	assert.NotContains(t, byInbox, inboxA)
-	// dedup 確認: sharedA は 1 回だけ。
-	assert.Equal(t, 1, byInbox[sharedA])
+	assert.Equal(t, map[string]int{sharedA: 1, inboxB: 1}, byInbox)
 	// **shared フラグはフォロワー側と同じ式で立てる。** 揃えないと、同じ inbox が
 	// どちらの経路を通ったかで 410 Gone の扱いが変わる (#1811 / #2575)。
 	assert.True(t, shared[sharedA], "sharedInbox 由来は shared=true")

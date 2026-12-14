@@ -728,9 +728,8 @@ func (r *noteRepository) ListRenotesOf(noteID, viewerID, untilID, sinceID string
 //
 // **件数は絞らない。** 返るのは 1 つの note に対する distinct なリモート user なので
 // 実測で問題になる規模にならず、配送側は sharedInbox へ畳むのでインスタンス数まで
-// 落ちる。`public` / `home` も broadcast が失敗したときはこの経路へ来る
-// (`broadcastDelete` が false を返す) ので、「followers / specified だけ」では
-// ない点に注意。
+// 落ちる。public / home / followers の削除のすべてがこの経路を通る (#4432 より
+// 前は public / home は全リモートへ配っていた)。
 //
 // **`renoteId` / `replyId` には index が要る** (000091 / 000092)。無いと削除の
 // たびに `note` 全体の seq scan が同期の削除リクエストの中で走る。

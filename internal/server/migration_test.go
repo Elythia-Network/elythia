@@ -79,7 +79,8 @@ func TestDeleteMigrated_ThroughTheBuiltServer(t *testing.T) {
 	require.NoError(t, db.Create(&model.Note{ID: "mig4248note", UserID: "mig4248author", Visibility: model.NoteVisibilityPublic}).Error)
 	t.Cleanup(func() { assert.NoError(t, db.Exec(`DELETE FROM note WHERE id = ?`, "mig4248note").Error) })
 
-	// 知っているリモートの利用者の受信箱へ、削除の配送のジョブが積まれることを見る。
+	// 投稿者をフォローしているリモートの利用者の受信箱へ、削除の配送のジョブが
+	// 積まれることを見る (#4432 より前は、知っているだけのリモートにも配っていた)。
 	remoteHost := "mig4248.remote.example"
 	remoteInbox := "https://mig4248.remote.example/inbox"
 	require.NoError(t, db.Create(&model.User{
@@ -87,6 +88,11 @@ func TestDeleteMigrated_ThroughTheBuiltServer(t *testing.T) {
 		Host: &remoteHost, Inbox: &remoteInbox, AvatarDecorations: datatypes.JSON([]byte("[]")),
 	}).Error)
 	t.Cleanup(func() { assert.NoError(t, db.Exec(`DELETE FROM "user" WHERE id = ?`, "mig4248remote").Error) })
+	require.NoError(t, db.Create(&model.Following{
+		ID: "mig4248follow", FollowerID: "mig4248remote", FolloweeID: "mig4248author",
+		FollowerHost: &remoteHost, FollowerInbox: &remoteInbox,
+	}).Error)
+	t.Cleanup(func() { assert.NoError(t, db.Exec(`DELETE FROM "following" WHERE id = ?`, "mig4248follow").Error) })
 
 	require.NoError(t, srv.DeleteMigratedNote("mig4248note"))
 	require.NoError(t, srv.WaitNoteDeletes(t.Context()))
@@ -120,7 +126,7 @@ func TestDeleteMigrated_ThroughTheBuiltServer(t *testing.T) {
 			noteDelete++
 		}
 	}
-	assert.Equal(t, 1, noteDelete, "投稿の削除が、知っているリモートの受信箱へ積まれる")
+	assert.Equal(t, 1, noteDelete, "投稿の削除が、フォロワーのリモートの受信箱へ積まれる")
 	keys, err := redisClient.Keys(t.Context(), "*deleteAccount*").Result()
 	require.NoError(t, err)
 	assert.NotEmpty(t, keys, "アカウントの後片付けのジョブが積まれる")

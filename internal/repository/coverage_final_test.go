@@ -288,11 +288,11 @@ func TestUserRepository_ListUsers_Branches(t *testing.T) {
 	}
 }
 
-// --- user.ListRemoteInboxes branch ---
+// --- user.ListRelatedRemoteInboxes branch ---
 
-func TestUserRepository_ListRemoteInboxes_Branches(t *testing.T) {
+func TestUserRepository_ListRelatedRemoteInboxes_Branches(t *testing.T) {
 	r := NewUserRepository(testDB)
-	_, err := r.ListRemoteInboxes()
+	_, err := r.ListRelatedRemoteInboxes()
 	require.NoError(t, err)
 }
 

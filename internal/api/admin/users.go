@@ -633,7 +633,8 @@ func (h *Handler) SuspendUser(c *echo.Context) error {
 	// **system アカウントは凍結させない。**
 	//
 	// `instance.actor` / `relay.actor` / `proxy.actor` を凍結すると、下の
-	// `OnUserDeleted` が**既知の全リモート inbox へ `Delete(actor)` を配る**。
+	// `OnUserDeleted` が**フォロー関係のある全リモート inbox へ `Delete(actor)` を
+	// 配る** (#4432 より前は既知の全リモート)。
 	// system アカウントはロールを持たないので `RolePrivileges` は
 	// `(false, false, nil)` を返し、上の判定を素通りしていた。
 	//
@@ -655,8 +656,8 @@ func (h *Handler) SuspendUser(c *echo.Context) error {
 	h.invalidateUserTokenCache(req.UserID)
 	// 既に張られている WebSocket も閉じる (mk-go 独自、docs/divergence.md)。
 	h.revokeUserStreams(req.UserID)
-	// upstream UserSuspendService.suspend: local user なら全 sharedInbox へ
-	// Delete(actor) を配信する (#1759)。best-effort (queue 経由)。
+	// upstream UserSuspendService.suspend: local user ならフォロー関係のある
+	// リモートの inbox へ Delete(actor) を配信する (#1759、#4432)。best-effort (queue 経由)。
 	if h.userModerationFed != nil {
 		h.userModerationFed.OnUserDeleted(user)
 	}
@@ -713,8 +714,8 @@ func (h *Handler) UnsuspendUser(c *echo.Context) error {
 	// P2 gate (#964) が cache hit 経路でも fire してしまい、解除済 user が
 	// 認証通らない逆方向の bug になる。
 	h.invalidateUserTokenCache(req.UserID)
-	// upstream UserSuspendService.unsuspend: local user なら全 sharedInbox へ
-	// Undo(Delete) を配信する (#1759)。
+	// upstream UserSuspendService.unsuspend: local user ならフォロー関係のある
+	// リモートの inbox へ Undo(Delete) を配信する (#1759、#4432)。
 	if h.userModerationFed != nil {
 		h.userModerationFed.OnUserRestored(user)
 	}
