@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elythia-network/elythia/internal/repository"
+	"github.com/elythia-network/elythia/internal/testutil"
 )
 
 // countingNoteRepo records IncrementReaction calls; it is safe for concurrent use.
@@ -298,7 +299,9 @@ func TestSwitchableWriter_FlushScanFailureDoesNotExtendTheWindow(t *testing.T) {
 	ctx := context.Background()
 	w, _, mr, clock := newSwitchableForTest(t, false)
 	clock.advance(BufferDrainWindow - time.Second)
-	mr.Close()
+	// 閉じるとポートを手放し、並行する別のテストの miniredis が拾うとつながってしまう
+	// (#4446)。ポートを持ったまま、接続を切る。
+	testutil.MiniredisDown(mr)
 	require.Error(t, w.Flush(ctx))
 	clock.advance(time.Second)
 	assert.False(t, w.NeedsFlush())

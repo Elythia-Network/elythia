@@ -22,6 +22,7 @@ import (
 	"github.com/elythia-network/elythia/internal/config"
 	"github.com/elythia-network/elythia/internal/core/cache"
 	"github.com/elythia-network/elythia/internal/safehttp"
+	"github.com/elythia-network/elythia/internal/testutil"
 )
 
 // 設定の workers と safehttp の名前は同じでなければならない。
@@ -47,7 +48,9 @@ func TestRedisRelayCounter(t *testing.T) {
 	assert.Equal(t, int64(1), n, "日ごとに数える")
 	assert.Equal(t, redisRelayCountTTL, mr.TTL("mk:workersRelay:count:2026-11-30"))
 
-	mr.Close()
+	// 閉じるとポートを手放し、並行する別のテストの miniredis が拾うとつながってしまう
+	// (#4446)。ポートを持ったまま、接続を切る。
+	testutil.MiniredisDown(mr)
 	_, err = c.Incr(ctx, "2026-11-30")
 	require.Error(t, err)
 }

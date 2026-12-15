@@ -11,6 +11,8 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/elythia-network/elythia/internal/testutil"
 )
 
 type clock struct{ now time.Time }
@@ -224,7 +226,9 @@ func TestStore_RedisErrors(t *testing.T) {
 	t.Cleanup(func() { _ = rdb.Close() })
 	s := NewStore(rdb, "p:")
 	ctx := context.Background()
-	mr.Close()
+	// 閉じるとポートを手放し、並行する別のテストの miniredis が拾うとつながってしまう
+	// (#4446)。ポートを持ったまま、接続を切る。
+	testutil.MiniredisDown(mr)
 	require.Error(t, s.PublishSchedules(ctx, map[string]string{"a": "* * * * *"}, true))
 	_, err := s.Start(ctx, "a")
 	require.Error(t, err)

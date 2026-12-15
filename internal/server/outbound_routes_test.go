@@ -230,6 +230,11 @@ func TestServer_WorkersRelayDisabledReadsMeta(t *testing.T) {
 	s.outboundRelayDisabled.loadedAt.Store(relayDisabledNow() - int64(2*relayDisabledRefresh))
 	_ = s.workersRelayDisabled()
 	require.Eventually(t, func() bool { return !s.workersRelayDisabled() }, 5*time.Second, time.Millisecond, "古くなったら読み直す")
+	// 裏の読み直しが終わるのを待ってから数を読む (#4446)。Eventually の条件の中でも読み
+	// 直しが起きうるので、値が変わっただけでは、モックの数を書く goroutine が終わった
+	// とは限らない。refreshing は読み直しの最後に atomic で下ろすので、false を読めば
+	// それまでの書き込みが見える。
+	require.Eventually(t, func() bool { return !s.outboundRelayDisabled.refreshing.Load() }, 5*time.Second, time.Millisecond)
 	assert.Greater(t, repo.FetchCalls, calls)
 
 	failing := testutil.NewMockMetaRepository()
