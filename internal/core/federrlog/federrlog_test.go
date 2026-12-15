@@ -25,7 +25,12 @@ func TestAdmissionReason(t *testing.T) {
 		activitypub.ErrInboxDigestAlgo:            ReasonDigestInvalid,
 		activitypub.ErrInboxDigestMismatch:        ReasonDigestMismatch,
 		activitypub.ErrInboxDateSkew:              ReasonDateSkew,
-		errors.New("missing signature header"):    ReasonSignatureMalformed,
+		// (created) のずれと (expires) の期限切れも時刻の問題 (#4438)。
+		activitypub.ErrInboxCreatedSkew:      ReasonDateSkew,
+		activitypub.ErrInboxSignatureExpired: ReasonDateSkew,
+		// パラメータの無い (created) / (expires) は署名の読めない形。
+		activitypub.ErrInboxSignatureTimeMissing: ReasonSignatureMalformed,
+		errors.New("missing signature header"):   ReasonSignatureMalformed,
 	}
 	for err, want := range cases {
 		assert.Equal(t, want, AdmissionReason(err), err.Error())
@@ -90,7 +95,7 @@ func TestReasonsAndDirectionsAreUnique(t *testing.T) {
 			seen[v] = true
 		}
 	}
-	assert.Len(t, Reasons(), 27)
+	assert.Len(t, Reasons(), 28)
 	assert.Len(t, Directions(), 3)
 }
 

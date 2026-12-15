@@ -654,6 +654,7 @@ export type FederationErrorDirection = 'inbound' | 'outbound' | 'key_fetch';
 /** Why a federation failure was recorded (#4419). */
 export type FederationErrorReason =
 	| 'signature_malformed'
+	| 'http_message_signature'
 	| 'header_unsigned'
 	| 'host_header_mismatch'
 	| 'digest_missing'

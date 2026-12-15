@@ -39,6 +39,10 @@ const (
 const (
 	// ReasonSignatureMalformed: the Signature header is missing or unreadable.
 	ReasonSignatureMalformed = "signature_malformed"
+	// ReasonHTTPMessageSignature: the request was signed only with RFC 9421 HTTP
+	// Message Signatures (Signature-Input), which this server does not verify
+	// (#4438). The host is the one the Signature-Input keyid names.
+	ReasonHTTPMessageSignature = "http_message_signature"
 	// ReasonHeaderUnsigned: (request-target), date, host or digest is not signed.
 	ReasonHeaderUnsigned = "header_unsigned"
 	// ReasonHostHeaderMismatch: the signed Host is not this server.
@@ -49,7 +53,8 @@ const (
 	ReasonDigestInvalid = "digest_invalid"
 	// ReasonDigestMismatch: the Digest does not match the body.
 	ReasonDigestMismatch = "digest_mismatch"
-	// ReasonDateSkew: the signed Date is too far from our clock.
+	// ReasonDateSkew: the signed Date, or a signed (created), is too far from
+	// our clock, or a signed (expires) has passed (#4438).
 	ReasonDateSkew = "date_skew"
 	// ReasonSignedHeadersTooLarge: the signature names more or larger headers
 	// than the inbox carries to the worker.
@@ -110,7 +115,7 @@ func Directions() []string {
 // Reasons returns every reason, for validating the admin API's filter.
 func Reasons() []string {
 	return []string{
-		ReasonSignatureMalformed, ReasonHeaderUnsigned, ReasonHostHeaderMismatch,
+		ReasonSignatureMalformed, ReasonHTTPMessageSignature, ReasonHeaderUnsigned, ReasonHostHeaderMismatch,
 		ReasonDigestMissing, ReasonDigestInvalid, ReasonDigestMismatch, ReasonDateSkew,
 		ReasonSignedHeadersTooLarge, ReasonNoActor,
 		ReasonKeyFetchFailed, ReasonKeyIDHostMismatch, ReasonKeyNotFound, ReasonKeyUnreadable,
@@ -207,7 +212,11 @@ func AdmissionReason(err error) string {
 		return ReasonDigestInvalid
 	case errors.Is(err, activitypub.ErrInboxDigestMismatch):
 		return ReasonDigestMismatch
-	case errors.Is(err, activitypub.ErrInboxDateSkew):
+	case errors.Is(err, activitypub.ErrInboxDateSkew),
+		errors.Is(err, activitypub.ErrInboxCreatedSkew),
+		errors.Is(err, activitypub.ErrInboxSignatureExpired):
+		// (created) のずれと (expires) の期限切れも、署名の時刻の問題として同じ理由に
+		// まとめる (#4438)。
 		return ReasonDateSkew
 	}
 	return ReasonSignatureMalformed

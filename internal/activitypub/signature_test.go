@@ -375,7 +375,7 @@ func TestVerifyRequest_RSA_SHA512(t *testing.T) {
 	require.NoError(t, SignRequest(req, key, "", []string{"(request-target)", "date", "host"}))
 
 	// 既存の rsa-sha256 署名を破棄して、SHA-512 で再署名し直す。
-	signingString, err := buildSigningString(req, []string{"(request-target)", "date", "host"})
+	signingString, err := buildSigningString(req, []string{"(request-target)", "date", "host"}, nil)
 	require.NoError(t, err)
 	hashed := sha512.Sum512([]byte(signingString))
 	rsaKey, err := ParseRSAPrivateKey(key.PrivatePEM)
@@ -545,7 +545,7 @@ func TestSignRequest_RequestTargetIncludesQuery(t *testing.T) {
 			require.NoError(t, err)
 			require.NoError(t, SignRequest(req, key, "", []string{"(request-target)", "date", "host"}))
 
-			got, err := buildSigningString(req, []string{"(request-target)"})
+			got, err := buildSigningString(req, []string{"(request-target)"}, nil)
 			require.NoError(t, err)
 			assert.Equal(t, tc.want, got)
 

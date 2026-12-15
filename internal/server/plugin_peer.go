@@ -655,7 +655,7 @@ func (p *pluginPeer) verify(req *http.Request, body []byte) (string, error) {
 		return "", err
 	}
 	if err := activitypub.VerifyInboxAdmission(parsed, req.Host, p.deps.selfHost,
-		activitypub.InboxDateHeader(req.Header, parsed.Headers), req.Header.Get("Digest"), body); err != nil {
+		activitypub.InboxDateHeader(req.Header, parsed.Headers), activitypub.SignedHeaderValue(req.Header, "Digest"), body); err != nil {
 		return "", err
 	}
 	actorURI := activitypub.ResolveKeyURL(parsed.KeyID)

@@ -243,7 +243,7 @@ const (
 func captureSignatureHeaders(req *http.Request) (headers map[string]string, complete bool) {
 	out := make(map[string]string, len(signatureRelevantHeaders))
 	for _, h := range signatureRelevantHeaders {
-		if v := req.Header.Get(h); v != "" {
+		if v := activitypub.SignedHeaderValue(req.Header, h); v != "" {
 			out[h] = v
 		}
 	}
@@ -265,7 +265,7 @@ func captureSignatureHeaders(req *http.Request) (headers map[string]string, comp
 		if _, ok := out[key]; ok {
 			continue
 		}
-		v := req.Header.Get(key)
+		v := activitypub.SignedHeaderValue(req.Header, key)
 		if v == "" {
 			continue
 		}
@@ -344,6 +344,19 @@ func (h *Handler) Inbox(c *echo.Context) error {
 	// 走らない O(body) の安価なチェックで、fast write / legacy 両 path 共通。
 	// Signature ヘッダ欠落/malformed もここで 401 になる (#1949 body integrity)。
 	parsed, err := h.admitInbox(c.Request(), body)
+	if err != nil && parsed == nil {
+		// **RFC 9421 の署名だけで送ってきた要求を、送り手のホストで数える (#4438)。**
+		// Signature ヘッダーが RFC 9421 の形なので読めず、keyId からホストが取れない。
+		// Signature-Input の keyid から読む。どれだけの相手がこの形で送ってくるかを、
+		// 連合の失敗の記録で見られるようにする (対応するかを決める材料)。
+		if keyID := activitypub.HTTPMessageSignatureKeyID(c.Request().Header); keyID != "" {
+			rfc9421 := &activitypub.ParsedSignature{KeyID: keyID}
+			slog.Warn("inbox admission rejected (RFC 9421 signature only)",
+				"host", signerHostOf(rfc9421), "keyId", signerKeyIDOf(rfc9421), "err", err)
+			h.recordRejected(c, rfc9421, federrlog.ReasonHTTPMessageSignature, err)
+			return c.NoContent(http.StatusUnauthorized)
+		}
+	}
 	if err != nil {
 		// **相手を出す。** activity を捨てる経路なので、誤って落としていた場合に
 		// 気付く手段がこのログしか無い (#2725。worker 側の同じ盲点は #2716)。
@@ -521,7 +534,7 @@ func (h *Handler) admitInbox(req *http.Request, body []byte) (*activitypub.Parse
 		return nil, err
 	}
 	return parsed, activitypub.VerifyInboxAdmission(parsed, req.Host, h.expectedHost,
-		activitypub.InboxDateHeader(req.Header, parsed.Headers), req.Header.Get("Digest"), body)
+		activitypub.InboxDateHeader(req.Header, parsed.Headers), activitypub.SignedHeaderValue(req.Header, "Digest"), body)
 }
 
 // maxLoggedSignerLen bounds the attacker-controlled strings the discard logs

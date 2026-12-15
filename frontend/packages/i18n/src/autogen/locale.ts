@@ -18229,6 +18229,10 @@ export interface Locale extends ILocale {
              */
             "signature_malformed": string;
             /**
+             * RFC 9421の署名 (Signature-Input) だけで送ってきた (このサーバーは確かめない)
+             */
+            "http_message_signature": string;
+            /**
              * 必要なヘッダーが署名されていない
              */
             "header_unsigned": string;

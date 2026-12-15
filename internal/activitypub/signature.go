@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -89,7 +90,7 @@ func SignRequest(req *http.Request, key *PrivateKey, bodyDigest string, includeH
 		req.Header.Set("Digest", bodyDigest)
 	}
 
-	signingString, err := buildSigningString(req, includeHeaders)
+	signingString, err := buildSigningString(req, includeHeaders, nil)
 	if err != nil {
 		return err
 	}
@@ -130,13 +131,32 @@ func signWithKey(key *PrivateKey, signingInput []byte) ([]byte, error) {
 }
 
 // buildSigningString concatenates the canonical signing string for the
-// requested headers.
-func buildSigningString(req *http.Request, includeHeaders []string) (string, error) {
+// requested headers. parsed supplies the created / expires parameters of the
+// (created) / (expires) pseudo-headers; nil (signing) has none.
+//
+// 同じ名前のヘッダーが複数あれば、値を出てきた順に `, ` でつなぐ (Cavage draft 12
+// の 2.3、#4438)。最初の値だけを使うと、相手がこの形で署名したときに検証に失敗する。
+func buildSigningString(req *http.Request, includeHeaders []string, parsed *ParsedSignature) (string, error) {
 	parts := make([]string, 0, len(includeHeaders))
 	for _, raw := range includeHeaders {
 		key := strings.ToLower(raw)
 		if key == "(request-target)" {
 			parts = append(parts, fmt.Sprintf("(request-target): %s %s", strings.ToLower(req.Method), req.URL.RequestURI()))
+			continue
+		}
+		// hs2019 の疑似ヘッダー。値は Signature ヘッダーのパラメータから作る (#4438)。
+		if key == "(created)" || key == "(expires)" {
+			var n int64
+			var ok bool
+			if parsed != nil && key == "(created)" {
+				n, ok = parsed.Created, parsed.HasCreated
+			} else if parsed != nil {
+				n, ok = parsed.Expires, parsed.HasExpires
+			}
+			if !ok {
+				return "", fmt.Errorf("missing %s parameter for signature", strings.Trim(key, "()"))
+			}
+			parts = append(parts, fmt.Sprintf("%s: %d", key, n))
 			continue
 		}
 		var value string
@@ -148,7 +168,7 @@ func buildSigningString(req *http.Request, includeHeaders []string) (string, err
 				value = req.Host
 			}
 		} else {
-			value = req.Header.Get(key)
+			value = strings.Join(req.Header.Values(key), ", ")
 		}
 		if value == "" {
 			return "", fmt.Errorf("missing required header %q for signature", key)
@@ -164,13 +184,22 @@ type ParsedSignature struct {
 	Algorithm string
 	Headers   []string
 	Signature string
+	// Created and Expires are the created / expires parameters (Unix seconds),
+	// which the (created) / (expires) pseudo-headers of hs2019 sign (#4438).
+	// HasCreated / HasExpires tell whether the parameter was present.
+	Created    int64
+	Expires    int64
+	HasCreated bool
+	HasExpires bool
 }
 
 // ParseSignatureHeader parses an HTTP Signature header into its components.
 //
 // Parameters are read as name="value" pairs from left to right; a repeated
 // parameter keeps its last value. Parameters other than keyId, algorithm,
-// headers and signature, unquoted values and empty values are ignored.
+// headers and signature, unquoted values and empty values are ignored by that
+// scan. The created / expires parameters (#4438) are read separately: unquoted
+// or quoted integers, the first occurrence of each.
 func ParseSignatureHeader(header string) (*ParsedSignature, error) {
 	if header == "" {
 		return nil, errors.New("missing signature header")
@@ -199,6 +228,10 @@ func ParseSignatureHeader(header string) (*ParsedSignature, error) {
 	if out.KeyID == "" || out.Signature == "" {
 		return nil, errors.New("invalid signature header: keyId and signature are required")
 	}
+	// created / expires は引用符の無い整数 (Cavage draft 12 の 2.1.4 / 2.1.5) なので、
+	// 上の name="value" の走査では拾えない。別に読む (#4438)。
+	out.Created, out.HasCreated = signatureIntParam(header, "created")
+	out.Expires, out.HasExpires = signatureIntParam(header, "expires")
 	if len(out.Headers) == 0 {
 		// RFC default = ["date"]
 		out.Headers = []string{"date"}
@@ -240,6 +273,58 @@ func nextSignatureParam(s string) (name, value, rest string, ok bool) {
 		return s[start:i], s[valueStart : valueStart+n], s[valueStart+n+1:], true
 	}
 	return "", "", "", false
+}
+
+// HTTPMessageSignatureKeyID returns the keyid an RFC 9421 Signature-Input
+// header names, or "" when h has none (#4438). This server does not verify
+// RFC 9421 signatures; the keyid only tells which server sent one.
+//
+// 値は相手の申告で、確かめていない。受付で断った要求を、連合の失敗の記録に
+// 送り手のホストで残すためだけに使う。読み方は Signature ヘッダーと同じ
+// name="value" の走査で、1 つ目の keyid を取る。
+func HTTPMessageSignatureKeyID(h http.Header) string {
+	for rest := h.Get("Signature-Input"); ; {
+		name, value, next, ok := nextSignatureParam(rest)
+		if !ok {
+			return ""
+		}
+		if name == "keyid" {
+			return value
+		}
+		rest = next
+	}
+}
+
+// signatureIntParam returns the integer value of the parameter name in a
+// Signature header, written unquoted (`created=1402170695`) or quoted, and
+// whether it was present and readable. The parameters are split at commas
+// outside quoted strings.
+func signatureIntParam(header, name string) (int64, bool) {
+	inQuote := false
+	start := 0
+	for i := 0; i <= len(header); i++ {
+		if i < len(header) {
+			if header[i] == '"' {
+				inQuote = !inQuote
+			}
+			if header[i] != ',' || inQuote {
+				continue
+			}
+		}
+		param := strings.TrimSpace(header[start:i])
+		start = i + 1
+		k, v, ok := strings.Cut(param, "=")
+		if !ok || strings.TrimSpace(k) != name {
+			continue
+		}
+		v = strings.Trim(strings.TrimSpace(v), `"`)
+		n, err := strconv.ParseInt(v, 10, 64)
+		if err != nil {
+			return 0, false
+		}
+		return n, true
+	}
+	return 0, false
 }
 
 // isSignatureNameByte reports whether c is in the \w class of Go regular
@@ -307,7 +392,7 @@ func parseSignatureForVerify(req *http.Request) (*ParsedSignature, error) {
 // header is parsed and the public key is available. signing string の再構築 →
 // 署名 base64 decode → 鍵種別ごとの verify → Digest フォーマットチェックを行う。
 func verifyParsed(req *http.Request, parsed *ParsedSignature, pub crypto.PublicKey, kt KeyType) error {
-	signingString, err := buildSigningString(req, parsed.Headers)
+	signingString, err := buildSigningString(req, parsed.Headers, parsed)
 	if err != nil {
 		return err
 	}

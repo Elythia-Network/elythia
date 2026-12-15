@@ -296,7 +296,7 @@ func (r *receiver) receive(w http.ResponseWriter, req *http.Request) {
 		return
 	}
 	if err := activitypub.VerifyInboxAdmission(parsed, req.Host, r.host,
-		req.Header.Get("Date"), req.Header.Get("Digest"), body); err != nil {
+		activitypub.InboxDateHeader(req.Header, parsed.Headers), activitypub.SignedHeaderValue(req.Header, "Digest"), body); err != nil {
 		r.reject(w, http.StatusUnauthorized)
 		return
 	}
