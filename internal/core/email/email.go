@@ -27,6 +27,8 @@ var (
 // Service validates an email address against all enabled checks.
 type Service struct {
 	bannedDomains []string
+	// bannedMxHosts は受け口のサーバー (MX のホスト名) で拒否する一覧 (#4448)。
+	bannedMxHosts []string
 	activeCheck   bool
 	verifymail    *verifymailClient
 	truemail      *truemailClient
@@ -45,6 +47,7 @@ func NewService(meta *model.Meta) *Service {
 func NewServiceWithClient(meta *model.Meta, client *http.Client) *Service {
 	s := &Service{
 		bannedDomains: meta.BannedEmailDomains,
+		bannedMxHosts: meta.BannedEmailMxHosts,
 	}
 
 	if meta.EnableVerifymailAPI && meta.VerifymailAuthKey != nil && *meta.VerifymailAuthKey != "" {
@@ -61,7 +64,8 @@ func NewServiceWithClient(meta *model.Meta, client *http.Client) *Service {
 // Validate checks the email address against all enabled validations:
 // 1. Format (always)
 // 2. Banned domains (always, if list non-empty)
-// 3. External service or MX check (if configured)
+// 3. Banned MX hosts (always, if list non-empty; #4448)
+// 4. External service or MX check (if configured)
 func (s *Service) Validate(ctx context.Context, email string) error {
 	if !ValidateFormat(email) {
 		return ErrFormat
@@ -73,6 +77,11 @@ func (s *Service) Validate(ctx context.Context, email string) error {
 	// verifymail/truemail/MX への問い合わせを発生させない = 外部漏洩・コスト回避)。caller は
 	// reason を一律 UNAVAILABLE に潰すため client から観測できる差は無い。
 	if IsBannedDomain(domain, s.bannedDomains) {
+		return ErrBanned
+	}
+	// 受け口のサーバーでも拒否する (#4448)。外部の検査の設定に関わらず効く。一覧が
+	// 空なら DNS は引かない。
+	if IsBannedMxHost(ctx, domain, s.bannedMxHosts) {
 		return ErrBanned
 	}
 

@@ -1,6 +1,7 @@
 package signup_test
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"testing"
@@ -69,6 +70,29 @@ func TestEmailAvailable(t *testing.T) {
 		assert.False(t, got.Available)
 		require.NotNil(t, got.Reason)
 		assert.Equal(t, "banned", *got.Reason)
+	})
+
+	// 受け口のサーバーで拒否する一覧も見る (#4448)。登録の本番 (Service.Validate) と
+	// 揃えないと、確認は通るのに登録で断られる。
+	t.Run("a domain whose mail a banned MX host receives reports banned", func(t *testing.T) {
+		h, _, meta := newTestHandler(t)
+		meta.Meta = &model.Meta{ID: "x", BannedEmailMxHosts: model.StringArray{"mx.example"}}
+		var gotDomain string
+		var gotHosts []string
+		h.SetMxHostBannedFunc(func(_ context.Context, domain string, hosts []string) bool {
+			gotDomain, gotHosts = domain, hosts
+			return domain == "disposable.test"
+		})
+
+		got := call(t, h, `{"emailAddress":"a@Disposable.test"}`)
+		assert.False(t, got.Available)
+		require.NotNil(t, got.Reason)
+		assert.Equal(t, "banned", *got.Reason)
+		assert.Equal(t, "disposable.test", gotDomain)
+		assert.Equal(t, []string{"mx.example"}, gotHosts)
+
+		got = call(t, h, `{"emailAddress":"a@good.test"}`)
+		assert.True(t, got.Available)
 	})
 
 	t.Run("a verified duplicate reports used", func(t *testing.T) {

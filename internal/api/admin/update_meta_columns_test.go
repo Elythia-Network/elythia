@@ -19,7 +19,7 @@ import (
 //   - 書かせてよい → この一覧に足す
 //   - 書かせたくない → `updateMetaProtectedColumns` にも足す
 //
-// 数え方: `internal/model/meta.go` の `gorm:"column:..."` タグ (実測 151)。
+// 数え方: `internal/model/meta.go` の `gorm:"column:..."` タグ (実測 152)。
 var knownMetaColumns = []string{
 	"allowExternalApRedirect",
 	"app192IconUrl",
@@ -27,6 +27,7 @@ var knownMetaColumns = []string{
 	"approvalRequiredForSignup",
 	"backgroundImageUrl",
 	"bannedEmailDomains",
+	"bannedEmailMxHosts",
 	"bannerUrl",
 	"blockedHosts",
 	"cacheRemoteFiles",

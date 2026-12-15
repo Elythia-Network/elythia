@@ -912,6 +912,10 @@ _mkgoRegistration:
   approvalNotEnabled: "Registrations on this server do not require approval, so you cannot apply here."
   inviteUnusableWhileClosed: "New registrations are currently closed, so the invitation codes you issued cannot be used until registrations reopen."
   inconsistent: "Approval and invite-only are both enabled, so nobody can register from anywhere. Choose how registrations are accepted again."
+_bannedEmailMxHosts:
+  title: "Banned Email Servers"
+  label: "Banned email servers (MX host names)"
+  description: "Signups and email address changes are rejected when the mail of the address' domain is received (its MX records, or the domain itself when it has none) by one of these hosts or a subdomain of one. Write one per line. Useful for disposable email services that keep adding domains but receive mail on the same servers. Addresses are not rejected when DNS cannot be looked up."
 _rejectUnrelatedNotes:
   label: "Drop notes unrelated to this server"
   description: "Notes and boosts from people nobody on this server follows (or has requested to follow) are dropped instead of imported. Mentions of people on this server, followers-only and direct notes addressed to them, replies to, quotes and boosts of notes on this server, replies to notes by people someone here follows, notes forwarded by people someone here follows, and notes from subscribed relays are still accepted. Reactions to notes this server does not know, and pins by people nobody here follows, do not fetch those notes either; the pinned notes of people nobody here follows are fetched when someone opens their profile. Dropped notes are recorded in the federation errors for each sending server. When turned off, every note received is imported."

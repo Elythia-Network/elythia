@@ -606,6 +606,14 @@
 					]
 				}
 			},
+			"bannedEmailMxHosts": {
+				"description": "Rejects signups and email changes whose address' domain receives its mail (its MX records, or the domain itself when it has none) on one of these hosts or a subdomain of one (#4448). Entries are lowercased, and a trailing dot and empty and repeated lines are dropped; an entry that is not a host name (ASCII letters, digits, hyphens and underscores with at least one dot) or more than 1000 entries is rejected with INVALID_BANNED_EMAIL_MX_HOST. null is the same as an empty array.",
+				"type": "array",
+				"nullable": true,
+				"items": {
+					"type": "string"
+				}
+			},
 			"inboundBlockedIps": {
 				"description": "IP addresses and CIDR ranges the inbox refuses deliveries from (#4340). Each entry is an address or a range no wider than /16 (IPv4) or /32 (IPv6), at most 1000 entries; stored in canonical form. null is the same as an empty array.",
 				"type": "array",

@@ -54,7 +54,10 @@ type SigninRecorder interface {
 type Handler struct {
 	// background は応答の後の処理 (確認メールの送信) を起動する箱 (#3661)。世代の停止で
 	// 待つ。nil なら素の goroutine で起動する (テスト)。
-	background    *bgwork.Group
+	background *bgwork.Group
+	// mxHostBanned は、受け口のサーバーで拒否するかの判定 (#4448)。構築子が
+	// coreemail.IsBannedMxHost (DNS を引く) を入れる。テストで差し替える。
+	mxHostBanned  func(ctx context.Context, domain string, hosts []string) bool
 	signupService *coresignup.Service
 	metaRepo      repository.MetaRepository
 	idGen         id.Generator
@@ -142,7 +145,8 @@ func NewHandler(signupService *coresignup.Service, metaRepo repository.MetaRepos
 	background *bgwork.Group, entityPacker *entity.Packer, userPolicies role.PolicyProvider,
 ) *Handler {
 	return &Handler{signupService: signupService, metaRepo: metaRepo, idGen: idGen,
-		background: background, entityPacker: entityPacker, userPolicies: userPolicies}
+		background: background, entityPacker: entityPacker, userPolicies: userPolicies,
+		mxHostBanned: coreemail.IsBannedMxHost}
 }
 
 // SetCaptcha attaches a CaptchaService for signup verification.
@@ -543,6 +547,15 @@ func (h *Handler) signupConfirmURL(code string) string {
 		base = "https://localhost"
 	}
 	return base + "/signup-complete/" + code
+}
+
+// SetMxHostBannedFunc replaces the check of meta.bannedEmailMxHosts that
+// email-address/available runs (#4448). nil restores coreemail.IsBannedMxHost.
+func (h *Handler) SetMxHostBannedFunc(fn func(ctx context.Context, domain string, hosts []string) bool) {
+	if fn == nil {
+		fn = coreemail.IsBannedMxHost
+	}
+	h.mxHostBanned = fn
 }
 
 // validateEmailWithMeta runs the same validators i/UpdateEmail uses, so

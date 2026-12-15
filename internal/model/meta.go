@@ -260,6 +260,10 @@ type Meta struct {
 	// opened (#4436). The rule is in
 	// docs/divergence/federation.md (3-12).
 	RejectUnrelatedNotes bool `gorm:"column:rejectUnrelatedNotes;not null;default:true" json:"rejectUnrelatedNotes"`
+	// BannedEmailMxHosts rejects signups and email changes whose address'
+	// domain receives its mail on one of these hosts or a subdomain of one
+	// (Elythia specific, #4448).
+	BannedEmailMxHosts StringArray `gorm:"column:bannedEmailMxHosts;type:varchar(1024)[];not null;default:'{}'" json:"bannedEmailMxHosts"`
 
 	// Relations
 	RootUser *User `gorm:"foreignKey:RootUserID" json:"rootUser,omitempty"`

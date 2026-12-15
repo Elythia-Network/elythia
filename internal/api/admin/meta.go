@@ -15,6 +15,7 @@ import (
 	"github.com/elythia-network/elythia/internal/api/apierr"
 	"github.com/elythia-network/elythia/internal/config"
 	coredrive "github.com/elythia-network/elythia/internal/core/drive"
+	coreemail "github.com/elythia-network/elythia/internal/core/email"
 	corefederation "github.com/elythia-network/elythia/internal/core/federation"
 	"github.com/elythia-network/elythia/internal/core/inboundipblock"
 	"github.com/elythia-network/elythia/internal/core/moderationlog"
@@ -177,6 +178,8 @@ func (h *Handler) AdminMeta(c *echo.Context) error {
 		"googleAnalyticsMeasurementId": m.GoogleAnalyticsMeasurementID,
 		"manifestJsonOverride":         m.ManifestJSONOverride,
 		"bannedEmailDomains":           m.BannedEmailDomains,
+		// 受け口のサーバーで拒否する一覧 (Elythia 独自、#4448)。
+		"bannedEmailMxHosts":           nonNilStrings(m.BannedEmailMxHosts),
 		"mediaSilencedHosts":           m.MediaSilencedHosts,
 		"preservedUsernames":           m.PreservedUsernames,
 		"minimumUsernameLength":        m.MinimumUsernameLength,
@@ -316,6 +319,23 @@ func (h *Handler) UpdateMeta(c *echo.Context) error {
 				"inboundBlockedIps: "+err.Error()+". Write an IP address or a CIDR range no wider than /16 (IPv4) or /32 (IPv6), at most "+strconv.Itoa(inboundipblock.MaxEntries)+" entries.", "926d243a-9887-4b43-94fc-4bc059500cde"))
 		}
 		fields["inboundBlockedIps"] = model.StringArray(norm)
+	}
+
+	// **受け口のサーバーで拒否する一覧を正規化する (#4448)。** 管理画面は 1 行に 1 つで
+	// 書かせるので、空行や前後の空白、末尾の `.` が混ざる。揃えて保存し、ホスト名に
+	// なりえないものと多すぎる一覧は専用のエラーで断る。INVALID_PARAM にすると、管理画面
+	// (os.apiWithDialog) は汎用の文言に置き換え、どの行が悪いかが出ない。
+	if raw, ok := fields["bannedEmailMxHosts"]; ok {
+		entries, isList := metaStringSlice(raw)
+		if raw != nil && !isList {
+			return apierr.JSONInvalidParam(c)
+		}
+		norm, err := coreemail.NormalizeMxHosts(entries)
+		if err != nil {
+			return c.JSON(http.StatusBadRequest, apierr.Error("INVALID_BANNED_EMAIL_MX_HOST",
+				"bannedEmailMxHosts: "+err.Error()+".", "8f394020-94be-4e93-aaed-5ddebc5e5add"))
+		}
+		fields["bannedEmailMxHosts"] = model.StringArray(norm)
 	}
 
 	// upstream update-meta.ts の値正規化 (host lowercase/sort/dedup、空文字→null、
@@ -721,6 +741,7 @@ var metaArrayColumns = map[string]struct{}{
 	"serverRules":                  {},
 	"federationHosts":              {},
 	"bannedEmailDomains":           {},
+	"bannedEmailMxHosts":           {},
 	"inboundBlockedIps":            {},
 	"preservedUsernames":           {},
 	"urlPreviewSensitiveList":      {},

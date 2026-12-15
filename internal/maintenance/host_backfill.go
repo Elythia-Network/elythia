@@ -85,6 +85,9 @@ var metaHostColumns = []HostColumn{
 	{Table: "meta", KeysetColumn: "id", Column: "mediaSilencedHosts"},
 	{Table: "meta", KeysetColumn: "id", Column: "federationHosts"},
 	{Table: "meta", KeysetColumn: "id", Column: "smtpHost"},
+	// メールの受け口のサーバーで拒否する一覧 (#4448)。リモートのインスタンスではなく
+	// メールサーバーのホスト名で、保存時に正規化している。
+	{Table: "meta", KeysetColumn: "id", Column: "bannedEmailMxHosts"},
 	// 連合のルール (#3090) の条件。meta の *Hosts と同じく後方一致のパターンで、
 	// 保存時に正規化している。
 	{Table: "federation_rule", KeysetColumn: "id", Column: "hosts"},
