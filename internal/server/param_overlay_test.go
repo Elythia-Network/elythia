@@ -299,6 +299,11 @@ func TestUpdateMetaOverlay(t *testing.T) {
 		`{"inboundBlockedIps":"x"}`:             false,
 		`{"inboundBlockedIps":[1]}`:             false,
 		`{"inboundBlockedIps":{}}`:              false,
+		// 受け口のサーバーで拒否する一覧 (#4448)。中身の誤りは宣言を通し、update-meta が断る。
+		`{"bannedEmailMxHosts":null}`:           true,
+		`{"bannedEmailMxHosts":["mx.example"]}`: true,
+		`{"bannedEmailMxHosts":"mx.example"}`:   false,
+		`{"bannedEmailMxHosts":[1]}`:            false,
 	} {
 		assert.Equal(t, ok, validate(eff, body) == nil, body)
 	}

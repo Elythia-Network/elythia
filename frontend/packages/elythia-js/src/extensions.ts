@@ -124,6 +124,15 @@ export type ElythiaRequestExtensions = {
 		 * canonical form.
 		 */
 		inboundBlockedIps?: string[] | null;
+		/**
+		 * Rejects signups and email changes whose address' domain receives its
+		 * mail on one of these hosts or a subdomain of one (#4448). Entries are
+		 * lowercased, and a trailing dot and empty and repeated lines dropped.
+		 * An entry that is not a host name (ASCII letters, digits, hyphens and
+		 * underscores with at least one dot), or more than 1000 entries, is
+		 * rejected (INVALID_BANNED_EMAIL_MX_HOST).
+		 */
+		bannedEmailMxHosts?: string[] | null;
 		/** Drops notes delivered to the inbox that are not related to this server (#4433). */
 		rejectUnrelatedNotes?: boolean;
 	};
@@ -222,6 +231,12 @@ export type ResponseOverrides = {
 		 * (#4340). Missing on upstream backends and on older Elythia.
 		 */
 		inboundBlockedIps?: string[];
+		/**
+		 * Mail servers (MX host names) whose domains are rejected on signup and
+		 * email changes (#4448). Missing on upstream backends and on older
+		 * Elythia.
+		 */
+		bannedEmailMxHosts?: string[];
 		/**
 		 * Whether notes delivered to the inbox that are not related to this
 		 * server are dropped (#4433). Missing on upstream backends and on older

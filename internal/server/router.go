@@ -2710,7 +2710,9 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// null|'used'|'format'|'disposable'|'mx'|'smtp'|'banned'|'network'|'blacklist'
 	// で返す (#1551)。mk-go は外部依存の active validation (mx/smtp/disposable) は
 	// 行わず、format → used (emailVerified=true 一致) → banned の順で判定する
-	// (upstream の enableActiveEmailValidation=false 相当)。
+	// (upstream の enableActiveEmailValidation=false 相当)。banned は禁止ドメインと、
+	// 受け口のサーバーの一覧 (meta.bannedEmailMxHosts、#4448) を見る。後者が空でない
+	// ときは MX を引く。
 	signupHandler.SetEmailAvailabilityDB(s.db)
 
 	// invite/* — 招待コード user-scope 4 endpoint。canInvite role policy gate

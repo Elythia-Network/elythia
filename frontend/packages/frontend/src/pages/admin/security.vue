@@ -168,6 +168,25 @@ SPDX-License-Identifier: AGPL-3.0-only
 					</MkFolder>
 				</SearchMarker>
 
+				<!-- Elythia 独自 (#4448)。受け口のサーバー (MX のホスト名) で拒否する。 -->
+				<SearchMarker v-slot="slotProps" :keywords="['banned', 'email', 'mx', 'disposable']">
+					<MkFolder :defaultOpen="slotProps.isParentOfTarget">
+						<template #label><SearchLabel>{{ i18n.ts._bannedEmailMxHosts.title }}</SearchLabel></template>
+						<template v-if="bannedEmailMxHostsForm.modified.value" #footer>
+							<MkFormFooter :form="bannedEmailMxHostsForm"/>
+						</template>
+
+						<div class="_gaps_m">
+							<SearchMarker>
+								<MkTextarea v-model="bannedEmailMxHostsForm.state.bannedEmailMxHosts" :spellcheck="false">
+									<template #label><SearchLabel>{{ i18n.ts._bannedEmailMxHosts.label }}</SearchLabel></template>
+									<template #caption><SearchText>{{ i18n.ts._bannedEmailMxHosts.description }}</SearchText></template>
+								</MkTextarea>
+							</SearchMarker>
+						</div>
+					</MkFolder>
+				</SearchMarker>
+
 				<SearchMarker v-slot="slotProps" :keywords="['log', 'ipAddress']">
 					<MkFolder :defaultOpen="slotProps.isParentOfTarget">
 						<template #label><SearchLabel>Log IP address</SearchLabel></template>
@@ -278,6 +297,16 @@ const bannedEmailDomainsForm = useForm({
 }, async (state) => {
 	await os.apiWithDialog('admin/update-meta', {
 		bannedEmailDomains: state.bannedEmailDomains.split('\n'),
+	});
+	fetchInstance(true);
+});
+
+// Elythia 独自 (#4448)。本家や古い版のサーバーは返さない。そのときは空として扱う。
+const bannedEmailMxHostsForm = useForm({
+	bannedEmailMxHosts: meta.bannedEmailMxHosts?.join('\n') || '',
+}, async (state) => {
+	await os.apiWithDialog('admin/update-meta', {
+		bannedEmailMxHosts: state.bannedEmailMxHosts.split('\n'),
 	});
 	fetchInstance(true);
 });

@@ -332,6 +332,8 @@ func (m *MockMetaRepository) Update(fields map[string]any) error {
 			if b, ok := v.(bool); ok {
 				m.Meta.WorkersRelayDisabled = b
 			}
+		case "bannedEmailMxHosts":
+			setStrArr(&m.Meta.BannedEmailMxHosts, k, v)
 		case "rejectUnrelatedNotes":
 			if b, ok := v.(bool); ok {
 				m.Meta.RejectUnrelatedNotes = b

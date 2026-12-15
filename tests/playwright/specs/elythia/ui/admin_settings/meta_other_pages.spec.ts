@@ -121,6 +121,19 @@ const ROWS: MetaRow[] = [
     },
   },
   {
+    // Elythia 独自 (#4448)。受け口のサーバー (MX のホスト名) で拒否する。
+    name: 'bannedEmailMxHosts', keys: ['bannedEmailMxHosts'], route: SECURITY,
+    set: async ({ page }) => {
+      await fillField(page, 'Banned email servers (MX host names)', 'MX.PWBanned.Example.');
+      await saveFolder(page, 'Banned Email Servers');
+    },
+    read: (meta) => meta.bannedEmailMxHosts,
+    // 保存のときに小文字にし、末尾の . を落とす。
+    expected: ['mx.pwbanned.example'],
+    shows: ({ page }) => expectField(page, 'Banned email servers (MX host names)', 'mx.pwbanned.example'),
+    effect: { skip: EXTERNAL('DNS の MX') },
+  },
+  {
     name: 'enableIpLogging', keys: ['enableIpLogging'], route: SECURITY,
     set: async ({ page }) => {
       await setSwitch(await switchIn(folderGroup(page, 'Log IP address'), 'Enable'), true);

@@ -16856,6 +16856,20 @@ export interface Locale extends ILocale {
          */
         "inconsistent": string;
     };
+    "_bannedEmailMxHosts": {
+        /**
+         * 禁止するメールサーバー
+         */
+        "title": string;
+        /**
+         * 禁止するメールサーバー (MXのホスト名) の一覧
+         */
+        "label": string;
+        /**
+         * 登録とメールアドレスの変更のときに、アドレスのドメインのメールの受け口 (MXレコード。無ければドメイン自体) が、ここに書いたホストかそのサブドメインなら拒否します。1行に1つずつ書きます。ドメインを増やし続けても受け口のサーバーは変わらない捨てメールのサービスに使えます。DNSが引けないときは拒否しません。
+         */
+        "description": string;
+    };
     "_rejectUnrelatedNotes": {
         /**
          * このサーバーと関係の無い投稿を受け取らない

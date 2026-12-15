@@ -1,6 +1,7 @@
 package signup
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
@@ -43,7 +44,7 @@ func (h *Handler) EmailAvailable(c *echo.Context) error {
 	default:
 		if h.emailAddressInUse(req.EmailAddress) {
 			setReason("used")
-		} else if h.emailDomainBanned(req.EmailAddress) {
+		} else if h.emailDomainBanned(c.Request().Context(), req.EmailAddress) {
 			setReason("banned")
 		}
 	}
@@ -70,8 +71,13 @@ func (h *Handler) emailAddressInUse(addr string) bool {
 	return count > 0
 }
 
-// emailDomainBanned reports whether the address' domain is on meta's blocklist.
-func (h *Handler) emailDomainBanned(addr string) bool {
+// emailDomainBanned reports whether the address' domain is on meta's blocklist,
+// or receives its mail on a host of meta.bannedEmailMxHosts (#4448).
+//
+// 受け口のサーバーでの拒否も、登録の本番 (Service.Validate) と同じく見る。ここで
+// 見ないと、登録の前の確認は通るのに登録で断られる。DNS を引くのは一覧が空でない
+// ときだけ。
+func (h *Handler) emailDomainBanned(ctx context.Context, addr string) bool {
 	if h.metaRepo == nil {
 		return false
 	}
@@ -83,5 +89,8 @@ func (h *Handler) emailDomainBanned(addr string) bool {
 	if err != nil || m == nil {
 		return false
 	}
-	return coreemail.IsBannedDomain(domain, m.BannedEmailDomains)
+	if coreemail.IsBannedDomain(domain, m.BannedEmailDomains) {
+		return true
+	}
+	return h.mxHostBanned(ctx, domain, m.BannedEmailMxHosts)
 }
