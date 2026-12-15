@@ -110,7 +110,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # digest で固定する (理由は builder と同じ)。DB のサーバーの版を上げたら、ここも
 # 同じか新しい版へ上げる。マイナー版でも、DB のサーバーより古いと、確かめるときに
 # dump を使い捨ての PostgreSQL へ戻せないことがある (#4152、docs/backup.md)。
-FROM postgres:18-alpine@sha256:0115267ab5a509022df9319c77be365cef335adb71556c75f60f5360ee247e71 AS backup
+FROM postgres:18-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58 AS backup
 # pg_bigm を入れておく。UDS の構成の DB (deploy/postgres-bigm) は pg_bigm 入りで、
 # CREATE EXTENSION した DB の dump を戻すには、戻す側にも拡張が要る。verify (#3459) は
 # この image の中で使い捨ての PostgreSQL に戻すので、無いと CREATE EXTENSION pg_bigm で
