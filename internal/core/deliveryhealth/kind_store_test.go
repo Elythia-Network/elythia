@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/elythia-network/elythia/internal/testutil"
 )
 
 // 成功は種別 x 分類の全体にだけ、失敗は全体とホストごとの両方に数える。種別の
@@ -175,7 +177,9 @@ func TestStore_KindsWithoutRedis(t *testing.T) {
 // 読めないときはエラーを返す (空の表で「失敗なし」と見せない)。
 func TestStore_QueryKindsReportsRedisErrors(t *testing.T) {
 	s, mr := newTestStore(t)
-	mr.Close()
+	// 閉じるとポートを手放し、並行する別のテストの miniredis が拾うとつながってしまう
+	// (#4446)。ポートを持ったまま、接続を切る。
+	testutil.MiniredisDown(mr)
 	_, err := s.QueryKinds(context.Background())
 	require.Error(t, err)
 	require.Error(t, s.FlushKinds(context.Background(), map[KindKey]int64{{Kind: "Create", Class: ClassSuccess}: 1}, 0))

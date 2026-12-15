@@ -16,6 +16,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
+	"github.com/elythia-network/elythia/internal/testutil"
 )
 
 // migrated returns a fixture whose files ids were migrated to object storage.
@@ -384,7 +385,9 @@ func TestRedisStorageMigrationLockHolder(t *testing.T) {
 	holder, err = l.Holder(ctx)
 	require.NoError(t, err)
 	assert.Equal(t, "verify-a", holder)
-	mr.Close()
+	// 閉じるとポートを手放し、並行する別のテストの miniredis が拾うとつながってしまう
+	// (#4446)。ポートを持ったまま、接続を切る。
+	testutil.MiniredisDown(mr)
 	_, err = l.Holder(ctx)
 	assert.Error(t, err)
 }

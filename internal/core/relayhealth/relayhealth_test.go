@@ -14,6 +14,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/core/relay"
 	"github.com/elythia-network/elythia/internal/model"
+	"github.com/elythia-network/elythia/internal/testutil"
 )
 
 type clock struct{ now time.Time }
@@ -192,7 +193,9 @@ func TestStore_NilAndErrors(t *testing.T) {
 	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr(), MaxRetries: -1, DialTimeout: 100 * time.Millisecond})
 	t.Cleanup(func() { _ = rdb.Close() })
 	broken := NewStore(rdb, "p:")
-	mr.Close()
+	// 閉じるとポートを手放し、並行する別のテストの miniredis が拾うとつながってしまう
+	// (#4446)。ポートを持ったまま、接続を切る。
+	testutil.MiniredisDown(mr)
 	_, err = broken.Statuses(ctx, []*model.Relay{accepted("r1")})
 	require.Error(t, err)
 	require.Error(t, broken.Flush(ctx, map[cell]int64{{relay: "r1", kind: "A"}: 1}, nil, 0))

@@ -629,6 +629,20 @@ func TestPubSubService_OverflowNotifiesSubscriber(t *testing.T) {
 		defer svc.mu.Unlock()
 		return !svc.subs[svc.channel("q")].overflowRunning
 	}
+	svc.mu.Lock()
+	first := svc.subs[svc.channel("q")]
+	svc.mu.Unlock()
+	// state describes the topic, for the failure message below (#4446).
+	state := func() string {
+		svc.mu.Lock()
+		defer svc.mu.Unlock()
+		ts := svc.subs[svc.channel("q")]
+		if ts == nil {
+			return "topic is gone"
+		}
+		return fmt.Sprintf("calls=%d pending=%d dropped=%d overflowRunning=%t overflowDirty=%t draining=%t sameTopic=%t recreations=%d",
+			calls.Load(), len(ts.pending), ts.dropped, ts.overflowRunning, ts.overflowDirty, ts.draining, ts == first, svc.recreations)
+	}
 
 	// drain を 1 件目で止めた状態で、上限を超えて積む。関数は止めておく。
 	fill(topicQueueLimit + 50)
@@ -651,7 +665,11 @@ func TestPubSubService_OverflowNotifiesSubscriber(t *testing.T) {
 	// 呼び終えた後に捨てた分は、新しい 1 回で知らせる。1 件だけ捨てる (複数を
 	// 捨てると、呼び始めた後の分のためにもう一周しうる)。
 	fill(1)
-	require.Eventually(t, func() bool { return calls.Load() == 3 }, 5*time.Second, time.Millisecond)
+	// CI でだけ、ここが時間切れになることがある (#4446、3 回)。手元では再現しないので、
+	// 落ちたときのトピックの状態を残して原因を絞る。
+	if !assert.Eventually(t, func() bool { return calls.Load() == 3 }, 5*time.Second, time.Millisecond) {
+		t.Fatalf("no overflow call after the drop: %s", state())
+	}
 	proceed <- struct{}{}
 	require.Eventually(t, runnerDone, 5*time.Second, time.Millisecond)
 

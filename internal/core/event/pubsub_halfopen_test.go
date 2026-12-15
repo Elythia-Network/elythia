@@ -316,9 +316,16 @@ func TestPubSubService_HalfOpenConnectionIsReplaced(t *testing.T) {
 	require.Eventually(t, func() bool {
 		return numSub(t, svc, "x") == 1 && numSub(t, svc, "y") == 1
 	}, 3*time.Second, 10*time.Millisecond, "作り直した後に購読し直さない")
-	require.Equal(t, int64(1), publishRaw(t, svc, "x"))
-	require.Equal(t, int64(1), publishRaw(t, svc, "y"))
-	require.Eventually(t, func() bool { return got.Load() == 2 && plain.Load() == 1 }, 2*time.Second, 10*time.Millisecond,
+	// 購読し直した直後の PUBLISH は、届かないことがある (#4446、CI と手元で 1 回ずつ)。
+	// numSub が数えた受け手が、閉じかけの古い接続 (Redis から外れる前) のことがあるため。
+	// 受け手の数ではなく、届いたことで確かめる。届くまで送り直すので、届いた数は「1 以上」
+	// で見る。条件の関数は別の goroutine で動くので、require を使う publishRaw は呼ばない。
+	publish := func(channel string) {
+		_, _ = testRedis.Client.Publish(context.Background(), svc.channel(channel), `"x"`).Result()
+	}
+	require.Eventually(t, func() bool { publish("x"); return got.Load() >= 2 }, 3*time.Second, 50*time.Millisecond,
+		"作り直した後に届かない")
+	require.Eventually(t, func() bool { publish("y"); return plain.Load() >= 1 }, 3*time.Second, 50*time.Millisecond,
 		"作り直した後に届かない")
 	require.Eventually(t, func() bool { return lost.Load() == 1 }, 2*time.Second, 10*time.Millisecond,
 		"作り直した後に溢れの関数を呼ばない")
