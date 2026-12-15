@@ -402,6 +402,8 @@ type Resolver struct {
 	// keyFetchFailures は refreshPublicKey が失敗した時刻 (userID → 時刻)。
 	// keysMu で保護する。keyFetchBackoff の説明を参照。
 	keyFetchFailures map[string]time.Time
+	// keyRefetch は、署名の検証に失敗したときの鍵の取り直しの間引き (#4437)。
+	keyRefetch keyRefetchGuard
 	// missingExtra は user_publickey_extra に行が無かった (userID, keyId) の記録
 	// (#3610)。missingExtraKeyTTL の説明を参照。
 	missingExtra missingExtraKeys

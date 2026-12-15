@@ -112,6 +112,21 @@ func TestInboxProcessor_InboundLocalReferencePolicyDropsButLookupFailuresRetry(t
 type stubVerifier struct {
 	actor  *model.User
 	pubKey string
+	// refetchedKey, when set, replaces pubKey on RefetchPublicKey, as if the
+	// actor had rotated its key (#4437). refetches counts the calls.
+	refetchedKey string
+	refetches    int
+	refetchedURI string
+}
+
+func (s *stubVerifier) RefetchPublicKey(_, actorURI string) bool {
+	s.refetches++
+	s.refetchedURI = actorURI
+	if s.refetchedKey == "" {
+		return false
+	}
+	s.pubKey = s.refetchedKey
+	return true
 }
 
 func (s *stubVerifier) ResolveActor(_ string) (*model.User, error) {
@@ -519,10 +534,17 @@ func (s *stubLDVerifier) VerifyAndCompact(body []byte) (federation.VerifiedLDAct
 // signer and an LD-Signature creator that map to distinct users.
 type multiActorVerifier struct {
 	pubKey string
-	byURI  map[string]*model.User
+	// refetches counts RefetchPublicKey calls (#4437).
+	refetches int
+	byURI     map[string]*model.User
 	// errByURI injects a per-URI lookup failure (#3121)。「解決できない」と
 	// 「引けなかった」を分けて試すために使う。
 	errByURI map[string]error
+}
+
+func (m *multiActorVerifier) RefetchPublicKey(_, _ string) bool {
+	m.refetches++
+	return false
 }
 
 func (m *multiActorVerifier) ResolveActor(actorURI string) (*model.User, error) {
@@ -1159,6 +1181,13 @@ type unavailableKeyVerifier struct {
 	pubKey   string
 	keyErr   error
 	actorErr error
+	// refetches counts RefetchPublicKey calls (#4437).
+	refetches int
+}
+
+func (u *unavailableKeyVerifier) RefetchPublicKey(_, _ string) bool {
+	u.refetches++
+	return false
 }
 
 func (u *unavailableKeyVerifier) ResolveActor(_ string) (*model.User, error) {
