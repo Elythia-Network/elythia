@@ -433,11 +433,15 @@ type Resolver struct {
 	suspensionOriginRepo repository.UserSuspensionOriginRepository
 	// pinningRepo / pinningIDGen はリモート actor の featured コレクション
 	// (ピン留め投稿) の取り込み先 (#2552)。未配線なら取り込まない。
-	pinningRepo   repository.UserNotePiningRepository
-	pinningIDGen  id.Generator
-	pollVoter     PollVoter                      // optional: AP vote (Note.name) の投票記録
-	emojiRepo     repository.EmojiRepository     // optional: リモート絵文字の永続化
-	driveFileRepo repository.DriveFileRepository // optional: リモート添付の link 化
+	pinningRepo  repository.UserNotePiningRepository
+	pinningIDGen id.Generator
+	// unrelatedNotes は、関係の無い投稿を取り込まない設定 (meta.rejectUnrelatedNotes、
+	// #4436)。有効なら、ローカルの誰もフォローしていない actor の featured を
+	// 解決の途中では取りに行かない。nil なら本家と同じく取りに行く。
+	unrelatedNotes UnrelatedNotePolicy
+	pollVoter      PollVoter                      // optional: AP vote (Note.name) の投票記録
+	emojiRepo      repository.EmojiRepository     // optional: リモート絵文字の永続化
+	driveFileRepo  repository.DriveFileRepository // optional: リモート添付の link 化
 	// ephemeralSink はリレー経由でしか観測しない投稿の置き場 (#2332)。
 	// 設定が有効かつ配線されているときだけ、DB ではなくこちらへ書く。
 	ephemeralSink EphemeralSink
@@ -725,6 +729,14 @@ func (r *Resolver) resolveSuspensionChange(existing *model.User, actorSuspended 
 func (r *Resolver) SetPinningRepo(repo repository.UserNotePiningRepository, idGen id.Generator) {
 	r.pinningRepo = repo
 	r.pinningIDGen = idGen
+}
+
+// SetUnrelatedNotePolicy wires the setting that keeps notes unrelated to this
+// server out (#4436): while it is on, resolving an actor no local user
+// follows does not import its featured collection. A nil policy imports it,
+// as upstream does.
+func (r *Resolver) SetUnrelatedNotePolicy(policy UnrelatedNotePolicy) {
+	r.unrelatedNotes = policy
 }
 
 // PollVoter records a poll vote on behalf of a remote actor when an

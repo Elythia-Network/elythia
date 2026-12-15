@@ -253,8 +253,12 @@ type Meta struct {
 	// outbound requests skip the relay and use the next route.
 	WorkersRelayDisabled bool `gorm:"column:workersRelayDisabled;not null;default:false" json:"workersRelayDisabled"`
 	// RejectUnrelatedNotes drops notes (Create and Announce) delivered to the
-	// inbox that are not related to this server (Elythia specific, #4433). The
-	// rule is in docs/divergence/federation.md (3-12).
+	// inbox that are not related to this server (Elythia specific, #4433), and
+	// keeps Likes and their Undos, and Undos of boosts and Adds by actors no
+	// local user follows, from fetching unknown notes; resolving such an actor
+	// does not import its pinned notes, which are fetched when a profile is
+	// opened (#4436). The rule is in
+	// docs/divergence/federation.md (3-12).
 	RejectUnrelatedNotes bool `gorm:"column:rejectUnrelatedNotes;not null;default:true" json:"rejectUnrelatedNotes"`
 
 	// Relations

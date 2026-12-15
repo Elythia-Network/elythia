@@ -99,6 +99,9 @@ type Handler struct {
 	// followersCount / followingCount を origin instance から取得して上書き
 	// 表示するための fetcher (#943)。nil なら local 観測値を fallback。
 	remoteStatsFetcher RemoteStatsFetcher
+	// featuredOnView は、フォローされていないリモートの人のピン留めを、プロフィールを
+	// 開いたときに取りに行く (#4436)。nil なら取りに行かない。
+	featuredOnView FeaturedOnViewRequester
 	// moderatorChecker は users/reactions で viewer が moderator/admin かを
 	// 判定し、remote user / 非 public reactions の閲覧制限を bypass するため
 	// に使う (upstream の iAmModerator 経路)。
@@ -163,6 +166,18 @@ type RemoteUserStatsView struct {
 	NotesCount     int
 	FollowersCount int
 	FollowingCount int
+}
+
+// FeaturedOnViewRequester fetches a remote user's pinned notes in the
+// background when their profile is opened (#4436).
+// *federation.FeaturedOnView implements it.
+type FeaturedOnViewRequester interface {
+	Request(u *model.User)
+}
+
+// SetFeaturedOnView wires the pinned-note fetch on profile views (#4436).
+func (h *Handler) SetFeaturedOnView(f FeaturedOnViewRequester) {
+	h.featuredOnView = f
 }
 
 // SetRemoteStatsFetcher wires the remote stats fetcher (#943).
@@ -612,6 +627,13 @@ func (h *Handler) Show(c *echo.Context) error {
 
 	if !h.singleVisible(viewer, iAmModerator, bundle) {
 		return apierr.JSONNoSuchUser(c)
+	}
+
+	// フォローされていないリモートの人のピン留めは、解決の側では取りに行かない (#4436)。
+	// ログインしている人が開いたときだけ、裏で取りに行く。未ログインの閲覧 (クローラを
+	// 含む) で相手のサーバーへ要求を出させない。今回の応答には間に合わない。
+	if h.featuredOnView != nil && viewer != nil && bundle.User.Host != nil {
+		h.featuredOnView.Request(bundle.User)
 	}
 
 	// チャート集計はベストエフォート。匿名訪問者は visitor key として

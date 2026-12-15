@@ -297,7 +297,7 @@ func (p *Processor) handleUndoLike(act genericActivity, inner genericActivity) e
 	if p.reactionService == nil {
 		return ErrUnsupportedActivity
 	}
-	target, err := p.resolver.ResolveNoteForInbox(targetURI, inboundActorHost(act.Actor))
+	target, err := p.knownTargetNote(targetURI, inboundActorHost(act.Actor))
 	if err != nil {
 		// permanent な target resolve 失敗は ack。Undo の対象 reaction record
 		// が存在しないだけでも idempotent (= 削除済みは ErrReactionNotFound で
@@ -309,6 +309,10 @@ func (p *Processor) handleUndoLike(act genericActivity, inner genericActivity) e
 			return nil
 		}
 		return err
+	}
+	if target == nil {
+		// 知らない投稿へのリアクションは作っていないので、消すものが無い。
+		return nil
 	}
 	if err := p.reactionService.Delete(reactor, target.ID); err != nil {
 		// 既に削除済みは許容
@@ -339,7 +343,7 @@ func (p *Processor) handleUndoAnnounce(act genericActivity, inner genericActivit
 	if err != nil {
 		return err
 	}
-	target, err := p.resolver.ResolveNoteForInbox(targetURI, inboundActorHost(act.Actor))
+	target, err := p.undoAnnounceTargetNote(targetURI, inboundActorHost(act.Actor), announcer)
 	if err != nil {
 		// permanent な target resolve 失敗は ack。target が解決できなければ
 		// renote record も無いはずなので、削除対象が無いまま activity を ack
@@ -350,6 +354,10 @@ func (p *Processor) handleUndoAnnounce(act genericActivity, inner genericActivit
 			return nil
 		}
 		return err
+	}
+	if target == nil {
+		// 知らない投稿のリノートは作っていないので、消すものが無い。
+		return nil
 	}
 	// announcer が pure renote を 1 件でも持っていれば削除する。複数あった場合
 	// は最新の 1 件のみで十分 (本家 misskey の挙動と同じ)。

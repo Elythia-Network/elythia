@@ -80,7 +80,7 @@ func (p *Processor) handleLike(act genericActivity) error {
 	if p.reactionService == nil {
 		return ErrUnsupportedActivity
 	}
-	target, err := p.resolver.ResolveNoteForInbox(like.Object, inboundActorHost(act.Actor))
+	target, err := p.knownTargetNote(like.Object, inboundActorHost(act.Actor))
 	if err != nil {
 		// permanent な target resolve 失敗 (followers-only / 削除済 等) は
 		// reaction record を作らず ack。retry しても永久に解消しない (#1183)。
@@ -90,6 +90,10 @@ func (p *Processor) handleLike(act genericActivity) error {
 			return nil
 		}
 		return err
+	}
+	if target == nil {
+		slog.Debug("federation: skipping Like (target note not stored)", "object", like.Object, "actor", act.Actor)
+		return nil
 	}
 	// Like activity に乗ってきたカスタム絵文字メタデータを emoji table に
 	// upsert する。Misskey TS の apNoteService.extractEmojis(...) 相当

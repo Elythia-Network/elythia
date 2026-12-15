@@ -41,6 +41,38 @@ const featuredNoteResolveDepth = 1
 // **best-effort。** ここでの失敗が actor の取得そのものを巻き戻すことは無い
 // (upstream も `.catch()` でログのみ)。
 func (r *Resolver) updateFeatured(user *model.User, chain *resolveChain) {
+	if !r.featuredRelated(user) {
+		return
+	}
+	r.importFeatured(user, chain)
+}
+
+// featuredRelated reports whether resolving user may import its featured
+// collection: the setting that keeps unrelated notes out is off, or a local
+// user follows or asked to follow user (#4436). A failed lookup counts as
+// related.
+//
+// 送り付けてきた actor を取り込むと、その actor のピン留め (最大 featuredPinLimit
+// 件) も取り込まれる。#4433 の判定は actor の解決の後なので、投稿を捨ててもピン留めは
+// 残っていた。フォローされていない人のピン留めは、プロフィールを開いたときに取りに
+// 行く (FeaturedOnView)。
+func (r *Resolver) featuredRelated(user *model.User) bool {
+	if r.unrelatedNotes == nil || !r.unrelatedNotes.RejectUnrelatedNotes() {
+		return true
+	}
+	if user == nil || r.userRepo == nil {
+		return true
+	}
+	ok, err := r.userRepo.IsFollowedByLocal(user.ID)
+	if err != nil {
+		slog.Warn("federation: cannot look up local followers, importing featured", "userId", user.ID, "err", err)
+		return true
+	}
+	return ok
+}
+
+// importFeatured is updateFeatured without the relation check.
+func (r *Resolver) importFeatured(user *model.User, chain *resolveChain) {
 	if r.pinningRepo == nil || r.pinningIDGen == nil {
 		return
 	}
