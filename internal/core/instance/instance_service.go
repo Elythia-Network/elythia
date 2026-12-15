@@ -548,6 +548,19 @@ func (s *Service) SensitiveWords() []string {
 	return []string(meta.SensitiveWords)
 }
 
+// RejectUnrelatedNotes reports meta.rejectUnrelatedNotes: whether the inbox
+// drops notes not related to this server (#4433).
+//
+// meta が読めないときは false (受け取る)。他の meta のゲートと同じベスト
+// エフォートで、DB の不調で連合の投稿を黙って捨てない。
+func (s *Service) RejectUnrelatedNotes() bool {
+	meta, err := s.metaRepo.Fetch()
+	if err != nil {
+		return false
+	}
+	return meta.RejectUnrelatedNotes
+}
+
 // IsMediaSilenced reports whether the host matches an entry in
 // meta.mediaSilencedHosts. Used by reaction gating to reject custom emoji
 // reactions from media-silenced remote hosts (#1538) and to mark remote

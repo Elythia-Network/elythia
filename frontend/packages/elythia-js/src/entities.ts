@@ -672,6 +672,7 @@ export type FederationErrorReason =
 	| 'invalid_activity'
 	| 'ld_signature_failed'
 	| 'processing_failed'
+	| 'unrelated_note'
 	| 'unauthorized'
 	| 'forbidden'
 	| 'client_error'

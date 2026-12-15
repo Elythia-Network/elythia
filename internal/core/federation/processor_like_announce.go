@@ -148,6 +148,14 @@ func (p *Processor) handleAnnounce(act genericActivity, signer *model.User) erro
 	// announcer.Inbox / SharedInbox が registered relay の Inbox と一致した
 	// 場合のみ relay 由来と判定。
 	viaRelay := p.relayActorChecker != nil && p.relayActorChecker.IsRelayActor(announcer)
+	// **関係の無いリノートは、対象を取りに行く前に捨てる (#4433)。** 取りに行くと、
+	// 送り付けた相手の指す先へこちらから要求を出すことになる。Mastodon 系のリレーは
+	// 元の Announce を LD 署名のまま転送するので、announcer ではなく署名者がリレーに
+	// なる。その形も購読しているリレーから届いたものとして受け取る。
+	if !viaRelay && !p.isRelayDelivery(signer) && p.rejectsUnrelatedNotes() && !p.announceRelated(announcer, signer, targetURI) {
+		slog.Debug("federation: dropping Announce not related to this server", "actor", act.Actor)
+		return ErrUnrelatedActivity
+	}
 
 	var target *model.Note
 	targetCreated := false

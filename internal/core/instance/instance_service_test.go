@@ -793,6 +793,21 @@ func TestService_SensitiveWords(t *testing.T) {
 	assert.Nil(t, svc.SensitiveWords())
 }
 
+// 関係の無い投稿を捨てる設定は meta をそのまま返し、読めなければ受け取る側 (false)
+// に倒す (#4433)。
+func TestService_RejectUnrelatedNotes(t *testing.T) {
+	svc, _, metaRepo := newService(t)
+	metaRepo.Meta.RejectUnrelatedNotes = true
+	assert.True(t, svc.RejectUnrelatedNotes())
+
+	metaRepo.Meta.RejectUnrelatedNotes = false
+	assert.False(t, svc.RejectUnrelatedNotes())
+
+	metaRepo.Meta = &model.Meta{RejectUnrelatedNotes: true}
+	metaRepo.FetchErr = errors.New("db down")
+	assert.False(t, svc.RejectUnrelatedNotes(), "meta が読めなければ受け取る")
+}
+
 type recordedGone struct {
 	host string
 	at   time.Time

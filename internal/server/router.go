@@ -1127,6 +1127,9 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	federationProcessor.SetFollowerFetchKeys(corefederation.NewLocalFollowerKeys(followingRepo, userRepo, keypairRepo, blockingRepo,
 		apURLs, coreSvcs.localFederation, corefederation.FetchKeyHostAllowed(instanceService,
 			corefederation.NewSuspendedChecker(metaRepo, instanceRepo), inboxSoftwareChecker)))
+	// フォロー関係も宛先も無いサーバーから届いた投稿を、設定 (meta.rejectUnrelatedNotes)
+	// が有効なら捨てる (#4433)。
+	federationProcessor.SetUnrelatedNotePolicy(instanceService, w.repos.localFederation)
 
 	// users/show 経由で host が指定されたリモートユーザーをローカル DB に
 	// キャッシュが無くても解決できるようにする (#269)。webfinger で actor URI

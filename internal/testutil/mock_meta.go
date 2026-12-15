@@ -332,6 +332,10 @@ func (m *MockMetaRepository) Update(fields map[string]any) error {
 			if b, ok := v.(bool); ok {
 				m.Meta.WorkersRelayDisabled = b
 			}
+		case "rejectUnrelatedNotes":
+			if b, ok := v.(bool); ok {
+				m.Meta.RejectUnrelatedNotes = b
+			}
 		case "preservedUsernames":
 			setStrArr(&m.Meta.PreservedUsernames, k, v)
 		// 新規登録の username の最小文字数 (#3015)。

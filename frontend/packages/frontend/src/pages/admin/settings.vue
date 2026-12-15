@@ -385,6 +385,14 @@ SPDX-License-Identifier: AGPL-3.0-only
 								</MkSwitch>
 							</SearchMarker>
 
+							<!-- Elythia 独自 (#4433)。 -->
+							<SearchMarker :keywords="['unrelated', 'inbox', 'notes']">
+								<MkSwitch v-model="federationForm.state.rejectUnrelatedNotes">
+									<template #label><SearchLabel>{{ i18n.ts._rejectUnrelatedNotes.label }}</SearchLabel><span v-if="federationForm.modifiedStates.rejectUnrelatedNotes" class="_modified">{{ i18n.ts.modified }}</span></template>
+									<template #caption><SearchText>{{ i18n.ts._rejectUnrelatedNotes.description }}</SearchText></template>
+								</MkSwitch>
+							</SearchMarker>
+
 							<SearchMarker :keywords="['proxy', 'remote', 'files']">
 								<MkSwitch v-model="federationForm.state.proxyRemoteFiles">
 									<template #label><SearchLabel>{{ i18n.ts._serverSettings.proxyRemoteFiles }}</SearchLabel><span v-if="federationForm.modifiedStates.proxyRemoteFiles" class="_modified">{{ i18n.ts.modified }}</span></template>
@@ -590,6 +598,8 @@ const federationForm = useForm({
 	inboxSuspendedSoftware: meta.inboxSuspendedSoftware ?? [],
 	// Elythia 独自 (#4340)。1 行に 1 つ。本家や古い版のサーバーは返さないので空にする。
 	inboundBlockedIps: (meta.inboundBlockedIps ?? []).join('\n'),
+	// Elythia 独自 (#4433)。本家や古い版のサーバーは返さない。そのときは本家と同じく取り込む (false)。
+	rejectUnrelatedNotes: meta.rejectUnrelatedNotes ?? false,
 	signToActivityPubGet: meta.signToActivityPubGet,
 	proxyRemoteFiles: meta.proxyRemoteFiles,
 	allowExternalApRedirect: meta.allowExternalApRedirect,
@@ -603,6 +613,7 @@ const federationForm = useForm({
 		inboxSuspendedSoftware: state.inboxSuspendedSoftware,
 		// 空行や前後の空白、重複は、サーバーが落として正規の形に揃える。
 		inboundBlockedIps: state.inboundBlockedIps.split('\n'),
+		rejectUnrelatedNotes: state.rejectUnrelatedNotes,
 		signToActivityPubGet: state.signToActivityPubGet,
 		proxyRemoteFiles: state.proxyRemoteFiles,
 		allowExternalApRedirect: state.allowExternalApRedirect,

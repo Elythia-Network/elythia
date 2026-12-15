@@ -249,6 +249,30 @@ func TestInbox_UnsupportedActivity(t *testing.T) {
 	assert.Equal(t, http.StatusAccepted, rec.Code)
 }
 
+type rejectUnrelated struct{}
+
+func (rejectUnrelated) RejectUnrelatedNotes() bool { return true }
+
+// 関係の無い投稿として捨てたもの (#4433) も、未対応の activity と同じく 202 を返す。
+// 送り直させても結果は変わらない。
+func TestInbox_UnrelatedNoteIsAccepted(t *testing.T) {
+	priv, pub, _ := activitypub.GenerateRSAKeypair()
+	key, _ := activitypub.NewPrivateKey("https://remote.example/users/alice#main-key", priv)
+	h, _, _ := newHandler(t, pub)
+	h.processor.SetUnrelatedNotePolicy(rejectUnrelated{}, nil)
+
+	body := []byte(`{"id":"https://remote.example/creates/1","type":"Create","actor":"https://remote.example/users/alice",` +
+		`"object":{"id":"https://remote.example/notes/1","type":"Note","attributedTo":"https://remote.example/users/alice",` +
+		`"content":"spam","to":["https://www.w3.org/ns/activitystreams#Public"]}}`)
+	c, rec := newPost(t, body)
+	req := c.Request()
+	require.NoError(t, activitypub.SignRequest(req, key, activitypub.SHA256Digest(body), []string{"(request-target)", "date", "host", "digest"}))
+	req.Host = "example.com"
+
+	require.NoError(t, h.Inbox(c))
+	assert.Equal(t, http.StatusAccepted, rec.Code)
+}
+
 func TestInbox_BadJSON(t *testing.T) {
 	priv, pub, _ := activitypub.GenerateRSAKeypair()
 	key, _ := activitypub.NewPrivateKey("https://remote.example/users/alice#main-key", priv)

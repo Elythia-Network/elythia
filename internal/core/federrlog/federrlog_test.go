@@ -90,7 +90,7 @@ func TestReasonsAndDirectionsAreUnique(t *testing.T) {
 			seen[v] = true
 		}
 	}
-	assert.Len(t, Reasons(), 26)
+	assert.Len(t, Reasons(), 27)
 	assert.Len(t, Directions(), 3)
 }
 

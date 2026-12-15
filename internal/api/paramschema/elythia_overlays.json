@@ -576,6 +576,10 @@
 				"description": "Keeps notes seen only through relays in Redis instead of the database (#2332).",
 				"type": "boolean"
 			},
+			"rejectUnrelatedNotes": {
+				"description": "Drops notes (Create and Announce) delivered to the inbox that are not related to this server (#4433). Notes by people a local user follows or asked to follow, mentions of local users, replies to, quotes and boosts of local notes, and notes from subscribed relays are still accepted; the full rule is in docs/divergence/federation.md (3-12).",
+				"type": "boolean"
+			},
 			"ephemeralRelayNoteTtlMinutes": {
 				"description": "How long such a note is kept; up to a year, so that time.Duration(n) * time.Minute does not overflow.",
 				"type": "integer",

@@ -905,6 +905,9 @@ _mkgoRegistration:
   approvalNotEnabled: "このサーバーの登録は承認制ではありません。登録の申請はできません。"
   inviteUnusableWhileClosed: "現在は新規登録を受け付けていないため、発行した招待コードは受け付けを再開するまで使えません。"
   inconsistent: "承認制と招待制が同時に有効になっていて、どこからも登録できない状態です。受け付け方を選び直してください。"
+_rejectUnrelatedNotes:
+  label: "このサーバーと関係の無い投稿を受け取らない"
+  description: "このサーバーの誰もフォローしていない（フォロー申請中でもない）人の投稿やリノートが届いても、取り込まずに捨てます。このサーバーの人へのメンション、フォロワー限定・指名の投稿の宛先、このサーバーの投稿へのリプライ・引用・リノート、フォローしている人の投稿へのリプライ、フォローしている人が転送したものと、購読しているリレーから届いたものは受け取ります。捨てた投稿は、送ってきたサーバーごとに連合のエラーに記録されます。オフにすると、届いた投稿をすべて取り込みます。"
 _mkgoSuspendedSoftware:
   versionRegexHint: "バージョンを/で囲むと、バージョンの文字列に正規表現を当てます（例：/-cherrypick-4\\.1[0-3]\\./）。閉じる/の後にiを付けると、大文字と小文字を区別しません。ソフトウェアの名前は、大文字と小文字を区別せずに比べます。"
   inboxSuspendedSoftware: "受信を拒否するソフトウェア"
@@ -1270,6 +1273,7 @@ _federationErrors:
     invalid_activity: "activityのactorかidが読めない"
     ld_signature_failed: "LD署名を確かめられない"
     processing_failed: "受け取ったactivityの処理に失敗した"
+    unrelated_note: "関係の無い投稿として捨てた"
     unauthorized: "こちらの署名を拒否された(401)"
     forbidden: "拒否された(403)"
     client_error: "相手がエラーを返した(4xx)"

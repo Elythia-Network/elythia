@@ -912,6 +912,9 @@ _mkgoRegistration:
   approvalNotEnabled: "Registrations on this server do not require approval, so you cannot apply here."
   inviteUnusableWhileClosed: "New registrations are currently closed, so the invitation codes you issued cannot be used until registrations reopen."
   inconsistent: "Approval and invite-only are both enabled, so nobody can register from anywhere. Choose how registrations are accepted again."
+_rejectUnrelatedNotes:
+  label: "Drop notes unrelated to this server"
+  description: "Notes and boosts from people nobody on this server follows (or has requested to follow) are dropped instead of imported. Mentions of people on this server, followers-only and direct notes addressed to them, replies to, quotes and boosts of notes on this server, replies to notes by people someone here follows, notes forwarded by people someone here follows, and notes from subscribed relays are still accepted. Dropped notes are recorded in the federation errors for each sending server. When turned off, every note received is imported."
 _mkgoSuspendedSoftware:
   versionRegexHint: "A version enclosed in slashes, such as /-cherrypick-4\\.1[0-3]\\./, is matched against the version string as a regular expression. Add i after the closing slash to ignore case. Software names are compared without regard to case."
   inboxSuspendedSoftware: "Software refused at the inbox"
@@ -1277,6 +1280,7 @@ _federationErrors:
     invalid_activity: "The activity has no readable actor or id"
     ld_signature_failed: "The LD signature does not verify"
     processing_failed: "Processing the received activity failed"
+    unrelated_note: "Dropped as a note not related to this server"
     unauthorized: "Our signature was rejected (401)"
     forbidden: "Refused (403)"
     client_error: "The remote returned an error (4xx)"

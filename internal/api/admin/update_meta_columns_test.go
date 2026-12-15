@@ -19,7 +19,7 @@ import (
 //   - 書かせてよい → この一覧に足す
 //   - 書かせたくない → `updateMetaProtectedColumns` にも足す
 //
-// 数え方: `internal/model/meta.go` の `gorm:"column:..."` タグ (実測 147)。
+// 数え方: `internal/model/meta.go` の `gorm:"column:..."` タグ (実測 151)。
 var knownMetaColumns = []string{
 	"allowExternalApRedirect",
 	"app192IconUrl",
@@ -125,6 +125,7 @@ var knownMetaColumns = []string{
 	"recaptchaSecretKey",
 	"recaptchaSiteKey",
 	"registrationClosed",
+	"rejectUnrelatedNotes",
 	"relayOrphanUserGraceDays",
 	"remoteNotesCleaningExpiryDaysForEachNotes",
 	"remoteNotesCleaningMaxProcessingDurationInMinutes",

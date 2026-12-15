@@ -192,6 +192,13 @@ func TestInboxFailureRecording_AfterVerification(t *testing.T) {
 			want:     federrlog.ReasonLDSignatureFailed,
 			wantType: "Create", wantID: "https://origin.example/creates/1",
 		},
+		// 関係の無い投稿 (#4433) は ack して捨て、送ってきたサーバーごとに残す。
+		"unrelated note": {
+			body:     `{"id":"https://remote.example/creates/1","type":"Create","actor":"https://remote.example/users/alice","object":{"id":"https://remote.example/notes/1","type":"Note"}}`,
+			dispatch: fmt.Errorf("handle create: %w", federation.ErrUnrelatedActivity),
+			want:     federrlog.ReasonUnrelatedNote,
+			wantType: "Create", wantID: "https://remote.example/creates/1",
+		},
 		"processing fails": {
 			body:     followBody,
 			dispatch: errors.New("boom"),

@@ -124,6 +124,8 @@ export type ElythiaRequestExtensions = {
 		 * canonical form.
 		 */
 		inboundBlockedIps?: string[] | null;
+		/** Drops notes delivered to the inbox that are not related to this server (#4433). */
+		rejectUnrelatedNotes?: boolean;
 	};
 	'antennas/update': {
 		/**
@@ -220,6 +222,12 @@ export type ResponseOverrides = {
 		 * (#4340). Missing on upstream backends and on older Elythia.
 		 */
 		inboundBlockedIps?: string[];
+		/**
+		 * Whether notes delivered to the inbox that are not related to this
+		 * server are dropped (#4433). Missing on upstream backends and on older
+		 * Elythia.
+		 */
+		rejectUnrelatedNotes?: boolean;
 	};
 	/**
 	 * Elythia adds the plugin that manages the account (#3468). Missing on

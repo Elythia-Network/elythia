@@ -9,6 +9,7 @@ import (
 	"github.com/elythia-network/elythia/internal/misc/idnhost"
 	"github.com/elythia-network/elythia/internal/model"
 	"gorm.io/gorm"
+	"gorm.io/plugin/dbresolver"
 )
 
 // localUsernameSearchPattern mirrors upstream localUsernameSchema (^\w{1,20}$),
@@ -85,6 +86,10 @@ type UserRepository interface {
 	CreateProfile(profile *model.UserProfile) error
 	ListUsers(filter model.UserListFilter) ([]*model.User, error)
 	ListRelatedRemoteInboxes() ([]model.RemoteInbox, error)
+	// IsFollowedByLocal reports whether a local user follows userID, or has
+	// asked to follow it (a pending follow request). The inbox reads it to
+	// tell whether a remote author's notes are related to this server (#4433).
+	IsFollowedByLocal(userID string) (bool, error)
 	FindProfileByVerifyCode(code string) (*model.UserProfile, error)
 	FindProfileByEmail(email string) (*model.UserProfile, error)
 	// EmailVerifiedInUse reports whether a confirmed account already uses
@@ -711,6 +716,30 @@ WHERE u.host IS NOT NULL
 		}
 	}
 	return out, nil
+}
+
+// IsFollowedByLocal reports whether a local user follows userID or has a
+// pending follow request to it (#4433).
+//
+// 申請中も数える。鍵アカウントをフォローしようとしている間も、承認された直後に届く
+// 投稿 (承認の前に送られたもの) を捨てないため。
+//
+// ローカルかどうかは user の host で見る (ListRelatedRemoteInboxes と同じ)。
+// followerHost は作るときに写した値で、写していない行があると、リモートの
+// フォロワーをローカルと取り違えて関係の無い投稿を通す。
+func (r *userRepository) IsFollowedByLocal(userID string) (bool, error) {
+	if !storable(userID) {
+		return false, nil
+	}
+	var exists bool
+	// **レプリカから読まない。** フォローした直後に届いた投稿を、複製の遅れで「関係が
+	// 無い」と判定して捨てないため。
+	err := r.db.Clauses(dbresolver.Write).Raw(`SELECT EXISTS (SELECT 1 FROM "following" f JOIN "user" l ON l.id = f."followerId" AND l.host IS NULL
+               WHERE f."followeeId" = ?)
+    OR EXISTS (SELECT 1 FROM "follow_request" fr JOIN "user" l ON l.id = fr."followerId" AND l.host IS NULL
+               WHERE fr."followeeId" = ?)`, userID, userID).
+		Scan(&exists).Error
+	return exists, err
 }
 
 // ListUsers returns users matching the filter.

@@ -581,6 +581,20 @@ func (p *InboxProcessor) Handle(ctx context.Context, t driver.Task) error {
 			p.recordInboxTelemetry(host, deliveryhealth.ClassUnsupported, started, "")
 			return nil
 		}
+		if errors.Is(err, federation.ErrUnrelatedActivity) {
+			// 関係の無い投稿 (#4433)。送り直しても変わらないので ack して捨てる。
+			// どのサーバーが送り付けてくるかを運営者が見られるよう、連合の失敗の記録に
+			// ホストごとに残す (1分ごとに1行にまとまる)。署名を確かめた相手だけが来る。
+			slog.Debug("inbox: note not related to this server, dropped", "host", host)
+			p.recordInboxTelemetry(host, deliveryhealth.ClassUnsupported, started, "")
+			var fields *federation.ActivityFields
+			if normalized != nil {
+				f := normalized.Fields()
+				fields = &f
+			}
+			p.recordInboxFailure(payload, signer, signer != nil, fields, federrlog.ReasonUnrelatedNote, nil)
+			return nil
+		}
 		if errors.Is(err, federation.ErrUnsupportedActivity) {
 			slog.Debug("inbox: unsupported activity, dropped", "host", host)
 			// 異常ではない (相手は正しく送っており、こちらが対応していない

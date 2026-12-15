@@ -228,7 +228,7 @@ func TestUpdateMetaOverlay(t *testing.T) {
 		ng(`null`)
 		ng(fmt.Sprintf("%q", fmt.Sprint(r[0])))
 	}
-	for _, key := range []string{"chunkedUploadEnabled", "enableRelayOrphanUserCleanup", "enableEphemeralRelayNotes"} {
+	for _, key := range []string{"chunkedUploadEnabled", "enableRelayOrphanUserCleanup", "enableEphemeralRelayNotes", "rejectUnrelatedNotes"} {
 		assert.Nil(t, validate(eff, `{"`+key+`":true}`), key)
 		for _, v := range []string{`null`, `0`, `"true"`} {
 			assert.NotNil(t, validate(eff, `{"`+key+`":`+v+`}`), key+" "+v)
