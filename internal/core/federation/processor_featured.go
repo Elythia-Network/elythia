@@ -35,6 +35,13 @@ func (p *Processor) handleAdd(act genericActivity) error {
 	// ローカルノートならDBから検索、リモートならResolveNoteでフェッチ+取り込み
 	note, err := p.noteRepo.FindByURI(noteURI)
 	if err != nil {
+		// 知らない投稿は、ローカルの誰かがフォローしている人のピン留めのときだけ取りに
+		// 行く (#4436)。Add は投稿者本人しかピン留めできないので、送り付けてきた actor
+		// の判定だけで足りる。ローカルの投稿 (uri が NULL なので uri では引けない) は
+		// 取りに行かないので、下の本人の判定で黙って捨てる (関係の無い投稿として記録しない)。
+		if repository.IsNotFound(err) && p.rejectsUnrelatedNotes() && p.resolver.extractLocalNoteID(noteURI) == "" && !p.followedByLocal(actor) {
+			return ErrUnrelatedActivity
+		}
 		note, err = p.resolver.ResolveNoteForInbox(noteURI, inboundActorHost(act.Actor))
 		if err != nil {
 			return err

@@ -218,6 +218,12 @@ func (s *Server) wireAccounts(d accountsDeps) (*corefederation.RemoteStatsFetche
 	usersHandler.SetRemoteStatsFetcher(&remoteStatsFetcherAdapter{
 		fetcher: remoteStatsFetcher,
 	})
+	// 関係の無い投稿を取り込まない設定が有効なあいだ、解決の側はフォローされていない
+	// 人のピン留めを取りに行かない。その人のプロフィールを開いたときに取りに行く (#4436)。
+	// 間隔は Redis に置く (Redis が無ければ取りに行かない)。
+	if s.redis != nil && s.redis.Default != nil {
+		usersHandler.SetFeaturedOnView(corefederation.NewFeaturedOnView(federationResolver, s.redis.Default))
+	}
 
 	usersHandler.SetAbuseRepo(abuseReportRepo)
 	usersHandler.SetMemoRepo(userMemoRepo)

@@ -9,8 +9,8 @@ import (
 	"github.com/elythia-network/elythia/internal/repository"
 )
 
-// ErrUnrelatedActivity reports that an inbound Create or Announce was dropped
-// because the note is not related to this server (#4433). The inbox acks it
+// ErrUnrelatedActivity reports that an inbound Create, Announce (#4433) or Add
+// (#4436) was dropped because the note is not related to this server. The inbox acks it
 // (no retry) and records the drop per remote server.
 var ErrUnrelatedActivity = errors.New("federation: note not related to this server")
 
@@ -264,4 +264,42 @@ func (p *Processor) noteByLocalURI(uri string) (note *model.Note, failed bool) {
 		return nil, true
 	}
 	return note, false
+}
+
+// knownTargetNote returns the note an inbound Like, Undo(Like) or
+// Undo(Announce) names. While the setting is on, a note not stored here is not
+// fetched and nil is returned (#4436); otherwise it is resolved as before.
+//
+// 本家の like / undoLike も fetchNote (DB だけ) で引き、無ければ skip する。
+// 知らない投稿へのリアクションは表示する先が無く、取り消しは消すものが無い。
+// Misskey はリアクションを、リアクションした人のフォロワーにも配るので、取りに
+// 行くとフォローしている人がリアクションした他のサーバーの投稿をすべて取り込む。
+func (p *Processor) knownTargetNote(uri, sourceHost string) (*model.Note, error) {
+	if p.rejectsUnrelatedNotes() {
+		return p.resolver.FindNoteForInbox(uri, sourceHost)
+	}
+	return p.resolver.ResolveNoteForInbox(uri, sourceHost)
+}
+
+// undoAnnounceTargetNote is knownTargetNote for Undo(Announce): when the note
+// is not stored under uri and a local user follows or asked to follow actor,
+// it is resolved as before.
+//
+// 取り消しの object が別名 URL (`/@user/1` で、文書の id は `/notes/1`) だと、DB の
+// 行は正規の id で入っているので uri では引けない。以前は取りに行って正規の行に
+// たどり着き、リノートを消せていた。設定が有効なあいだにリノートを作れるのは、主に
+// フォローされている人 (#4433) なので、その人に限って取りに行く。#4433 より前や設定を
+// 切っていたあいだのデータ、フォローされている人が転送したリノートは消え残ることがある。
+//
+// **Undo(Like) には使わない。** Misskey はリアクションの取り消しもリアクションした人の
+// フォロワーに配るので、取りに行くと、フォローしている人が他のサーバーの投稿への
+// リアクションを取り消すたびにその投稿を取り込む。設定が有効なあいだのリアクションは
+// DB にある投稿にしか作らない (Like も DB だけを引く。本家の undoLike も同じ)。#4436
+// より前や設定を切っていたあいだに別名 URL で付いたリアクションは消え残ることがある。
+func (p *Processor) undoAnnounceTargetNote(uri, sourceHost string, actor *model.User) (*model.Note, error) {
+	note, err := p.knownTargetNote(uri, sourceHost)
+	if err != nil || note != nil || !p.rejectsUnrelatedNotes() || !p.followedByLocal(actor) {
+		return note, err
+	}
+	return p.resolver.ResolveNoteForInbox(uri, sourceHost)
 }

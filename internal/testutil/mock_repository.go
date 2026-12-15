@@ -30,7 +30,10 @@ type MockUserRepository struct {
 	Related map[string]bool
 	// FollowedByLocal holds the users a local user follows or asked to follow
 	// (IsFollowedByLocal, #4433). FollowedByLocalErr makes it fail.
+	// FollowedByLocalAll makes every user followed, for a user whose row a test
+	// creates through the resolver (#4436).
 	FollowedByLocal           map[string]bool
+	FollowedByLocalAll        bool
 	FollowedByLocalErr        error
 	Tokens                    map[string]*model.User        // keyed by token
 	Profiles                  map[string]*model.UserProfile // keyed by userID
@@ -735,7 +738,7 @@ func (m *MockUserRepository) IsFollowedByLocal(userID string) (bool, error) {
 	if m.FollowedByLocalErr != nil {
 		return false, m.FollowedByLocalErr
 	}
-	return m.FollowedByLocal[userID], nil
+	return m.FollowedByLocalAll || m.FollowedByLocal[userID], nil
 }
 
 // ListRelatedRemoteInboxes returns dedup'd inbox URLs of the remote users in

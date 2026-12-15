@@ -577,7 +577,7 @@
 				"type": "boolean"
 			},
 			"rejectUnrelatedNotes": {
-				"description": "Drops notes (Create and Announce) delivered to the inbox that are not related to this server (#4433). Notes by people a local user follows or asked to follow, mentions of local users, replies to, quotes and boosts of local notes, and notes from subscribed relays are still accepted; the full rule is in docs/divergence/federation.md (3-12).",
+				"description": "Drops notes (Create and Announce) delivered to the inbox that are not related to this server (#4433). Notes by people a local user follows or asked to follow, mentions of local users, replies to, quotes and boosts of local notes, and notes from subscribed relays are still accepted. Likes and their Undos do not fetch unknown notes either, Undos of boosts and Adds fetch them only for actors a local user follows, and resolving an actor no local user follows does not import its pinned notes (#4436). The full rule is in docs/divergence/federation.md (3-12).",
 				"type": "boolean"
 			},
 			"ephemeralRelayNoteTtlMinutes": {

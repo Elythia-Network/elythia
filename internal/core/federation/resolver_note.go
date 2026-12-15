@@ -63,6 +63,39 @@ func (r *Resolver) ResolveNoteForInbox(uri, sourceHost string) (*model.Note, err
 	return rn.note, nil
 }
 
+// FindNoteForInbox is ResolveNoteForInbox without fetching: it returns the
+// stored note uri names (a local note by its `{url}/notes/<id>` URI, with the
+// same checks as ResolveNoteForInbox), or nil when none is stored (#4436).
+//
+// 本家の fetchNote にあたる。Like / Undo の対象を取りに行くと、送り付けられた
+// 知らない投稿を DB に入れることになる。
+func (r *Resolver) FindNoteForInbox(uri, sourceHost string) (*model.Note, error) {
+	if r.noteRepo == nil {
+		return nil, ErrInvalidNote
+	}
+	if id := r.extractLocalNoteID(uri); id != "" {
+		note, err := r.noteRepo.FindByID(id)
+		if repository.IsNotFound(err) {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, fmt.Errorf("%w: lookup local note: %w", ErrInboundLocalReferenceFailure, err)
+		}
+		if err := r.RequireInboundLocalNote(note, sourceHost); err != nil {
+			return nil, err
+		}
+		return note, nil
+	}
+	note, err := r.noteRepo.FindByURI(uri)
+	if repository.IsNotFound(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("federation: lookup note by uri: %w", err)
+	}
+	return note, nil
+}
+
 func (r *Resolver) ResolveNoteWithCreatedForInbox(uri, sourceHost string) (*model.Note, bool, error) {
 	return r.resolveNoteWithCreatedForInboxRetrying(uri, sourceHost, nil)
 }
