@@ -32,6 +32,30 @@ func TestCallerPackage_LengthIsBounded(t *testing.T) {
 	assert.LessOrEqual(t, len(callerPackage(1)), maxPackageSuffixLen)
 }
 
+// テストの接続はコミットでディスクへの書き込みを待たない (#4444)。DSN の文字列だけで
+// なく、接続した先で設定が効いていることを見る (pgx が未知の keyword を runtime
+// parameter として送らなくなると、文字列は残ったまま効かなくなる)。値だけでなく、
+// 接続から来た設定 (source が client) であることも見る。サーバーの側が off だと、
+// 値だけでは DSN から消しても気付かない。
+func TestOpenTestDB_SkipsCommitFlushWait(t *testing.T) {
+	db, err := OpenTestDB()
+	if err != nil {
+		t.Skipf("PostgreSQL unavailable: %v", err)
+	}
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+
+	var rows []struct {
+		Setting string
+		Source  string
+	}
+	require.NoError(t, db.Raw(`SELECT setting, source FROM pg_settings WHERE name = 'synchronous_commit'`).Scan(&rows).Error)
+	require.Len(t, rows, 1)
+	assert.Equal(t, "off", rows[0].Setting)
+	assert.Equal(t, "client", rows[0].Source)
+}
+
 // search_path は schema を渡したときだけ付く。空なら共有 (public) のまま。
 func TestTestDSN_PinsSearchPath(t *testing.T) {
 	assert.NotContains(t, testDSN(""), "search_path")
