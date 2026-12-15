@@ -153,7 +153,9 @@ func (f *muteArrayFixture) labels(rows []*model.Note) []string {
 func (f *muteArrayFixture) list(t *testing.T, filter model.TimelineDBFilter) map[string][]string {
 	t.Helper()
 	// 他のテストの行を混ぜないよう、ID の範囲で fixture のノートだけに絞る。
-	since, until := muteArrayIDPrefix+"n_", muteArrayIDPrefix+"n_~"
+	// 上限は英数字で作る。記号 (`~` など) は照合順序が en_US.UTF-8 の DB では 1 段目の
+	// 比較で無視され、範囲に 1 件も入らなくなる (#4440)。
+	since, until := muteArrayIDPrefix+"n_", muteArrayIDPrefix+"n_zz"
 	home, err := f.repo.ListHomeTimeline(f.viewer, 100, since, until, filter)
 	require.NoError(t, err)
 	local, err := f.repo.ListLocalTimeline(100, since, until, filter)
