@@ -29,14 +29,14 @@ import (
 // DB fallback が効く。
 const keyFetchBackoff = 5 * time.Minute
 
-// refreshPublicKey fetches the actor again and caches its public key.
-// エラーは上に伝搬せず、keyFetchBackoff に載せて次の機会に回す。
-func (r *Resolver) refreshPublicKey(userID, uri string) {
+// refreshPublicKey fetches the actor again and caches its public key, and
+// reports whether it did. エラーは上に伝搬せず、keyFetchBackoff に載せて次の機会に回す。
+func (r *Resolver) refreshPublicKey(userID, uri string) bool {
 	r.keysMu.RLock()
 	failedAt, failed := r.keyFetchFailures[userID]
 	r.keysMu.RUnlock()
 	if failed && r.clock().Sub(failedAt) < keyFetchBackoff {
-		return
+		return false
 	}
 	// background refresh は federation-loop 扱いで Strict。
 	actor, err := r.fetchActor(uri, false)
@@ -46,14 +46,14 @@ func (r *Resolver) refreshPublicKey(userID, uri string) {
 		// 失敗ではなくこちらの決めたことなので残さない。
 		// 404・410 (相手が消えた) も残さない (送信と同じ)。
 		if errors.Is(err, ErrHostNotAllowed) || errors.Is(err, ErrLocalActor) || federrlog.IsGone(err) {
-			return
+			return false
 		}
 		reason := federrlog.ReasonKeyFetchFailed
 		if errors.Is(err, ErrObjectHostMismatch) {
 			reason = federrlog.ReasonKeyIDHostMismatch
 		}
 		r.recordKeyFetchFailure(uri, reason, err)
-		return
+		return false
 	}
 	// **fetch は成功したが鍵が読めない場合も backoff に載せる。** この経路は
 	// 「TTL 内かつ in-memory 鍵キャッシュが空」なら毎回走るので、キャッシュに
@@ -69,13 +69,15 @@ func (r *Resolver) refreshPublicKey(userID, uri string) {
 			r.recordKeyFetchFailure(uri, federrlog.ReasonKeyUnreadable, errNoReadablePublicKey)
 		}
 		r.cacheAssertionMethods(userID, actor.ID, actor.AssertionMethod)
-		return
+		// Ed25519 の鍵は保存したので、それで確かめ直す価値はある (#4437)。
+		return len(actor.AssertionMethod.Keys) > 0
 	}
 	r.keysMu.Lock()
 	delete(r.keyFetchFailures, userID)
 	r.keysMu.Unlock()
 	r.cachePublicKey(userID, actor.PublicKey.ID, pem)
 	r.cacheAssertionMethods(userID, actor.ID, actor.AssertionMethod)
+	return true
 }
 
 // Causes of the key fetch failures recorded without an error of their own
@@ -146,6 +148,10 @@ func (r *Resolver) cachePublicKey(userID, keyID, pem string) {
 	r.keysMu.Lock()
 	r.keys[userID] = publicKeyEntry{pem: pem, fetchedAt: r.clock()}
 	r.keysMu.Unlock()
+	// actor の文書を取ってきたところなので、検証に失敗した後の取り直しの記録にも残す
+	// (#4437)。取り込んだ直後 (初めて知った actor、期限切れで取り直した actor) に
+	// 検証に失敗しても、相手への取得を重ねない (保存した鍵で確かめ直すだけ)。
+	r.keyRefetch.remember(userID, r.clock())
 	if r.publickeyRepo != nil && keyID != "" {
 		// **keyId / keyPem は行の身元。切ると別の鍵を指す**ので、収まらなければ
 		// 行を作らない (#2726)。upsert に投げても 22001 / 22021 で落ちるだけで、
@@ -206,6 +212,11 @@ func (r *Resolver) declareEd25519Capability(actorURI string) {
 func (r *Resolver) cacheAssertionMethods(userID, actorURI string, ams activitypub.MultikeyList) {
 	if r.publickeyExtraRepo == nil {
 		return
+	}
+	// Ed25519 の鍵だけを出す相手は cachePublicKey を通らないので、ここでも取り直しの
+	// 記録を残す (#4437。取り込んだ直後に検証に失敗しても、取得を重ねない)。
+	if len(ams.Keys) > 0 {
+		r.keyRefetch.remember(userID, r.clock())
 	}
 	// **actor の文書を読み直したら「extra に鍵が無い」の記録を捨てる (#3610)。**
 	// 相手が鍵を足した (回転した) なら、ここで行が入る。upsert の後で捨てるので

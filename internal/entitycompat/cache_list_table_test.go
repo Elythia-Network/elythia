@@ -115,8 +115,9 @@ var cacheEntries = map[string]cacheEntry{
 	"internal/core/federation.RemoteUserResolver": {kindNotCache, "groupは同じacctへの並行な解決を1回にまとめるsingleflightで、呼び出しが終われば何も残さない",
 		[]string{"group", "hostBlocker", "localHost", "now", "resolver", "softwareBlocker", "userRepo", "webfinger"}, nil},
 	"internal/core/federation.Resolver": {kindDropLocal, "",
-		[]string{"actorTTL", "attachmentProbeClient", "background", "capabilities", "chartHook", "clock", "driveFileRepo", "emojiRepo", "ephemeralSink", "ephemeralTimeline", "errorLog", "fetcher", "followingRepo", "hashtagHook", "hostBlocker", "idGen", "instanceTracker", "keyFetchFailures", "keys", "keysGen", "keysMu", "localFederationObserver", "localReferenceCache", "mediaSilencedChecker", "mentionFetch", "missingExtra", "moveProcessor", "noteChartHook", "noteRepo", "pinningIDGen", "pinningRepo", "pollRepo", "pollVoter", "probeBudget", "publickeyExtraRepo", "publickeyRepo", "relayObserved", "resolveActorGroup", "resolveNoteGroup", "rolePolicyProvider", "rules", "silencedChecker", "softwareBlocker", "suspensionOriginRepo", "unrelatedNotes", "urls", "userRepo", "waits"}, map[string]string{
+		[]string{"actorTTL", "attachmentProbeClient", "background", "capabilities", "chartHook", "clock", "driveFileRepo", "emojiRepo", "ephemeralSink", "ephemeralTimeline", "errorLog", "fetcher", "followingRepo", "hashtagHook", "hostBlocker", "idGen", "instanceTracker", "keyFetchFailures", "keyRefetch", "keys", "keysGen", "keysMu", "localFederationObserver", "localReferenceCache", "mediaSilencedChecker", "mentionFetch", "missingExtra", "moveProcessor", "noteChartHook", "noteRepo", "pinningIDGen", "pinningRepo", "pollRepo", "pollVoter", "probeBudget", "publickeyExtraRepo", "publickeyRepo", "relayObserved", "resolveActorGroup", "resolveNoteGroup", "rolePolicyProvider", "rules", "silencedChecker", "softwareBlocker", "suspensionOriginRepo", "unrelatedNotes", "urls", "userRepo", "waits"}, map[string]string{
 			"keyFetchFailures":    "鍵の取得の失敗のbackoff(4.4)",
+			"keyRefetch":          "署名の検証に失敗したときの鍵の取り直しの間引き(#4437)。捨てると、偽の署名で相手への取得を繰り返させる守りが外れる",
 			"localReferenceCache": "外部参照済み利用者は永久にON。note tupleは作者の参照済みとprimaryのlocalOnly=false確認後だけ積むので、DropLocal後もTTL内の肯定結果を保持できる",
 			"mentionFetch":        "mentionの相手の取得の同時数と間引き",
 			"resolveActorGroup":   "実行中の解決をまとめる",
@@ -132,6 +133,8 @@ var cacheEntries = map[string]cacheEntry{
 		[]string{"running", "waitingOn"}, nil},
 	"internal/core/federation.fetchKeySource": {kindPerCall, "1回の解決の木で、見えない投稿を取り直すのに使うローカルの利用者の鍵(#3915 / #3916)。受信1件か照会1回ごとに作り、onceで1回だけ引く。解決が終われば捨てられる",
 		[]string{"host", "id", "key", "load", "once"}, nil},
+	"internal/core/federation.keyRefetchGuard": {kindThrottle, "署名の検証に失敗したときの鍵の取り直しの、actorごとの間引きと同時の取得のまとめ(#4437)。Resolverから届くが、DropLocalは捨てない(捨てると、偽の署名で相手への取得を繰り返させる守りが外れる)",
+		[]string{"group", "last", "lastSweep", "mu"}, nil},
 	"internal/core/federation.mentionFetchGuard": {kindThrottle, "mentionの相手の取得の同時数と、URIとホストごとの間引き。Resolverから届くが、DropLocalは捨てない(4.4)",
 		[]string{"hosts", "mu", "slots", "uris"}, nil},
 	"internal/core/federation.missingExtraKeys": {kindDroppedByOwner, "Ed25519の鍵が無いことの記憶。Resolver.DropLocalがdropAllで捨てる",

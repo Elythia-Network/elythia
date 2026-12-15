@@ -99,10 +99,15 @@ func (p *InboxProcessor) SetRelayActorChecker(c RelayActorChecker) {
 // `#ed25519-key` 等) に対応する PEM を返す。user_publickey_extra (FEP-521a
 // Multikey) を先に探し、miss なら user_publickey の primary key (RSA) を
 // fallback で返す → drop-in 互換維持 (#1067 / #1070)。
+//
+// RefetchPublicKey fetches the actor document again after its signature
+// failed to verify with the stored key, and reports whether verifying again
+// is worth it (#4437). 取得は actor ごとに間引かれる。
 type SignatureVerifier interface {
 	ResolveActor(actorURI string) (*model.User, error)
 	PublicKeyForActor(actorID string) (string, error)
 	PublicKeyForKeyID(actorID, keyID string) (string, error)
+	RefetchPublicKey(actorID, actorURI string) bool
 }
 
 // HostBlockChecker reports whether a host is on the blocked list and whether
@@ -715,22 +720,43 @@ func (p *InboxProcessor) verifyPayload(payload queue.InboxPayload) (actor *model
 		}
 		return nil, 0, false, withReason(federrlog.ReasonKeyFetchFailed, err)
 	}
-	// keyId fragment ベースで Ed25519 / RSA を dispatch する (#1067 / #1070)。
-	pem, err := p.verifier.PublicKeyForKeyID(actor.ID, parsed.KeyID)
-	if err != nil {
-		return actor, 0, false, withReason(federrlog.ReasonKeyNotFound, err)
-	}
 	req, err := buildSignedRequest(payload)
 	if err != nil {
 		return actor, 0, false, withReason(federrlog.ReasonSignatureMalformed, err)
 	}
-	// keyCache 経由で verify することで、同一 (keyId, PEM) の x509 パースを
-	// worker 横断で 1 回に集約する (#1426)。挙動は VerifyRequest と等価。
-	kt, err = p.keyCache.VerifyRequestCached(req, parsed.KeyID, pem)
+	// **鍵が見つからないか合わなければ、actor を 1 回だけ取り直して確かめ直す (#4437)。**
+	// 相手が鍵を作り直すと、こちらの鍵は actor の有効期限 (24 時間) まで古いままで、
+	// そのあいだの活動を捨てていた。取り直しは actor ごとに間引かれる (偽の署名で相手の
+	// サーバーへの取得を繰り返させない)。DB の障害 (ErrLookupUnavailable) では取り直さない。
+	actorURL := actorURI
+	if actor.URI != nil && *actor.URI != "" {
+		actorURL = *actor.URI
+	}
+	kt, err = p.verifyWithStoredKey(req, actor, parsed.KeyID)
+	if err != nil && !errors.Is(err, federation.ErrLookupUnavailable) && p.verifier.RefetchPublicKey(actor.ID, actorURL) {
+		kt, err = p.verifyWithStoredKey(req, actor, parsed.KeyID)
+	}
 	if err != nil {
-		return actor, 0, false, withReason(federrlog.ReasonSignatureInvalid, err)
+		return actor, 0, false, err
 	}
 	return actor, kt, activitypub.IsSignedSHA256Digest(parsed, payload.Headers["Digest"]), nil
+}
+
+// verifyWithStoredKey verifies req with the stored key of actor named by keyID.
+// 失敗の理由 (鍵が無い / 署名が合わない) を付けて返す。
+func (p *InboxProcessor) verifyWithStoredKey(req *http.Request, actor *model.User, keyID string) (activitypub.KeyType, error) {
+	// keyId fragment ベースで Ed25519 / RSA を dispatch する (#1067 / #1070)。
+	pem, err := p.verifier.PublicKeyForKeyID(actor.ID, keyID)
+	if err != nil {
+		return 0, withReason(federrlog.ReasonKeyNotFound, err)
+	}
+	// keyCache 経由で verify することで、同一 (keyId, PEM) の x509 パースを
+	// worker 横断で 1 回に集約する (#1426)。挙動は VerifyRequest と等価。
+	kt, err := p.keyCache.VerifyRequestCached(req, keyID, pem)
+	if err != nil {
+		return 0, withReason(federrlog.ReasonSignatureInvalid, err)
+	}
+	return kt, nil
 }
 
 // authorizeActor enforces that the HTTP-signature signer is authorized to
