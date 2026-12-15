@@ -87,7 +87,11 @@ func assertSameAsReference(t testing.TB, in string) {
 		}
 		return
 	}
-	if !reflect.DeepEqual(got, want) {
+	// created / expires は正規表現の実装に無い (#4438 で足した。引用符の無い整数を
+	// 読む)。突き合わせるのは元の 4 項目で、created / expires は別のテストが見る。
+	cmp := *got
+	cmp.Created, cmp.Expires, cmp.HasCreated, cmp.HasExpires = 0, 0, false, false
+	if !reflect.DeepEqual(&cmp, want) {
 		t.Fatalf("result of %q:\n got  %+v\n want %+v", in, got, want)
 	}
 }

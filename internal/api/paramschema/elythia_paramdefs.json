@@ -680,6 +680,7 @@
 						"type": "string",
 						"enum": [
 							"signature_malformed",
+							"http_message_signature",
 							"header_unsigned",
 							"host_header_mismatch",
 							"digest_missing",
@@ -755,6 +756,7 @@
 						"type": "string",
 						"enum": [
 							"signature_malformed",
+							"http_message_signature",
 							"header_unsigned",
 							"host_header_mismatch",
 							"digest_missing",

@@ -1259,6 +1259,7 @@ _federationErrors:
     key_fetch: "鍵の取得"
   _reason:
     signature_malformed: "署名のヘッダーが無いか、読めない"
+    http_message_signature: "RFC 9421の署名 (Signature-Input) だけで送ってきた (このサーバーは確かめない)"
     header_unsigned: "必要なヘッダーが署名されていない"
     host_header_mismatch: "署名されたHostがこのサーバーではない"
     digest_missing: "Digestのヘッダーが無い"

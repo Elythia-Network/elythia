@@ -1266,6 +1266,7 @@ _federationErrors:
     key_fetch: "Key fetch"
   _reason:
     signature_malformed: "The Signature header is missing or unreadable"
+    http_message_signature: "Signed only with RFC 9421 (Signature-Input), which this server does not verify"
     header_unsigned: "Required headers are not signed"
     host_header_mismatch: "The signed Host is not this server"
     digest_missing: "The Digest header is missing"

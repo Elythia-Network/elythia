@@ -60,6 +60,15 @@ var (
 	// ErrInboxDateSkew is returned when the signed Date is further from our
 	// clock than InboxDateSkew allows (replay window).
 	ErrInboxDateSkew = errors.New("inbox: date is outside the accepted clock skew")
+	// ErrInboxCreatedSkew is returned when (created) is signed and the created
+	// parameter is further from our clock than InboxDateSkew allows (#4438).
+	ErrInboxCreatedSkew = errors.New("inbox: signature created time is outside the accepted clock skew")
+	// ErrInboxSignatureExpired is returned when (expires) is signed and the
+	// expires parameter is in the past (#4438).
+	ErrInboxSignatureExpired = errors.New("inbox: signature has expired")
+	// ErrInboxSignatureTimeMissing is returned when (created) or (expires) is
+	// signed but the Signature header has no readable parameter for it.
+	ErrInboxSignatureTimeMissing = errors.New("inbox: signed (created) or (expires) has no parameter")
 )
 
 // VerifyInboxAdmission performs the body-integrity and host-binding checks that
@@ -78,9 +87,10 @@ var (
 //     cannot be re-posted indefinitely.
 //
 // parsed is the parsed Signature header (parsed.Headers is the signed header
-// set), hostHeader is the request Host, dateHeader is the raw Date (use
-// InboxDateHeader to resolve it), digestHeader is the raw Digest header, and
-// body is the raw request body. A non-nil error means the request must be
+// set), hostHeader is the request Host, dateHeader is the Date as signed (use
+// InboxDateHeader to resolve it), digestHeader is the Digest as signed (use
+// SignedHeaderValue: repeated values joined, #4438), and body is the raw
+// request body. A non-nil error means the request must be
 // rejected with 401.
 func VerifyInboxAdmission(parsed *ParsedSignature, hostHeader, expectedHost, dateHeader, digestHeader string, body []byte) error {
 	if parsed == nil {
@@ -132,6 +142,9 @@ func verifySignedTarget(parsed *ParsedSignature, hostHeader, expectedHost, dateH
 		return ErrInboxDateUnsigned
 	}
 	if err := verifyDateSkew(dateHeader); err != nil {
+		return err
+	}
+	if err := verifySignatureTimes(parsed); err != nil {
 		return err
 	}
 
@@ -202,11 +215,57 @@ func VerifyFetchAdmission(parsed *ParsedSignature, hostHeader, expectedHost, dat
 //
 // **`x-date` を署名している peer は今までどおり。** その場合は値を差し替え
 // られない (署名が壊れる) ので、優先しても窓は閉じたまま。
+//
+// **値は署名と同じくつないで読む (#4438)。** 署名の対象は同じ名前のヘッダーの値を
+// `, ` でつなぐので、最初の値だけで時刻を見ると、署名済みの Date を `, ` の位置で
+// 2 行に分けて送り直すだけで (1 行目は `Tue` のような読めない値になり、読めない値は
+// 通すので) ずれの検査を迂回して再投函できる。
 func InboxDateHeader(h http.Header, signedHeaders []string) string {
-	if v := h.Get("X-Date"); v != "" && containsHeaderFold(signedHeaders, "x-date") {
+	if v := SignedHeaderValue(h, "X-Date"); v != "" && containsHeaderFold(signedHeaders, "x-date") {
 		return v
 	}
-	return h.Get("Date")
+	return SignedHeaderValue(h, "Date")
+}
+
+// SignedHeaderValue returns the value of header name as an HTTP signature
+// signs it: every value joined with ", " in the order received (Cavage draft
+// 12, 2.3; #4438). The Signature header itself keeps its first value.
+//
+// 受付で中身を見るヘッダー (Date・Digest) も、この値で見る。署名の対象と違う値を
+// 見ると、署名を保ったまま検査だけをすり抜けられる。
+func SignedHeaderValue(h http.Header, name string) string {
+	if strings.EqualFold(name, "Signature") {
+		return h.Get(name)
+	}
+	return strings.Join(h.Values(name), ", ")
+}
+
+// verifySignatureTimes checks the hs2019 (created) / (expires) of parsed
+// when the signature covers them (#4438): created must be within
+// InboxDateSkew of our clock, and expires must not be in the past.
+//
+// date の署名は今までどおり必須 (upstream の parseRequest と同じ)。(created) /
+// (expires) は、署名に入っているときだけ追加で見る。署名に入っていない値は相手が
+// 書き換えられるので見ない。
+func verifySignatureTimes(parsed *ParsedSignature) error {
+	now := nowFuncForAdmission()
+	if containsHeaderFold(parsed.Headers, "(created)") {
+		if !parsed.HasCreated {
+			return ErrInboxSignatureTimeMissing
+		}
+		if !withinSkew(now, parsed.Created) {
+			return ErrInboxCreatedSkew
+		}
+	}
+	if containsHeaderFold(parsed.Headers, "(expires)") {
+		if !parsed.HasExpires {
+			return ErrInboxSignatureTimeMissing
+		}
+		if now.After(time.Unix(parsed.Expires, 0)) {
+			return ErrInboxSignatureExpired
+		}
+	}
+	return nil
 }
 
 // verifyDateSkew rejects a Date too far from our clock.
@@ -225,14 +284,23 @@ func verifyDateSkew(dateHeader string) error {
 	if !ok {
 		return nil
 	}
-	skew := nowFuncForAdmission().Sub(t)
-	if skew < 0 {
-		skew = -skew
-	}
-	if skew > InboxDateSkew {
+	if !withinSkew(nowFuncForAdmission(), t.Unix()) {
 		return ErrInboxDateSkew
 	}
 	return nil
+}
+
+// withinSkew reports whether the Unix time unix is within InboxDateSkew of
+// now.
+//
+// **秒の整数で比べる (#4438)。** time.Time の Sub は範囲の外で最小の Duration に
+// 飽和し、符号を反転しても負のまま残る。そのため約 292 年より先の時刻が、ずれの
+// 検査を素通りしていた (Date: ... 2400 や created=20000000000)。
+func withinSkew(now time.Time, unix int64) bool {
+	limit := int64(InboxDateSkew / time.Second)
+	n := now.Unix()
+	// 差を取る前に範囲を見る (差そのものが int64 を溢れないように)。
+	return unix >= n-limit && unix <= n+limit
 }
 
 // parseSignatureDate accepts the HTTP-date forms Go knows, plus the two forms

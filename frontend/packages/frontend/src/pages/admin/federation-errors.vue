@@ -167,7 +167,7 @@ const PAGE_SIZE = 30;
 const DIRECTIONS: Elythia.FederationErrorDirection[] = ['inbound', 'outbound', 'key_fetch'];
 // サーバーの federrlog.Reasons() と同じ並び (受信の署名 → 鍵 → 受信の処理 → 送信)。
 const REASONS = [
-	'signature_malformed', 'header_unsigned', 'host_header_mismatch',
+	'signature_malformed', 'http_message_signature', 'header_unsigned', 'host_header_mismatch',
 	'digest_missing', 'digest_invalid', 'digest_mismatch', 'date_skew',
 	'signed_headers_too_large', 'no_actor',
 	'key_fetch_failed', 'keyid_host_mismatch', 'key_not_found', 'key_unreadable',
