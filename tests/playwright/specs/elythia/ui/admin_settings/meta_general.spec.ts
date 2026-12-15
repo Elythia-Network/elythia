@@ -274,6 +274,7 @@ const ROWS: MetaRow[] = [
     },
     effect: { skip: REMOTE_SKIP },
   },
+  switchRow('rejectUnrelatedNotes', 'Drop notes unrelated to this server', 'Federation', { skip: REMOTE_SKIP }),
   switchRow('proxyRemoteFiles', 'Proxy remote files', 'Federation', { skip: 'リモートのファイルの URL にだけ効き、リモートの投稿が要る。このスタックには居ない' }),
   switchRow('allowExternalApRedirect', 'Allow redirects for queries via ActivityPub', 'Federation', { skip: REMOTE_SKIP }),
 ];

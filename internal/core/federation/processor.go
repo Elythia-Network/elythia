@@ -122,6 +122,11 @@ type Processor struct {
 	// reversiInviteObs: 招待受信時にプラグインが管理するアカウントへ知らせる (#3942)。
 	reversiInviteObs ReversiInviteObserver
 
+	// unrelatedNotes は、関係の無い投稿を捨てる設定 (meta.rejectUnrelatedNotes、
+	// #4433)。nil なら本家と同じくすべて受け取る。
+	unrelatedNotes UnrelatedNotePolicy
+	systemAccounts SystemAccountChecker
+
 	// Relay follow-accept / -reject hook. nil 時は relay 特化処理をスキップ。
 	relayMarker RelayStatusMarker
 
@@ -815,7 +820,8 @@ func (p *Processor) handleCollection(act genericActivity, depth int, signer *mod
 		// security)。これにより third-party actor を詐称した reaction/announce 等の
 		// 注入を防ぐ。
 		itemAct.Actor = act.Actor
-		if derr := p.dispatchActivity(itemAct, depth+1, signer); derr != nil && !errors.Is(derr, ErrUnsupportedActivity) {
+		if derr := p.dispatchActivity(itemAct, depth+1, signer); derr != nil && !errors.Is(derr, ErrUnsupportedActivity) &&
+			!errors.Is(derr, ErrUnrelatedActivity) {
 			slog.Error("federation: collection item failed", "id", itemAct.ID, "type", itemAct.Type, "err", derr)
 		}
 	}

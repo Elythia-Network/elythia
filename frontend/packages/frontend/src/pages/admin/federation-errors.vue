@@ -172,7 +172,7 @@ const REASONS = [
 	'signed_headers_too_large', 'no_actor',
 	'key_fetch_failed', 'keyid_host_mismatch', 'key_not_found', 'key_unreadable',
 	'signature_invalid', 'actor_mismatch', 'activity_id_host_mismatch',
-	'invalid_activity', 'ld_signature_failed', 'processing_failed',
+	'invalid_activity', 'ld_signature_failed', 'processing_failed', 'unrelated_note',
 	'unauthorized', 'forbidden', 'client_error', 'ed25519_rejected',
 	'server_error', 'timeout', 'connection_failed',
 ] as const satisfies readonly Elythia.FederationErrorReason[];

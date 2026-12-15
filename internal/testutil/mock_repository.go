@@ -27,7 +27,11 @@ type MockUserRepository struct {
 	// Related are the IDs of remote users that follow, or are followed by, a
 	// local user. ListRelatedRemoteInboxes はこの利用者の inbox だけを返す
 	// (本物は following を引く。#4432)。
-	Related                   map[string]bool
+	Related map[string]bool
+	// FollowedByLocal holds the users a local user follows or asked to follow
+	// (IsFollowedByLocal, #4433). FollowedByLocalErr makes it fail.
+	FollowedByLocal           map[string]bool
+	FollowedByLocalErr        error
 	Tokens                    map[string]*model.User        // keyed by token
 	Profiles                  map[string]*model.UserProfile // keyed by userID
 	FindByUsernameLowerFn     func(username string, host *string) (*model.User, error)
@@ -723,6 +727,15 @@ func (m *MockUserRepository) ListUsers(filter model.UserListFilter) ([]*model.Us
 	}
 	end := min(offset+limit, len(result))
 	return result[offset:end], nil
+}
+
+// IsFollowedByLocal reports whether FollowedByLocal holds userID (#4433).
+// FollowedByLocalErr, when set, is returned instead.
+func (m *MockUserRepository) IsFollowedByLocal(userID string) (bool, error) {
+	if m.FollowedByLocalErr != nil {
+		return false, m.FollowedByLocalErr
+	}
+	return m.FollowedByLocal[userID], nil
 }
 
 // ListRelatedRemoteInboxes returns dedup'd inbox URLs of the remote users in

@@ -496,6 +496,10 @@ func (h *Handler) processSynchronously(c *echo.Context, body []byte) error {
 			// 未対応typeでも 202 Accepted を返す。
 			return c.NoContent(http.StatusAccepted)
 		}
+		if errors.Is(err, federation.ErrUnrelatedActivity) {
+			// 関係の無い投稿として捨てたもの (#4433)。キューを通す経路と同じく受け取ったと返す。
+			return c.NoContent(http.StatusAccepted)
+		}
 		slog.Warn("inbox process failed", "err", err)
 		return c.NoContent(http.StatusBadRequest)
 	}

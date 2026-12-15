@@ -246,6 +246,13 @@ func (p *Processor) handleCreate(act genericActivity, signer *model.User) error 
 	// fail-closed に倒すため union 後の object を ingest に渡す。union に失敗した
 	// 場合は元の object を使う (= 既存挙動へ degrade)。
 	object := mergeCreateAudience(act)
+	// **関係の無い投稿は取り込む前に捨てる (#4433)。** 取り込むと、リプライ先や引用先を
+	// 取りに行き、公開の投稿はグローバルタイムラインに載る。リレー経由は購読している
+	// ので関係がある。宛先は Create の to/cc を合わせた後の object で見る。
+	if !viaRelay && p.rejectsUnrelatedNotes() && !p.createRelated(actor, signer, object) {
+		slog.Debug("federation: dropping Create of a note not related to this server", "actor", act.Actor)
+		return ErrUnrelatedActivity
+	}
 	// act.Actor を配送 actor として渡し、note の著者 (attributedTo) が配送者本人で
 	// あることを検証させる (なりすまし forge 防止、#1839)。
 	note, created, err := p.ingestCreateNote(object, act.Actor, viaRelay, inboundActorHost(act.Actor))

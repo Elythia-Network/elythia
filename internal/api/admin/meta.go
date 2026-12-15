@@ -127,6 +127,8 @@ func (h *Handler) AdminMeta(c *echo.Context) error {
 		"relayOrphanUserGraceDays":     m.RelayOrphanUserGraceDays,
 		"enableEphemeralRelayNotes":    m.EnableEphemeralRelayNotes,
 		"ephemeralRelayNoteTtlMinutes": m.EphemeralRelayNoteTTLMinutes,
+		// 関係の無いサーバーから届いた投稿を捨てるか (#4433)。Elythia 独自。
+		"rejectUnrelatedNotes": m.RejectUnrelatedNotes,
 		// URLs
 		"tosUrl": m.TermsOfServiceURL, "repositoryUrl": m.RepositoryURL,
 		"feedbackUrl": m.FeedbackURL, "impressumUrl": m.ImpressumURL,

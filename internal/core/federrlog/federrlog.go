@@ -3,7 +3,7 @@
 // federation_error table, so that an administrator can trace them per remote
 // server or actor later (#4419).
 //
-// 記録するのは失敗だけで、本文とIPは残さない。404・410(相手が消えた)、送信の429、
+// 記録するのは失敗と、関係の無い投稿として捨てた受信 (#4433) だけで、本文とIPは残さない。404・410(相手が消えた)、送信の429、
 // ブロックや配信停止による送信の見送りは記録しない(呼び出し側がそこで記録を呼ばない)。
 // 記録は Buffer が、同じ(向き, ホスト, actor, こちらの利用者, 理由, verified)を1分
 // ごとに1行にまとめて書くので、受信・送信の処理を待たせず、失敗も返さない。
@@ -78,6 +78,11 @@ const (
 	ReasonLDSignatureFailed = "ld_signature_failed"
 	// ReasonProcessingFailed: the verified activity failed to be processed.
 	ReasonProcessingFailed = "processing_failed"
+	// ReasonUnrelatedNote: the verified Create or Announce carried a note not
+	// related to this server, and was dropped (meta.rejectUnrelatedNotes,
+	// #4433). It is not a failure of the remote server; it is recorded so an
+	// administrator can see which servers send them.
+	ReasonUnrelatedNote = "unrelated_note"
 	// ReasonUnauthorized: the remote server answered 401.
 	ReasonUnauthorized = "unauthorized"
 	// ReasonForbidden: the remote server answered 403.
@@ -110,7 +115,7 @@ func Reasons() []string {
 		ReasonSignedHeadersTooLarge, ReasonNoActor,
 		ReasonKeyFetchFailed, ReasonKeyIDHostMismatch, ReasonKeyNotFound, ReasonKeyUnreadable,
 		ReasonSignatureInvalid, ReasonActorMismatch, ReasonActivityIDHostMismatch,
-		ReasonInvalidActivity, ReasonLDSignatureFailed, ReasonProcessingFailed,
+		ReasonInvalidActivity, ReasonLDSignatureFailed, ReasonProcessingFailed, ReasonUnrelatedNote,
 		ReasonUnauthorized, ReasonForbidden, ReasonClientError, ReasonEd25519Rejected,
 		ReasonServerError, ReasonTimeout, ReasonConnectionFailed,
 	}

@@ -1423,6 +1423,67 @@ func TestUserRepository_ListRelatedRemoteInboxes(t *testing.T) {
 	assert.False(t, shared[inboxB], "個別 inbox は shared=false")
 }
 
+// IsFollowedByLocal は、ローカルの利用者からのフォローと申請中だけを数える (#4433)。
+// リモートからのフォロー・申請と、逆向き (ローカルがフォローされている) は数えない。
+func TestUserRepository_IsFollowedByLocal(t *testing.T) {
+	repo := NewUserRepository(testDB)
+	followingRepo := NewFollowingRepository(testDB)
+
+	local := insertTestUser(t, "ifl_local", "ifl_local")
+	defer cleanupUser(t, local.ID)
+	mk := func(id string) *model.User {
+		h := "ifl-remote.example"
+		u := &model.User{ID: id, Username: id, UsernameLower: id, Host: &h, AvatarDecorations: datatypes.JSON([]byte("[]"))}
+		require.NoError(t, repo.Create(u))
+		t.Cleanup(func() { cleanupUser(t, id) })
+		return u
+	}
+	follow := func(id, follower, followee string) {
+		require.NoError(t, followingRepo.Create(&model.Following{ID: id, FollowerID: follower, FolloweeID: followee}))
+		t.Cleanup(func() { testDB.Exec(`DELETE FROM "following" WHERE id = ?`, id) })
+	}
+	request := func(id, follower, followee string) {
+		require.NoError(t, testDB.Create(&model.FollowRequest{ID: id, FollowerID: follower, FolloweeID: followee}).Error)
+		t.Cleanup(func() { testDB.Exec(`DELETE FROM "follow_request" WHERE id = ?`, id) })
+	}
+
+	followed := mk("ifl_followed")
+	follow("ifl_f1", local.ID, followed.ID)
+	requested := mk("ifl_requested")
+	request("ifl_r1", local.ID, requested.ID)
+	// リモートからだけフォロー・申請されている。
+	remoteFollower := mk("ifl_rf")
+	byRemote := mk("ifl_by_remote")
+	follow("ifl_f2", remoteFollower.ID, byRemote.ID)
+	requestedByRemote := mk("ifl_req_by_remote")
+	request("ifl_r2", remoteFollower.ID, requestedByRemote.ID)
+	// ローカルをフォローしているだけ (逆向き)。
+	followsLocal := mk("ifl_follows_local")
+	follow("ifl_f3", followsLocal.ID, local.ID)
+	unrelated := mk("ifl_unrelated")
+
+	for _, tc := range []struct {
+		name string
+		id   string
+		want bool
+	}{
+		{"followed by a local user", followed.ID, true},
+		{"follow requested by a local user", requested.ID, true},
+		{"followed only by a remote user", byRemote.ID, false},
+		{"follow requested only by a remote user", requestedByRemote.ID, false},
+		{"only follows a local user", followsLocal.ID, false},
+		{"no relation", unrelated.ID, false},
+		{"unknown user", "ifl_missing", false},
+		{"unstorable id", "ifl\x00", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := repo.IsFollowedByLocal(tc.id)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
 func TestUserRepository_ListUserRecommendations(t *testing.T) {
 	repo := NewUserRepository(testDB)
 	now := time.Now()
