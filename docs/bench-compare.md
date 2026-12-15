@@ -87,7 +87,7 @@ make bench-compare-down   # 途中で止めたときの片付け
 この設定にしたことで、次のことは**もう測りません**。
 
 - **ディスクが遅いときの挙動。** WAL の fsync・full page write・COMMIT の待ちを外すので、ディスクへの書き込みを減らす変更 (COMMIT の回数を減らすなど) の効果は、この比較にはほとんど出ません
-- **本番と同じ書き込みの経路。** 本番の PostgreSQL はこの設定にしません (落ちたときにデータが壊れます)。ベンチのスタックは毎回まっさらな DB から始めて捨てる (`run.sh`は各回の始めと終わりに`down -v`する) ので、クラッシュ時の安全は要りません。なお、seed の後の`compose stop`で postgres が 10 秒以内に止まらず SIGKILL されると、`synchronous_commit=off`ではまだ WAL に書いていない直前の COMMIT が消えることがあります。fast shutdown の checkpoint は`fsync=off`で速いので、起きる見込みは低いと見ています。この設定はベンチのスタックだけのもので、本番・e2e の compose には入れません
+- **本番と同じ書き込みの経路。** 本番の PostgreSQL はこの設定にしません (落ちたときにデータが壊れます)。ベンチのスタックは毎回まっさらな DB から始めて捨てる (`run.sh`は各回の始めと終わりに`down -v`する) ので、クラッシュ時の安全は要りません。なお、seed の後の`compose stop`で postgres が 10 秒以内に止まらず SIGKILL されると、`synchronous_commit=off`ではまだ WAL に書いていない直前の COMMIT が消えることがあります。fast shutdown の checkpoint は`fsync=off`で速いので、起きる見込みは低いと見ています。この設定はベンチのスタックだけのもので、本番・e2e の compose には入れません (Go のテストの接続も`synchronous_commit=off`にしていますが、compose ではなく`internal/testutil`の接続の設定です。[testing.md](testing.md)、#4444)
 
 report の冒頭には、runner の機種 (`run.json`の`runner.cpu_model`) を「runnerのCPU」として、ほかの runner の項目より先に出します。`AMD EPYC 9V74`のときは「この機種では、以前は書き込みが揺れていた (#3659)」と注記します。機種は大文字小文字を区別せずに比べ、`model name`が取れなかったときは「(不明)」と出します。注記は読み方の目安で、比較は止めません。今の設定では 9V74 でも揺れないことを確かめてありますが (上)、測った回数は 2 回なので注記は残しています。`notes-create`だけに差が出たときは、念のため流し直して確かめてください。
 

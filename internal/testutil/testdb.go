@@ -120,6 +120,13 @@ func testDSN(schema string) string {
 		EnvOrDefault("TEST_DB_PASS", "mk"),
 		EnvOrDefault("TEST_DB_NAME", "misskey_test"),
 		EnvOrDefault("TEST_DB_SSLMODE", "disable"))
+	// **コミットでディスクへの書き込みを待たない (#4444)。** テストは小さな SQL を
+	// 自動コミットで大量に流すので、既定 (on) だとコミットのたびに WAL の fsync を
+	// 待つ。internal/server の TestEnforcedEndpointsMatchTheCorpus は、make check の
+	// 中で 418 秒から 93 秒になった。失うのは DB が落ちたときの直前のコミットだけで、
+	// ほかの接続から見える時点も一貫性も変わらない。テストの DB は捨てるので要らない。
+	// 本番・e2e・compose にはこの設定を入れない (docs/bench-compare.md、#3659)。
+	dsn += " synchronous_commit=off"
 	if schema != "" {
 		dsn += " search_path=" + schema
 	}
