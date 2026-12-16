@@ -178,7 +178,11 @@ if (reacts && !(Array.isArray(noteOwners) && noteOwners.length === noteIds.lengt
 }
 
 // 1 つのシナリオの長さ (秒)。区間の gauge にも使う
-const duration = SHORT ? SHORT_DURATION : ARRIVAL_DURATION;
+// run.sh --soak (#4457) は、mixed の組の計測の区間を SOAK_SECONDS 秒に伸ばす (ウォームアップ
+// には渡さない)
+const SOAK_SECONDS = Number(__ENV.SOAK_SECONDS || 0);
+if (SOAK_SECONDS > 0 && ENDPOINT_SET !== "mixed") throw new Error("SOAK_SECONDS needs ENDPOINT_SET=mixed");
+const duration = SOAK_SECONDS > 0 ? SOAK_SECONDS : SHORT ? SHORT_DURATION : ARRIVAL_DURATION;
 // VU は最初に maxVUs まで作っておく。k6 は送る時刻に空いた VU が無いと、その iteration を
 // dropped_iterations に数えて落としてから VU を足す (毎秒 100 件、1 件 0.5 秒で 50 VU が要る
 // ところを preAllocatedVUs 10 で流すと、5 秒で 41 件落ちた。100 にすると 0 件)。途中で VU を

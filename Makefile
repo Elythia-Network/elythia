@@ -1208,9 +1208,11 @@ ENDPOINTS ?= core
 DATA ?= small
 # off か on (Elythia のタイムラインのキャッシュ、#4453)
 TIMELINE_CACHE ?= off
+# 0 か、mixed の計測の区間を伸ばして流す分 (#4457。ENDPOINTS=mixed SCENARIO=unlimited と使う)
+SOAK ?= 0
 
-bench-compare: ## base と head の commit の性能を比べる (BASE= HEAD= ROUNDS= SCENARIO= ENDPOINTS= DATA= TIMELINE_CACHE= BENCH_OUT= SMOKE=1)
-	tests/bench/ab/run.sh --base '$(BASE)' --head '$(HEAD)' --rounds '$(ROUNDS)' --scenario '$(SCENARIO)' --endpoints '$(ENDPOINTS)' --data '$(DATA)' --timeline-cache '$(TIMELINE_CACHE)' $(if $(BENCH_OUT),--out '$(BENCH_OUT)') $(if $(filter 1,$(SMOKE)),--smoke)
+bench-compare: ## base と head の commit の性能を比べる (BASE= HEAD= ROUNDS= SCENARIO= ENDPOINTS= DATA= TIMELINE_CACHE= SOAK= BENCH_OUT= SMOKE=1)
+	tests/bench/ab/run.sh --base '$(BASE)' --head '$(HEAD)' --rounds '$(ROUNDS)' --scenario '$(SCENARIO)' --endpoints '$(ENDPOINTS)' --data '$(DATA)' --timeline-cache '$(TIMELINE_CACHE)' --soak '$(SOAK)' $(if $(BENCH_OUT),--out '$(BENCH_OUT)') $(if $(filter 1,$(SMOKE)),--smoke)
 
 bench-compare-down: ## bench-compare / bench-upstream のスタックを撤去
 	docker compose -f $(BENCH_AB_COMPOSE) --profile tools down -v --remove-orphans
@@ -1220,8 +1222,8 @@ bench-compare-down: ## bench-compare / bench-upstream のスタックを撤去
 # bench-compare-down。負荷をかけるので、本番が動いているホストでは SMOKE=1 だけにする。
 UPSTREAM_VERSION ?= default
 
-bench-upstream: ## 本家 Misskey と Elythia の性能を比べる (UPSTREAM_VERSION= HEAD= ROUNDS= SCENARIO= ENDPOINTS= DATA= TIMELINE_CACHE= BENCH_OUT= SMOKE=1)
-	tests/bench/ab/run.sh --upstream '$(UPSTREAM_VERSION)' --head '$(HEAD)' --rounds '$(ROUNDS)' --scenario '$(SCENARIO)' --endpoints '$(ENDPOINTS)' --data '$(DATA)' --timeline-cache '$(TIMELINE_CACHE)' $(if $(BENCH_OUT),--out '$(BENCH_OUT)') $(if $(filter 1,$(SMOKE)),--smoke)
+bench-upstream: ## 本家 Misskey と Elythia の性能を比べる (UPSTREAM_VERSION= HEAD= ROUNDS= SCENARIO= ENDPOINTS= DATA= TIMELINE_CACHE= SOAK= BENCH_OUT= SMOKE=1)
+	tests/bench/ab/run.sh --upstream '$(UPSTREAM_VERSION)' --head '$(HEAD)' --rounds '$(ROUNDS)' --scenario '$(SCENARIO)' --endpoints '$(ENDPOINTS)' --data '$(DATA)' --timeline-cache '$(TIMELINE_CACHE)' --soak '$(SOAK)' $(if $(BENCH_OUT),--out '$(BENCH_OUT)') $(if $(filter 1,$(SMOKE)),--smoke)
 
 # Queue bench (#563): deliver/inbox throughput comparison between
 # Misskey TS (BullMQ) and mk-go (mkq). asynq driver は #2985 で削除。

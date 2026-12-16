@@ -287,3 +287,24 @@ print(json.dumps({"expected": int(expected), "received": int(received), "drainSe
                   "receiverPeriods": periods, "receiverThrottled": throttled}))
 ' "$@"
 }
+
+# bench_sample_memory <cgroup dir> <interval seconds> <out csv> records the
+# cgroup's memory.current and the anon line of memory.stat every interval
+# until it is terminated (SIGTERM), as "t_ms,memory_current,anon" (#4457).
+#
+# 長く流す回 (run.sh --soak) で、メモリが時間とともに増え続けるか (リークなど) を見る。
+# sampler.sh の memory.peak は最大値しか残らず、減ったかどうかが分からないので、今の値を
+# 別に取る。1 行も書けなければ (cgroup が読めない) 失敗で終わる
+bench_sample_memory() {
+  local dir=$1 interval=$2 out=$3 stop=0 current anon
+  trap 'stop=1' TERM INT
+  echo "t_ms,memory_current,anon" > "$out"
+  while [ "$stop" -eq 0 ]; do
+    current=$(cat "$dir/memory.current" 2>/dev/null) || current=''
+    anon=$(awk '$1 == "anon" { print $2 }' "$dir/memory.stat" 2>/dev/null) || anon=''
+    [ -n "$current" ] && [ -n "$anon" ] || return 1
+    echo "$(date +%s%3N),$current,$anon" >> "$out"
+    sleep "$interval" &
+    wait $! || true
+  done
+}
