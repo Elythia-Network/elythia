@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # base と head の 2 つの commit を、同じスタックで交互に流して比べる (#3544)。
 #
-#   run.sh --base <ref> --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra] [--data small|medium] [--out DIR] [--smoke] [--delivery] [--delivery-notes N] [--delivery-followers N] [--project-name NAME]
-#   run.sh --upstream <version> --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra] [--data small|medium] [--out DIR] [--smoke] [--project-name NAME]
+#   run.sh --base <ref> --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra] [--data small|medium] [--timeline-cache off|on] [--out DIR] [--smoke] [--delivery] [--delivery-notes N] [--delivery-followers N] [--project-name NAME]
+#   run.sh --upstream <version> --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra] [--data small|medium] [--timeline-cache off|on] [--out DIR] [--smoke] [--project-name NAME]
 #
 # --upstream は base を本家 Misskey の公式 image (misskey/misskey:<版>) にする (#3654)。
 # 本家の側の回は compose.upstream.yml を重ね、app だけを本家に替える。seed・k6 の
@@ -20,6 +20,11 @@
 # ノート 130 万件など。tests/bench/data/gen.py) を最初に 1 回作り、回ごとに SQL の COPY と
 # redis-cli --pipe で流し込む。両側に同じデータが入る (Elythia は本家の DB の形を保つ)。
 # --smoke と一緒に使うと、同じ形の小さなデータ (tiny) にする。
+#
+# --timeline-cache は Elythia のタイムラインの応答のキャッシュ (enableTimelineCache) を
+# 選ぶ (#4453)。off (既定) は今までどおり無効にする。on は有効にする。Redis のタイム
+# ライン (FTT) は両側とも既定で有効のままで、本家の側は何も変わらない (本家には応答の
+# キャッシュが無い)。週ごとの比較の数字を続けて読めるよう、既定は変えない。
 #
 # --smoke は seed を 10 人 × 10 ノートにし、各エンドポイントを 5 秒だけ流す。手順が
 # 最後まで通るかを見るためのもので、結果を比較に使わない。
@@ -46,7 +51,7 @@ set -Eeuo pipefail
 trap 'exit 1' ERR
 
 usage() {
-  echo "usage: $0 (--base <ref> | --upstream <version>) --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra] [--data small|medium] [--out DIR] [--smoke] [--delivery] [--delivery-notes N] [--delivery-followers N] [--project-name NAME]" >&2
+  echo "usage: $0 (--base <ref> | --upstream <version>) --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra] [--data small|medium] [--timeline-cache off|on] [--out DIR] [--smoke] [--delivery] [--delivery-notes N] [--delivery-followers N] [--project-name NAME]" >&2
   exit 1
 }
 
@@ -54,7 +59,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=$(git -C "$here" rev-parse --show-toplevel)
 . "$here/run_helpers.sh"
 
-base_ref='' head_ref='' rounds=2 scenario=prod-like endpoints=core data=small out='' smoke=0 upstream='' delivery=0
+base_ref='' head_ref='' rounds=2 scenario=prod-like endpoints=core data=small out='' smoke=0 upstream='' delivery=0 timeline_cache=off
 project_name="mk-bench-ab-$(date -u +%s)-$$" delivery_notes=2 delivery_followers=2
 while [ $# -gt 0 ]; do
   case $1 in
@@ -65,6 +70,7 @@ while [ $# -gt 0 ]; do
     --scenario) scenario=$2; shift 2 ;;
     --endpoints) endpoints=$2; shift 2 ;;
     --data) data=$2; shift 2 ;;
+    --timeline-cache) timeline_cache=$2; shift 2 ;;
     --out) out=$2; shift 2 ;;
     --smoke) smoke=1; shift ;;
     --delivery) delivery=1; shift ;;
@@ -103,6 +109,12 @@ case $endpoints in
   *) usage ;;
 esac
 case $data in small | medium) ;; *) usage ;; esac
+# compose.yml が app の MK_ENABLETIMELINECACHE に渡す。外で export されていても、ここで決める
+case $timeline_cache in
+  off) export BENCH_TIMELINE_CACHE=false ;;
+  on) export BENCH_TIMELINE_CACHE=true ;;
+  *) usage ;;
+esac
 if [ "$data" != small ] && [ "$delivery" -eq 1 ]; then echo "run.sh: --delivery uses its own fixture; use it with --data small" >&2; exit 1; fi
 
 if [ ! -r /sys/fs/cgroup/cgroup.controllers ]; then
@@ -132,6 +144,7 @@ head_commit=$(git -C "$repo" rev-parse --verify "$head_ref^{commit}")
 # 結果の表と run.json に、どの組を流したかを残す
 if [ "$endpoints" != core ]; then scenario=$scenario-$endpoints; fi
 if [ "$data" != small ]; then scenario=$scenario-$data; fi
+if [ "$timeline_cache" = on ]; then scenario=$scenario-tlcache; fi
 out=${out:-$here/results/$(date -u +%Y%m%dT%H%M%SZ)-$scenario}
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
@@ -234,10 +247,10 @@ fi
 
 # ref は利用者が渡す文字列なので、JSON は python で組み立てる
 python3 - "$out/run.json" "$base_ref" "$base_commit" "$head_ref" "$head_commit" "$scenario" "$rounds" \
-  "$delivery" "$delivery_notes" "$delivery_followers" \
+  "$delivery" "$delivery_notes" "$delivery_followers" "$BENCH_TIMELINE_CACHE" \
   "$(uname -r)" "$(nproc)" "$(awk -F': ' '/^model name/ {print $2; exit}' /proc/cpuinfo)" "$(docker version -f '{{.Server.Version}}')" "$upstream" <<'PY'
 import json, sys
-path, bref, bcommit, href, hcommit, scenario, rounds, delivery, delivery_notes, delivery_followers, kernel, cpus, model, docker, upstream = sys.argv[1:]
+path, bref, bcommit, href, hcommit, scenario, rounds, delivery, delivery_notes, delivery_followers, timeline_cache, kernel, cpus, model, docker, upstream = sys.argv[1:]
 run = {
     "base": {"ref": bref, "commit": bcommit},
     "head": {"ref": href, "commit": hcommit},
@@ -246,6 +259,8 @@ run = {
     "deliveryEnabled": delivery == "1",
     "deliveryNotes": int(delivery_notes) if delivery == "1" else None,
     "deliveryFollowers": int(delivery_followers) if delivery == "1" else None,
+    # Elythia のタイムラインのキャッシュ (#4453)。report の先頭に出す
+    "timelineCache": timeline_cache == "true",
     "runner": {"kernel": kernel, "cpus": cpus, "cpu_model": model, "docker": docker},
 }
 if upstream:

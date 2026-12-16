@@ -49,6 +49,7 @@ func renderMarkdown(w io.Writer, c *Comparison) error {
 	fmt.Fprintf(&b, "- %s: %s (%s)\n", cell(n.base), code(c.Base.Ref), code(shorten(c.Base.Commit)))
 	fmt.Fprintf(&b, "- %s: %s (%s)\n", cell(n.head), code(c.Head.Ref), code(shorten(c.Head.Commit)))
 	fmt.Fprintf(&b, "- シナリオ: %s、ラウンド: %d\n", code(c.Scenario), c.Rounds)
+	renderTimelineCache(&b, c.TimelineCache, n)
 	renderRunner(&b, c.Runner)
 	b.WriteString("\n")
 	if !c.Valid {
@@ -128,6 +129,26 @@ func renderMarkdown(w io.Writer, c *Comparison) error {
 // cpu_model, which is the "model name" line of /proc/cpuinfo
 // ("AMD EPYC 9V74 80-Core Processor").
 const writeJitterCPUModel = "AMD EPYC 9V74"
+
+// renderTimelineCache writes whether Elythia's timeline cache was on (#4453).
+// Results written before it was recorded have no line.
+func renderTimelineCache(b *strings.Builder, on *bool, n sideNames) {
+	if on == nil {
+		return
+	}
+	state := "無効"
+	if *on {
+		state = "有効"
+	}
+	// 両側とも Redis のタイムライン (FTT) は既定で有効で、run.sh はそれを変えない。
+	// Elythia の応答のキャッシュはその上に重ねる別の仕組みで、本家には無い。どちらの
+	// 条件で比べたかを先頭に出す
+	if n.labeled {
+		fmt.Fprintf(b, "- タイムラインのキャッシュ: 両方ともRedisのタイムライン(FTT)が有効(既定)、%sの応答のキャッシュ(`enableTimelineCache`)は%s\n", cell(n.head), state)
+		return
+	}
+	fmt.Fprintf(b, "- タイムラインの応答のキャッシュ(`enableTimelineCache`): %s\n", state)
+}
 
 // renderRunner writes the runner's CPU model first, with a note when it is
 // the model of #3659, and then the other runner fields.

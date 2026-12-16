@@ -2027,3 +2027,43 @@ func TestRun_StartupReport(t *testing.T) {
 	assert.Contains(t, stdout.String(), "起動の時間は0.2秒以上、待機中のCPU (%)は0.5ポイント以上")
 	assert.NotContains(t, stdout.String(), "待機中のCPUは差だけを出して判定しない")
 }
+
+// run.json の timelineCache (#4453) を、report の先頭に出す。記録の無い古い結果には出さない。
+func TestRun_TimelineCacheCondition(t *testing.T) {
+	report := func(t *testing.T, dir, runJSON string) string {
+		t.Helper()
+		writeFile(t, filepath.Join(dir, "run.json"), runJSON)
+		var stdout, stderr bytes.Buffer
+		require.NoError(t, run([]string{"-dir", dir}, &stdout, &stderr))
+		return stdout.String()
+	}
+	runs := func() []fakeRun { return pair(2, func(s Side, r int) fakeRun { return okRun(s, r, 10) }) }
+	labeled := `{"base":{"ref":"misskey/misskey:2026.12.0","commit":"sha256:0123"},"head":{"ref":"develop","commit":"fedcba9876543210"},"scenario":"prod-like-tlcache","rounds":2,"labels":{"base":"本家","head":"Elythia"},"timelineCache":%s}`
+	plain := `{"base":{"ref":"develop","commit":"0123456789abcdef"},"head":{"ref":"pr","commit":"fedcba9876543210"},"scenario":"prod-like","rounds":2%s}`
+
+	md := report(t, writeResults(t, runs()...), fmt.Sprintf(labeled, "true"))
+	assert.Contains(t, md, "- タイムラインのキャッシュ: 両方ともRedisのタイムライン(FTT)が有効(既定)、Elythiaの応答のキャッシュ(`enableTimelineCache`)は有効\n")
+	md = report(t, writeResults(t, runs()...), fmt.Sprintf(labeled, "false"))
+	assert.Contains(t, md, "Elythiaの応答のキャッシュ(`enableTimelineCache`)は無効\n")
+
+	md = report(t, writeResults(t, runs()...), fmt.Sprintf(plain, `,"timelineCache":true`))
+	assert.Contains(t, md, "- タイムラインの応答のキャッシュ(`enableTimelineCache`): 有効\n")
+	md = report(t, writeResults(t, runs()...), fmt.Sprintf(plain, `,"timelineCache":false`))
+	assert.Contains(t, md, "- タイムラインの応答のキャッシュ(`enableTimelineCache`): 無効\n")
+
+	md = report(t, writeResults(t, runs()...), fmt.Sprintf(plain, ""))
+	assert.NotContains(t, md, "enableTimelineCache")
+
+	// report.json にも残す
+	dir := writeResults(t, runs()...)
+	writeFile(t, filepath.Join(dir, "run.json"), fmt.Sprintf(plain, `,"timelineCache":true`))
+	out := filepath.Join(t.TempDir(), "r.json")
+	var stdout, stderr bytes.Buffer
+	require.NoError(t, run([]string{"-dir", dir, "-json", out}, &stdout, &stderr))
+	var got Comparison
+	b, err := os.ReadFile(out)
+	require.NoError(t, err)
+	require.NoError(t, json.Unmarshal(b, &got))
+	require.NotNil(t, got.TimelineCache)
+	assert.True(t, *got.TimelineCache)
+}

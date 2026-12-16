@@ -61,6 +61,14 @@ on:
         options:
           - small
           - medium
+      timeline_cache:
+        description: "off か on (Elythia のタイムラインの応答のキャッシュ enableTimelineCache。FTT は両側とも有効のまま、#4453)"
+        required: true
+        type: choice
+        default: "off"
+        options:
+          - "off"
+          - "on"
   pull_request:
     branches: [develop]
     paths:
@@ -110,6 +118,7 @@ jobs:
           ROUNDS_INPUT: ${{ inputs.rounds }}
           ENDPOINTS_INPUT: ${{ inputs.endpoints }}
           DATA_INPUT: ${{ inputs.data }}
+          TIMELINE_CACHE_INPUT: ${{ inputs.timeline_cache }}
         run: |
           set -euo pipefail
           # $(...) の中でも set -e を効かせる。無いと resolve の中の fetch が失敗しても
@@ -165,6 +174,7 @@ jobs:
             echo "- rounds: $rounds"
             echo "- endpoints: ${ENDPOINTS_INPUT:-core}"
             echo "- data: ${DATA_INPUT:-small}"
+            echo "- timeline cache: ${TIMELINE_CACHE_INPUT:-off}"
             echo
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -179,12 +189,14 @@ jobs:
           # PR と schedule では core だけを流す (extra は手動で選ぶ)
           ENDPOINTS: ${{ inputs.endpoints || 'core' }}
           DATA: ${{ inputs.data || 'small' }}
+          # PR では off (今までの比較と同じ条件にする。on は手動で選ぶ)
+          TIMELINE_CACHE: ${{ inputs.timeline_cache || 'off' }}
           OUT: ${{ runner.temp }}/bench-compare
         run: |
           mkdir -p "$OUT"
           started=$(date +%s)
           status=0
-          tests/bench/ab/run.sh --base "$BASE" --head "$HEAD_SHA" --rounds "$ROUNDS" --scenario "$SCENARIO" --endpoints "$ENDPOINTS" --data "$DATA" --out "$OUT" || status=$?
+          tests/bench/ab/run.sh --base "$BASE" --head "$HEAD_SHA" --rounds "$ROUNDS" --scenario "$SCENARIO" --endpoints "$ENDPOINTS" --data "$DATA" --timeline-cache "$TIMELINE_CACHE" --out "$OUT" || status=$?
           echo "elapsed: $(( $(date +%s) - started ))s (exit $status)" | tee "$OUT/elapsed.txt"
           exit "$status"
 

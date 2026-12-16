@@ -4,8 +4,10 @@
 // Input is a results directory:
 //
 //	run.json                        base / head commits, scenario, rounds, runner,
-//	                                and labels when the sides are different
-//	                                implementations (upstream Misskey, #3654)
+//	                                labels when the sides are different
+//	                                implementations (upstream Misskey, #3654), and
+//	                                timelineCache (Elythia's timeline response
+//	                                cache, #4453)
 //	<run>/meta.json                 side ("base" or "head"), round, completed, reason
 //	<run>/k6-summary.json           k6 --summary-export
 //	<run>/resources.csv             t_ms,container,cpu_usage_usec,memory_peak,heap_inuse,

@@ -74,7 +74,8 @@ services:
       # prod-like は false (利用者ごとの制限を残す)、unlimited は true。seed の間だけは
       # run.sh が true にする (admin/accounts/create は 1 時間に 30 なので 50 人を作れない)
       MK_DISABLEENDPOINTRATELIMITS: "${BENCH_DISABLE_ENDPOINT_RATE_LIMITS:-false}"
-      MK_ENABLETIMELINECACHE: "false"
+      # run.sh --timeline-cache が決める (既定は off、#4453)
+      MK_ENABLETIMELINECACHE: "${BENCH_TIMELINE_CACHE:-false}"
       # sampler が Go のヒープを /debug/pprof/heap から読む
       MK_ENABLEPPROF: "true"
     depends_on:
