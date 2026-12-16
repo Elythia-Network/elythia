@@ -37,7 +37,13 @@ type Comparison struct {
 	Endpoints     []EndpointCompare `json:"endpoints"`
 	Resources     []ResourceCompare `json:"resources"`
 	// Startup compares how the app started and idled before the load (#4452).
-	Startup          []Measure       `json:"startup"`
+	Startup []Measure `json:"startup"`
+	// Drain compares how long the deliveries took to drain after the load
+	// (--endpoints mixed, #4455). Empty when no run measured it.
+	Drain []Measure `json:"drain,omitempty"`
+	// DrainNotes names the runs whose drain time could not be compared: the
+	// deliveries did not all arrive, or the receiver was throttled (#4455).
+	DrainNotes       []string        `json:"drainNotes,omitempty"`
 	Delivery         []DeliveryRound `json:"delivery,omitempty"`
 	DeliveryMeasures []Measure       `json:"deliveryMeasures,omitempty"`
 }
@@ -211,7 +217,60 @@ func compare(rs *RunSet) *Comparison {
 	c.Endpoints = compareEndpoints(base, head)
 	c.Resources = compareResources(base, head, rs.Labels != nil)
 	c.Startup = compareStartup(base, head, rs.Labels != nil)
+	c.Drain = compareDrain(c, base, head)
 	return c
+}
+
+// compareDrain compares the drain time of the deliveries (#4455). Either every
+// completed run measured it or none did; a run whose deliveries did not all
+// arrive makes the measure incomparable rather than fast.
+func compareDrain(c *Comparison, base, head []*Run) []Measure {
+	all := append(append([]*Run{}, base...), head...)
+	with := 0
+	for _, r := range all {
+		if r.Drain != nil {
+			with++
+		}
+	}
+	if with == 0 {
+		return nil
+	}
+	if with != len(all) {
+		c.problem("drain.json is in %d of %d completed runs", with, len(all))
+		return nil
+	}
+	pick := func(runs []*Run) ([]float64, bool) {
+		vs := make([]float64, 0, len(runs))
+		ok := true
+		for _, r := range runs {
+			d := r.Drain
+			// 届ききらなかった回を 0 秒や上限の秒数として数えると、どちらにも誤る
+			if d.DrainSeconds == nil {
+				c.DrainNotes = append(c.DrainNotes, fmt.Sprintf("%s round %d: %d of %d deliveries arrived before the wait timed out", r.Meta.Side, r.Meta.Round, d.Received, d.Expected))
+				ok = false
+				continue
+			}
+			// 受け口が CPU の上限で止められていれば、測ったのは受け口の速さ。線は k6 と同じ
+			// (maxK6ThrottledPercent)。区切りが 1 つでも止められたら、とすると、受け口と関係の
+			// 無い揺れでも毎回比べられなくなる
+			if d.ReceiverPeriods != nil && d.ReceiverThrottled != nil {
+				if p := percent(*d.ReceiverThrottled, *d.ReceiverPeriods); p > maxK6ThrottledPercent {
+					c.DrainNotes = append(c.DrainNotes, fmt.Sprintf("%s round %d: the receiver was throttled in %.1f%% of its CPU periods (%d of %d)", r.Meta.Side, r.Meta.Round, p, *d.ReceiverThrottled, *d.ReceiverPeriods))
+					ok = false
+				}
+			}
+			vs = append(vs, *d.DrainSeconds)
+		}
+		return vs, ok
+	}
+	b, bok := pick(base)
+	h, hok := pick(head)
+	m := newMeasure("delivery_drain_seconds", true, b, h)
+	if !bok || !hok {
+		// 値のある回は表に出し、判定だけしない
+		m.Verdict, m.Better = VerdictIncomparable, nil
+	}
+	return []Measure{m}
 }
 
 // compareStartup compares the ready time and the idle CPU and memory of the
@@ -696,8 +755,10 @@ func compareResources(base, head []*Run, crossImpl bool) []ResourceCompare {
 			ms := newMeasure(m.name, true, b, h)
 			if len(b) != len(base) || len(h) != len(head) {
 				ms.Verdict, ms.Better = VerdictIncomparable, nil
-			} else if name == k6Container {
-				// k6 は負荷をかける側で、その CPU やメモリはサーバーの良し悪しではない。応答の
+			} else if name == k6Container || name == receiverContainer {
+				// k6 は負荷をかける側、受け口 (blackhole、#4455) は配送を受ける側で、どちらも
+				// その CPU やメモリはサーバーの良し悪しではない (受け口の差は、送る側の接続の
+				// 使い方の違いで出る)。k6 については、応答の
 				// 形 (gzip の有無など) で k6 が読む手間も変わるので、差は出すが判定しない
 				ms.Verdict, ms.Better = VerdictReference, nil
 			}
@@ -728,7 +789,10 @@ var minAbsDifference = map[string]float64{
 	// 何もしていないときの CPU は小さく、割合だけで切ると小さな揺れが差になる
 	"idle_cpu_percent": 0.5,
 	"idle_memory_mib":  8,
-	"idle_anon_mib":    8,
+	// 配送が捌けるまでの時間は受け口が記録した時刻で測るが、配送はまとまって届くので、
+	// 最後の 1 件の時刻は回ごとにまとまりの間隔ほど揺れる (smoke で本家 1.2〜2.0 秒)
+	"delivery_drain_seconds": 0.5,
+	"idle_anon_mib":          8,
 }
 
 // referenceOnly lists the measures that are shown with their difference but

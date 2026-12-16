@@ -16,6 +16,12 @@ redis:
 
 id: aidx
 
+# --endpoints mixed (#4455) の配送の宛先 (blackhole) へ届かせる。elythia.yml と同じ
+allowedPrivateNetworks:
+  - 172.16.0.0/12
+  - 192.168.0.0/16
+  - 10.0.0.0/8
+
 # 負荷は k6 の 1 つの IP から来るので、IP の制限だけ外す (Elythia の
 # MK_ENABLEIPRATELIMIT=false と同じ)。利用者ごとの制限は、seed が基本ロールの
 # rateLimitFactor で決める (run.sh)

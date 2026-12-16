@@ -59,6 +59,8 @@ type fakeRun struct {
 	polls int
 	// startup replaces startup.json when set; "-" leaves it out.
 	startup string
+	// drain is written as drain.json when set (#4455).
+	drain string
 }
 
 func okRun(side Side, round int, p95 float64) fakeRun {
@@ -185,6 +187,9 @@ func writeResultsRounds(t *testing.T, rounds int, runs ...fakeRun) string {
 		}
 		if startup != "-" {
 			writeFile(t, filepath.Join(rd, "startup.json"), startup)
+		}
+		if r.drain != "" {
+			writeFile(t, filepath.Join(rd, "drain.json"), r.drain)
 		}
 	}
 	return dir
@@ -2066,4 +2071,179 @@ func TestRun_TimelineCacheCondition(t *testing.T) {
 	require.NoError(t, json.Unmarshal(b, &got))
 	require.NotNil(t, got.TimelineCache)
 	assert.True(t, *got.TimelineCache)
+}
+
+// drainJSON is drain.json with the given drain seconds; "null" when the
+// deliveries did not all arrive.
+func drainJSON(seconds string) string {
+	return `{"expected": 3000, "received": 3000, "drainSeconds": ` + seconds + `}`
+}
+
+// 負荷の後に配送が捌けるまでの時間を、各側のラウンドで比べる (#4455)。
+func TestCompare_Drain(t *testing.T) {
+	withDrain := func(base, head string) func(Side, int) fakeRun {
+		return func(s Side, r int) fakeRun {
+			run := okRun(s, r, 10)
+			run.drain = drainJSON(base)
+			if s == SideHead {
+				run.drain = drainJSON(head)
+			}
+			return run
+		}
+	}
+	c := compareDir(t, writeResults(t, pair(2, withDrain("4.0", "0.5"))...))
+	require.True(t, c.Valid, c.Problems)
+	m := measure(t, c.Drain, "delivery_drain_seconds")
+	assert.Equal(t, VerdictDifferent, m.Verdict)
+	require.NotNil(t, m.Better)
+	assert.True(t, *m.Better)
+	assert.InDelta(t, 4.0, m.Base.Median, 1e-9)
+
+	// 0.5 秒に届かない差は、幅が分かれていても差にしない
+	assert.Equal(t, VerdictSame, measure(t, compareDir(t, writeResults(t, pair(2, withDrain("1.0", "0.6"))...)).Drain, "delivery_drain_seconds").Verdict)
+
+	// 届ききらなかった回があれば、速いとも遅いとも言わない
+	c = compareDir(t, writeResults(t, pair(2, func(s Side, r int) fakeRun {
+		run := withDrain("4.0", "0.5")(s, r)
+		if s == SideBase && r == 2 {
+			run.drain = `{"expected": 3000, "received": 2990, "drainSeconds": null}`
+		}
+		return run
+	})...))
+	m = measure(t, c.Drain, "delivery_drain_seconds")
+	assert.Equal(t, VerdictIncomparable, m.Verdict)
+	assert.Nil(t, m.Better)
+	assert.Equal(t, []string{"base round 2: 2990 of 3000 deliveries arrived before the wait timed out"}, c.DrainNotes)
+
+	// 受け口が CPU の上限で止められた回があれば、受け口の速さを測ったことになるので比べない
+	c = compareDir(t, writeResults(t, pair(2, func(s Side, r int) fakeRun {
+		run := withDrain("4.0", "0.5")(s, r)
+		if s == SideHead && r == 1 {
+			run.drain = `{"expected": 3000, "received": 3000, "drainSeconds": 0.5, "receiverPeriods": 400, "receiverThrottled": 9}`
+		}
+		if s == SideBase && r == 1 {
+			// 2% ちょうどは許す
+			run.drain = `{"expected": 3000, "received": 3000, "drainSeconds": 4.0, "receiverPeriods": 400, "receiverThrottled": 8}`
+		}
+		return run
+	})...))
+	m = measure(t, c.Drain, "delivery_drain_seconds")
+	assert.Equal(t, VerdictIncomparable, m.Verdict)
+	assert.Equal(t, []string{"head round 1: the receiver was throttled in 2.2% of its CPU periods (9 of 400)"}, c.DrainNotes)
+
+	// 区切りの数が無い (cpu controller が無い) 回は、止められたかを見られないので判定は続ける
+	c = compareDir(t, writeResults(t, pair(2, func(s Side, r int) fakeRun {
+		run := withDrain("4.0", "0.5")(s, r)
+		if s == SideHead && r == 1 {
+			run.drain = `{"expected": 3000, "received": 3000, "drainSeconds": 0.5, "receiverPeriods": null, "receiverThrottled": null}`
+		}
+		return run
+	})...))
+	assert.Equal(t, VerdictDifferent, measure(t, c.Drain, "delivery_drain_seconds").Verdict)
+	assert.Empty(t, c.DrainNotes)
+
+	// 測っていない組では何も出さない
+	c = compareDir(t, writeResults(t, pair(2, func(s Side, r int) fakeRun { return okRun(s, r, 10) })...))
+	assert.Empty(t, c.Drain)
+
+	// 一部の回にしか無ければ、比較全体を止める
+	c = compareDir(t, writeResults(t, pair(2, func(s Side, r int) fakeRun {
+		run := withDrain("1", "1")(s, r)
+		if s == SideHead && r == 1 {
+			run.drain = ""
+		}
+		return run
+	})...))
+	assert.False(t, c.Valid)
+	assert.Contains(t, strings.Join(c.Problems, "\n"), "drain.json is in 3 of 4 completed runs")
+}
+
+// drain.json が読めないか、数が計測になっていなければ読めない入力にする (#4455)。
+func TestLoad_DrainInvalid(t *testing.T) {
+	for name, tc := range map[string]struct{ drain, want string }{
+		"not json":          {`{`, "drain.json: unexpected end"},
+		"zero expected":     {`{"expected": 0, "received": 0, "drainSeconds": 1}`, "want expected above 0"},
+		"negative seconds":  {`{"expected": 1, "received": 1, "drainSeconds": -1}`, "want expected above 0"},
+		"negative count":    {`{"expected": 1, "received": -1, "drainSeconds": 1}`, "want expected above 0"},
+		"negative throttle": {`{"expected": 1, "received": 1, "drainSeconds": 1, "receiverThrottled": -1}`, "want expected above 0"},
+		"negative periods":  {`{"expected": 1, "received": 1, "drainSeconds": 1, "receiverPeriods": -1}`, "want expected above 0"},
+		"drained short":     {`{"expected": 10, "received": 9, "drainSeconds": 1}`, "drained with received 9 below expected 10"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := writeResults(t, pair(2, func(s Side, r int) fakeRun {
+				run := okRun(s, r, 10)
+				run.drain = drainJSON("1")
+				if s == SideHead && r == 2 {
+					run.drain = tc.drain
+				}
+				return run
+			})...)
+			_, err := loadRunSet(dir)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+}
+
+// report に「配送が捌けるまで」の表を出す。測っていない組では出さない (#4455)。
+func TestRun_DrainReport(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	require.NoError(t, run([]string{"-dir", writeLabeledResults(t, pair(2, func(s Side, r int) fakeRun {
+		run := okRun(s, r, 10)
+		run.drain = drainJSON("4.25")
+		if s == SideHead {
+			run.drain = drainJSON("0.4")
+		}
+		return run
+	})...)}, &stdout, &stderr))
+	assert.Contains(t, stdout.String(), "## 配送が捌けるまで")
+	assert.Contains(t, stdout.String(), "| 配送が捌けるまで (秒) | 4.25 [4.25, 4.25] | 0.40 [0.40, 0.40] | -90.6% | 差あり (Elythiaが良い) |")
+	assert.NotContains(t, stdout.String(), "比較不能の理由:\n\n- base round")
+
+	// 比べられなかった回の理由を、表の下に出す
+	stdout.Reset()
+	require.NoError(t, run([]string{"-dir", writeLabeledResults(t, pair(2, func(s Side, r int) fakeRun {
+		run := okRun(s, r, 10)
+		run.drain = drainJSON("1")
+		if s == SideBase && r == 1 {
+			run.drain = `{"expected": 3000, "received": 12, "drainSeconds": null}`
+		}
+		return run
+	})...)}, &stdout, &stderr))
+	assert.Contains(t, stdout.String(), "比較不能の理由:\n\n- base round 1: 12 of 3000 deliveries arrived before the wait timed out\n")
+
+	stdout.Reset()
+	require.NoError(t, run([]string{"-dir", writeResults(t, pair(2, func(s Side, r int) fakeRun { return okRun(s, r, 10) })...)}, &stdout, &stderr))
+	assert.NotContains(t, stdout.String(), "## 配送が捌けるまで")
+}
+
+// 受け口 (blackhole) の資源は、k6 と同じく差だけを出して判定しない (#4455)。
+func TestCompare_ReceiverResourcesAreReference(t *testing.T) {
+	c := compareDir(t, writeResults(t, pair(2, func(s Side, r int) fakeRun {
+		run := okRun(s, r, 10)
+		cpu := 1
+		if s == SideHead {
+			cpu = 5
+		}
+		run.resources = strings.Join([]string{
+			resHeader,
+			"0,app,0,104857600,104857600,0,0,0",
+			"0,blackhole,0,10485760,,0,0,0",
+			"0,k6,0,10485760,,0,0,0",
+			"10000,app,5000000,104857600,104857600,100,0,0",
+			fmt.Sprintf("10000,blackhole,%d,10485760,,0,0,0", cpu*1000000),
+			"10000,k6,1000000,10485760,,100,0,0",
+		}, "\n") + "\n"
+		return run
+	})...))
+	for _, rc := range c.Resources {
+		if rc.Container != receiverContainer {
+			continue
+		}
+		cpu := measure(t, rc.Measures, "cpu_seconds")
+		assert.Equal(t, VerdictReference, cpu.Verdict, "1 second against 5 seconds is not judged")
+		assert.Nil(t, cpu.Better)
+		return
+	}
+	t.Fatal("no blackhole row in the resources")
 }

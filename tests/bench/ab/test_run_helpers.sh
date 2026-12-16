@@ -26,6 +26,8 @@ case "$*" in
     echo $((n + 1)) > "$BENCH_HELPER_TEST_PS_COUNT"
     if [ "$n" -ge "${BENCH_HELPER_TEST_PS_EMPTY:-0}" ]; then printf '%b' "${BENCH_HELPER_TEST_IDS:-}"; fi ;;
   "port abc 3000/tcp") printf '%b' "${BENCH_HELPER_TEST_PORTS:-}" ;;
+  *"exec -T postgres psql -U misskey -d misskey -qAt -c SELECT count(*) FROM note WHERE text LIKE 'bench mixed %'")
+    printf '%s\n' "${BENCH_HELPER_TEST_NOTES:-}" ;;
 esac
 exit "${BENCH_HELPER_TEST_DOCKER_EXIT:-0}"
 DOCKER
@@ -109,6 +111,24 @@ EXPECTED
 # 起動の時間と、何もしていないときの資源 (#4452)
 cat > "$tmp/curl" <<'CURL'
 #!/usr/bin/env bash
+# 受け口 (blackhole、#4455) の口。数はファイルから返し、ファイルが無ければ読めなかったことにする
+url="${!#}"
+case $url in
+  */stats)
+    [ -f "${BENCH_HELPER_TEST_HITS:-/nonexistent}" ] || exit 7
+    if [ -n "${BENCH_HELPER_TEST_STATS_BODY:-}" ]; then printf '%s' "$BENCH_HELPER_TEST_STATS_BODY"; exit 0; fi
+    printf '{"hits":%s}' "$(cat "$BENCH_HELPER_TEST_HITS")"
+    exit 0 ;;
+  */nth\?n=*)
+    printf '%s\n' "$url" > "$BENCH_HELPER_TEST_HITS.nth-url"
+    printf '%s' "${BENCH_HELPER_TEST_NTH_BODY:-}"
+    exit 0 ;;
+  */reset)
+    # POST で呼ばれたときだけ。BENCH_HELPER_TEST_RESET_BROKEN のときは、成功を返すが 0 に戻らない
+    [[ " $* " == *" -X POST "* ]] || exit 22
+    [ -n "${BENCH_HELPER_TEST_RESET_BROKEN:-}" ] || echo 0 > "$BENCH_HELPER_TEST_HITS"
+    exit 0 ;;
+esac
 # BENCH_HELPER_TEST_CURL_FAILS 回だけ失敗してから成功する。失敗するときは 0.2 秒かける
 # (偽の sleep は待たないので、1 回目の確認から応答までの時間をここで作る)
 n=$(cat "$BENCH_HELPER_TEST_CURL_COUNT" 2>/dev/null || echo 0)
@@ -124,6 +144,10 @@ cat > "$tmp/sleep" <<'SLEEP'
 # 待っている間に app が CPU を使ったことにする
 if [ -n "${BENCH_HELPER_TEST_CGROUP:-}" ]; then
   printf 'usage_usec 1250000\nuser_usec 1\n' > "$BENCH_HELPER_TEST_CGROUP/cpu.stat"
+fi
+# 待つたびに受け口の数を 1 増やす (配送が届き続けている)
+if [ -n "${BENCH_HELPER_TEST_HITS_GROW:-}" ]; then
+  echo $(($(cat "$BENCH_HELPER_TEST_HITS") + 1)) > "$BENCH_HELPER_TEST_HITS"
 fi
 SLEEP
 chmod +x "$tmp/curl" "$tmp/sleep"
@@ -270,6 +294,81 @@ unset BENCH_HELPER_TEST_CGROUP
 grep -Fqx '      MK_ENABLETIMELINECACHE: "${BENCH_TIMELINE_CACHE:-false}"' "$here/compose.yml"
 grep -Fqx '  off) export BENCH_TIMELINE_CACHE=false ;;' "$here/run.sh"
 grep -Fqx '  on) export BENCH_TIMELINE_CACHE=true ;;' "$here/run.sh"
+# 受け口の数を読み、ウォームアップの配送が止まるのを待ち、計測の配送が届ききるまでを測る (#4455)
+export BENCH_HELPER_TEST_HITS="$tmp/hits"
+echo 7 > "$BENCH_HELPER_TEST_HITS"
+[[ "$(bench_blackhole_hits http://127.0.0.1:9)" == 7 ]]
+# 数が止まっていれば、0 に戻して抜ける
+bench_settle_deliveries 1 10 http://127.0.0.1:9
+[[ "$(cat "$BENCH_HELPER_TEST_HITS")" == 0 ]]
+# 0 に戻す操作が効かなければ、3 で失敗する (前の配送が計測の数に混ざる)
+echo 7 > "$BENCH_HELPER_TEST_HITS"
+status=0
+BENCH_HELPER_TEST_RESET_BROKEN=1 bench_settle_deliveries 1 10 http://127.0.0.1:9 || status=$?
+[[ "$status" -eq 3 ]]
+# 1 件も届いていなければ、2 で失敗する (連合の設定の誤りなどで配送が起きていない)
+echo 0 > "$BENCH_HELPER_TEST_HITS"
+status=0
+bench_settle_deliveries 1 10 http://127.0.0.1:9 || status=$?
+[[ "$status" -eq 2 ]]
+# N 件目が届いた時刻を受け口から読む。形の違う応答は失敗にする
+[[ "$(BENCH_HELPER_TEST_NTH_BODY='{"at":1900000004000000000}' bench_blackhole_nth 5 http://127.0.0.1:9)" == 1900000004000000000 ]]
+[[ "$(cat "$BENCH_HELPER_TEST_HITS.nth-url")" == 'http://127.0.0.1:9/nth?n=5' ]]
+if BENCH_HELPER_TEST_NTH_BODY='404 page not found' bench_blackhole_nth 5 http://127.0.0.1:9 >/dev/null; then
+  echo "a missing arrival time was accepted" >&2
+  exit 1
+fi
+# 形の違う応答は、数として読まない
+if BENCH_HELPER_TEST_STATS_BODY='{"other":1}' bench_blackhole_hits http://127.0.0.1:9 >/dev/null; then
+  echo "a stats body without hits was read as a count" >&2
+  exit 1
+fi
+# 届き続けている間は 0 に戻さず、上限で 1 で失敗する
+echo 7 > "$BENCH_HELPER_TEST_HITS"
+status=0
+BENCH_HELPER_TEST_HITS_GROW=1 bench_settle_deliveries 1 2 http://127.0.0.1:9 || status=$?
+[[ "$status" -eq 1 ]]
+[[ "$(cat "$BENCH_HELPER_TEST_HITS")" != 0 ]]
+# 期待した数に届いたら、負荷の終わりからの秒数と数を出す
+echo 3000 > "$BENCH_HELPER_TEST_HITS"
+start=$(( $(date +%s%N) - 1500000000 ))
+read -r drain_s drain_hits <<< "$(bench_wait_deliveries 3000 10 "$start" http://127.0.0.1:9)"
+[[ "$drain_hits" == 3000 ]]
+awk -v s="$drain_s" 'BEGIN { exit !(s >= 1.5 && s < 10) }'
+# 届くまで待つ (待つたびに 1 件ずつ届く)
+echo 2995 > "$BENCH_HELPER_TEST_HITS"
+read -r drain_s drain_hits <<< "$(BENCH_HELPER_TEST_HITS_GROW=1 bench_wait_deliveries 3000 10 "$(date +%s%N)" http://127.0.0.1:9)"
+[[ "$drain_hits" == 3000 ]] && [[ "$drain_s" != - ]]
+# 上限までに届ききらなければ、秒数の代わりに - を出す
+echo 10 > "$BENCH_HELPER_TEST_HITS"
+[[ "$(bench_wait_deliveries 3000 1 "$(( $(date +%s%N) - 2000000000 ))" http://127.0.0.1:9)" == "- 10" ]]
+# 数が読めなければ失敗する
+rm -f "$BENCH_HELPER_TEST_HITS"
+if bench_wait_deliveries 3000 1 "$(date +%s%N)" http://127.0.0.1:9 >/dev/null; then
+  echo "an unreadable delivery count was accepted" >&2
+  exit 1
+fi
+unset BENCH_HELPER_TEST_HITS
+# mixed の投稿は DB で数える。数でない応答は失敗にする
+[[ "$(BENCH_HELPER_TEST_NOTES=42 bench_count_mixed_notes docker compose -p p)" == 42 ]]
+if BENCH_HELPER_TEST_NOTES='ERROR' bench_count_mixed_notes docker compose -p p >/dev/null; then
+  echo "a non-numeric note count was accepted" >&2
+  exit 1
+fi
+# drain.json の組み立て。最後の配送の時刻から区間の終わりを引き、区間の中なら 0 (#4455)
+printf '{"metrics":{"bench_window_end_ms{endpoint:mixed-notes-create}":{"value":1900000000000}}}' > "$tmp/summary.json"
+[[ "$(bench_drain_json "$tmp/summary.json" 300 300 1900000001500000000 "100 5" "160 7")" == '{"expected": 300, "received": 300, "drainSeconds": 1.5, "receiverPeriods": 60, "receiverThrottled": 2}' ]]
+[[ "$(bench_drain_json "$tmp/summary.json" 300 300 1899999999000000000 "" "")" == '{"expected": 300, "received": 300, "drainSeconds": 0.0, "receiverPeriods": null, "receiverThrottled": null}' ]]
+[[ "$(bench_drain_json "$tmp/summary.json" 300 120 - "100 5" "160 7")" == '{"expected": 300, "received": 120, "drainSeconds": null, "receiverPeriods": 60, "receiverThrottled": 2}' ]]
+# 区間の終わりが summary に無ければ失敗する
+printf '{"metrics":{}}' > "$tmp/summary.json"
+if bench_drain_json "$tmp/summary.json" 300 300 1 "" "" >/dev/null 2>&1; then
+  echo "a summary without the window end was accepted" >&2
+  exit 1
+fi
+grep -Fqx '  mixed) export BENCH_SEED_REACTIONS_PER_USER=0 BENCH_SEED_HEAVY=0 ;;' "$here/run.sh"
+grep -Fqx 'if [ "$endpoints" = mixed ]; then services+=(blackhole); fi' "$here/run.sh"
+
 # --endpoints heavy の準備を seed に渡す配線 (#4454)。compose.yml の行と、run.sh が値を
 # 決める case を名指しで見る
 grep -Fqx '      SEED_HEAVY: "${BENCH_SEED_HEAVY:-0}"' "$here/compose.yml"

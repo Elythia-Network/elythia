@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # base と head の 2 つの commit を、同じスタックで交互に流して比べる (#3544)。
 #
-#   run.sh --base <ref> --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra|heavy] [--data small|medium] [--timeline-cache off|on] [--out DIR] [--smoke] [--delivery] [--delivery-notes N] [--delivery-followers N] [--project-name NAME]
-#   run.sh --upstream <version> --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra|heavy] [--data small|medium] [--timeline-cache off|on] [--out DIR] [--smoke] [--project-name NAME]
+#   run.sh --base <ref> --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra|heavy|mixed] [--data small|medium] [--timeline-cache off|on] [--out DIR] [--smoke] [--delivery] [--delivery-notes N] [--delivery-followers N] [--project-name NAME]
+#   run.sh --upstream <version> --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra|heavy|mixed] [--data small|medium] [--timeline-cache off|on] [--out DIR] [--smoke] [--project-name NAME]
 #
 # --upstream は base を本家 Misskey の公式 image (misskey/misskey:<版>) にする (#3654)。
 # 本家の側の回は compose.upstream.yml を重ね、app だけを本家に替える。seed・k6 の
@@ -15,8 +15,11 @@
 # (#4014)。extra の回だけ、seed が利用者ごとにリアクションを付けて通知を溜める。heavy は
 # 写真のアップロード・カスタム絵文字のリアクション・ノートの検索・ハッシュタグのタイム
 # ラインの 4 つ (#4454) で、その回だけ seed が絵文字・ハッシュタグ・検索の方針・写真を
-# 用意する (--data small のときだけ)。core の seed のデータは変えない (週 1 回の比較の
-# 条件を変えないため)。
+# 用意する (--data small のときだけ)。mixed は読み取りと投稿の 4 つを同じ区間に同時に
+# 流し (#4455)、seed の後に run.sh が利用者ごとに blackhole のリモートのフォロワーを付けて、
+# 投稿が配送のジョブを生むようにする。負荷の後に、配送が受け口に届ききるまでの時間を
+# drain.json に残す (--data small のときだけ)。core の seed のデータは変えない (週 1 回の
+# 比較の条件を変えないため)。
 #
 # --data は DB と Redis に入れておくデータを選ぶ (#4016)。small (既定) は今までの seed
 # (API で 50 人 × 50 ノート)、medium は中規模のサーバーを想定したデータ (3,000 人、
@@ -54,7 +57,7 @@ set -Eeuo pipefail
 trap 'exit 1' ERR
 
 usage() {
-  echo "usage: $0 (--base <ref> | --upstream <version>) --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra|heavy] [--data small|medium] [--timeline-cache off|on] [--out DIR] [--smoke] [--delivery] [--delivery-notes N] [--delivery-followers N] [--project-name NAME]" >&2
+  echo "usage: $0 (--base <ref> | --upstream <version>) --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra|heavy|mixed] [--data small|medium] [--timeline-cache off|on] [--out DIR] [--smoke] [--delivery] [--delivery-notes N] [--delivery-followers N] [--project-name NAME]" >&2
   exit 1
 }
 
@@ -111,11 +114,18 @@ case $endpoints in
   extra) export BENCH_SEED_REACTIONS_PER_USER=10 BENCH_SEED_HEAVY=0 ;;
   # 絵文字・ハッシュタグ・検索の方針・写真を seed が用意する (#4454)
   heavy) export BENCH_SEED_REACTIONS_PER_USER=0 BENCH_SEED_HEAVY=1 ;;
+  # 配送の受け口 (blackhole) とリモートのフォロワーは、seed の後に run.sh が用意する (#4455)
+  mixed) export BENCH_SEED_REACTIONS_PER_USER=0 BENCH_SEED_HEAVY=0 ;;
   *) usage ;;
 esac
 case $data in small | medium) ;; *) usage ;; esac
 # heavy の準備は API で流す seed (small) にしかない。medium のデータは gen.py が作る
 if [ "$endpoints" = heavy ] && [ "$data" != small ]; then echo "run.sh: --endpoints heavy needs --data small" >&2; exit 1; fi
+# リモートのフォロワーは seed の利用者 (bench で始まる名前) に付ける
+if [ "$endpoints" = mixed ] && [ "$data" != small ]; then echo "run.sh: --endpoints mixed needs --data small" >&2; exit 1; fi
+# mixed で、ローカルの利用者 1 人あたりのリモートのフォロワーの数。投稿 1 件が、この数の
+# 配送のジョブを生む (k6/lib/config.js の率と合わせて、配送は毎秒 100 件)
+remote_followers=10
 # compose.yml が app の MK_ENABLETIMELINECACHE に渡す。外で export されていても、ここで決める
 case $timeline_cache in
   off) export BENCH_TIMELINE_CACHE=false ;;
@@ -238,6 +248,7 @@ else
 fi
 "${compose[@]}" --profile tools build -q seed
 "${compose[@]}" --profile tools pull -q k6 postgres redis web
+if [ "$endpoints" = mixed ]; then "${compose[@]}" build -q blackhole; fi
 
 # medium のデータは 1 回だけ作り、すべての回で同じものを流し込む。ローカルの利用者の
 # 鍵は 1 つを全員で共有する (秘密鍵をリポジトリに置かないよう、ここで作る)
@@ -281,6 +292,7 @@ PY
 # 失敗しても止めずに meta.json に理由を残し、次の回へ進む。benchcompare が
 # 「比較できない」として理由ごと報告する
 services=(app postgres redis web)
+if [ "$endpoints" = mixed ]; then services+=(blackhole); fi
 
 # 止まったコンテナも含めて引く。落ちたまま止まっていると ps -q は空を返す
 started_at() {
@@ -311,6 +323,15 @@ measure() {
   if [ "$data" = small ]; then
     # SEED_STRICT により、作れなかったものがあれば seed は非 0 で終わる
     "${compose[@]}" --profile tools run --rm seed > "$dir/seed.log" 2>&1 || { echo "seed failed"; return 1; }
+    if [ "$endpoints" = mixed ]; then
+      # seed の利用者に、blackhole のリモートのフォロワーを付ける (#4455)。この後で app を
+      # 起動し直すので、app のキャッシュとずれない
+      local follows
+      follows=$("${compose[@]}" exec -T postgres psql -U misskey -d misskey -v ON_ERROR_STOP=1 -v followers="$remote_followers" -qAt \
+        < "$here/remote_followers.sql" 2>> "$dir/seed.log" | tail -n 1) || follows=''
+      [ "$follows" = "$((remote_followers * ${BENCH_SEED_USERS:-50}))" ] \
+        || { echo "remote followers were not added (got '$follows')"; return 1; }
+    fi
   else
     # app が migration を流し終えた (healthy になった) ところで止め、裏で行を入れる。
     # 動いている app の後ろで入れると、app のキャッシュとずれる
@@ -371,6 +392,28 @@ measure() {
 
   "${compose[@]}" --profile tools run --rm -e SHORT=1 -e WARMUP=1 -e ENDPOINT_SET="$endpoints" k6 run -q --no-summary /scripts/ab/scenarios.js > "$dir/warmup.log" 2>&1 \
     || { echo "warmup failed"; return 1; }
+  # ウォームアップの投稿の配送が捌けてから、受け口の数を 0 に戻し、そこまでの投稿の数を
+  # 控える (#4455)
+  local mixed_notes_before=0
+  local receiver_cpu_before='' blackhole_url=''
+  if [ "$endpoints" = mixed ]; then
+    # port はコンテナを起動するたびに変わるので、ここで引く
+    blackhole_url="http://$("${compose[@]}" port blackhole 80)" || { echo "blackhole port not published"; return 1; }
+    local settle=0
+    bench_settle_deliveries 5 300 "$blackhole_url" || settle=$?
+    case $settle in
+      0) ;;
+      2) echo "the warmup made no deliveries (check federation and allowedPrivateNetworks)"; return 1 ;;
+      3) echo "the delivery count was not reset"; return 1 ;;
+      *) echo "warmup deliveries did not settle"; return 1 ;;
+    esac
+    mixed_notes_before=$(bench_count_mixed_notes "${compose[@]}") || { echo "could not count the warmup notes"; return 1; }
+    # 受け口が CPU の上限で止められると、配送が捌けるまでの時間が受け口の速さになる。
+    # sampler は k6 の終わりで止めるので、捌けるまで待つ間の分を前後の差で別に取る
+    local receiver_cg
+    receiver_cg=$(bench_cgroup_dir "$("${compose[@]}" ps -q blackhole)") || { echo "could not find the blackhole cgroup"; return 1; }
+    receiver_cpu_before=$(awk '$1 == "nr_periods" { p = $2 } $1 == "nr_throttled" { n = $2 } END { if (p != "" && n != "") print p, n }' "$receiver_cg/cpu.stat")
+  fi
 
   local before after port heap_url ids=() s id k6_id
   before=$(started_at)
@@ -403,6 +446,8 @@ measure() {
   local sampler=$!
   local k6_status
   k6_status=$(docker wait "$k6_container") || k6_status=wait-failed
+  local k6_end_ns
+  k6_end_ns=$(date +%s%N)
   docker logs "$k6_container" > "$dir/k6.log" 2>&1 || true
   docker rm -f "$k6_container" >/dev/null 2>&1 || true
   kill -TERM "$sampler"
@@ -415,6 +460,33 @@ measure() {
   [ "$sampler_status" -eq 0 ] || { echo "sampler failed"; return 1; }
   # sampler は CPU 時間の逆行で再起動を検出するが、1 秒の間に落ちて戻ると見えない
   [ "$before" = "$after" ] || { echo "a container stopped or restarted during the run"; return 1; }
+  # 負荷が終わってから、計測の投稿の配送がすべて受け口に届くまでの時間 (#4455)。期待する
+  # 数は、計測の区間に DB にできた投稿の数 × フォロワーの数 (ウォームアップの分は受け口の
+  # 数を 0 に戻してある)。待つ間に遅れて投稿ができることがあるので、届いたら数え直し、
+  # 増えていれば待ち続ける
+  if [ "$endpoints" = mixed ]; then
+    local created expected drained recount settled=false
+    created=$(bench_count_mixed_notes "${compose[@]}") || { echo "could not count the created notes"; return 1; }
+    for _ in 1 2 3 4 5; do
+      expected=$(((created - mixed_notes_before) * remote_followers))
+      [ "$expected" -gt 0 ] || { echo "no mixed notes were created during the load"; return 1; }
+      drained=$(bench_wait_deliveries "$expected" 300 "$k6_end_ns" "$blackhole_url") || { echo "could not read the delivery count"; return 1; }
+      recount=$(bench_count_mixed_notes "${compose[@]}") || { echo "could not count the created notes"; return 1; }
+      if [ "$recount" = "$created" ]; then settled=true; break; fi
+      created=$recount
+    done
+    [ "$settled" = true ] || { echo "notes kept being created after the load"; return 1; }
+    local received=${drained#* } arrived=-
+    [ "$received" -gt 0 ] || { echo "no deliveries arrived during the load"; return 1; }
+    # 届ききったときは、受け口が記録した最後の 1 件の時刻を取る (外から読む手間を含めない)
+    if [ "${drained%% *}" != - ]; then
+      arrived=$(bench_blackhole_nth "$expected" "$blackhole_url") || { echo "could not read when the last delivery arrived"; return 1; }
+    fi
+    local receiver_cpu_after
+    receiver_cpu_after=$(awk '$1 == "nr_periods" { p = $2 } $1 == "nr_throttled" { n = $2 } END { if (p != "" && n != "") print p, n }' "$receiver_cg/cpu.stat")
+    bench_drain_json "$dir/k6-summary.json" "$expected" "$received" "$arrived" "$receiver_cpu_before" "$receiver_cpu_after" > "$dir/drain.json" \
+      || { echo "could not write drain.json"; return 1; }
+  fi
   # アクセスログで 1 回数十 MB になるので圧縮して残す
   "${compose[@]}" logs --no-color app 2>&1 | gzip > "$dir/app.log.gz" || true
 }

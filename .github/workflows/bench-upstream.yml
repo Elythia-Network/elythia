@@ -56,7 +56,7 @@ on:
           - prod-like
           - unlimited
       endpoints:
-        description: "core (今までの 7 つ)、extra (通知・ノートの表示・リアクション・ドライブなどの 5 つ、#4014)、heavy (写真・絵文字のリアクション・検索・ハッシュタグの 4 つ、#4454。data は small だけ)"
+        description: "core (今までの 7 つ)、extra (通知・ノートの表示・リアクション・ドライブなどの 5 つ、#4014)、heavy (写真・絵文字のリアクション・検索・ハッシュタグの 4 つ、#4454)、mixed (読み取りと投稿を同時に流し、配送が捌けるまでも測る、#4455)。heavy と mixed は data が small のときだけ"
         required: true
         type: choice
         default: core
@@ -64,6 +64,7 @@ on:
           - core
           - extra
           - heavy
+          - mixed
       data:
         description: "small (50 人 × 50 ノート) か medium (中規模のサーバーを想定したデータ、#4016)"
         required: true

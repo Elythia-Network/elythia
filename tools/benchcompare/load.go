@@ -78,6 +78,30 @@ type Run struct {
 	DeliveryError string
 	// Startup is how the app started and idled before the load (#4452).
 	Startup StartupStats
+	// Drain is drain.json of a run with remote followers (--endpoints
+	// mixed, #4455); nil for the other endpoint sets.
+	Drain *DrainStats
+}
+
+// DrainStats is how long, after the load ended, the deliveries of the notes
+// created during the load took to reach the receiver (#4455).
+type DrainStats struct {
+	// Expected is the notes the load created (counted in the database) times
+	// the remote followers of each user, Received what the receiver had taken
+	// when the wait ended.
+	Expected int64 `json:"expected"`
+	Received int64 `json:"received"`
+	// DrainSeconds is from the end of the notes-create window to the arrival
+	// of the last expected delivery, as the receiver recorded it, and 0 when
+	// they had all arrived within the window. Nil when the deliveries did not
+	// all arrive before the wait timed out.
+	DrainSeconds *float64 `json:"drainSeconds"`
+	// ReceiverPeriods and ReceiverThrottled are the receiver's CPU periods
+	// (nr_periods) and the periods it was throttled in (nr_throttled) from
+	// before the load until the wait ended; nil when the cgroup has no cpu
+	// controller.
+	ReceiverPeriods   *int64 `json:"receiverPeriods"`
+	ReceiverThrottled *int64 `json:"receiverThrottled"`
 }
 
 // StartupStats is startup.json of one run: the time from the app's container
@@ -179,6 +203,11 @@ type ThrottleSample struct {
 // resources.csv.
 const k6Container = "k6"
 
+// receiverContainer is the delivery receiver of --endpoints mixed (#4455) in
+// resources.csv. Like k6 it is part of the bench, not of the server compared:
+// it takes the same deliveries on both sides.
+const receiverContainer = "blackhole"
+
 // ResourceUsage is what one run measured for one container.
 type ResourceUsage struct {
 	// CPUSeconds is the CPU time used during the run.
@@ -278,6 +307,23 @@ func loadRun(dir string) (*Run, error) {
 	}
 	if err := run.Startup.validate(); err != nil {
 		return nil, fmt.Errorf("startup.json: %w", err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "drain.json")); err == nil {
+		run.Drain = &DrainStats{}
+		if err := readJSON(filepath.Join(dir, "drain.json"), run.Drain); err != nil {
+			return nil, err
+		}
+		d := run.Drain
+		if d.Expected <= 0 || d.Received < 0 || (d.DrainSeconds != nil && *d.DrainSeconds < 0) ||
+			(d.ReceiverThrottled != nil && *d.ReceiverThrottled < 0) || (d.ReceiverPeriods != nil && *d.ReceiverPeriods < 0) {
+			return nil, fmt.Errorf("drain.json: expected %d, received %d: want expected above 0 and no negative values", d.Expected, d.Received)
+		}
+		// 届ききった (秒数がある) のに受けた数が足りないのは、記録の誤り
+		if d.DrainSeconds != nil && d.Received < d.Expected {
+			return nil, fmt.Errorf("drain.json: drained with received %d below expected %d", d.Received, d.Expected)
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("drain.json: %w", err)
 	}
 	var summary k6Summary
 	if err := readJSON(filepath.Join(dir, "k6-summary.json"), &summary); err != nil {
