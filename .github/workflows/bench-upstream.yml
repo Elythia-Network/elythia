@@ -94,9 +94,11 @@ concurrency:
 jobs:
   compare:
     runs-on: ubuntu-24.04
-    # 1 回は bench-compare と同じく約 5 分半 (本家の側は migration の分だけ十数秒長い)。
-    # 3 ラウンド (6 回) とビルド・pull・burn-in で約 40 分の見込み。4 ラウンドは約 50 分に
-    # なり余裕が 10 分を切るので、rounds は 3 までにする。所要時間は docs/bench-compare.md
+    # 1 回は bench-compare と同じく約 6 分 (#4452 の待機を含む。本家の側は migration の分
+    # だけ十数秒長い)。
+    # 3 ラウンド (6 回) とビルド・pull・burn-in で、#4452 の待機 (1 回 30 秒、6 回で 3 分
+    # あまり) を含めて合計約 40 分の見込み。4 ラウンドは上限との余裕が 10 分を切るので、
+    # rounds は 3 までにする。所要時間は docs/bench-compare.md
     # medium は回ごとにデータを流し込むので長くなる (docs/bench-compare.md の「データ」)
     timeout-minutes: ${{ inputs.data == 'medium' && 90 || 60 }}
     steps:
@@ -166,7 +168,7 @@ jobs:
             echo "not an upstream version: '$upstream'" >&2
             exit 1
           fi
-          # 1 ラウンド (本家と Elythia を 1 回ずつ) は約 11 分。timeout-minutes に余裕を
+          # 1 ラウンド (本家と Elythia を 1 回ずつ) は約 12 分 (#4452 の待機を含む)。timeout-minutes に余裕を
           # 残せるのは 3 ラウンドまで (docs/bench-compare.md)
           case $rounds in
             2 | 3) ;;

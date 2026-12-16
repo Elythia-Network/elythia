@@ -53,6 +53,12 @@ type fakeRun struct {
 	noHeap bool
 	// resources replaces resources.csv when set.
 	resources string
+	// ready replaces the ready time (2 seconds) of startup.json when set.
+	ready float64
+	// polls replaces the polls until ready (10) of startup.json when set.
+	polls int
+	// startup replaces startup.json when set; "-" leaves it out.
+	startup string
 }
 
 func okRun(side Side, round int, p95 float64) fakeRun {
@@ -165,6 +171,21 @@ func writeResultsRounds(t *testing.T, rounds int, runs ...fakeRun) string {
 			}, "\n") + "\n"
 		}
 		writeFile(t, filepath.Join(rd, "resources.csv"), res)
+		startup := r.startup
+		if startup == "" {
+			ready := r.ready
+			if ready == 0 {
+				ready = 2
+			}
+			polls := r.polls
+			if polls == 0 {
+				polls = 10
+			}
+			startup = fmt.Sprintf(`{"readySeconds": %v, "firstPollSeconds": 0.05, "readyPolls": %d, "idleSeconds": 30, "idleCpuUsec": 150000, "idleMemoryBytes": 209715200, "idleAnonBytes": 157286400}`, ready, polls)
+		}
+		if startup != "-" {
+			writeFile(t, filepath.Join(rd, "startup.json"), startup)
+		}
 	}
 	return dir
 }
@@ -1840,4 +1861,169 @@ func TestRun_RunnerCPUModel(t *testing.T) {
 	md = report(t, "AMD EPYC 9V74 80-Core Processor", incomplete)
 	assert.Contains(t, md, "## 比較不能")
 	assert.Contains(t, md, note)
+}
+
+// 起動の時間と、何もしていないときの CPU とメモリを、各側のラウンドで比べる (#4452)。
+func TestCompare_Startup(t *testing.T) {
+	c := compareDir(t, writeResults(t, pair(2, func(s Side, r int) fakeRun {
+		run := okRun(s, r, 10)
+		run.ready = 2 + float64(r)/10
+		if s == SideHead {
+			run.ready = 1 + float64(r)/10
+			run.startup = fmt.Sprintf(`{"readySeconds": %v, "firstPollSeconds": 0.05, "readyPolls": 5, "idleSeconds": 10, "idleCpuUsec": 50000, "idleMemoryBytes": 104857600, "idleAnonBytes": 157286400}`, run.ready)
+		}
+		return run
+	})...))
+	require.True(t, c.Valid, c.Problems)
+	ready := measure(t, c.Startup, "ready_seconds")
+	assert.Equal(t, VerdictDifferent, ready.Verdict)
+	require.NotNil(t, ready.Better)
+	assert.True(t, *ready.Better, "head started a second sooner")
+	assert.InDelta(t, 2.15, ready.Base.Median, 1e-9)
+	assert.InDelta(t, 1.15, ready.Head.Median, 1e-9)
+
+	// CPU は待機の長さで割る: base は 0.15 秒 / 30 秒、head は 0.05 秒 / 10 秒で、どちらも 0.5%
+	cpu := measure(t, c.Startup, "idle_cpu_percent")
+	assert.InDelta(t, 0.5, cpu.Base.Median, 1e-9)
+	assert.InDelta(t, 0.5, cpu.Head.Median, 1e-9)
+	assert.Equal(t, VerdictSame, cpu.Verdict)
+
+	mem := measure(t, c.Startup, "idle_memory_mib")
+	assert.InDelta(t, 200, mem.Base.Median, 1e-9)
+	assert.InDelta(t, 100, mem.Head.Median, 1e-9)
+	assert.Equal(t, VerdictDifferent, mem.Verdict)
+	anon := measure(t, c.Startup, "idle_anon_mib")
+	assert.InDelta(t, 150, anon.Head.Median, 1e-9)
+	assert.Equal(t, VerdictSame, anon.Verdict)
+
+	// 0.2 秒に届かない差は、幅が分かれていても差にしない。届けば、Elythia の起動 (0.4 秒
+	// ほど) が倍になったのを差にする
+	readyVerdict := func(base, head float64) Verdict {
+		return measure(t, compareDir(t, writeResults(t, pair(2, func(s Side, r int) fakeRun {
+			run := okRun(s, r, 10)
+			run.ready = base
+			if s == SideHead {
+				run.ready = head
+			}
+			return run
+		})...)).Startup, "ready_seconds").Verdict
+	}
+	assert.Equal(t, VerdictSame, readyVerdict(2, 1.82))
+	assert.Equal(t, VerdictDifferent, readyVerdict(0.4, 0.85))
+	assert.Equal(t, VerdictDifferent, readyVerdict(2, 2.21), "just above the 0.2 second minimum")
+
+	// 1 回目の poll で応答した回があれば、起動の時間は上限でしかないので比べない
+	c = compareDir(t, writeResults(t, pair(2, func(s Side, r int) fakeRun {
+		run := okRun(s, r, 10)
+		run.ready = 5
+		if s == SideHead {
+			run.ready = 0.2
+			if r == 2 {
+				run.polls = 1
+			}
+		}
+		return run
+	})...))
+	ready = measure(t, c.Startup, "ready_seconds")
+	assert.Equal(t, VerdictIncomparable, ready.Verdict)
+	assert.Nil(t, ready.Better)
+	assert.Equal(t, VerdictSame, measure(t, c.Startup, "idle_memory_mib").Verdict, "only the ready time is affected")
+
+	// 2 つの commit の比較では待機中の CPU を判定し、本家との比較では参考にする
+	idle := func(s Side, r int) fakeRun {
+		run := okRun(s, r, 10)
+		if s == SideHead {
+			run.startup = `{"readySeconds": 2, "firstPollSeconds": 0.05, "readyPolls": 10, "idleSeconds": 30, "idleCpuUsec": 900000, "idleMemoryBytes": 209715200, "idleAnonBytes": 157286400}`
+		}
+		return run
+	}
+	cpu = measure(t, compareDir(t, writeResults(t, pair(2, idle)...)).Startup, "idle_cpu_percent")
+	assert.Equal(t, VerdictDifferent, cpu.Verdict, "0.5%% against 3%%")
+	// 0.5% と 0.8% は 60% 違うが、0.5 ポイントに届かないので差にしない
+	small := func(s Side, r int) fakeRun {
+		run := okRun(s, r, 10)
+		if s == SideHead {
+			run.startup = `{"readySeconds": 2, "firstPollSeconds": 0.05, "readyPolls": 10, "idleSeconds": 30, "idleCpuUsec": 240000, "idleMemoryBytes": 209715200, "idleAnonBytes": 157286400}`
+		}
+		return run
+	}
+	assert.Equal(t, VerdictSame, measure(t, compareDir(t, writeResults(t, pair(2, small)...)).Startup, "idle_cpu_percent").Verdict)
+	cpu = measure(t, compareDir(t, writeLabeledResults(t, pair(2, idle)...)).Startup, "idle_cpu_percent")
+	assert.Equal(t, VerdictReference, cpu.Verdict)
+	assert.Nil(t, cpu.Better)
+}
+
+// 計測を終えた回に startup.json が無い、または中身が計測になっていなければ読めない (#4452)。
+func TestLoad_StartupRequired(t *testing.T) {
+	ok := `"firstPollSeconds": 0.05, "readyPolls": 3, `
+	for name, tc := range map[string]struct{ startup, want string }{
+		"missing":          {"-", "startup.json: no such file"},
+		"zero ready":       {`{"readySeconds": 0, ` + ok + `"idleSeconds": 30, "idleCpuUsec": 1, "idleMemoryBytes": 1, "idleAnonBytes": 1}`, "readySeconds is 0"},
+		"no polls":         {`{"readySeconds": 1, "firstPollSeconds": 0.05, "idleSeconds": 30, "idleCpuUsec": 1, "idleMemoryBytes": 1, "idleAnonBytes": 1}`, "readyPolls is 0"},
+		"poll after ready": {`{"readySeconds": 1, "firstPollSeconds": 1.5, "readyPolls": 3, "idleSeconds": 30, "idleCpuUsec": 1, "idleMemoryBytes": 1, "idleAnonBytes": 1}`, "firstPollSeconds is 1.5"},
+		"negative poll":    {`{"readySeconds": 1, "firstPollSeconds": -0.1, "readyPolls": 3, "idleSeconds": 30, "idleCpuUsec": 1, "idleMemoryBytes": 1, "idleAnonBytes": 1}`, "firstPollSeconds is -0.1"},
+		"zero idle":        {`{"readySeconds": 1, ` + ok + `"idleSeconds": 0, "idleCpuUsec": 1, "idleMemoryBytes": 1, "idleAnonBytes": 1}`, "idleSeconds is 0"},
+		"negative":         {`{"readySeconds": 1, ` + ok + `"idleSeconds": 30, "idleCpuUsec": -1, "idleMemoryBytes": 1, "idleAnonBytes": 1}`, "idleCpuUsec is -1"},
+		"no anon":          {`{"readySeconds": 1, ` + ok + `"idleSeconds": 30, "idleCpuUsec": 1, "idleMemoryBytes": 1}`, "idle memory is 1 (anon 0)"},
+		"not json":         {`{`, "startup.json: unexpected end"},
+		"no memory":        {`{"readySeconds": 1, ` + ok + `"idleSeconds": 30, "idleCpuUsec": 1, "idleAnonBytes": 1}`, "idle memory is 0 (anon 1)"},
+		"string type":      {`{"readySeconds": "1"}`, "startup.json: json: cannot unmarshal"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := writeResults(t, pair(2, func(s Side, r int) fakeRun {
+				run := okRun(s, r, 10)
+				if s == SideHead && r == 2 {
+					run.startup = tc.startup
+				}
+				return run
+			})...)
+			_, err := loadRunSet(dir)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
+
+	// 計測を終えていない回には要らない
+	dir := writeResults(t, append(pair(2, func(s Side, r int) fakeRun { return okRun(s, r, 10) }),
+		fakeRun{side: SideBase, round: 3, reason: "stack did not start"})...)
+	_, err := loadRunSet(dir)
+	require.NoError(t, err)
+}
+
+// report に起動と待機の表を出す。本家との比較では、比の節にも出す (#4452)。
+func TestRun_StartupReport(t *testing.T) {
+	var stdout, stderr bytes.Buffer
+	require.NoError(t, run([]string{"-dir", writeLabeledResults(t, pair(2, func(s Side, r int) fakeRun {
+		run := okRun(s, r, 10)
+		run.ready = 8
+		if s == SideHead {
+			run.ready = 0.5
+		}
+		return run
+	})...)}, &stdout, &stderr))
+	md := stdout.String()
+	for _, want := range []string{
+		"| 起動と待機 (app) | 本家 | Elythia | 比 | 判定 |",
+		"| 起動の時間 (秒) | 8.00 | 0.50 | 16.00 | Elythiaが速い |",
+		"| 待機中のCPU (%) | 0.50 | 0.50 | 1.00 | 参考 |",
+		"起動の時間は0.2秒以上、待機中のCPU (%)は0.5ポイント以上",
+		"待機中のCPUは差だけを出して判定しない(「参考」)",
+		"| 待機中のメモリ (MiB) | 200.0 | 200.0 | 1.00 | 差なし |",
+		"## 起動と待機",
+		"| 起動の時間 (秒) | 8.00 [8.00, 8.00] | 0.50 [0.50, 0.50] | -93.8% | 差あり (Elythiaが良い) |",
+		"| 待機中のCPU (%) | 0.50 [0.50, 0.50] | 0.50 [0.50, 0.50] | +0.0% | 参考 |",
+		"| 待機中の匿名メモリ (MiB) | 150.0 [150.0, 150.0] | 150.0 [150.0, 150.0] | +0.0% | 差なし |",
+	} {
+		assert.Contains(t, md, want)
+	}
+
+	// 2 つの commit の比較にも、起動と待機の表は出す
+	stdout.Reset()
+	require.NoError(t, run([]string{"-dir", writeResults(t, pair(2, func(s Side, r int) fakeRun { return okRun(s, r, 10) })...)}, &stdout, &stderr))
+	assert.Contains(t, stdout.String(), "## 起動と待機")
+	assert.Contains(t, stdout.String(), "| 起動の時間 (秒) | 2.00 [2.00, 2.00] | 2.00 [2.00, 2.00] | +0.0% | 差なし |")
+	assert.NotContains(t, stdout.String(), "| 起動と待機 (app) |")
+	assert.Contains(t, stdout.String(), "| 待機中のCPU (%) | 0.50 [0.50, 0.50] | 0.50 [0.50, 0.50] | +0.0% | 差なし |")
+	assert.Contains(t, stdout.String(), "起動の時間は0.2秒以上、待機中のCPU (%)は0.5ポイント以上")
+	assert.NotContains(t, stdout.String(), "待機中のCPUは差だけを出して判定しない")
 }

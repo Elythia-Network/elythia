@@ -24,18 +24,20 @@ const (
 
 // Comparison is the whole result.
 type Comparison struct {
-	Base             Commit            `json:"base"`
-	Head             Commit            `json:"head"`
-	Scenario         string            `json:"scenario"`
-	Rounds           int               `json:"rounds"`
-	Runner           map[string]string `json:"runner,omitempty"`
-	Labels           *Labels           `json:"labels,omitempty"`
-	Valid            bool              `json:"valid"`
-	Problems         []string          `json:"problems,omitempty"`
-	Endpoints        []EndpointCompare `json:"endpoints"`
-	Resources        []ResourceCompare `json:"resources"`
-	Delivery         []DeliveryRound   `json:"delivery,omitempty"`
-	DeliveryMeasures []Measure         `json:"deliveryMeasures,omitempty"`
+	Base      Commit            `json:"base"`
+	Head      Commit            `json:"head"`
+	Scenario  string            `json:"scenario"`
+	Rounds    int               `json:"rounds"`
+	Runner    map[string]string `json:"runner,omitempty"`
+	Labels    *Labels           `json:"labels,omitempty"`
+	Valid     bool              `json:"valid"`
+	Problems  []string          `json:"problems,omitempty"`
+	Endpoints []EndpointCompare `json:"endpoints"`
+	Resources []ResourceCompare `json:"resources"`
+	// Startup compares how the app started and idled before the load (#4452).
+	Startup          []Measure       `json:"startup"`
+	Delivery         []DeliveryRound `json:"delivery,omitempty"`
+	DeliveryMeasures []Measure       `json:"deliveryMeasures,omitempty"`
 }
 
 // DeliveryRound carries receiver counts and a data-quality status through to
@@ -206,7 +208,62 @@ func compare(rs *RunSet) *Comparison {
 	}
 	c.Endpoints = compareEndpoints(base, head)
 	c.Resources = compareResources(base, head, rs.Labels != nil)
+	c.Startup = compareStartup(base, head, rs.Labels != nil)
 	return c
+}
+
+// compareStartup compares the ready time and the idle CPU and memory of the
+// app (#4452). The idle CPU is a share of one core over each run's idle time,
+// so runs with different idle times (a smoke run) stay on one scale.
+//
+// The ready time is incomparable when a run was ready at the first poll: it
+// is then only an upper bound. Between two implementations (crossImpl) the
+// idle CPU is a reference only.
+func compareStartup(base, head []*Run, crossImpl bool) []Measure {
+	var out []Measure
+	for _, m := range []struct {
+		name string
+		f    func(StartupStats) float64
+	}{
+		{"ready_seconds", func(s StartupStats) float64 { return s.ReadySeconds }},
+		{"idle_cpu_percent", func(s StartupStats) float64 { return float64(s.IdleCPUUsec) / 1e6 / s.IdleSeconds * 100 }},
+		{"idle_memory_mib", func(s StartupStats) float64 { return float64(s.IdleMemoryBytes) / (1 << 20) }},
+		{"idle_anon_mib", func(s StartupStats) float64 { return float64(s.IdleAnonBytes) / (1 << 20) }},
+	} {
+		pick := func(runs []*Run) []float64 {
+			vs := make([]float64, 0, len(runs))
+			for _, r := range runs {
+				vs = append(vs, m.f(r.Startup))
+			}
+			return vs
+		}
+		ms := newMeasure(m.name, true, pick(base), pick(head))
+		switch {
+		case m.name == "ready_seconds" && readyAtFirstPoll(base, head):
+			// 1 回目の poll で応答した回は、起動がそれより前に終わっていたことしか分からない。
+			// 速い側の値が poll の始まりの遅れで決まるので、比べない
+			ms.Verdict, ms.Better = VerdictIncomparable, nil
+		case m.name == "idle_cpu_percent" && crossImpl:
+			// 待機中の CPU には compose の healthcheck (コンテナの中で 2 秒ごとに動く wget /
+			// curl) と、web の healthcheck が叩く /healthz の分が入る。どちらも本家と Elythia で
+			// 中身が違い、待機中の小さな CPU ではその差が比を左右するので、判定しない
+			ms.Verdict, ms.Better = VerdictReference, nil
+		}
+		out = append(out, ms)
+	}
+	return out
+}
+
+// readyAtFirstPoll reports whether any run was ready at the first poll.
+func readyAtFirstPoll(runs ...[]*Run) bool {
+	for _, rs := range runs {
+		for _, r := range rs {
+			if r.Startup.ReadyPolls == 1 {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func validateDeliveryRuns(c *Comparison, rs *RunSet) {
@@ -661,6 +718,15 @@ var minAbsDifference = map[string]float64{
 	"cpu_percent":        2,
 	"memory_peak_mib":    8,
 	"heap_inuse_max_mib": 8,
+	// 起動の時間は確認の間隔 (50ms の待ちと curl の分) の粒度で動く。Elythia の起動は
+	// 0.4 秒ほどで、揺れは同じ実行の中で 0.03 秒ほど、実行をまたいで 0.37〜0.46 秒
+	// (#4452 の smoke 4 回) なので、確認の数回分で切る。
+	// 0.5 秒にすると、Elythia どうしの比較で起動が倍になっても差にならない
+	"ready_seconds": 0.2,
+	// 何もしていないときの CPU は小さく、割合だけで切ると小さな揺れが差になる
+	"idle_cpu_percent": 0.5,
+	"idle_memory_mib":  8,
+	"idle_anon_mib":    8,
 }
 
 // referenceOnly lists the measures that are shown with their difference but

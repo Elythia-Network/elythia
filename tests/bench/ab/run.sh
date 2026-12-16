@@ -31,7 +31,8 @@
 #    まっさらな DB から始める。起動し直すのは cgroup を作り直して memory.peak を
 #    リセットするため (seed のピークを計測に混ぜない)。seed の間だけは利用者ごとの
 #    制限も外す (admin/accounts/create が 1 時間に 30 なので、prod-like では 50 人を
-#    作れない)。起動し直すときにシナリオの設定へ戻す
+#    作れない)。起動し直すときにシナリオの設定へ戻す。起動し直すときに、app の起動に
+#    かかる時間と、負荷をかける前の待機中の CPU とメモリを startup.json に残す (#4452)
 # 4. tools/benchcompare で集計し、report.md / report.json を書く
 #
 # 終了コードは benchcompare に揃える: 0 = 比較できた、1 = 入力を読めない (シナリオの
@@ -308,9 +309,38 @@ measure() {
 
   "${compose[@]}" stop "${services[@]}" >/dev/null 2>&1 || { echo "stack did not stop"; return 1; }
   # 止めてから起動するので、どのコンテナも cgroup が新しくなる (prod-like では制限の
-  # 設定が変わるので app は作り直される)
+  # 設定が変わるので app は作り直される)。
+  # app だけを後から起動し、起動にかかる時間を測る (#4452)。DB と Redis は先に healthy に
+  # しておき、app の起動の時間に混ぜない。migration は seed の前の起動で済んでいるので、
+  # ここで測るのは 2 回目以降の起動。どちらの image も起動のたびに migration の確認を流す
+  # (本家は pnpm run migrateandstart、Elythia は Dockerfile.app の CMD) ので、その分も入る
+  BENCH_DISABLE_ENDPOINT_RATE_LIMITS=$disable_limits "${compose[@]}" up -d --wait postgres redis >/dev/null 2>&1 \
+    || { echo "stack did not restart"; return 1; }
+  # 待つ上限は compose の healthcheck の予算に合わせる (本家は start_period の 600 秒、
+  # Elythia は 2 秒 × 60 回)
+  local ready_timeout=120
+  if [ -n "$upstream" ] && [ "$side" = base ]; then ready_timeout=600; fi
+  # 起動を待つ側は compose up より前に裏で始める (compose の戻りを待つと、その時間が
+  # 起動の速い側の値の下限になる)
+  local bench_ready_poller
+  bench_start_ready_poller "$project_name" app "$ready_timeout" "$dir/ready.txt"
+  local poller=$bench_ready_poller
+  if ! BENCH_DISABLE_ENDPOINT_RATE_LIMITS=$disable_limits "${compose[@]}" up -d --no-deps app >/dev/null 2>&1; then
+    kill "$poller" 2>/dev/null || true
+    wait "$poller" 2>/dev/null || true
+    echo "app did not start"
+    return 1
+  fi
+  wait "$poller" || { echo "app did not become ready"; return 1; }
+  local app_id ready_seconds first_poll ready_polls
+  read -r app_id ready_seconds first_poll ready_polls < "$dir/ready.txt" || { echo "could not read the ready time"; return 1; }
   BENCH_DISABLE_ENDPOINT_RATE_LIMITS=$disable_limits "${compose[@]}" up -d --wait "${services[@]}" >/dev/null 2>&1 \
     || { echo "stack did not restart"; return 1; }
+  # 負荷をかける前に、何もしていないときの app の CPU とメモリを測る (#4452)
+  local idle_seconds=30
+  if [ "$smoke" -eq 1 ]; then idle_seconds=5; fi
+  bench_measure_idle "$app_id" "$ready_seconds" "$first_poll" "$ready_polls" "$idle_seconds" > "$dir/startup.json" \
+    || { echo "could not measure the idle app"; return 1; }
   # Redis のキーは、止めるときの保存で起動し直した後に残る。残っていなければ止める
   if [ "$data" != small ]; then
     "$repo/tests/bench/data/load.sh" check-redis "$work/data" "${compose[@]}" >> "$dir/seed.log" 2>&1 \

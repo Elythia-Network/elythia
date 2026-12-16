@@ -17,7 +17,7 @@ gh workflow run bench-compare.yml --repo Elythia-Network/elythia \
   -f base=develop -f head=<ブランチか SHA> -f rounds=3 -f scenario=prod-like
 ```
 
-- `rounds`は 2 か 3 です。4 ラウンドは job の上限 (45 分) に収まりません (下の「所要時間」)
+- `rounds`は 2 か 3 です。4 ラウンドは job の上限 (50 分) に収まりません (下の「所要時間」)
 - `base` / `head`には、英数字と`._/-`だけの ref か SHA を渡します。ブランチから届かない commit (fork の PR の commit など) は、40 桁の SHA か`pull/<番号>/head`で渡します。どちらかを解決できなければ、比較を始める前に止まります
 - **測る仕組み (`tests/bench/ab`、k6 のシナリオ、`tools/benchcompare`) は、workflow を起動したブランチ (通常は develop) のものを使います。** base / head の側のものではありません。app の image は`./cmd/elythia`をビルドするので、バイナリを`elythia`にまとめた #3394 より前の commit は比べられません
 - `head`に fork の PR を渡すときは`pull/<番号>/head`と書きます。workflow は secrets を使わず、token は読み取りだけなので、fork のコードを流しても書き込みはできません
@@ -98,7 +98,7 @@ report の冒頭には、runner の機種 (`run.json`の`runner.cpu_model`) を�
 - 計測の前に、計測しない起動を 1 回挟みます (ページキャッシュなどを温めるため)。起動するのは base の image だけです
 - 1 回は次の順に進み、毎回まっさらな DB から始めます
   1. `down -v` → 利用者ごとの制限を外して起動 → seed
-  2. 止めて、シナリオの設定で起動し直す (cgroup が作り直され、`memory.peak`が 0 に戻る)
+  2. 止めて、シナリオの設定で起動し直す (cgroup が作り直され、`memory.peak`が 0 に戻る)。postgres と redis を先に healthy にしてから app だけを起動し、起動にかかる時間を測る。続けて web を起動し、負荷をかけずに 30 秒 (`--smoke`では 5 秒) 置いて、その間の app の CPU 時間と、終わりの時点のメモリを測る (下の「起動と待機」、#4452)
   3. ウォームアップ (各エンドポイント 5 秒)
   4. k6 で計測。k6 は`compose run -d`で起動し、そのコンテナも含めて sampler が 1 秒ごとにリソースを読む。k6 は最初のシナリオまで 3 秒待つ (`START_DELAY`)。sampler が k6 を読み始める前に負荷をかけ始めないための待ち。起動の直後に k6 は 100 個の VU を作り、CPU を多く使う (手元で、CPU 0.75 の k6 が約 5 秒かかり、その間に 100ms の区切りが 47 回止められた) が、k6 は VU を作り終えてからシナリオの時刻を数え始め、エンドポイントの区間はシナリオの開始時刻から数えるので、区間には入らない
   5. `down`
@@ -165,7 +165,7 @@ report の冒頭には、runner の機種 (`run.json`の`runner.cpu_model`) を�
 
 - `--smoke`と一緒に使うと、同じ形の小さなデータ (`tiny`、60 人・ノート 9,000 件) にします
 - 生成器は、CI の`test`(`bench-helpers`の job) が tiny で動かし、行の数と数え上げの一致、タイムラインの規則と上限、通知の stream の ID、休眠、k6 の組の重なりを確かめます (`tests/bench/data/test_gen.py`)。PR で流れる bench-compare / bench-upstream は`small`しか使わないので、`tests/bench/data/`の変更では起動しません
-- 回ごとに流し込むので、1 回が長くなります。workflow の上限は、`medium`のときだけ bench-compare を 75 分、bench-upstream を 90 分にしています。GitHub-hosted runner での実測は、PR の上で流してから書き足します
+- 回ごとに流し込むので、1 回が長くなります。workflow の上限は、`medium`のときだけ bench-compare を 80 分、bench-upstream を 90 分にしています。GitHub-hosted runner での実測は、PR の上で流してから書き足します
 
 ### シナリオ
 
@@ -189,7 +189,7 @@ report の冒頭には、runner の機種 (`run.json`の`runner.cpu_model`) を�
 
 #### エンドポイントの組 (`--endpoints`、#4014)
 
-`run.sh --endpoints extra`(workflow の入力は`endpoints`、make の変数は`ENDPOINTS`) で、`core`の代わりに次の 5 つを流します。週 1 回の bench-upstream と PR の A/A は`core`だけで、`extra`は手動で選びます。bench-upstream は`core`の 3 ラウンドで job の上限 (60 分) に近い (bench-compare の上限は 45 分) ので、同じ実行に足さず、別の実行に分けました。結果の`scenario`は`prod-like-extra`のように組の名前が付きます。
+`run.sh --endpoints extra`(workflow の入力は`endpoints`、make の変数は`ENDPOINTS`) で、`core`の代わりに次の 5 つを流します。週 1 回の bench-upstream と PR の A/A は`core`だけで、`extra`は手動で選びます。bench-upstream は`core`の 3 ラウンドで job の上限 (60 分) に近い (bench-compare の上限は 50 分) ので、同じ実行に足さず、別の実行に分けました。結果の`scenario`は`prod-like-extra`のように組の名前が付きます。
 
 | エンドポイント | API | 率 (件/秒) | 30 秒の件数 |
 |---|---|---|---|
@@ -240,6 +240,19 @@ report の冒頭には、runner の機種 (`run.json`の`runner.cpu_model`) を�
 | `cpu_percent` | `cpu_seconds`を、その間の経過時間で割ったもの。1 コアを使い切ると 100% |
 | `memory_peak_mib` | コンテナの cgroup の`memory.peak`(起動し直してからの最大、MiB)。ページキャッシュを含む |
 | `heap_inuse_max_mib` | app だけ。pprof の`HeapInuse`を 5 秒ごとに読んだ最大 (MiB) |
+| `ready_seconds` | app のコンテナが起動した時刻 (`docker inspect`の`.State.StartedAt`) から、`/healthz`が最初に成功するまでの秒数。`run.sh`が 50ms 待っては確認する (確認の間隔は、待ちに確認そのものの時間を足したもの。#4452)。どれかの回で 1 回目の確認が成功したときは、起動の時間は上限しか分からないので比較不能にする。1 回目の確認は、コンテナの起動から約 0.2 秒後 (手元の smoke 4 回で 0.19〜0.25 秒) で、それより速い起動は測れない |
+| `idle_cpu_percent` | 起動した後、負荷をかけずに置いた間 (30 秒、`--smoke`では 5 秒) の app の`cpu.stat`の`usage_usec`の増分を、置いた時間で割ったもの。1 コアを使い切ると 100%。本家との比較では判定しない (「参考」、下) |
+| `idle_memory_mib` | 置いた間の終わりの時点の、app の cgroup の`memory.current`(MiB)。ページキャッシュを含む |
+| `idle_anon_mib` | 同じ時点の`memory.stat`の`anon`(MiB)。ページキャッシュを含まない、プロセスが持つメモリ |
+
+**#4452 より前の結果は、もう集計し直せません。** `startup.json`が無いので、`benchcompare -dir`は読めない入力 (exit 1) で終わります。`report.json`には`startup`(4 つの指標) が増えました。
+
+起動と待機の 4 つは、回ごとの`startup.json`(`readySeconds` / `firstPollSeconds` / `readyPolls` / `idleSeconds` / `idleCpuUsec` / `idleMemoryBytes` / `idleAnonBytes`) から読みます。計測を終えた回に`startup.json`が無いとき、起動の時間・待機の時間・メモリが 0 以下のとき、確認の回数が 0 のとき、1 回目の確認の時刻が 0 から起動の時間の外にあるとき、CPU 時間が負のときは、読めない入力 (exit 1) にします。0 と読むと速く起動したように見えるためです。`run.sh`は、測れなかった回を途中で終わった回にします。
+
+- **起動の時間は、2 回目以降の起動です。** migration は seed の前の起動で済んでいます。どちらの image も起動のたびに migration の確認を流す (本家は`pnpm run migrateandstart`、Elythia は`Dockerfile.app`の CMD の`elythia migrate`) ので、その時間も入ります (運営者が image を動かすのと同じ形)
+- **起動を待つ側は、`compose up`より前に裏で動かし始めます。** コンテナは compose を通さず、`docker ps`で compose のラベル (project と service) から探し、`docker port`で port を引きます。`compose ps` / `compose port`は 1 回ごとに compose の起動と project の解析が要り、その待ちが起動の速い側 (Elythia) の値の下限になるためです。1 回目の確認の時刻 (`firstPollSeconds`) と確認の回数 (`readyPolls`) を残し、1 回目で成功した回があれば比較不能にします
+- 待つ上限は、compose の healthcheck の予算に合わせて、本家は 600 秒、Elythia は 120 秒です。見つけたコンテナが止まったら (起動の直後に落ちたら)、上限まで待たずにその回を失敗にします。`docker ps`が見つける前に止まったものは、止まった古いコンテナと区別できないので上限まで待ちます
+- **待機中の CPU には、compose の healthcheck の分も入ります。** 2 秒ごとにコンテナの中で本家は`curl`、Elythia は`wget`を動かし、web の healthcheck は nginx 経由で`/healthz`を叩きます (本家の`/healthz`は DB と Redis を確かめ、Elythia は固定の 200 を返す)。中身が両者で違い、待機中の小さな CPU ではその差が比を左右するので、本家との比較では差だけを出して判定しません (「参考」)。base / head の比較では両側が同じなので判定します
 
 `resources.csv`の列は`t_ms,container,cpu_usage_usec,memory_peak,heap_inuse,nr_periods,nr_throttled,throttled_usec`です。後ろの 3 つは`cpu.stat`の累積値で、cpu controller が無いと空になります。k6 のコンテナ (`container`が`k6`) の行が 2 つ以上無い回は、記録の漏れとして読めない入力 (exit 1) にします。k6 は計測の終わりに自分で終わり、cgroup が消えるので、k6 の行は他のコンテナより先に途切れます。リソースの表には k6 の行も出ますが、負荷をかける側のコストでサーバーの良し悪しではないので、差だけを出して判定しません (「参考」)。到着率が同じでも、両側でほぼ同じになるとは限りません。bench-upstream では、Elythia は応答を gzip で返し、本家は生で返すので、k6 が応答を読む手間が両側で違います。
 配送receiver fixtureを使うrunは、run directoryに任意の`delivery.json`を置けます。`finalized` / `expected` / `attempts` / `verified` / `pending` / `valid` / `unique` / `duplicates` / `invalid` / `contentMismatch` / `unexpected` / `unexpectedAttempts` / `missing`を記録します。`unexpected`は未登録の(Activity ID, Inbox)組の数で、未着のexpected組を埋めません。`valid`は署名に加えてexpected Activity ID・Inbox・本文digestが一致した試行だけです。`tests/bench/ab/run.sh --delivery`を指定すると、各`rN-side/`に receiver の生カウント、`throughputJobs`、`throughputJobsPerSecond`、`drainSeconds`を含む`delivery.json`を出力します。`benchcompare`は全side・roundが妥当なときだけ`unique / drainSeconds`の中央値と範囲を表示し、この指標は参考値として表示して性能判定には使いません。`--delivery-notes`と`--delivery-followers`で合成 fixture の件数を指定でき、既定は2×2です。**この既定値は経路・集計のsmokeであり、性能差を推定する標本ではありません。**
@@ -256,7 +269,7 @@ JSONを読めない場合、または壊れたJSONの場合だけ入力エラー
 
 | 判定 | 意味 |
 |---|---|
-| 差あり | 幅が重ならず、**かつ**中央値の差が 5% 以上で、**かつ**指標ごとの絶対値の下限以上 (遅延 1ms、CPU 時間 0.5 秒、CPU% 2、メモリ 8MiB)。改善か悪化かも出す |
+| 差あり | 幅が重ならず、**かつ**中央値の差が 5% 以上で、**かつ**指標ごとの絶対値の下限以上 (遅延 1ms、CPU 時間 0.5 秒、CPU% 2、メモリ 8MiB、起動の時間 0.2 秒、待機中の CPU% 0.5)。改善か悪化かも出す |
 | 差なし | 上のどれかを満たさない |
 | 比較不能 (エンドポイント) | 失敗の割合か 429 の割合が、base と head で 1 ポイントを超えて違う (速く失敗しただけかもしれない)、成功した応答が無いラウンドがある、**k6 が律速だった** (どれかのラウンドで、k6 が止められた区切りが 2% を超えた。区間に k6 の行が 2 つ無いときも)、**送れなかった件数が多い** (どちらかの側で、全ラウンドの合計が送るべき件数 (送った件数 + 送れなかった件数) の 0.1% を超えた) |
 | 比較不能 (比較全体) | 途中で終わった回がある、どのエンドポイントのシナリオにも数えられない`dropped_iterations`がある、各側 2 ラウンド未満 |
@@ -294,9 +307,10 @@ GitHub-hosted runner (ubuntu-24.04、AMD EPYC 7763 の 4 vCPU) で、同じ comm
 | `run.sh`の合計 | 34 分 04 秒 |
 | job 全体 (checkout と setup-go を含む) | 34 分 29 秒 |
 
-- base と head が違う commit なら、image のビルドがもう 1 回 (約 2 分) 増えて、36〜37 分の見込みです
-- 4 ラウンドは計測だけで約 43 分になり、ビルドを足すと job の上限 (45 分) を超えるので、`rounds`は 3 までにしています
+- base と head が違う commit なら、image のビルドがもう 1 回 (約 2 分) 増えて、36〜37 分の見込みです (上の表の時点)
+- 4 ラウンドは計測だけで約 43 分 (上の表の時点。#4452 の待機を足すと 47〜48 分) になり、ビルドを足すと job の上限 (50 分) を超えるので、`rounds`は 3 までにしています
 - この実行では、7 つのエンドポイントと app / postgres / redis のリソースが、すべて「差なし」でした。app は CPU の上限 (1.25) に、計測の区切り (100ms) のうち約 14% で当たっていました (`throttle.csv`)
+- #4452 で、1 回ごとに待機の 30 秒 (`--smoke`では 5 秒) と、app と web を分けて起動する分が増えました。6 回で 3 分あまり増え、下の #3656 の分と合わせて、違う commit どうしの 3 ラウンドは約 40〜41 分の見込みです。余裕が約 4 分になるので、job の上限を 45 分から 50 分に上げました (`data: medium`は 75 分から 80 分)
 - 上の表は #3656 より前のシナリオでの実測です。今のシナリオは、シナリオの長さ (各 30 秒 + 間の 1 秒) は同じですが、1 回あたり次の分が増えます。k6 の起動を待つ 3 秒 (`START_DELAY`、計測だけ) と、VU の初期化が 50 個から 100 個に増えた分です。後者はウォームアップと計測のそれぞれで数秒 (手元の CPU で約 2.5 秒ずつ) の見込みです
 
 ## 本家 Misskey との比較 (bench-upstream)
@@ -357,6 +371,7 @@ make bench-compare-down   # 途中で止めたときの片付け (project は be
 ### 読み方
 
 - report の「まとめ」の次に「比 (本家 / Elythia)」の表が出ます。エンドポイントごとの p50 / p95 と、app / k6 / postgres / redis / web の CPU 時間・メモリの最大を、本家の中央値 ÷ Elythia の中央値で並べます。**1 より大きければ Elythia のほうが速い (リソースなら少ない)** です
+- 同じ「比」の節の終わりに、app の起動と待機 (起動の時間、待機中の CPU、待機中のメモリと匿名メモリ) の比も出ます。幅と判定は、リソースの表の後の「起動と待機」の表にあります (#4452)。本家の待機中のメモリは、リソースの表のメモリと同じく pnpm の 2 つのプロセスを含みます。待機中の CPU は「参考」です (上の「数え方」)
 - 判定 (差あり / 差なし / 比較不能) の基準は bench-compare と同じです。「差あり」には、どちらが良いか (「Elythiaが良い」「本家が良い」) を添えます。差なしのときは、比が 1 から離れていてもどちらが速いとは言いません
 - p99 は bench-compare と同じく参考です (判定に使わない)
 - Go のヒープ (`HeapInuse`) は Elythia にしか無いので、Elythia の値だけを参考として出します。Elythia の側で途中の回だけ取れなかったときと、ヒープ以外の指標が片側で欠けたときは「比較不能」です。**Elythia の側で全回とも取れなかったときは、両側とも値が無いので、ヒープの行が表から黙って消えます** (比較は「完了」のまま。pprof が効かなくなったなど)。ヒープの行が無い report は、artifact の`resources.csv`の`heap_inuse`の列と app のログを確かめてください
@@ -369,7 +384,9 @@ make bench-compare-down   # 途中で止めたときの片付け (project は be
 
 ### 所要時間
 
-手元 (Xeon E-2274G、8 コア) で`SMOKE=1`の 2 ラウンドを流したときの 1 回は、本家が約 2 分 06 秒、Elythia が約 1 分 50 秒でした (2026-10-17)。本家の burn-in (postgres / redis / web と一緒に起動して、空の DB への migration を流し、healthy になってから止めるまで) は約 24 秒で、1 回あたりの差 (約 16 秒) は本家の起動 (1 回に 2 度) の分です。smoke でない 1 回は bench-compare と同じく約 5 分半の見込みで、3 ラウンド (6 回) にビルド・pull・burn-in を足して約 40 分です。4 ラウンドは約 50 分になり、job の上限 (60 分) に対して余裕が 10 分を切るので、`rounds`は 3 までにしています。GitHub-hosted runner (AMD EPYC 9V74 の 4 vCPU) での実測は、#3655 の PR の上の実行 (2026-10-17、`prod-like`、3 ラウンド) で、`run.sh`の合計が 2,156 秒 (約 36 分)、job 全体が約 36 分半でした
+手元 (Xeon E-2274G、8 コア) で`SMOKE=1`の 2 ラウンドを流したときの 1 回は、本家が約 2 分 06 秒、Elythia が約 1 分 50 秒でした (2026-10-17)。本家の burn-in (postgres / redis / web と一緒に起動して、空の DB への migration を流し、healthy になってから止めるまで) は約 24 秒で、1 回あたりの差 (約 16 秒) は本家の起動 (1 回に 2 度) の分です。smoke でない 1 回は bench-compare と同じく約 5 分半の見込みで、3 ラウンド (6 回) にビルド・pull・burn-in を足して約 40 分です。4 ラウンドは約 50 分 (#4452 の待機を足すと約 54 分) になり、job の上限 (60 分) に対して余裕が 10 分を切るので、`rounds`は 3 までにしています。GitHub-hosted runner (AMD EPYC 9V74 の 4 vCPU) での実測は、#3655 の PR の上の実行 (2026-10-17、`prod-like`、3 ラウンド) で、`run.sh`の合計が 2,156 秒 (約 36 分)、job 全体が約 36 分半でした
+
+#4452 で、1 回ごとに待機の 30 秒と、app と web を分けて起動する分が増えました。6 回で 3 分あまり増える見込みで、job の上限 (60 分) には収まります。手元 (同じ機種) で`SMOKE=1` (待機は 5 秒) の 2 ラウンドを流したときの 1 回は、本家が約 2 分 05 秒、Elythia が約 1 分 57 秒でした (2026-12-16)
 
 ### tests/bench/http を直さずに tests/bench/ab に足した理由
 

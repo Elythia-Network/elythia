@@ -11,7 +11,7 @@ name: Bench compare
 #   確かめる経路が要る (CLAUDE.md Section 8)。**check が見るのは最後まで流れたか
 #   だけ**で、「差なし」かどうかは Summary を人が見る (A/A でも runner の揺れで
 #   「差あり」が出うるので、落とすと flaky になる)。
-# - required check には**入れない**。3 ラウンドで約 35 分かかり、runner の揺れも受ける。
+# - required check には**入れない**。3 ラウンドで約 40 分かかり、runner の揺れも受ける。
 
 # 結果を PR にコメントで出す bench-compare-comment.yml (#3560) が、対象の PR を決める
 # のにこの run-name を読む。形を変えるときは、あちらの正規表現も直す。PR の実行では
@@ -85,7 +85,9 @@ jobs:
   compare:
     runs-on: ubuntu-24.04
     # medium は回ごとにデータを流し込むので長くなる (docs/bench-compare.md の「データ」)
-    timeout-minutes: ${{ inputs.data == 'medium' && 75 || 45 }}
+    # #4452 の待機 (1 回 30 秒) で違う commit どうしの 3 ラウンドが約 40〜41 分になり、
+    # 45 分では余裕が約 4 分しかないので 50 分にした (docs/bench-compare.md の「所要時間」)
+    timeout-minutes: ${{ inputs.data == 'medium' && 80 || 50 }}
     steps:
       # base と head の両方を worktree に出すので、履歴をすべて取る。
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -143,8 +145,9 @@ jobs:
             head=$(resolve "$HEAD_INPUT")
             rounds=$ROUNDS_INPUT
           fi
-          # 3 ラウンドで約 34 分、4 ラウンドは計測だけで約 43 分になり、ビルドを足すと
-          # timeout-minutes を超える (docs/bench-compare.md の実測)。
+          # 3 ラウンドで約 40 分 (違う commit どうし。#4452 の待機を含む)、4 ラウンドは
+          # 計測だけで 47〜48 分になり、ビルドを足すと timeout-minutes を超える
+          # (docs/bench-compare.md)。
           case $rounds in
             2 | 3) ;;
             *) echo "rounds must be 2 or 3: $rounds" >&2; exit 1 ;;

@@ -61,9 +61,9 @@ func renderMarkdown(w io.Writer, c *Comparison) error {
 		return err
 	}
 	if n.labeled {
-		fmt.Fprintf(&b, "判定は、各側のラウンドの最小〜最大の幅が重ならず、中央値の差が5%%以上のときだけ「差あり」にする。あわせて、差の絶対量が遅延は1ms以上、CPU時間は0.5秒以上、CPU (%%)は2ポイント以上、メモリは8MiB以上であること。差の%%は%sに対する%sの中央値の増減。失敗率か429の率が両者で1ポイントより大きく違うエンドポイントと、成功が0件の回があったエンドポイント、負荷をかける側のk6が律速だった(エンドポイントの区間で、k6がCPUの上限で止められた区切りが2%%を超えた)エンドポイント、決めた到着率で送れなかった件数(dropped_iterations)が送るべき件数の0.1%%を超えたエンドポイントは「比較不能」にする。リクエスト数は到着率で決まるので、差だけを出して判定しない(「参考」)。p99は同じものどうしでも段を飛ぶように動くので、差だけを出し、判定には使わない(「参考」)。**同じ回の中の比だけを読み、回をまたいで絶対値を比べない**(runnerのCPUが回ごとに違う)。\n\n", cell(n.base), cell(n.head))
+		fmt.Fprintf(&b, "判定は、各側のラウンドの最小〜最大の幅が重ならず、中央値の差が5%%以上のときだけ「差あり」にする。あわせて、差の絶対量が遅延は1ms以上、CPU時間は0.5秒以上、CPU (%%)は2ポイント以上、メモリは8MiB以上、起動の時間は0.2秒以上、待機中のCPU (%%)は0.5ポイント以上であること。差の%%は%sに対する%sの中央値の増減。失敗率か429の率が両者で1ポイントより大きく違うエンドポイントと、成功が0件の回があったエンドポイント、負荷をかける側のk6が律速だった(エンドポイントの区間で、k6がCPUの上限で止められた区切りが2%%を超えた)エンドポイント、決めた到着率で送れなかった件数(dropped_iterations)が送るべき件数の0.1%%を超えたエンドポイントは「比較不能」にする。リクエスト数は到着率で決まるので、差だけを出して判定しない(「参考」)。p99は同じものどうしでも段を飛ぶように動くので、差だけを出し、判定には使わない(「参考」)。**同じ回の中の比だけを読み、回をまたいで絶対値を比べない**(runnerのCPUが回ごとに違う)。\n\n", cell(n.base), cell(n.head))
 	} else {
-		b.WriteString("判定は、各側のラウンドの最小〜最大の幅が重ならず、中央値の差が5%以上のときだけ「差あり」にする。あわせて、差の絶対量が遅延は1ms以上、CPU時間は0.5秒以上、CPU (%)は2ポイント以上、メモリとGoのヒープは8MiB以上であること。差の%は中央値どうしの比。失敗率か429の率がbaseとheadで1ポイントより大きく違うエンドポイントと、成功が0件の回があったエンドポイント、負荷をかける側のk6が律速だった(エンドポイントの区間で、k6がCPUの上限で止められた区切りが2%を超えた)エンドポイント、決めた到着率で送れなかった件数(dropped_iterations)が送るべき件数の0.1%を超えたエンドポイントは「比較不能」にする。リクエスト数は到着率で決まるので、差だけを出して判定しない(「参考」)。p99は同じcommitどうしでも段を飛ぶように動くので、差だけを出し、判定には使わない(「参考」)。\n\n")
+		b.WriteString("判定は、各側のラウンドの最小〜最大の幅が重ならず、中央値の差が5%以上のときだけ「差あり」にする。あわせて、差の絶対量が遅延は1ms以上、CPU時間は0.5秒以上、CPU (%)は2ポイント以上、メモリとGoのヒープは8MiB以上、起動の時間は0.2秒以上、待機中のCPU (%)は0.5ポイント以上であること。差の%は中央値どうしの比。失敗率か429の率がbaseとheadで1ポイントより大きく違うエンドポイントと、成功が0件の回があったエンドポイント、負荷をかける側のk6が律速だった(エンドポイントの区間で、k6がCPUの上限で止められた区切りが2%を超えた)エンドポイント、決めた到着率で送れなかった件数(dropped_iterations)が送るべき件数の0.1%を超えたエンドポイントは「比較不能」にする。リクエスト数は到着率で決まるので、差だけを出して判定しない(「参考」)。p99は同じcommitどうしでも段を飛ぶように動くので、差だけを出し、判定には使わない(「参考」)。\n\n")
 	}
 	b.WriteString("## まとめ\n\n| エンドポイント | 判定 |\n|---|---|\n")
 	for _, e := range c.Endpoints {
@@ -117,6 +117,7 @@ func renderMarkdown(w io.Writer, c *Comparison) error {
 			fmt.Fprintf(&b, "| %s | %s | %s | %s | %s | %s |\n", cell(r.Container), measureLabel(m.Name), fmtSpread(m.Base, m.Name), fmtSpread(m.Head, m.Name), fmtDelta(m), fmtVerdict(m, n))
 		}
 	}
+	renderStartupSection(&b, c.Startup, n)
 	renderDeliverySection(&b, c.Delivery, c.DeliveryMeasures, n)
 	_, err := io.WriteString(w, b.String())
 	return err
@@ -180,6 +181,36 @@ func renderRatioSection(b *strings.Builder, c *Comparison, n sideNames) {
 			fmt.Fprintf(b, "| %s | %s | %s | %s | %s | %s |\n", cell(r.Container), measureLabel(name), fmtMedian(m.Base), fmtMedian(m.Head), fmtRatio(m), lowerSide(m, n, "が少ない"))
 		}
 	}
+	if len(c.Startup) > 0 {
+		fmt.Fprintf(b, "\n| 起動と待機 (app) | %s | %s | 比 | 判定 |\n", cell(n.base), cell(n.head))
+		b.WriteString("|---|---|---|---|---|\n")
+		for _, m := range c.Startup {
+			suffix := "が少ない"
+			if m.Name == "ready_seconds" {
+				suffix = "が速い"
+			}
+			fmt.Fprintf(b, "| %s | %s | %s | %s | %s |\n", measureLabel(m.Name), fmtMedianOf(m.Base, m.Name), fmtMedianOf(m.Head, m.Name), fmtRatio(m), lowerSide(m, n, suffix))
+		}
+	}
+}
+
+// renderStartupSection writes how the app started and idled before the load
+// (#4452).
+func renderStartupSection(b *strings.Builder, ms []Measure, n sideNames) {
+	if len(ms) == 0 {
+		return
+	}
+	b.WriteString("\n## 起動と待機\n\n")
+	b.WriteString("appだけを、DBとRedisが動いている状態で起動し直して測る(migrationを済ませた後の起動。起動のたびに流すmigrationの確認は入る)。起動の時間は、コンテナが起動してから`/healthz`が最初に成功するまで(50ms待っては確認する)。1回目の確認で成功した回があると、起動の時間は上限しか分からないので「比較不能」にする。待機は、その後に負荷をかけずに置いた間のappのCPU(1コアを100%とする)と、終わりの時点のメモリ(`memory.current`はページキャッシュを含む。匿名メモリは`memory.stat`の`anon`)。待機中のCPUには、composeのhealthcheckがコンテナの中で動かすコマンドの分も入る。")
+	if n.labeled {
+		b.WriteString("その中身が両者で違うので、待機中のCPUは差だけを出して判定しない(「参考」)。")
+	}
+	b.WriteString("\n\n")
+	fmt.Fprintf(b, "| 指標 | %s (中央値 [最小, 最大]) | %s (中央値 [最小, 最大]) | 差 | 判定 |\n", cell(n.base), cell(n.head))
+	b.WriteString("|---|---|---|---|---|\n")
+	for _, m := range ms {
+		fmt.Fprintf(b, "| %s | %s | %s | %s | %s |\n", measureLabel(m.Name), fmtSpread(m.Base, m.Name), fmtSpread(m.Head, m.Name), fmtDelta(m), fmtVerdict(m, n))
+	}
 }
 
 // k6Bottleneck reports whether k6 was throttled beyond the limit, or not
@@ -207,6 +238,15 @@ func findMeasure(ms []Measure, name string) Measure {
 		}
 	}
 	return Measure{}
+}
+
+// fmtMedianOf is fmtMedian with two decimals for the startup measures, whose
+// values are often below 1.
+func fmtMedianOf(s Spread, name string) string {
+	if s.Rounds == 0 || (name != "ready_seconds" && name != "idle_cpu_percent") {
+		return fmtMedian(s)
+	}
+	return fmt.Sprintf("%.2f", s.Median)
 }
 
 func fmtMedian(s Spread) string {
@@ -307,6 +347,14 @@ func measureLabel(name string) string {
 		return "メモリの最大 (MiB)"
 	case "heap_inuse_max_mib":
 		return "Goのヒープの最大 (MiB)"
+	case "ready_seconds":
+		return "起動の時間 (秒)"
+	case "idle_cpu_percent":
+		return "待機中のCPU (%)"
+	case "idle_memory_mib":
+		return "待機中のメモリ (MiB)"
+	case "idle_anon_mib":
+		return "待機中の匿名メモリ (MiB)"
 	}
 	return name
 }
@@ -317,6 +365,9 @@ func fmtSpread(s Spread, name string) string {
 	}
 	if name == "requests" {
 		return fmt.Sprintf("%.0f [%.0f, %.0f]", s.Median, s.Min, s.Max)
+	}
+	if name == "ready_seconds" || name == "idle_cpu_percent" {
+		return fmt.Sprintf("%.2f [%.2f, %.2f]", s.Median, s.Min, s.Max)
 	}
 	return fmt.Sprintf("%.1f [%.1f, %.1f]", s.Median, s.Min, s.Max)
 }
