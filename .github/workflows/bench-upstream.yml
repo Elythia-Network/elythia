@@ -82,6 +82,15 @@ on:
         options:
           - "off"
           - "on"
+      soak_minutes:
+        description: "0 か、計測の区間を伸ばして流す分 (30 / 60)。0 以外は mixed・unlimited・2 ラウンドで流し、app のメモリの伸びを比べる (#4457)"
+        required: true
+        type: choice
+        default: "0"
+        options:
+          - "0"
+          - "30"
+          - "60"
   pull_request:
     branches: [develop]
     paths:
@@ -111,7 +120,9 @@ jobs:
     # あまり) を含めて合計約 40 分の見込み。4 ラウンドは上限との余裕が 10 分を切るので、
     # rounds は 3 までにする。所要時間は docs/bench-compare.md
     # medium は回ごとにデータを流し込むので長くなる (docs/bench-compare.md の「データ」)
-    timeout-minutes: ${{ inputs.data == 'medium' && 90 || 60 }}
+    # 長く流す回 (#4457) は 2 ラウンド × 2 側の 4 回で、1 回が流す分 + 約 5 分。60 分なら約 4 時間半
+    # (GitHub-hosted の上限は 6 時間)
+    timeout-minutes: ${{ inputs.soak_minutes == '60' && 330 || inputs.soak_minutes == '30' && 210 || inputs.data == 'medium' && 90 || 60 }}
     steps:
       # Elythia の ref を worktree に出すので、履歴をすべて取る。
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -133,6 +144,7 @@ jobs:
           UPSTREAM_INPUT: ${{ inputs.upstream }}
           ROUNDS_INPUT: ${{ inputs.rounds }}
           ENDPOINTS_INPUT: ${{ inputs.endpoints }}
+          SOAK_INPUT: ${{ inputs.soak_minutes }}
           DATA_INPUT: ${{ inputs.data }}
           TIMELINE_CACHE_INPUT: ${{ inputs.timeline_cache }}
         run: |
@@ -186,6 +198,12 @@ jobs:
             2 | 3) ;;
             *) echo "rounds must be 2 or 3: $rounds" >&2; exit 1 ;;
           esac
+          # 長く流す回は 2 ラウンドにする (3 ラウンドでは 60 分の回が時間の上限に収まらない)
+          case ${SOAK_INPUT:-0} in
+            0) ;;
+            30 | 60) rounds=2 ;;
+            *) echo "soak_minutes must be 0, 30 or 60: $SOAK_INPUT" >&2; exit 1 ;;
+          esac
           {
             echo "head=$head"
             echo "upstream=$upstream"
@@ -200,6 +218,10 @@ jobs:
             echo "- endpoints: ${ENDPOINTS_INPUT:-core}"
             echo "- data: ${DATA_INPUT:-small}"
             echo "- timeline cache: ${TIMELINE_CACHE_INPUT:-off}"
+            echo "- soak minutes: ${SOAK_INPUT:-0}"
+            if [ "${SOAK_INPUT:-0}" != 0 ]; then
+              echo "- (soak の回は endpoints・scenario・data の入力にかかわらず mixed・unlimited・small で流す)"
+            fi
             echo
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -215,12 +237,20 @@ jobs:
           DATA: ${{ inputs.data || 'small' }}
           # PR と schedule では off (週ごとの数字を続けて読めるよう、既定を変えない)
           TIMELINE_CACHE: ${{ inputs.timeline_cache || 'off' }}
+          SOAK: ${{ inputs.soak_minutes || '0' }}
           OUT: ${{ runner.temp }}/bench-upstream
         run: |
           mkdir -p "$OUT"
+          # 長く流す回は mixed の組を、利用者ごとの制限を外して流す (run.sh が求める。投稿の数が
+          # 1 時間の上限を超えるため、#4457)
+          if [ "$SOAK" != 0 ]; then
+            SCENARIO=unlimited
+            ENDPOINTS=mixed
+            DATA=small
+          fi
           started=$(date +%s)
           status=0
-          tests/bench/ab/run.sh --upstream "$UPSTREAM" --head "$HEAD_SHA" --rounds "$ROUNDS" --scenario "$SCENARIO" --endpoints "$ENDPOINTS" --data "$DATA" --timeline-cache "$TIMELINE_CACHE" --out "$OUT" || status=$?
+          tests/bench/ab/run.sh --upstream "$UPSTREAM" --head "$HEAD_SHA" --rounds "$ROUNDS" --scenario "$SCENARIO" --endpoints "$ENDPOINTS" --data "$DATA" --timeline-cache "$TIMELINE_CACHE" --soak "$SOAK" --out "$OUT" || status=$?
           echo "elapsed: $(( $(date +%s) - started ))s (exit $status)" | tee "$OUT/elapsed.txt"
           exit "$status"
 

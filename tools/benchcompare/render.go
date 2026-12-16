@@ -119,6 +119,7 @@ func renderMarkdown(w io.Writer, c *Comparison) error {
 		}
 	}
 	renderStartupSection(&b, c.Startup, n)
+	renderSoakSection(&b, c.Soak, n)
 	renderDrainSection(&b, c.Drain, c.DrainNotes, n)
 	renderDeliverySection(&b, c.Delivery, c.DeliveryMeasures, n)
 	_, err := io.WriteString(w, b.String())
@@ -234,6 +235,21 @@ func renderDrainSection(b *strings.Builder, ms []Measure, notes []string, n side
 		for _, note := range notes {
 			fmt.Fprintf(b, "- %s\n", cell(note))
 		}
+	}
+}
+
+// renderSoakSection writes how the app's memory grew over a long run (#4457).
+// Nothing is written for the other runs.
+func renderSoakSection(b *strings.Builder, ms []Measure, n sideNames) {
+	if len(ms) == 0 {
+		return
+	}
+	b.WriteString("\n## 長く流したときのメモリ\n\n")
+	b.WriteString("計測の区間を伸ばして流した間の、appの匿名メモリ(`memory.stat`の`anon`。ページキャッシュを含まない)の伸び。10秒ごと(10分より短い回は1秒ごと)に記録し、始めの区間(全体の1割か5分の長いほう、ただし半分まで)を立ち上がりとして外した残りで見る。伸びは終わりの1割の平均から始めの1割の平均を引いたもの、傾きは引いた直線の1時間あたりの値。増え続ける(リークなど)なら両方が大きくなるが、GCがheapをどこまで溜めるかの差も入るので、「差あり」をそのままリークとは読まない。負の値は、外した区間の後に減ったこと。\n\n")
+	fmt.Fprintf(b, "| 指標 | %s (中央値 [最小, 最大]) | %s (中央値 [最小, 最大]) | 差 | 判定 |\n", cell(n.base), cell(n.head))
+	b.WriteString("|---|---|---|---|---|\n")
+	for _, m := range ms {
+		fmt.Fprintf(b, "| %s | %s | %s | %s | %s |\n", measureLabel(m.Name), fmtSpread(m.Base, m.Name), fmtSpread(m.Head, m.Name), fmtDelta(m), fmtVerdict(m, n))
 	}
 }
 
@@ -392,6 +408,10 @@ func measureLabel(name string) string {
 		return "Goのヒープの最大 (MiB)"
 	case "delivery_drain_seconds":
 		return "配送が捌けるまで (秒)"
+	case "soak_anon_growth_mib":
+		return "匿名メモリの伸び (MiB)"
+	case "soak_anon_slope_mib_per_hour":
+		return "匿名メモリの傾き (MiB/時)"
 	case "ready_seconds":
 		return "起動の時間 (秒)"
 	case "idle_cpu_percent":

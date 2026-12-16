@@ -72,6 +72,8 @@ type fakeRun struct {
 	startup string
 	// drain is written as drain.json when set (#4455).
 	drain string
+	// memory is written as memory.csv when set (#4457).
+	memory string
 }
 
 func okRun(side Side, round int, p95 float64) fakeRun {
@@ -214,6 +216,9 @@ func writeResultsRounds(t *testing.T, rounds int, runs ...fakeRun) string {
 		}
 		if r.drain != "" {
 			writeFile(t, filepath.Join(rd, "drain.json"), r.drain)
+		}
+		if r.memory != "" {
+			writeFile(t, filepath.Join(rd, "memory.csv"), r.memory)
 		}
 	}
 	return dir

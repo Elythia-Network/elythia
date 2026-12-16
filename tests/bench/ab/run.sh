@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # base と head の 2 つの commit を、同じスタックで交互に流して比べる (#3544)。
 #
-#   run.sh --base <ref> --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra|heavy|mixed|stream] [--data small|medium] [--timeline-cache off|on] [--out DIR] [--smoke] [--delivery] [--delivery-notes N] [--delivery-followers N] [--project-name NAME]
-#   run.sh --upstream <version> --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra|heavy|mixed|stream] [--data small|medium] [--timeline-cache off|on] [--out DIR] [--smoke] [--project-name NAME]
+#   run.sh --base <ref> --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra|heavy|mixed|stream] [--data small|medium] [--timeline-cache off|on] [--soak MINUTES] [--out DIR] [--smoke] [--delivery] [--delivery-notes N] [--delivery-followers N] [--project-name NAME]
+#   run.sh --upstream <version> --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra|heavy|mixed|stream] [--data small|medium] [--timeline-cache off|on] [--soak MINUTES] [--out DIR] [--smoke] [--project-name NAME]
 #
 # --upstream は base を本家 Misskey の公式 image (misskey/misskey:<版>) にする (#3654)。
 # 本家の側の回は compose.upstream.yml を重ね、app だけを本家に替える。seed・k6 の
@@ -33,6 +33,11 @@
 # ライン (FTT) は両側とも既定で有効のままで、本家の側は何も変わらない (本家には応答の
 # キャッシュが無い)。週ごとの比較の数字を続けて読めるよう、既定は変えない。
 #
+# --soak MINUTES は、mixed の組の計測の区間を MINUTES 分に伸ばし、その間の app のメモリ
+# (memory.current と匿名メモリ) を 10 秒ごと (10 分より短い回は 1 秒ごと) に memory.csv に残す (#4457)。メモリが時間と
+# ともに増え続けるか (リークなど) を見る。--endpoints mixed と --scenario unlimited だけで
+# 使える (投稿は毎秒 10 件で、利用者ごとの上限 (1 時間に 300 件 × 50 人) を 25 分ほどで超える)。
+#
 # --smoke は seed を 10 人 × 10 ノートにし、各エンドポイントを 5 秒だけ流す。手順が
 # 最後まで通るかを見るためのもので、結果を比較に使わない。
 #
@@ -58,7 +63,7 @@ set -Eeuo pipefail
 trap 'exit 1' ERR
 
 usage() {
-  echo "usage: $0 (--base <ref> | --upstream <version>) --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra|heavy|mixed|stream] [--data small|medium] [--timeline-cache off|on] [--out DIR] [--smoke] [--delivery] [--delivery-notes N] [--delivery-followers N] [--project-name NAME]" >&2
+  echo "usage: $0 (--base <ref> | --upstream <version>) --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra|heavy|mixed|stream] [--data small|medium] [--timeline-cache off|on] [--soak MINUTES] [--out DIR] [--smoke] [--delivery] [--delivery-notes N] [--delivery-followers N] [--project-name NAME]" >&2
   exit 1
 }
 
@@ -66,7 +71,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 repo=$(git -C "$here" rev-parse --show-toplevel)
 . "$here/run_helpers.sh"
 
-base_ref='' head_ref='' rounds=2 scenario=prod-like endpoints=core data=small out='' smoke=0 upstream='' delivery=0 timeline_cache=off
+base_ref='' head_ref='' rounds=2 scenario=prod-like endpoints=core data=small out='' smoke=0 upstream='' delivery=0 timeline_cache=off soak=0
 project_name="mk-bench-ab-$(date -u +%s)-$$" delivery_notes=2 delivery_followers=2
 while [ $# -gt 0 ]; do
   case $1 in
@@ -78,6 +83,7 @@ while [ $# -gt 0 ]; do
     --endpoints) endpoints=$2; shift 2 ;;
     --data) data=$2; shift 2 ;;
     --timeline-cache) timeline_cache=$2; shift 2 ;;
+    --soak) soak=$2; shift 2 ;;
     --out) out=$2; shift 2 ;;
     --smoke) smoke=1; shift ;;
     --delivery) delivery=1; shift ;;
@@ -122,6 +128,12 @@ case $endpoints in
   *) usage ;;
 esac
 case $data in small | medium) ;; *) usage ;; esac
+# 0 始まり (08 など) は bash の算術で 8 進数と読まれるので受けない
+case $soak in '' | *[!0-9]* | 0?*) usage ;; esac
+if [ "$soak" -gt 0 ]; then
+  [ "$endpoints" = mixed ] || { echo "run.sh: --soak needs --endpoints mixed" >&2; exit 1; }
+  [ "$scenario" = unlimited ] || { echo "run.sh: --soak needs --scenario unlimited (the per-user limits run out within the hour)" >&2; exit 1; }
+fi
 # heavy の準備は API で流す seed (small) にしかない。medium のデータは gen.py が作る
 if [ "$endpoints" = heavy ] && [ "$data" != small ]; then echo "run.sh: --endpoints heavy needs --data small" >&2; exit 1; fi
 # リモートのフォロワーは seed の利用者 (bench で始まる名前) に付ける
@@ -165,6 +177,7 @@ head_commit=$(git -C "$repo" rev-parse --verify "$head_ref^{commit}")
 if [ "$endpoints" != core ]; then scenario=$scenario-$endpoints; fi
 if [ "$data" != small ]; then scenario=$scenario-$data; fi
 if [ "$timeline_cache" = on ]; then scenario=$scenario-tlcache; fi
+if [ "$soak" -gt 0 ]; then scenario=$scenario-soak${soak}m; fi
 out=${out:-$here/results/$(date -u +%Y%m%dT%H%M%SZ)-$scenario}
 mkdir -p "$out"
 out=$(cd "$out" && pwd)
@@ -439,11 +452,25 @@ measure() {
   local k6_container
   k6_container=$(k6_name "$round" "$side")
   docker rm -f "$k6_container" >/dev/null 2>&1 || true
-  "${compose[@]}" --profile tools run -d --name "$k6_container" -e SHORT="$smoke" -e START_DELAY=3 -e ENDPOINT_SET="$endpoints" \
+  "${compose[@]}" --profile tools run -d --name "$k6_container" -e SHORT="$smoke" -e START_DELAY=3 -e ENDPOINT_SET="$endpoints" -e SOAK_SECONDS="$((soak * 60))" \
     k6 run -q --summary-export=/out/k6-summary.json /scripts/ab/scenarios.js > "$dir/k6-start.log" 2>&1 \
     || { echo "k6 did not start"; return 1; }
   k6_id=$(docker inspect -f '{{.Id}}' "$k6_container") || { echo "k6 container not found"; return 1; }
   ids+=("k6=$k6_id")
+  # 長く流す回は、k6 を起動した後から app のメモリを記録する (#4457)。k6 の起動より前に
+  # 始めると、失敗で早く戻ったときに止める道が要る。出力は捨てる (measure は $(...) の中で
+  # 動くので、裏の処理が標準出力を持ったままだと、置換が終わらない)
+  local memory_sampler=''
+  if [ "$soak" -gt 0 ]; then
+    local app_cg
+    app_cg=$(bench_cgroup_dir "$app_id") || { echo "could not find the app cgroup"; return 1; }
+    # 10 秒ごとに取る。10 分より短い回 (手順を確かめる smoke など) は、集計に要る行の数
+    # (20 行) に届くよう 1 秒ごとにする
+    local memory_interval=10
+    if [ "$soak" -lt 10 ]; then memory_interval=1; fi
+    bench_sample_memory "$app_cg" "$memory_interval" "$dir/memory.csv" >/dev/null 2>&1 &
+    memory_sampler=$!
+  fi
   # k6 は計測の終わりに自分で終わり、cgroup が消える。sampler には終わってよいと伝える
   "$here/sampler.sh" --may-exit k6 "$dir/resources.csv" "$heap_url" "${ids[@]}" &
   local sampler=$!
@@ -451,6 +478,11 @@ measure() {
   k6_status=$(docker wait "$k6_container") || k6_status=wait-failed
   local k6_end_ns
   k6_end_ns=$(date +%s%N)
+  local memory_status=0
+  if [ -n "$memory_sampler" ]; then
+    kill -TERM "$memory_sampler" 2>/dev/null || true
+    wait "$memory_sampler" || memory_status=$?
+  fi
   docker logs "$k6_container" > "$dir/k6.log" 2>&1 || true
   docker rm -f "$k6_container" >/dev/null 2>&1 || true
   kill -TERM "$sampler"
@@ -463,6 +495,9 @@ measure() {
   [ "$sampler_status" -eq 0 ] || { echo "sampler failed"; return 1; }
   # sampler は CPU 時間の逆行で再起動を検出するが、1 秒の間に落ちて戻ると見えない
   [ "$before" = "$after" ] || { echo "a container stopped or restarted during the run"; return 1; }
+  # メモリの記録が失敗するのは、app の cgroup が消えて読めなくなったとき。
+  # その理由が先に出るよう、コンテナの起動の時刻を比べた後に見る
+  [ "$memory_status" -eq 0 ] || { echo "the memory sampler failed"; return 1; }
   # 負荷が終わってから、計測の投稿の配送がすべて受け口に届くまでの時間 (#4455)。期待する
   # 数は、計測の区間に DB にできた投稿の数 × フォロワーの数 (ウォームアップの分は受け口の
   # 数を 0 に戻してある)。待つ間に遅れて投稿ができることがあるので、届いたら数え直し、

@@ -38,6 +38,9 @@ type Comparison struct {
 	Resources     []ResourceCompare `json:"resources"`
 	// Startup compares how the app started and idled before the load (#4452).
 	Startup []Measure `json:"startup"`
+	// Soak compares how the app's memory grew over a long run (run.sh
+	// --soak, #4457). Empty when no run recorded it.
+	Soak []Measure `json:"soak,omitempty"`
 	// Drain compares how long the deliveries took to drain after the load
 	// (--endpoints mixed, #4455). Empty when no run measured it.
 	Drain []Measure `json:"drain,omitempty"`
@@ -217,6 +220,7 @@ func compare(rs *RunSet) *Comparison {
 	c.Endpoints = compareEndpoints(base, head)
 	c.Resources = compareResources(base, head, rs.Labels != nil)
 	c.Startup = compareStartup(base, head, rs.Labels != nil)
+	c.Soak = compareSoak(c, base, head)
 	c.Drain = compareDrain(c, base, head)
 	return c
 }
@@ -793,6 +797,9 @@ var minAbsDifference = map[string]float64{
 	// 最後の 1 件の時刻は回ごとにまとまりの間隔ほど揺れる (smoke で本家 1.2〜2.0 秒)
 	"delivery_drain_seconds": 0.5,
 	"idle_anon_mib":          8,
+	// 長く流した回のメモリの伸びは、GC の山と谷で回ごとに数 MiB 動く
+	"soak_anon_growth_mib":         8,
+	"soak_anon_slope_mib_per_hour": 8,
 }
 
 // referenceOnly lists the measures that are shown with their difference but

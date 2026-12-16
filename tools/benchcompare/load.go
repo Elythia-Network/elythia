@@ -78,6 +78,9 @@ type Run struct {
 	DeliveryError string
 	// Startup is how the app started and idled before the load (#4452).
 	Startup StartupStats
+	// Memory is memory.csv of a long run (run.sh --soak, #4457); nil for the
+	// other runs.
+	Memory []MemorySample
 	// Drain is drain.json of a run with remote followers (--endpoints
 	// mixed, #4455); nil for the other endpoint sets.
 	Drain *DrainStats
@@ -324,6 +327,9 @@ func loadRun(dir string) (*Run, error) {
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return nil, fmt.Errorf("drain.json: %w", err)
+	}
+	if run.Memory, err = readMemory(filepath.Join(dir, "memory.csv")); err != nil {
+		return nil, fmt.Errorf("memory.csv: %w", err)
 	}
 	var summary k6Summary
 	if err := readJSON(filepath.Join(dir, "k6-summary.json"), &summary); err != nil {

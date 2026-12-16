@@ -372,6 +372,29 @@ grep -Fqx '  stream) export BENCH_SEED_REACTIONS_PER_USER=0 BENCH_SEED_HEAVY=0 ;
 grep -Fqx '      proxy_set_header Connection "upgrade";' "$here/nginx.conf"
 grep -Fqx 'if [ "$endpoints" = mixed ]; then services+=(blackhole); fi' "$here/run.sh"
 
+# 長く流す回のメモリの記録 (#4457)。止めるまで、今のメモリと匿名メモリを書き続ける
+mem_cg="$tmp/memcg"
+mkdir -p "$mem_cg"
+printf '314572800\n' > "$mem_cg/memory.current"
+printf 'anon 209715200\nfile 1\n' > "$mem_cg/memory.stat"
+bench_sample_memory "$mem_cg" 0 "$tmp/memory.csv" &
+sampler_pid=$!
+for _ in $(seq 50); do [ "$(wc -l < "$tmp/memory.csv")" -ge 3 ] && break; /bin/sleep 0.05; done
+kill -TERM "$sampler_pid"
+wait "$sampler_pid"
+[[ "$(head -n 1 "$tmp/memory.csv")" == "t_ms,memory_current,anon" ]]
+[[ "$(wc -l < "$tmp/memory.csv")" -ge 3 ]]
+[[ "$(sed -n 2p "$tmp/memory.csv")" =~ ^[0-9]{13},314572800,209715200$ ]]
+# cgroup が読めなくなったら (コンテナが落ちた) 失敗で終わる
+rm "$mem_cg/memory.stat"
+# (trap が test の shell に残らないよう、subshell で呼ぶ)
+status=0
+(bench_sample_memory "$mem_cg" 0 "$tmp/memory2.csv") || status=$?
+[[ "$status" -eq 1 ]]
+grep -Fqx '    --soak) soak=$2; shift 2 ;;' "$here/run.sh"
+# 0 始まり (08 など) は 8 進数と読まれて算術で落ちるので、引数の時点で断る
+grep -Fqx "case \$soak in '' | *[!0-9]* | 0?*) usage ;; esac" "$here/run.sh"
+
 # --endpoints heavy の準備を seed に渡す配線 (#4454)。compose.yml の行と、run.sh が値を
 # 決める case を名指しで見る
 grep -Fqx '      SEED_HEAVY: "${BENCH_SEED_HEAVY:-0}"' "$here/compose.yml"
