@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # base と head の 2 つの commit を、同じスタックで交互に流して比べる (#3544)。
 #
-#   run.sh --base <ref> --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra|heavy|mixed] [--data small|medium] [--timeline-cache off|on] [--out DIR] [--smoke] [--delivery] [--delivery-notes N] [--delivery-followers N] [--project-name NAME]
-#   run.sh --upstream <version> --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra|heavy|mixed] [--data small|medium] [--timeline-cache off|on] [--out DIR] [--smoke] [--project-name NAME]
+#   run.sh --base <ref> --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra|heavy|mixed|stream] [--data small|medium] [--timeline-cache off|on] [--out DIR] [--smoke] [--delivery] [--delivery-notes N] [--delivery-followers N] [--project-name NAME]
+#   run.sh --upstream <version> --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra|heavy|mixed|stream] [--data small|medium] [--timeline-cache off|on] [--out DIR] [--smoke] [--project-name NAME]
 #
 # --upstream は base を本家 Misskey の公式 image (misskey/misskey:<版>) にする (#3654)。
 # 本家の側の回は compose.upstream.yml を重ね、app だけを本家に替える。seed・k6 の
@@ -18,7 +18,8 @@
 # 用意する (--data small のときだけ)。mixed は読み取りと投稿の 4 つを同じ区間に同時に
 # 流し (#4455)、seed の後に run.sh が利用者ごとに blackhole のリモートのフォロワーを付けて、
 # 投稿が配送のジョブを生むようにする。負荷の後に、配送が受け口に届ききるまでの時間を
-# drain.json に残す (--data small のときだけ)。core の seed のデータは変えない (週 1 回の
+# drain.json に残す (--data small のときだけ)。stream は、ストリーミングの接続を 100 本
+# 張ってローカルタイムラインを購読し、投稿のイベントが届くまでの遅延を測る (#4456)。core の seed のデータは変えない (週 1 回の
 # 比較の条件を変えないため)。
 #
 # --data は DB と Redis に入れておくデータを選ぶ (#4016)。small (既定) は今までの seed
@@ -57,7 +58,7 @@ set -Eeuo pipefail
 trap 'exit 1' ERR
 
 usage() {
-  echo "usage: $0 (--base <ref> | --upstream <version>) --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra|heavy|mixed] [--data small|medium] [--timeline-cache off|on] [--out DIR] [--smoke] [--delivery] [--delivery-notes N] [--delivery-followers N] [--project-name NAME]" >&2
+  echo "usage: $0 (--base <ref> | --upstream <version>) --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra|heavy|mixed|stream] [--data small|medium] [--timeline-cache off|on] [--out DIR] [--smoke] [--delivery] [--delivery-notes N] [--delivery-followers N] [--project-name NAME]" >&2
   exit 1
 }
 
@@ -116,6 +117,8 @@ case $endpoints in
   heavy) export BENCH_SEED_REACTIONS_PER_USER=0 BENCH_SEED_HEAVY=1 ;;
   # 配送の受け口 (blackhole) とリモートのフォロワーは、seed の後に run.sh が用意する (#4455)
   mixed) export BENCH_SEED_REACTIONS_PER_USER=0 BENCH_SEED_HEAVY=0 ;;
+  # ストリーミングの購読と投稿 (#4456)。seed は core と同じ
+  stream) export BENCH_SEED_REACTIONS_PER_USER=0 BENCH_SEED_HEAVY=0 ;;
   *) usage ;;
 esac
 case $data in small | medium) ;; *) usage ;; esac

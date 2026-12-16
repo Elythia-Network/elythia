@@ -419,6 +419,25 @@ var endpointMetrics = []string{
 	"bench_window_end_ms",
 }
 
+// eventMetrics are the sub-metrics of an event endpoint: one whose scenario
+// does not send requests but receives events (the streaming subscribers of
+// --endpoints stream, #4456). Such an endpoint has bench_event_latency, and
+// it is read from these instead of endpointMetrics: the latency of the events,
+// the events received (as the requests) and the connections that failed. It
+// also needs bench_event_fanout{endpoint:<it>,source:<endpoint>}: each
+// successful request of the source endpoint should produce that many events.
+// The events that did not arrive (that number times the source's successful
+// requests, minus the events received) are added to the failures. It has no
+// rate limits or timeouts, and dropped_iterations is optional (its executor
+// keeps a fixed number of VUs and does not drop).
+var eventMetrics = []string{
+	"bench_event_latency",
+	"bench_events",
+	"bench_event_errors",
+	"bench_window_start_ms",
+	"bench_window_end_ms",
+}
+
 // droppedPrefix is the key of dropped_iterations of one scenario. k6 does not
 // put the scenario's tags (endpoint) on dropped_iterations, so the scenarios
 // are named after their endpoints and the metric is read by the scenario tag.
@@ -430,6 +449,11 @@ const droppedPrefix = "dropped_iterations{scenario:"
 func (s k6Summary) endpoints() (map[string]EndpointResult, int64, error) {
 	found := map[string]map[string]map[string]float64{}
 	droppedBy := map[string]int64{}
+	type fanout struct {
+		source string
+		value  float64
+	}
+	fanouts := map[string]fanout{}
 	for key, raw := range s.Metrics {
 		if scenario, ok := strings.CutPrefix(key, droppedPrefix); ok && strings.HasSuffix(scenario, "}") {
 			// 他のタグも付いた key は名前が "ping,x:y" のようになり、どのエンドポイントにも当たらない
@@ -446,6 +470,14 @@ func (s k6Summary) endpoints() (map[string]EndpointResult, int64, error) {
 		}
 		endpoint := tags["endpoint"]
 		delete(tags, "endpoint")
+		if metric == "bench_event_fanout" && len(tags) == 1 && tags["source"] != "" {
+			vals, err := numbers(raw)
+			if err != nil {
+				return nil, 0, fmt.Errorf("%s: %w", key, err)
+			}
+			fanouts[endpoint] = fanout{source: tags["source"], value: vals["value"]}
+			continue
+		}
 		name := metric
 		switch {
 		case len(tags) == 0:
@@ -467,7 +499,13 @@ func (s k6Summary) endpoints() (map[string]EndpointResult, int64, error) {
 		return nil, 0, errors.New("no endpoint metrics")
 	}
 	out := make(map[string]EndpointResult, len(found))
+	var eventEndpoints []string
 	for endpoint, m := range found {
+		if _, ok := m["bench_event_latency"]; ok {
+			// 届かなかったイベントは source の結果から数えるので、HTTP のエンドポイントの後で読む
+			eventEndpoints = append(eventEndpoints, endpoint)
+			continue
+		}
 		for _, want := range endpointMetrics {
 			if _, ok := m[want]; !ok {
 				return nil, 0, fmt.Errorf("endpoint %s: %s{endpoint:%s} is missing (put a threshold on it)", endpoint, strings.SplitN(want, "{", 2)[0], endpoint)
@@ -504,11 +542,77 @@ func (s k6Summary) endpoints() (map[string]EndpointResult, int64, error) {
 		r.Dropped = dropped
 		out[endpoint] = r
 	}
+	for endpoint := range fanouts {
+		// 使われない fanout は、イベントのエンドポイントでないものに付いている (遅延の
+		// threshold を書き忘れたなど)。黙って捨てない
+		if _, ok := found[endpoint]["bench_event_latency"]; !ok {
+			return nil, 0, fmt.Errorf("endpoint %s: bench_event_fanout is set but bench_event_latency{endpoint:%s} is missing", endpoint, endpoint)
+		}
+	}
+	for _, endpoint := range eventEndpoints {
+		f, ok := fanouts[endpoint]
+		if !ok {
+			return nil, 0, fmt.Errorf("endpoint %s: bench_event_fanout{endpoint:%s,source:...} is missing (put a threshold on it)", endpoint, endpoint)
+		}
+		src, ok := out[f.source]
+		if !ok {
+			return nil, 0, fmt.Errorf("endpoint %s: the source endpoint %s of bench_event_fanout has no results", endpoint, f.source)
+		}
+		if f.value <= 0 {
+			return nil, 0, fmt.Errorf("endpoint %s: bench_event_fanout is %v, want more than 0", endpoint, f.value)
+		}
+		r, err := eventEndpoint(endpoint, found[endpoint])
+		if err != nil {
+			return nil, 0, err
+		}
+		// 受けるはずだった数より少なければ、その差は届かなかったイベント。失敗率の分母は
+		// 受けるはずの数にする (受けた数を分母にすると、半分以上届かないと失敗が要求を上回る)。
+		// 多い分は数えない。k6 が失敗と数えた投稿でもサーバーでは作られていて、イベントが
+		// 配られることがあるため (その分だけ、届かなかった数が打ち消されうる)
+		if expected := int64(f.value) * (src.Requests - src.Failed); expected > r.Requests {
+			r.Failed += expected - r.Requests
+			r.Requests = expected
+		}
+		r.Dropped = droppedBy[endpoint]
+		out[endpoint] = r
+	}
 	dropped, err := numbers(s.Metrics["dropped_iterations"])
 	if err != nil {
 		return nil, 0, fmt.Errorf("dropped_iterations: %w", err)
 	}
 	return out, int64(dropped["count"]), nil
+}
+
+// eventEndpoint builds the result of an event endpoint (see eventMetrics).
+func eventEndpoint(endpoint string, m map[string]map[string]float64) (EndpointResult, error) {
+	for _, want := range eventMetrics {
+		if _, ok := m[want]; !ok {
+			return EndpointResult{}, fmt.Errorf("endpoint %s: %s{endpoint:%s} is missing (put a threshold on it)", endpoint, want, endpoint)
+		}
+	}
+	r := EndpointResult{
+		Requests: int64(m["bench_events"]["count"]),
+		Failed:   int64(m["bench_event_errors"]["count"]),
+		Latency:  map[string]float64{},
+	}
+	for _, st := range latencyStats {
+		v, ok := m["bench_event_latency"][st]
+		if !ok {
+			return EndpointResult{}, fmt.Errorf("endpoint %s: event latency %s is missing (set summaryTrendStats)", endpoint, st)
+		}
+		r.Latency[st] = v
+	}
+	// 1 件も届かなければ遅延が測れない。0 件を速いと読まないよう、読めない入力にする
+	if r.Requests == 0 {
+		return EndpointResult{}, fmt.Errorf("endpoint %s: no events", endpoint)
+	}
+	start, okStart := m["bench_window_start_ms"]["value"]
+	end, okEnd := m["bench_window_end_ms"]["value"]
+	if !okStart || !okEnd || end <= start {
+		return EndpointResult{}, fmt.Errorf("endpoint %s: bench_window_start_ms / bench_window_end_ms do not give a window", endpoint)
+	}
+	r.WindowStartMs, r.WindowEndMs = int64(start), int64(end)
+	return r, nil
 }
 
 // numbers returns the numeric values of one metric, skipping "thresholds".

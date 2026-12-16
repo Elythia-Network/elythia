@@ -1202,7 +1202,7 @@ BASE ?= develop
 HEAD ?= HEAD
 ROUNDS ?= 2
 SCENARIO ?= prod-like
-# core (今までの 7 つ)、extra (通知・リアクション・ドライブなど、#4014)、heavy (写真・絵文字・検索・ハッシュタグ、#4454)、mixed (読み取りと投稿を同時に、#4455)
+# core (今までの 7 つ)、extra (通知・リアクション・ドライブなど、#4014)、heavy (写真・絵文字・検索・ハッシュタグ、#4454)、mixed (読み取りと投稿を同時に、#4455)、stream (ストリーミング、#4456)
 ENDPOINTS ?= core
 # small (50 人 × 50 ノート) か medium (中規模のサーバーを想定したデータ、#4016)
 DATA ?= small

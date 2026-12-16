@@ -25,6 +25,17 @@ type fakeEndpoint struct {
 	// window replaces the default window [0, 10000] of the endpoint's
 	// scenario when set.
 	window *[2]float64
+	// event writes the endpoint as an event endpoint (bench_event_latency,
+	// bench_events, bench_event_errors; #4456) instead of the HTTP metrics:
+	// requests are the events and failed the event errors.
+	event bool
+	// noDropped leaves out the scenario's dropped_iterations.
+	noDropped bool
+	// fanoutSource and fanout write bench_event_fanout for an event
+	// endpoint: each successful request of fanoutSource should produce fanout
+	// events.
+	fanoutSource string
+	fanout       float64
 }
 
 // resHeader is the header of resources.csv.
@@ -126,11 +137,28 @@ func writeResultsRounds(t *testing.T, rounds int, runs ...fakeRun) string {
 			metrics["dropped_iterations"] = map[string]float64{"count": float64(total), "rate": 1}
 		}
 		for name, e := range r.endpoints {
-			metrics["dropped_iterations{scenario:"+name+"}"] = metric(map[string]float64{"count": float64(e.dropped), "rate": 0})
+			if !e.noDropped {
+				metrics["dropped_iterations{scenario:"+name+"}"] = metric(map[string]float64{"count": float64(e.dropped), "rate": 0})
+			}
 			tag := "{endpoint:" + name + "}"
 			med := e.p95 / 2
 			if e.p50 != 0 {
 				med = e.p50
+			}
+			window := [2]float64{0, 10000}
+			if e.window != nil {
+				window = *e.window
+			}
+			if e.event {
+				metrics["bench_event_latency"+tag] = metric(map[string]float64{"med": med, "p(95)": e.p95, "p(99)": e.p99})
+				metrics["bench_events"+tag] = metric(map[string]float64{"count": float64(e.requests), "rate": 1})
+				metrics["bench_event_errors"+tag] = metric(map[string]float64{"count": float64(e.failed), "rate": 0})
+				if e.fanoutSource != "" {
+					metrics["bench_event_fanout{endpoint:"+name+",source:"+e.fanoutSource+"}"] = metric(map[string]float64{"value": e.fanout, "min": e.fanout, "max": e.fanout})
+				}
+				metrics["bench_window_start_ms"+tag] = metric(map[string]float64{"value": window[0], "min": window[0], "max": window[0]})
+				metrics["bench_window_end_ms"+tag] = metric(map[string]float64{"value": window[1], "min": window[1], "max": window[1]})
+				continue
 			}
 			metrics["http_req_duration{endpoint:"+name+",expected_response:true}"] = metric(map[string]float64{"med": med, "p(95)": e.p95, "p(99)": e.p99})
 			// 失敗も含めた遅延は読まない (成功だけの submetric を読む)
@@ -139,10 +167,6 @@ func writeResultsRounds(t *testing.T, rounds int, runs ...fakeRun) string {
 			metrics["http_req_failed"+tag] = metric(map[string]float64{"passes": float64(e.failed), "fails": float64(e.requests - e.failed), "value": 0})
 			metrics["bench_rate_limited"+tag] = metric(map[string]float64{"count": float64(e.rateLimited), "rate": 0})
 			metrics["bench_timeouts"+tag] = metric(map[string]float64{"count": float64(e.timeouts), "rate": 0})
-			window := [2]float64{0, 10000}
-			if e.window != nil {
-				window = *e.window
-			}
 			metrics["bench_window_start_ms"+tag] = metric(map[string]float64{"value": window[0], "min": window[0], "max": window[0]})
 			metrics["bench_window_end_ms"+tag] = metric(map[string]float64{"value": window[1], "min": window[1], "max": window[1]})
 		}
@@ -2246,4 +2270,112 @@ func TestCompare_ReceiverResourcesAreReference(t *testing.T) {
 		return
 	}
 	t.Fatal("no blackhole row in the resources")
+}
+
+// ストリーミングの購読者のように、要求ではなくイベントを受けるエンドポイントは、
+// bench_event_* で読む。遅延はイベントの遅延、要求の数は受けたイベント、失敗は接続の失敗と、
+// 届かなかったイベント (source の成功した要求 × fanout − 受けた数) (#4456)。
+func TestCompare_EventEndpoint(t *testing.T) {
+	// ping は 1 回 1000 件で、1 件ごとに 5 件のイベントが届くはず (5000 件)
+	stream := func(p95 float64, events, errors int64) fakeEndpoint {
+		return fakeEndpoint{p95: p95, p99: p95 * 2, requests: events, failed: errors, event: true, noDropped: true, fanoutSource: "ping", fanout: 5}
+	}
+	c := compareDir(t, writeResults(t, pair(2, func(s Side, r int) fakeRun {
+		run := okRun(s, r, 10)
+		run.endpoints["stream"] = stream(40, 5000, 0)
+		if s == SideHead {
+			run.endpoints["stream"] = stream(8, 5000, 0)
+		}
+		return run
+	})...))
+	require.True(t, c.Valid, c.Problems)
+	e := endpoint(t, c, "stream")
+	assert.Equal(t, VerdictDifferent, e.Verdict)
+	p95 := measure(t, e.Measures, "p(95)")
+	assert.InDelta(t, 40, p95.Base.Median, 1e-9)
+	assert.InDelta(t, 8, p95.Head.Median, 1e-9)
+	assert.InDelta(t, 5000, measure(t, e.Measures, "requests").Base.Median, 1e-9)
+	assert.Zero(t, e.BaseErrorRate)
+
+	// 受けた数が受けるはずの数より少なければ、その差を失敗に数える。接続の失敗も足す。
+	// 両側で 1 ポイントより大きく違えば比較不能
+	c = compareDir(t, writeResults(t, pair(2, func(s Side, r int) fakeRun {
+		run := okRun(s, r, 10)
+		run.endpoints["stream"] = stream(40, 5000, 0)
+		if s == SideHead {
+			run.endpoints["stream"] = stream(8, 4500, 3)
+		}
+		return run
+	})...))
+	e = endpoint(t, c, "stream")
+	assert.Equal(t, VerdictIncomparable, e.Verdict)
+	// 分母は受けるはずの数 (5000)
+	assert.InDelta(t, float64(503)/5000*100, e.HeadErrorRate, 1e-9)
+	assert.InDelta(t, 5000, measure(t, e.Measures, "requests").Head.Median, 1e-9)
+
+	// 投稿が失敗した分は、受けるはずの数から外す (失敗はその投稿のエンドポイントに出る)。
+	// 受けるはずより多い分 (失敗と数えた投稿がサーバーでは作られていた) は失敗にしない
+	c = compareDir(t, writeResults(t, pair(2, func(s Side, r int) fakeRun {
+		run := withEndpoint(okRun(s, r, 10), "ping", func(e *fakeEndpoint) { e.failed = 100 })
+		run.endpoints["stream"] = stream(40, 4500, 0)
+		if s == SideHead {
+			run.endpoints["stream"] = stream(8, 4600, 0)
+		}
+		return run
+	})...))
+	e = endpoint(t, c, "stream")
+	assert.Zero(t, e.BaseErrorRate)
+	assert.Zero(t, e.HeadErrorRate)
+}
+
+// イベントのエンドポイントの指標が欠けていれば、読めない入力にする (#4456)。
+func TestLoad_EventEndpointInvalid(t *testing.T) {
+	for name, tc := range map[string]struct {
+		edit func(m map[string]any)
+		want string
+	}{
+		"no events": {func(m map[string]any) { delete(m, "bench_events{endpoint:stream}") }, "bench_events{endpoint:stream} is missing"},
+		"no errors": {func(m map[string]any) { delete(m, "bench_event_errors{endpoint:stream}") }, "bench_event_errors{endpoint:stream} is missing"},
+		"no window": {func(m map[string]any) { delete(m, "bench_window_end_ms{endpoint:stream}") }, "bench_window_end_ms{endpoint:stream} is missing"},
+		"zero events": {func(m map[string]any) {
+			m["bench_events{endpoint:stream}"] = metric(map[string]float64{"count": 0, "rate": 0})
+		}, "endpoint stream: no events"},
+		"no p99": {func(m map[string]any) {
+			m["bench_event_latency{endpoint:stream}"] = metric(map[string]float64{"med": 1, "p(95)": 2})
+		}, "event latency p(99) is missing"},
+		"reversed window": {func(m map[string]any) {
+			m["bench_window_end_ms{endpoint:stream}"] = metric(map[string]float64{"value": -1})
+		}, "do not give a window"},
+		"no fanout": {func(m map[string]any) { delete(m, "bench_event_fanout{endpoint:stream,source:ping}") }, "bench_event_fanout{endpoint:stream,source:...} is missing"},
+		"zero fanout": {func(m map[string]any) {
+			m["bench_event_fanout{endpoint:stream,source:ping}"] = metric(map[string]float64{"value": 0})
+		}, "bench_event_fanout is 0"},
+		"fanout without latency": {func(m map[string]any) {
+			m["bench_event_fanout{endpoint:ping,source:timeline}"] = metric(map[string]float64{"value": 5})
+		}, "endpoint ping: bench_event_fanout is set but bench_event_latency{endpoint:ping} is missing"},
+		"unknown source": {func(m map[string]any) {
+			delete(m, "bench_event_fanout{endpoint:stream,source:ping}")
+			m["bench_event_fanout{endpoint:stream,source:nope}"] = metric(map[string]float64{"value": 5})
+		}, "the source endpoint nope of bench_event_fanout has no results"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := writeResults(t, pair(2, func(s Side, r int) fakeRun {
+				run := okRun(s, r, 10)
+				run.endpoints["stream"] = fakeEndpoint{p95: 8, p99: 16, requests: 100, event: true, fanoutSource: "ping", fanout: 5}
+				return run
+			})...)
+			path := filepath.Join(dir, "01-head-1", "k6-summary.json")
+			b, err := os.ReadFile(path)
+			require.NoError(t, err)
+			var summary map[string]map[string]any
+			require.NoError(t, json.Unmarshal(b, &summary))
+			tc.edit(summary["metrics"])
+			b, err = json.Marshal(summary)
+			require.NoError(t, err)
+			writeFile(t, path, string(b))
+			_, err = loadRunSet(dir)
+			require.Error(t, err)
+			assert.Contains(t, err.Error(), tc.want)
+		})
+	}
 }
