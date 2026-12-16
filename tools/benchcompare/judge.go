@@ -24,16 +24,18 @@ const (
 
 // Comparison is the whole result.
 type Comparison struct {
-	Base      Commit            `json:"base"`
-	Head      Commit            `json:"head"`
-	Scenario  string            `json:"scenario"`
-	Rounds    int               `json:"rounds"`
-	Runner    map[string]string `json:"runner,omitempty"`
-	Labels    *Labels           `json:"labels,omitempty"`
-	Valid     bool              `json:"valid"`
-	Problems  []string          `json:"problems,omitempty"`
-	Endpoints []EndpointCompare `json:"endpoints"`
-	Resources []ResourceCompare `json:"resources"`
+	Base     Commit            `json:"base"`
+	Head     Commit            `json:"head"`
+	Scenario string            `json:"scenario"`
+	Rounds   int               `json:"rounds"`
+	Runner   map[string]string `json:"runner,omitempty"`
+	Labels   *Labels           `json:"labels,omitempty"`
+	// TimelineCache is RunSet.TimelineCache (#4453).
+	TimelineCache *bool             `json:"timelineCache,omitempty"`
+	Valid         bool              `json:"valid"`
+	Problems      []string          `json:"problems,omitempty"`
+	Endpoints     []EndpointCompare `json:"endpoints"`
+	Resources     []ResourceCompare `json:"resources"`
 	// Startup compares how the app started and idled before the load (#4452).
 	Startup          []Measure       `json:"startup"`
 	Delivery         []DeliveryRound `json:"delivery,omitempty"`
@@ -169,7 +171,7 @@ const minEffectPercent = 5.0
 
 // compare judges a run set.
 func compare(rs *RunSet) *Comparison {
-	c := &Comparison{Base: rs.Base, Head: rs.Head, Scenario: rs.Scenario, Rounds: rs.Rounds, Runner: rs.Runner, Labels: rs.Labels, Valid: true}
+	c := &Comparison{Base: rs.Base, Head: rs.Head, Scenario: rs.Scenario, Rounds: rs.Rounds, Runner: rs.Runner, Labels: rs.Labels, TimelineCache: rs.TimelineCache, Valid: true}
 	validateDeliveryRuns(c, rs)
 	bySide := map[Side][]*Run{}
 	for _, r := range rs.Runs {

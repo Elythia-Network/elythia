@@ -25,14 +25,17 @@ const (
 // RunSet describes one comparison: the two commits, the conditions and the
 // runs. It is read from run.json at the top of the results directory.
 type RunSet struct {
-	Base            Commit            `json:"base"`
-	Head            Commit            `json:"head"`
-	Scenario        string            `json:"scenario"`
-	Rounds          int               `json:"rounds"`
-	DeliveryEnabled bool              `json:"deliveryEnabled,omitempty"`
-	Runner          map[string]string `json:"runner,omitempty"`
-	Labels          *Labels           `json:"labels,omitempty"`
-	Runs            []*Run            `json:"-"`
+	Base            Commit `json:"base"`
+	Head            Commit `json:"head"`
+	Scenario        string `json:"scenario"`
+	Rounds          int    `json:"rounds"`
+	DeliveryEnabled bool   `json:"deliveryEnabled,omitempty"`
+	// TimelineCache is whether Elythia's timeline cache (enableTimelineCache)
+	// was on (#4453). Nil for results written before it was recorded.
+	TimelineCache *bool             `json:"timelineCache,omitempty"`
+	Runner        map[string]string `json:"runner,omitempty"`
+	Labels        *Labels           `json:"labels,omitempty"`
+	Runs          []*Run            `json:"-"`
 }
 
 // Labels are the display names of base and head.

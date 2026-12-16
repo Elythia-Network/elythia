@@ -169,7 +169,7 @@ report の冒頭には、runner の機種 (`run.json`の`runner.cpu_model`) を�
 
 ### シナリオ
 
-`core`の組 (既定) の 7 つのエンドポイント (`ping` / `meta` / `local-timeline` / `users-show` / `i` / `notes-create` / `home-timeline`) を、1 つずつ順に k6 の`constant-arrival-rate`で 30 秒ずつ流します (#3656)。応答の速さによらず、エンドポイントごとに決めた率 (1 秒あたりの件数) で送ります。率は`tests/bench/http/k6/lib/config.js`の`arrivalRates`に 1 か所で置き、base と head (本家と Elythia) で必ず同じです。タイムラインのキャッシュは、どちらのシナリオでも off です。
+`core`の組 (既定) の 7 つのエンドポイント (`ping` / `meta` / `local-timeline` / `users-show` / `i` / `notes-create` / `home-timeline`) を、1 つずつ順に k6 の`constant-arrival-rate`で 30 秒ずつ流します (#3656)。応答の速さによらず、エンドポイントごとに決めた率 (1 秒あたりの件数) で送ります。率は`tests/bench/http/k6/lib/config.js`の`arrivalRates`に 1 か所で置き、base と head (本家と Elythia) で必ず同じです。Elythia のタイムラインのキャッシュは、既定ではどちらのシナリオでも off です (下の「タイムラインのキャッシュ」)。
 
 | エンドポイント | 率 (件/秒) | 30 秒の件数 |
 |---|---|---|
@@ -208,6 +208,17 @@ report の冒頭には、runner の機種 (`run.json`の`runner.cpu_model`) を�
   - アップロードする画像は 1x1 の PNG なので、サムネイルの生成などの画像の処理はほとんどかかりません
   - リアクションは Unicode の絵文字だけで、カスタム絵文字を引く経路は通りません
   - `i/notifications`は既定で既読にする (`markAsRead`) ので、毎回の読み取りに書き込みが伴います。これは実際の使われ方と同じです
+
+#### タイムラインのキャッシュ (`--timeline-cache`、#4453)
+
+`run.sh --timeline-cache on`(workflow の入力は`timeline_cache`、make の変数は`TIMELINE_CACHE`) で、Elythia のタイムラインのキャッシュ (`enableTimelineCache`) を有効にして流します。既定は`off`で、週 1 回の bench-upstream と PR の比較は`off`のままです (週ごとの数字を続けて読めるようにするため)。`on`は手動で選びます。結果の`scenario`には`-tlcache`が付き、report の先頭に、タイムラインの応答のキャッシュが有効だったかの行が出ます (`run.json`の`timelineCache`。この記録が無い以前の結果には出ません)。
+
+- **両側とも、Redis にタイムラインを持つ仕組み (FTT、`enableFanoutTimeline`) は既定で有効です。** `off`でも`on`でも変わりません。`on`で変わるのは、Elythia がその上に応答のキャッシュを重ねるかどうかだけで、本家の側は何も変わりません。`on`は「Elythia だけが、既定では使っていない応答のキャッシュを足した」条件として読みます
+- **応答のキャッシュは FTT とは別物です。** FTT はノートの ID の並びを Redis に持ち、応答は毎回組み立てます。Elythia の応答のキャッシュは、利用者ごとのタイムラインの 1 ページ目の応答そのものを短い間 (`timelineCacheTtlSeconds`、既定 3 秒) 覚えます。新しいノートが REST の応答に出るまでに、最大でその秒数だけ遅れます (ストリーミングでは先に届きます)。本家には同じ仕組みがありません
+- キャッシュから返る割合が、エンドポイントで大きく違います
+  - `home-timeline`: k6 は利用者のトークンを順に替えて毎秒 40 件送ります。`--data small`(50 人) では同じ利用者の要求が約 1.25 秒ごとに来て、3 秒の中に 2 回ほど入るので、要求の半分以上がキャッシュから返る見込みです。`--data medium`ではトークンが 150 人分 (`tests/bench/data/gen.py`の`concurrent_users`) で、同じ利用者の要求は約 3.75 秒ごとになり、3 秒の TTL を過ぎるのでほとんど当たりません
+  - `local-timeline`: k6 はトークン無しで送るので、すべての要求が同じキー (匿名の閲覧者) になります。期限が切れてから組み立て直す間に重なった要求 (キャッシュは同時の組み立てをまとめない) を除き、ほとんどがキャッシュから返ります。応答の組み立ての速さは、ほとんど測りません
+- base / head の比較 (bench-compare) でも選べます。両側とも同じ設定になります
 
 #### 軽い固定の負荷で測ることの意味
 
@@ -365,7 +376,7 @@ make bench-compare-down   # 途中で止めたときの片付け (project は be
 - seed の間に制限を外すのは、seed の投稿とフォローが本家の利用者ごとの枠 (`notes/create`は 1 時間に 300) を食わないようにするためです。Elythia の側は bench-compare と同じく、seed の間だけ環境変数で外しています
 - 本家の CPU 時間とメモリは、pnpm の 2 つを含めた 4 つの合計です。pnpm の分は CPU をほとんど使いませんが、メモリは 1 つあたり匿名メモリで約 100MiB を常に持ちます (公式 image で`pnpm exec`を待たせて`/proc`の`RssAnon`を読んだ値、2026-10-17)。手元の smoke で本家の`memory.peak`は約 595MiB で、そのうち約 200MiB が pnpm の分と見込まれます。本家のサーバーだけと比べた値ではなく、公式 image をそのまま動かしたときの値として読みます
 - app のメモリの上限は、両側とも 2048M にしています (bench-compare は 1024M)。本家は 4 つの Node.js のプロセスと、起動のたびの migration があるためです。`memory.peak`は上限ではなく使った量の最大なので、上限を上げても Elythia の値は変わりません
-- タイムラインは、両側とも既定のままです (本家は Redis のタイムライン (FTT) が有効、Elythia は bench-compare と同じく JSON のキャッシュが off)
+- タイムラインの設定は、両側とも既定のままです (どちらも Redis のタイムライン (FTT) が有効。Elythia の応答のキャッシュは bench-compare と同じく off)。Elythia の応答のキャッシュを有効にして比べるときは`timeline_cache: on`を選びます (上の「タイムラインのキャッシュ」、#4453)
 - burn-in は、本家と Elythia の両方を 1 回ずつ起動します (image が 2 つあるため)
 
 ### 読み方

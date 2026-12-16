@@ -265,4 +265,9 @@ if bench_measure_idle abc 2.345 0.051 40 30 >/dev/null; then
   exit 1
 fi
 unset BENCH_HELPER_TEST_CGROUP
+# --timeline-cache の値が app に届く配線 (#4453)。compose.yml の行と、run.sh が値を
+# 決める case を名指しで見る (ほかに確かめる経路が無い)
+grep -Fqx '      MK_ENABLETIMELINECACHE: "${BENCH_TIMELINE_CACHE:-false}"' "$here/compose.yml"
+grep -Fqx '  off) export BENCH_TIMELINE_CACHE=false ;;' "$here/run.sh"
+grep -Fqx '  on) export BENCH_TIMELINE_CACHE=true ;;' "$here/run.sh"
 echo "run helper checks passed"
