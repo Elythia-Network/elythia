@@ -6,6 +6,10 @@
 // extra と heavy は週 1 回の bench-upstream の時間を延ばさないよう、別の実行に分けてある
 // (run.sh --endpoints extra / heavy)。
 //
+// stream (#4456) は、ストリーミングの接続を STREAM_CONNECTIONS 本張ってローカルタイムラインを
+// 購読し、別のシナリオから投稿する。投稿のイベントが購読者に届くまでの遅延 (サーバーが
+// 付けた createdAt から受けた時刻まで) と、届かなかったイベントの数を測る。
+//
 // mixed (#4455) だけは、読み取りと投稿の 4 つを同じ区間に同時に流す。実際のサーバーでは
 // 読み取り・投稿・投稿から生まれる配送のジョブが同時に走るので、読み取りの遅延が書き込みと
 // キューに引きずられるかを見る (配送の受け口とリモートのフォロワーは run.sh が用意する)。
@@ -37,10 +41,13 @@
 // コンテナが CPU の上限で止められた割合を出し、k6 が律速になったエンドポイントを比較不能に
 // する (#3656)。
 import exec from "k6/execution";
+// k6 0.55 には k6/websockets が無い (unknown module)。k6 を上げたら移す
+import { WebSocket } from "k6/experimental/websockets";
+import { clearTimeout, setTimeout } from "k6/timers";
 import encoding from "k6/encoding";
-import { check } from "k6";
+import { check, sleep } from "k6";
 import { SharedArray } from "k6/data";
-import { Counter, Gauge } from "k6/metrics";
+import { Counter, Gauge, Trend } from "k6/metrics";
 import { MisskeyClient } from "../lib/client.js";
 import { arrivalRates, ARRIVAL_DURATION, SCENARIO_DURATION } from "../lib/config.js";
 
@@ -58,6 +65,14 @@ const rateLimited = new Counter("bench_rate_limited");
 const timeouts = new Counter("bench_timeouts");
 const windowStart = new Gauge("bench_window_start_ms");
 const windowEnd = new Gauge("bench_window_end_ms");
+// stream の購読者のイベント (#4456)。tools/benchcompare は bench_event_latency を持つ
+// エンドポイントを、HTTP の指標の代わりにこの 3 つで読む
+const eventLatency = new Trend("bench_event_latency", true);
+const events = new Counter("bench_events");
+const eventErrors = new Counter("bench_event_errors");
+// 購読者が受けるはずのイベントの数は、source のシナリオの成功した要求 1 件につき、この値
+// (接続の数) だけ (#4456)。tools/benchcompare がこれで届かなかったイベントを数える
+const eventFanout = new Gauge("bench_event_fanout");
 
 const seed = new SharedArray("seed", function () {
   return [JSON.parse(open("/seed/seed-data.json"))];
@@ -120,9 +135,24 @@ const endpointSets = {
     { name: "mixed-i", exec: "mixedI" },
     { name: "mixed-notes-create", exec: "mixedNotesCreate" },
   ],
+  // 購読 (subscribe) のシナリオは到着率ではなく、接続の数だけ VU を張りっぱなしにする
+  stream: [
+    { name: "stream-local-timeline", exec: "streamSubscribe", subscribe: true },
+    { name: "stream-notes-create", exec: "streamNotesCreate" },
+  ],
 };
-// mixed は全部のシナリオを同じ時刻に始める
-const CONCURRENT = ENDPOINT_SET === "mixed";
+// stream の接続の数。購読の VU 1 つが 1 本の接続を持つ
+const STREAM_CONNECTIONS = 100;
+// 購読は投稿より STREAM_MARGIN 秒早く始めて遅く終える。投稿の前に接続と購読が揃っていれば、
+// どの購読者もすべての投稿を受けるはずなので、受けた数と「投稿の成功の数 × 接続の数」の差を
+// 届かなかったイベントと数えられる (揃うのが投稿に間に合わなかった分も、そこに入る)
+const STREAM_MARGIN = SHORT ? 2 : 5;
+// 購読の終わり側には、さらに STREAM_TAIL 秒を足す。投稿の最後の応答は区間の終わりから
+// gracefulStop (1 秒) まで返りうるので、そのイベントが届くまでの余裕を残す (購読者は区間の
+// 終わりの 0.5 秒前に閉じる)
+const STREAM_TAIL = 1.5;
+// mixed と stream は全部のシナリオを同じ時刻から始める
+const CONCURRENT = ENDPOINT_SET === "mixed" || ENDPOINT_SET === "stream";
 // ウォームアップの直後に計測を始めるので、ウォームアップでは photo-upload を先頭に回す。
 // 最後のままだと、切られた写真の処理 (本家は続ける) が計測の最初の区間に流れ込む。先頭に
 // 置けば、残りはウォームアップの次の区間に入り、捨てられる。リアクションの組はウォーム
@@ -168,6 +198,24 @@ const MAX_VUS = PRE_ALLOCATED_VUS;
 const scenarios = {};
 const thresholds = {};
 endpoints.forEach((e, idx) => {
+  if (e.subscribe) {
+    scenarios[e.name] = {
+      executor: "constant-vus",
+      vus: STREAM_CONNECTIONS,
+      duration: `${duration + 2 * STREAM_MARGIN + STREAM_TAIL}s`,
+      gracefulStop: "1s",
+      exec: e.exec,
+      tags: { endpoint: e.name },
+      startTime: `${START_DELAY}s`,
+    };
+    thresholds[`bench_event_latency{endpoint:${e.name}}`] = ["p(95)>=0"];
+    thresholds[`bench_events{endpoint:${e.name}}`] = ["count>=0"];
+    thresholds[`bench_event_errors{endpoint:${e.name}}`] = ["count>=0"];
+    thresholds[`bench_event_fanout{endpoint:${e.name},source:stream-notes-create}`] = ["value>=0"];
+    thresholds[`bench_window_start_ms{endpoint:${e.name}}`] = ["value>=0"];
+    thresholds[`bench_window_end_ms{endpoint:${e.name}}`] = ["value>=0"];
+    return;
+  }
   const rate = arrivalRates[e.name];
   if (!(rate > 0)) throw new Error(`no arrival rate for ${e.name} in lib/config.js`);
   scenarios[e.name] = {
@@ -181,7 +229,7 @@ endpoints.forEach((e, idx) => {
     gracefulStop: "1s",
     exec: e.exec,
     tags: { endpoint: e.name },
-    startTime: `${START_DELAY + (CONCURRENT ? 0 : idx) * (SHORT ? SHORT_DURATION + 1 : SCENARIO_DURATION)}s`,
+    startTime: `${START_DELAY + (ENDPOINT_SET === "stream" ? STREAM_MARGIN : 0) + (CONCURRENT ? 0 : idx) * (SHORT ? SHORT_DURATION + 1 : SCENARIO_DURATION)}s`,
   };
   thresholds[`dropped_iterations{scenario:${e.name}}`] = ["count>=0"];
   thresholds[`http_req_duration{endpoint:${e.name},expected_response:true}`] = ["p(95)>=0"];
@@ -240,6 +288,68 @@ export function notesCreate() {
 
 export function homeTimeline() {
   record("home-timeline", client.homeTimeline(token(), 20));
+}
+
+// stream の購読者 (#4456)。1 つの iteration で 1 本の接続を開き、購読の区間の終わりまで
+// 張ったまま、投稿のイベントの遅延と数を記録する。
+//
+// 届かなかったイベントは、ここでは数えない。tools/benchcompare が「投稿のシナリオの成功の数
+// × 接続の数」(bench_event_fanout) と受けた数の差で数える。購読者が自分で通し番号の抜けを
+// 数えると、途中で切れた接続のその後や、1 件も受けないまま終わった接続を見落とし、投稿の
+// 失敗 1 件が接続の数だけの抜けにもなるため
+export function streamSubscribe() {
+  const endpoint = "stream-local-timeline";
+  const start = exec.scenario.startTime;
+  const end = start + (duration + 2 * STREAM_MARGIN + STREAM_TAIL) * 1000;
+  if (exec.vu.iterationInScenario === 0) {
+    // k6 が止められた割合を見る区間は、イベントが届く投稿の区間 (前後の余裕と接続を張る間を
+    // 含めると、薄まって見える)
+    windowStart.add(start + STREAM_MARGIN * 1000, { endpoint });
+    windowEnd.add(start + (STREAM_MARGIN + duration) * 1000, { endpoint });
+    eventFanout.add(STREAM_CONNECTIONS, { endpoint, source: "stream-notes-create" });
+  } else {
+    // つなぎ直す前に待つ。接続が続けて断られたときに、休まずに張り直し続けない
+    sleep(1);
+  }
+  // 区間の残りが短ければ接続しない (constant-vus は残り時間があると次の iteration を始める)
+  if (end - 500 - Date.now() < 1000) return;
+  let closedByUs = false;
+  let timer = null;
+  const ws = new WebSocket(`${__ENV.TARGET_URL.replace(/^http/, "ws")}/streaming?i=${tokens[(__VU - 1) % tokens.length]}`);
+  ws.addEventListener("open", () => {
+    ws.send(JSON.stringify({ type: "connect", body: { channel: "localTimeline", id: "1", params: {} } }));
+    // 残りは開いた後に測り直す (接続を張るのにかかった時間を引く)
+    timer = setTimeout(() => {
+      closedByUs = true;
+      ws.close();
+    }, Math.max(0, end - 500 - Date.now()));
+  });
+  ws.addEventListener("message", (msg) => {
+    // 受けた時刻は、読む前に取る
+    const received = Date.now();
+    // イベントは毎秒 (投稿の数 × 接続の数) 件届き、1 件が数 KB ある。JSON.parse で丸ごと読むと
+    // k6 (CPU 0.75) が CPU の上限で止められ、遅延に k6 の待ちが乗る (smoke で区切りの 22〜31%)。
+    // 本文と、最初の createdAt (ノートの JSON の 2 番目の項目で、投稿者の情報より前) だけを
+    // 取り出す
+    if (!/"text":"bench stream \d+"/.test(msg.data)) return;
+    const created = /"createdAt":"([^"]+)"/.exec(msg.data);
+    if (!created) return;
+    eventLatency.add(received - Date.parse(created[1]), { endpoint });
+    events.add(1, { endpoint });
+  });
+  ws.addEventListener("close", () => {
+    // こちらが閉じる前に切れた (つなげなかったときも含む) ら、接続の失敗として数え、タイマーを
+    // 外して iteration を終える。残り時間があれば、constant-vus が次の iteration でつなぎ直す。
+    // error の後には必ず close が来るので、error では数えない (二重に数えない)
+    if (closedByUs) return;
+    eventErrors.add(1, { endpoint });
+    if (timer !== null) clearTimeout(timer);
+  });
+}
+
+export function streamNotesCreate() {
+  // 本文に通し番号を入れ、ほかの組の投稿 (bench mixed など) と見分ける
+  record("stream-notes-create", client.createNote(`bench stream ${exec.scenario.iterationInTest}`, token()));
 }
 
 export function mixedLocalTimeline() {

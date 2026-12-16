@@ -367,6 +367,9 @@ if bench_drain_json "$tmp/summary.json" 300 300 1 "" "" >/dev/null 2>&1; then
   exit 1
 fi
 grep -Fqx '  mixed) export BENCH_SEED_REACTIONS_PER_USER=0 BENCH_SEED_HEAVY=0 ;;' "$here/run.sh"
+grep -Fqx '  stream) export BENCH_SEED_REACTIONS_PER_USER=0 BENCH_SEED_HEAVY=0 ;;' "$here/run.sh"
+# ストリーミングは nginx で upgrade を通す (#4456)
+grep -Fqx '      proxy_set_header Connection "upgrade";' "$here/nginx.conf"
 grep -Fqx 'if [ "$endpoints" = mixed ]; then services+=(blackhole); fi' "$here/run.sh"
 
 # --endpoints heavy の準備を seed に渡す配線 (#4454)。compose.yml の行と、run.sh が値を

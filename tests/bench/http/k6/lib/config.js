@@ -78,6 +78,9 @@ export const arrivalRates = {
   "mixed-home-timeline": 20,
   "mixed-i": 50,
   "mixed-notes-create": 10,
+  // --endpoints stream の投稿 (#4456)。購読の接続 (既定 100 本) のすべてに、1 件ごとに
+  // イベントが届くので、配る数は毎秒 500 件
+  "stream-notes-create": 5,
 };
 
 // 到着率のシナリオ 1 つの長さ (秒)。シナリオの間隔は SCENARIO_DURATION (31 秒) で、
