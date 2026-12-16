@@ -176,3 +176,114 @@ bench_measure_idle() {
   printf '{"readySeconds": %s, "firstPollSeconds": %s, "readyPolls": %s, "idleSeconds": %s, "idleCpuUsec": %s, "idleMemoryBytes": %s, "idleAnonBytes": %s}\n' \
     "$ready" "$first" "$polls" "$idle" "$((cpu1 - cpu0))" "$current" "$anon"
 }
+
+# bench_blackhole_hits <blackhole URL> prints how many POSTs the blackhole
+# receiver (--endpoints mixed, #4455) has taken.
+#
+# 受け口はホストへ出した port から読む。docker compose exec で中の wget を動かすと、その
+# CPU が受け口の cgroup に数えられ、受け口が CPU の上限で止められる原因になる (smoke で、
+# 0.2 秒ごとに読んだ回はすべて止められていた)
+bench_blackhole_hits() {
+  local out
+  out=$(curl -fsS -m 2 "$1/stats" 2>/dev/null) || return 1
+  [[ $out =~ \"hits\":([0-9]+) ]] || return 1
+  printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
+# bench_settle_deliveries <quiet seconds> <timeout seconds> <blackhole URL>
+# waits until the blackhole's count has not moved for the quiet seconds, then
+# resets it to 0 (#4455). It returns 1 when the count kept moving until the
+# timeout (or could not be read), 2 when nothing had arrived, and 3 when the
+# reset did not take.
+#
+# ウォームアップの投稿の配送が、計測の数に混ざらないようにする。ウォームアップで何件
+# 送るかは k6 の結果を残さないので分からず、数が止まるまで待つ。1 件も届いていなければ、
+# 連合の設定などの誤りで配送が起きていないので、計測に進まない
+bench_settle_deliveries() {
+  local quiet=$1 timeout=$2 url=$3 deadline last='' hits since
+  deadline=$(($(date +%s) + timeout))
+  since=$(date +%s)
+  while [ "$(date +%s)" -lt "$deadline" ]; do
+    hits=$(bench_blackhole_hits "$url") || return 1
+    if [ "$hits" != "$last" ]; then
+      last=$hits
+      since=$(date +%s)
+    elif [ $(($(date +%s) - since)) -ge "$quiet" ]; then
+      [ "$hits" -gt 0 ] || return 2
+      curl -fsS -m 2 -X POST "$url/reset" >/dev/null 2>&1 || return 3
+      [ "$(bench_blackhole_hits "$url")" = 0 ] || return 3
+      return 0
+    fi
+    sleep 0.5
+  done
+  return 1
+}
+
+# bench_wait_deliveries <expected> <timeout seconds> <start ns> <blackhole URL>
+# polls the blackhole until it has taken the expected number of deliveries and
+# prints "<seconds> <hits>": the seconds from <start ns> (Unix nanoseconds,
+# when the load ended) to that point, with millisecond precision. When the
+# timeout (counted from <start ns>) passes first it prints "- <hits>" (the
+# deliveries did not drain) (#4455).
+bench_wait_deliveries() {
+  local expected=$1 timeout=$2 start=$3 url=$4 now hits
+  while :; do
+    hits=$(bench_blackhole_hits "$url") || return 1
+    now=$(date +%s%N)
+    if [ "$hits" -ge "$expected" ]; then
+      awk -v d="$((now - start))" -v h="$hits" 'BEGIN { printf "%.3f %d\n", d / 1e9, h }'
+      return 0
+    fi
+    if [ $(((now - start) / 1000000000)) -ge "$timeout" ]; then
+      printf -- '- %s\n' "$hits"
+      return 0
+    fi
+    sleep 0.2
+  done
+}
+
+# bench_blackhole_nth <n> <blackhole URL> prints when the n-th POST since the
+# last reset reached the blackhole, in Unix nanoseconds (#4455).
+bench_blackhole_nth() {
+  local out
+  out=$(curl -fsS -m 2 "$2/nth?n=$1" 2>/dev/null) || return 1
+  [[ $out =~ \"at\":([0-9]+) ]] || return 1
+  printf '%s\n' "${BASH_REMATCH[1]}"
+}
+
+# bench_count_mixed_notes <compose command...> prints how many notes the k6
+# mixed scenario has created ("bench mixed ..." in the text), counted in the
+# database (#4455).
+#
+# k6 の成功の数では数えない。k6 が待ちきれずに失敗と数えた要求でも、サーバーの側では
+# ノートができて配送が生まれることがある (smoke で、本家の回に 10 件あった)
+bench_count_mixed_notes() {
+  local n
+  n=$("$@" exec -T postgres psql -U misskey -d misskey -qAt \
+    -c "SELECT count(*) FROM note WHERE text LIKE 'bench mixed %'" 2>/dev/null) || return 1
+  [[ $n =~ ^[0-9]+$ ]] || return 1
+  printf '%s\n' "$n"
+}
+
+# bench_drain_json <k6 summary> <expected> <received> <arrived ns or -> <receiver
+# "nr_periods nr_throttled" before> <after> prints drain.json for
+# tools/benchcompare (#4455).
+#
+# 負荷の終わりは、投稿のシナリオの区間の終わり (k6 の bench_window_end_ms)。そこから最後の
+# 配送が届くまでの秒数で、区間の中に届ききっていれば 0。届ききらなかった (arrived が -)
+# ときは null。受け口の cgroup に cpu controller が無いと nr_* が無いので、0 と書くと
+# 「止められなかった」と読めてしまう。そのときは null にする
+bench_drain_json() {
+  python3 -c '
+import json, sys
+summary, expected, received, arrived, before, after = sys.argv[1:]
+end_ms = json.load(open(summary))["metrics"]["bench_window_end_ms{endpoint:mixed-notes-create}"]["value"]
+seconds = None if arrived == "-" else max(0.0, (int(arrived) / 1e6 - end_ms) / 1000)
+periods = throttled = None
+if before and after:
+    (p0, n0), (p1, n1) = (map(int, v.split()) for v in (before, after))
+    periods, throttled = p1 - p0, n1 - n0
+print(json.dumps({"expected": int(expected), "received": int(received), "drainSeconds": seconds,
+                  "receiverPeriods": periods, "receiverThrottled": throttled}))
+' "$@"
+}

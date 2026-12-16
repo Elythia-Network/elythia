@@ -1,5 +1,4 @@
-# base / head の比較 (#3544) で app に読ませる設定。連合はしないので
-# allowedPrivateNetworks などは持たない。
+# base / head の比較 (#3544) で app に読ませる設定。
 url: http://web/
 port: 3000
 
@@ -15,3 +14,10 @@ redis:
   port: 6379
 
 id: aidx
+
+# --endpoints mixed (#4455) は、リモートのフォロワーへの配送を同じ network の blackhole
+# (すべての POST に 204 を返す受け口) に送る。ほかの組は外へ出ないので影響しない
+allowedPrivateNetworks:
+  - 172.16.0.0/12
+  - 192.168.0.0/16
+  - 10.0.0.0/8

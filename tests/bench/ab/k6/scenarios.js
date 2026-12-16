@@ -6,6 +6,10 @@
 // extra と heavy は週 1 回の bench-upstream の時間を延ばさないよう、別の実行に分けてある
 // (run.sh --endpoints extra / heavy)。
 //
+// mixed (#4455) だけは、読み取りと投稿の 4 つを同じ区間に同時に流す。実際のサーバーでは
+// 読み取り・投稿・投稿から生まれる配送のジョブが同時に走るので、読み取りの遅延が書き込みと
+// キューに引きずられるかを見る (配送の受け口とリモートのフォロワーは run.sh が用意する)。
+//
 // 負荷は constant-arrival-rate (open-loop) で、エンドポイントごとの率 (lib/config.js の
 // arrivalRates) で送る (#3656)。応答が遅れても送る間隔は変わらないので、両側で同じ件数を
 // 同じ間隔で送り、その件数を捌く時間を比べる。VU が足りずに送れなかった分は k6 が
@@ -109,7 +113,16 @@ const endpointSets = {
     { name: "hashtag-timeline", exec: "hashtagTimeline" },
     { name: "photo-upload", exec: "photoUpload" },
   ],
+  // 名前は core と分ける (lib/config.js の率が違い、結果の表で見分けるため)
+  mixed: [
+    { name: "mixed-local-timeline", exec: "mixedLocalTimeline" },
+    { name: "mixed-home-timeline", exec: "mixedHomeTimeline" },
+    { name: "mixed-i", exec: "mixedI" },
+    { name: "mixed-notes-create", exec: "mixedNotesCreate" },
+  ],
 };
+// mixed は全部のシナリオを同じ時刻に始める
+const CONCURRENT = ENDPOINT_SET === "mixed";
 // ウォームアップの直後に計測を始めるので、ウォームアップでは photo-upload を先頭に回す。
 // 最後のままだと、切られた写真の処理 (本家は続ける) が計測の最初の区間に流れ込む。先頭に
 // 置けば、残りはウォームアップの次の区間に入り、捨てられる。リアクションの組はウォーム
@@ -146,7 +159,10 @@ const duration = SHORT ? SHORT_DURATION : ARRIVAL_DURATION;
 // heavy は 30 にする。写真 (約 2.5MB) は VU ごとに init で読み込む (open は VU の間で共有
 // されない) ので、100 個では k6 のメモリの上限 (512M) に近づく。heavy の率は低く、30 個で
 // 足りる (足りなければ dropped_iterations に出る)
-const PRE_ALLOCATED_VUS = ENDPOINT_SET === "heavy" ? 30 : 100;
+//
+// mixed はシナリオが同時に走り、VU はシナリオごとに作られるので、1 つあたり 50 にする
+// (4 つで 200 個)
+const PRE_ALLOCATED_VUS = ENDPOINT_SET === "heavy" ? 30 : CONCURRENT ? 50 : 100;
 const MAX_VUS = PRE_ALLOCATED_VUS;
 
 const scenarios = {};
@@ -165,7 +181,7 @@ endpoints.forEach((e, idx) => {
     gracefulStop: "1s",
     exec: e.exec,
     tags: { endpoint: e.name },
-    startTime: `${START_DELAY + idx * (SHORT ? SHORT_DURATION + 1 : SCENARIO_DURATION)}s`,
+    startTime: `${START_DELAY + (CONCURRENT ? 0 : idx) * (SHORT ? SHORT_DURATION + 1 : SCENARIO_DURATION)}s`,
   };
   thresholds[`dropped_iterations{scenario:${e.name}}`] = ["count>=0"];
   thresholds[`http_req_duration{endpoint:${e.name},expected_response:true}`] = ["p(95)>=0"];
@@ -224,6 +240,23 @@ export function notesCreate() {
 
 export function homeTimeline() {
   record("home-timeline", client.homeTimeline(token(), 20));
+}
+
+export function mixedLocalTimeline() {
+  record("mixed-local-timeline", client.localTimeline(20));
+}
+
+export function mixedHomeTimeline() {
+  record("mixed-home-timeline", client.homeTimeline(token(), 20));
+}
+
+export function mixedI() {
+  record("mixed-i", client.i(token()));
+}
+
+export function mixedNotesCreate() {
+  const text = `bench mixed ${exec.scenario.iterationInTest}-${__VU}-${__ITER}`;
+  record("mixed-notes-create", client.createNote(text, token()));
 }
 
 export function notifications() {

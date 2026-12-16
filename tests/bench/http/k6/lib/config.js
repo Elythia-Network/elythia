@@ -70,6 +70,14 @@ export const arrivalRates = {
   "emoji-reaction": 20,
   "notes-search": 10,
   "hashtag-timeline": 20,
+  // ここから下は --endpoints mixed で、4 つを同時に流す (#4455)。core の率の半分ほどにして、
+  // 合わせて core の 1 つの区間より重くなりすぎないようにする。投稿はローカルの利用者
+  // ごとに 10 人のリモートのフォロワー (run.sh) に配送されるので、配送は毎秒 100 件。本家は
+  // 設定が無いと配送を毎秒 128 件に絞る (deliverJobPerSec の既定) ので、その下に置く
+  "mixed-local-timeline": 25,
+  "mixed-home-timeline": 20,
+  "mixed-i": 50,
+  "mixed-notes-create": 10,
 };
 
 // 到着率のシナリオ 1 つの長さ (秒)。シナリオの間隔は SCENARIO_DURATION (31 秒) で、
