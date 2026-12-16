@@ -61,6 +61,15 @@ export const arrivalRates = {
   "users-notes": 30,
   "reactions-create": 20,
   "drive-files-create": 5,
+  // ここから下は --endpoints heavy で流す (#4454)。本家が捌ける量は測っていないので、
+  // 低めの初期値にして PR の上で見直す。
+  // photo-upload は 6 メガピクセル・約 2.5MB の JPEG で、サムネイルと縮小版を作る処理を
+  // 通る。drive/files/create の利用者ごとの上限 (1 時間に 120 回) に対し、50 人に均すと
+  // 35 秒で 1 人あたり 0.7 回
+  "photo-upload": 1,
+  "emoji-reaction": 20,
+  "notes-search": 10,
+  "hashtag-timeline": 20,
 };
 
 // 到着率のシナリオ 1 つの長さ (秒)。シナリオの間隔は SCENARIO_DURATION (31 秒) で、

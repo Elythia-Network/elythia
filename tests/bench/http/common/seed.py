@@ -7,6 +7,7 @@ tokens and note IDs to /seed/seed-data.json for k6 to consume.
 from __future__ import annotations
 
 import base64
+import io
 import json
 import os
 import random
@@ -68,6 +69,17 @@ REACTIONS_PER_USER = int(os.environ.get("SEED_REACTIONS_PER_USER", "0"))
 # The reaction the seed and the k6 scenario put (U+1F44D, written as an escape
 # so the source has no emoji).
 REACTION = "\U0001F44D"
+# Seed what the heavy endpoint set needs (opt-in, #4454): a custom emoji, a
+# hashtag on every other note, the base role's canSearchNotes policy, and a
+# photo-sized JPEG for the k6 upload scenario. The core and extra sets leave it
+# off so their data does not change.
+HEAVY = os.environ.get("SEED_HEAVY", "") == "1"
+HEAVY_EMOJI = "bench_emoji"
+HEAVY_TAG = "benchtag"
+# Matches the notes of the users whose index starts with 1 ("seed note 1-0",
+# "seed note 12-3", ...), so the search finds some notes but not all.
+HEAVY_SEARCH_QUERY = "seed note 1"
+HEAVY_PHOTO = "photo.jpg"
 
 # A minimal valid 1x1 PNG, used for drive uploads when FILES_PER_USER > 0.
 # Embedding the bytes keeps the seeder self-contained (no asset file mount).
@@ -229,13 +241,75 @@ def seed_reactions(http: httpx.Client, tokens: list[str], note_ids: list[str], n
     return reactions
 
 
-def set_rate_limit_factor(http: httpx.Client, admin_token: str, factor: float) -> None:
-    """Write the base role's rateLimitFactor policy.
+def set_policies(http: httpx.Client, admin_token: str, rate_limit_factor: float | None) -> None:
+    """Write the base role's policies: rateLimitFactor when given, and
+    canSearchNotes for the heavy set.
 
     update-default-policies replaces the stored policies as a whole; the seed
-    starts from an empty database, so there is nothing else to keep.
+    starts from an empty database, so there is nothing else to keep. Every call
+    writes both, so turning the limits back on does not drop canSearchNotes.
     """
-    api(http, "admin/roles/update-default-policies", {"policies": {"rateLimitFactor": factor}}, admin_token)
+    policies: dict = {}
+    if rate_limit_factor is not None:
+        policies["rateLimitFactor"] = rate_limit_factor
+    if HEAVY:
+        policies["canSearchNotes"] = True
+    if policies:
+        api(http, "admin/roles/update-default-policies", {"policies": policies}, admin_token)
+
+
+def make_photo(width: int = 3000, height: int = 2000, seed: int = 4454) -> bytes:
+    """Return a photo-sized JPEG (6 megapixels, about 2.5MB), the same bytes on
+    every run, for the k6 upload scenario of the heavy set (#4454).
+
+    Pillow is imported here so the other endpoint sets do not need it.
+    """
+    from PIL import Image, ImageFilter
+
+    rng = random.Random(seed)
+    # 写真に近い圧縮のしにくさにする。粗いノイズを拡大してぼかした地に、細かいノイズを
+    # 重ねる。どちらも固定の seed の乱数なので、毎回同じ画像になる
+    w, h = width // 16, height // 16
+    base = Image.frombytes("RGB", (w, h), rng.randbytes(w * h * 3))
+    base = base.resize((width, height), Image.BICUBIC).filter(ImageFilter.GaussianBlur(4))
+    grain = Image.frombytes("RGB", (width, height), rng.randbytes(width * height * 3))
+    buf = io.BytesIO()
+    Image.blend(base, grain, 0.2).save(buf, "JPEG", quality=88)
+    return buf.getvalue()
+
+
+def add_emoji(http: httpx.Client, admin_token: str, note_id: str | None) -> bool:
+    """Register HEAVY_EMOJI from a 1x1 PNG in the admin's drive, and check that
+    a reaction with it resolves to the custom emoji by reacting to note_id.
+
+    Both upstream Misskey and Elythia turn a reaction with an unknown custom
+    emoji into the default reaction without an error, so a successful
+    admin/emoji/add alone does not show that the k6 scenario exercises the
+    custom emoji path.
+    """
+    try:
+        resp = http.post(
+            "/api/drive/files/create",
+            data={"i": admin_token, "force": "true"},
+            files={"file": (f"{HEAVY_EMOJI}.png", base64.b64decode(_PNG_1X1_B64), "image/png")},
+        )
+        if resp.status_code >= 400:
+            print(f"WARN: emoji file upload failed ({resp.status_code}): {resp.text[:200]}", file=sys.stderr)
+            return False
+        api(http, "admin/emoji/add", {"name": HEAVY_EMOJI, "fileId": resp.json()["id"]}, admin_token)
+        if note_id is None:
+            print("WARN: no note to check the emoji reaction on", file=sys.stderr)
+            return False
+        # k6 は偶数の位置のノートしか使わないので、奇数の位置のノートで確かめる
+        api(http, "notes/reactions/create", {"noteId": note_id, "reaction": f":{HEAVY_EMOJI}:"}, admin_token)
+        reactions = api(http, "notes/show", {"noteId": note_id}, admin_token).get("reactions", {})
+        if not any(HEAVY_EMOJI in key for key in reactions):
+            print(f"WARN: the {HEAVY_EMOJI} reaction resolved to {list(reactions)}", file=sys.stderr)
+            return False
+        return True
+    except Exception as exc:
+        print(f"WARN: emoji add failed: {exc}", file=sys.stderr)
+        return False
 
 
 def parse_visibility(spec: str) -> list[tuple[str, int]]:
@@ -265,8 +339,7 @@ def main() -> None:
     # 本家は利用者ごとの制限を seed の投稿・フォローにも数える。seed の分が計測の
     # 枠を食わないよう、seed の間は factor 0 (制限なし) にしておく
     rate_limit_factor = float(RATE_LIMIT_FACTOR) if RATE_LIMIT_FACTOR else None
-    if rate_limit_factor is not None:
-        set_rate_limit_factor(http, admin_token, 0)
+    set_policies(http, admin_token, 0 if rate_limit_factor is not None else None)
 
     tokens = [admin_token]
     usernames = ["benchadmin"]
@@ -356,14 +429,19 @@ def main() -> None:
     # note_ids と同じ並びで、作った利用者の添字 (tokens の並び)。k6 のリアクションの
     # シナリオが、自分のノートを避けるのに使う
     note_owners: list[int] = []
+    # note_ids と同じ並びの公開範囲。heavy の絵文字の確かめで、管理者から見えるノートを選ぶ
+    note_visibilities: list[str] = []
     for idx, token in enumerate(tokens):
         files = user_files[idx]
         for j in range(NUM_NOTES_PER_USER):
             visibility = visibilities[0][0]
             if len(visibilities) > 1:
                 visibility = rng.choices([v for v, _ in visibilities], weights=[w for _, w in visibilities])[0]
+            text = f"Benchmark seed note {idx}-{j} on {TARGET_NAME}"
+            if HEAVY and j % 2 == 0:
+                text += f" #{HEAVY_TAG}"
             body: dict = {
-                "text": f"Benchmark seed note {idx}-{j} on {TARGET_NAME}",
+                "text": text,
                 "visibility": visibility,
             }
             # 乱数は返信先の有無に関係なく、1 つのノートにつき同じ回数だけ引く。
@@ -383,6 +461,7 @@ def main() -> None:
                 if nid:
                     note_ids.append(nid)
                     note_owners.append(idx)
+                    note_visibilities.append(visibility)
                     if visibility in ("public", "home"):
                         reply_targets.append(nid)
                     if "replyId" in body:
@@ -399,8 +478,20 @@ def main() -> None:
         print(f"Created {reaction_count} reactions on {TARGET_NAME} "
               f"(~{REACTIONS_PER_USER}/user)")
 
+    emoji_added = False
+    if HEAVY:
+        # 管理者 (添字 0) 以外の人の、奇数の位置の、誰からでも見える (public / home) ノート。
+        # followers は、フォローの数を絞った seed では管理者から見えないことがある
+        check_note = next((note_ids[k] for k in range(1, len(note_ids), 2)
+                           if note_owners[k] != 0 and note_visibilities[k] in ("public", "home")), None)
+        emoji_added = add_emoji(http, admin_token, check_note)
+        os.makedirs(OUTPUT_DIR, exist_ok=True)
+        with open(os.path.join(OUTPUT_DIR, HEAVY_PHOTO), "wb") as f:
+            f.write(make_photo())
+        print(f"Prepared the heavy set on {TARGET_NAME} (emoji {emoji_added})")
+
+    set_policies(http, admin_token, rate_limit_factor)
     if rate_limit_factor is not None:
-        set_rate_limit_factor(http, admin_token, rate_limit_factor)
         print(f"Set rateLimitFactor={rate_limit_factor:g} on {TARGET_NAME}")
 
     # 結果出力
@@ -419,6 +510,13 @@ def main() -> None:
         "fileCount": total_files,
         "reactionCount": reaction_count,
     }
+    if HEAVY:
+        output["heavy"] = {
+            "emojiReaction": f":{HEAVY_EMOJI}:",
+            "hashtag": HEAVY_TAG,
+            "searchQuery": HEAVY_SEARCH_QUERY,
+            "photo": HEAVY_PHOTO,
+        }
     path = os.path.join(OUTPUT_DIR, "seed-data.json")
     with open(path, "w") as f:
         json.dump(output, f, indent=2)
@@ -432,6 +530,7 @@ def main() -> None:
             "follow edges": (edges, NUM_USERS * min(FOLLOWERS_PER_USER, NUM_USERS - 1)),
             "notes": (len(note_ids), NUM_USERS * NUM_NOTES_PER_USER),
             "reactions": (reaction_count, NUM_USERS * REACTIONS_PER_USER),
+            "heavy emoji": (int(emoji_added), int(HEAVY)),
         }
         short = [f"{name} {got}/{want}" for name, (got, want) in expected.items() if got < want]
         if short:

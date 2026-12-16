@@ -68,6 +68,14 @@ export class MisskeyClient {
     return this.api("users/notes", { userId: userId, limit: limit || 20 }, token);
   }
 
+  searchNotes(query, token, limit) {
+    return this.api("notes/search", { query: query, limit: limit || 20 }, token);
+  }
+
+  notesByTag(tag, token, limit) {
+    return this.api("notes/search-by-tag", { tag: tag, limit: limit || 20 }, token);
+  }
+
   createReaction(noteId, reaction, token) {
     return this.api("notes/reactions/create", { noteId: noteId, reaction: reaction }, token);
   }

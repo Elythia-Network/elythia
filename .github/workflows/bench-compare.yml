@@ -46,13 +46,14 @@ on:
           - prod-like
           - unlimited
       endpoints:
-        description: "core (今までの 7 つ) か extra (通知・ノートの表示・リアクション・ドライブなどの 5 つ、#4014)"
+        description: "core (今までの 7 つ)、extra (通知・ノートの表示・リアクション・ドライブなどの 5 つ、#4014)、heavy (写真・絵文字のリアクション・検索・ハッシュタグの 4 つ、#4454。data は small だけ)"
         required: true
         type: choice
         default: core
         options:
           - core
           - extra
+          - heavy
       data:
         description: "small (50 人 × 50 ノート) か medium (中規模のサーバーを想定したデータ、#4016)"
         required: true

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # base と head の 2 つの commit を、同じスタックで交互に流して比べる (#3544)。
 #
-#   run.sh --base <ref> --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra] [--data small|medium] [--timeline-cache off|on] [--out DIR] [--smoke] [--delivery] [--delivery-notes N] [--delivery-followers N] [--project-name NAME]
-#   run.sh --upstream <version> --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra] [--data small|medium] [--timeline-cache off|on] [--out DIR] [--smoke] [--project-name NAME]
+#   run.sh --base <ref> --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra|heavy] [--data small|medium] [--timeline-cache off|on] [--out DIR] [--smoke] [--delivery] [--delivery-notes N] [--delivery-followers N] [--project-name NAME]
+#   run.sh --upstream <version> --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra|heavy] [--data small|medium] [--timeline-cache off|on] [--out DIR] [--smoke] [--project-name NAME]
 #
 # --upstream は base を本家 Misskey の公式 image (misskey/misskey:<版>) にする (#3654)。
 # 本家の側の回は compose.upstream.yml を重ね、app だけを本家に替える。seed・k6 の
@@ -12,8 +12,11 @@
 #
 # --endpoints は流すエンドポイントの組を選ぶ。core (既定) は今までの 7 つ、extra は
 # 通知・ノートの表示・利用者のノート・リアクション・ドライブへのアップロードの 5 つ
-# (#4014)。extra の回だけ、seed が利用者ごとにリアクションを付けて通知を溜める。core の
-# seed のデータは変えない (週 1 回の比較の条件を変えないため)。
+# (#4014)。extra の回だけ、seed が利用者ごとにリアクションを付けて通知を溜める。heavy は
+# 写真のアップロード・カスタム絵文字のリアクション・ノートの検索・ハッシュタグのタイム
+# ラインの 4 つ (#4454) で、その回だけ seed が絵文字・ハッシュタグ・検索の方針・写真を
+# 用意する (--data small のときだけ)。core の seed のデータは変えない (週 1 回の比較の
+# 条件を変えないため)。
 #
 # --data は DB と Redis に入れておくデータを選ぶ (#4016)。small (既定) は今までの seed
 # (API で 50 人 × 50 ノート)、medium は中規模のサーバーを想定したデータ (3,000 人、
@@ -51,7 +54,7 @@ set -Eeuo pipefail
 trap 'exit 1' ERR
 
 usage() {
-  echo "usage: $0 (--base <ref> | --upstream <version>) --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra] [--data small|medium] [--timeline-cache off|on] [--out DIR] [--smoke] [--delivery] [--delivery-notes N] [--delivery-followers N] [--project-name NAME]" >&2
+  echo "usage: $0 (--base <ref> | --upstream <version>) --head <ref> [--rounds N] [--scenario prod-like|unlimited] [--endpoints core|extra|heavy] [--data small|medium] [--timeline-cache off|on] [--out DIR] [--smoke] [--delivery] [--delivery-notes N] [--delivery-followers N] [--project-name NAME]" >&2
   exit 1
 }
 
@@ -102,13 +105,17 @@ case $scenario in
 esac
 case $endpoints in
   # 外で export されていても、core の seed は変えない
-  core) export BENCH_SEED_REACTIONS_PER_USER=0 ;;
+  core) export BENCH_SEED_REACTIONS_PER_USER=0 BENCH_SEED_HEAVY=0 ;;
   # 50 人が 10 個ずつ付けると 500 件。通知の一覧の 1 ページ (20 件) が、フォロー・返信・
   # リアクションの混ざった形になる
-  extra) export BENCH_SEED_REACTIONS_PER_USER=10 ;;
+  extra) export BENCH_SEED_REACTIONS_PER_USER=10 BENCH_SEED_HEAVY=0 ;;
+  # 絵文字・ハッシュタグ・検索の方針・写真を seed が用意する (#4454)
+  heavy) export BENCH_SEED_REACTIONS_PER_USER=0 BENCH_SEED_HEAVY=1 ;;
   *) usage ;;
 esac
 case $data in small | medium) ;; *) usage ;; esac
+# heavy の準備は API で流す seed (small) にしかない。medium のデータは gen.py が作る
+if [ "$endpoints" = heavy ] && [ "$data" != small ]; then echo "run.sh: --endpoints heavy needs --data small" >&2; exit 1; fi
 # compose.yml が app の MK_ENABLETIMELINECACHE に渡す。外で export されていても、ここで決める
 case $timeline_cache in
   off) export BENCH_TIMELINE_CACHE=false ;;

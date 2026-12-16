@@ -270,4 +270,11 @@ unset BENCH_HELPER_TEST_CGROUP
 grep -Fqx '      MK_ENABLETIMELINECACHE: "${BENCH_TIMELINE_CACHE:-false}"' "$here/compose.yml"
 grep -Fqx '  off) export BENCH_TIMELINE_CACHE=false ;;' "$here/run.sh"
 grep -Fqx '  on) export BENCH_TIMELINE_CACHE=true ;;' "$here/run.sh"
+# --endpoints heavy の準備を seed に渡す配線 (#4454)。compose.yml の行と、run.sh が値を
+# 決める case を名指しで見る
+grep -Fqx '      SEED_HEAVY: "${BENCH_SEED_HEAVY:-0}"' "$here/compose.yml"
+grep -Fqx '  heavy) export BENCH_SEED_REACTIONS_PER_USER=0 BENCH_SEED_HEAVY=1 ;;' "$here/run.sh"
+grep -Fqx '  core) export BENCH_SEED_REACTIONS_PER_USER=0 BENCH_SEED_HEAVY=0 ;;' "$here/run.sh"
+grep -Fqx '  extra) export BENCH_SEED_REACTIONS_PER_USER=10 BENCH_SEED_HEAVY=0 ;;' "$here/run.sh"
+grep -Fqx 'if [ "$endpoints" = heavy ] && [ "$data" != small ]; then echo "run.sh: --endpoints heavy needs --data small" >&2; exit 1; fi' "$here/run.sh"
 echo "run helper checks passed"
