@@ -16,6 +16,17 @@ printf 'docker:%s\n' "$*" >> "$BENCH_HELPER_TEST_LOG"
 if [[ "$*" == "compose ls --all --quiet" ]]; then
   printf '%s\n' "${BENCH_HELPER_TEST_PROJECTS:-}"
 fi
+case "$*" in
+  "inspect -f {{.State.Pid}} "*) printf '%s\n' "${BENCH_HELPER_TEST_PID:-}" ;;
+  "inspect -f {{.State.StartedAt}} "*) printf '%s\n' "${BENCH_HELPER_TEST_STARTED:-}" ;;
+  "inspect -f {{.State.Running}} "*) printf '%s\n' "${BENCH_HELPER_TEST_RUNNING:-true}" ;;
+  "ps -q --no-trunc --filter label=com.docker.compose.project=mk-bench-ab-ready --filter label=com.docker.compose.service=app")
+    # BENCH_HELPER_TEST_PS_EMPTY 回だけ、まだコンテナが無いことにする
+    n=$(cat "$BENCH_HELPER_TEST_PS_COUNT" 2>/dev/null || echo 0)
+    echo $((n + 1)) > "$BENCH_HELPER_TEST_PS_COUNT"
+    if [ "$n" -ge "${BENCH_HELPER_TEST_PS_EMPTY:-0}" ]; then printf '%b' "${BENCH_HELPER_TEST_IDS:-}"; fi ;;
+  "port abc 3000/tcp") printf '%b' "${BENCH_HELPER_TEST_PORTS:-}" ;;
+esac
 exit "${BENCH_HELPER_TEST_DOCKER_EXIT:-0}"
 DOCKER
 chmod +x "$tmp/docker"
@@ -95,4 +106,163 @@ docker:compose -p mk-bench-ab-order -f /tmp/order-compose.yml --no-build up -d -
 EXPECTED
 )
 [[ "$(cat "$BENCH_HELPER_TEST_LOG")" == "$expected_restart_order" ]]
+# 起動の時間と、何もしていないときの資源 (#4452)
+cat > "$tmp/curl" <<'CURL'
+#!/usr/bin/env bash
+# BENCH_HELPER_TEST_CURL_FAILS 回だけ失敗してから成功する。失敗するときは 0.2 秒かける
+# (偽の sleep は待たないので、1 回目の確認から応答までの時間をここで作る)
+n=$(cat "$BENCH_HELPER_TEST_CURL_COUNT" 2>/dev/null || echo 0)
+echo $((n + 1)) > "$BENCH_HELPER_TEST_CURL_COUNT"
+printf '%s\n' "${!#}" > "$BENCH_HELPER_TEST_CURL_COUNT.url"
+if [ "$n" -lt "${BENCH_HELPER_TEST_CURL_FAILS:-0}" ]; then
+  [ "${BENCH_HELPER_TEST_CURL_FAILS:-0}" -gt 100 ] || /bin/sleep 0.2
+  exit 1
+fi
+CURL
+cat > "$tmp/sleep" <<'SLEEP'
+#!/usr/bin/env bash
+# 待っている間に app が CPU を使ったことにする
+if [ -n "${BENCH_HELPER_TEST_CGROUP:-}" ]; then
+  printf 'usage_usec 1250000\nuser_usec 1\n' > "$BENCH_HELPER_TEST_CGROUP/cpu.stat"
+fi
+SLEEP
+chmod +x "$tmp/curl" "$tmp/sleep"
+export BENCH_HELPER_TEST_CURL_COUNT="$tmp/curl-count"
+
+mkdir -p "$tmp/proc/4242" "$tmp/cg/system.slice/docker-abc.scope"
+printf '0::/system.slice/docker-abc.scope\n' > "$tmp/proc/4242/cgroup"
+export BENCH_PROC_ROOT="$tmp/proc" BENCH_CGROUP_ROOT="$tmp/cg" BENCH_HELPER_TEST_PID=4242
+[[ "$(bench_cgroup_dir abc)" == "$tmp/cg/system.slice/docker-abc.scope" ]]
+# 止まったコンテナは PID が 0 になる。/proc/0 を読ませない (読めるファイルがあっても)
+mkdir -p "$tmp/proc/0"
+printf '0::/\n' > "$tmp/proc/0/cgroup"
+BENCH_HELPER_TEST_PID=0
+if bench_cgroup_dir abc >/dev/null 2>&1; then
+  echo "a stopped container's cgroup was accepted" >&2
+  exit 1
+fi
+BENCH_HELPER_TEST_PID=4242
+
+# 起動から 1 秒より前の時刻を起点にし、コンテナが見つかるまで 2 回空振りし、2 回失敗して
+# から応答させる。1 秒以上で、待ちの上限 (10 秒) より短い
+export BENCH_HELPER_TEST_STARTED BENCH_HELPER_TEST_CURL_FAILS=2 BENCH_HELPER_TEST_PS_COUNT="$tmp/ps-count"
+export BENCH_HELPER_TEST_PS_EMPTY=2 BENCH_HELPER_TEST_IDS='abc\n' BENCH_HELPER_TEST_PORTS='127.0.0.1:32768\n'
+BENCH_HELPER_TEST_STARTED=$(date -u -d '-1 second' +%Y-%m-%dT%H:%M:%S.%NZ)
+ready=$(bench_wait_ready mk-bench-ab-ready app 10)
+read -r ready_id ready_s first_s polls <<< "$ready"
+[[ "$ready_id" == abc ]]
+[[ "$ready_s" =~ ^[0-9]+\.[0-9]{3}$ ]] && [[ "$first_s" =~ ^[0-9]+\.[0-9]{3}$ ]]
+# 1 回目の確認の時刻は、失敗した 2 回 (0.2 秒ずつ) の分だけ応答より前
+awk -v r="$ready_s" -v f="$first_s" 'BEGIN { exit !(r >= 1 && r < 10 && f >= 1 && r - f >= 0.35) }'
+[[ "$(cat "$BENCH_HELPER_TEST_CURL_COUNT.url")" == http://127.0.0.1:32768/healthz ]]
+[[ "$polls" -eq 3 ]]
+[[ "$(cat "$BENCH_HELPER_TEST_CURL_COUNT")" -eq 3 ]]
+[[ "$(cat "$BENCH_HELPER_TEST_PS_COUNT")" -eq 3 ]]
+# 1 回目の poll で応答したら、回数は 1
+rm -f "$BENCH_HELPER_TEST_CURL_COUNT" "$BENCH_HELPER_TEST_PS_COUNT"
+BENCH_HELPER_TEST_CURL_FAILS=0 BENCH_HELPER_TEST_PS_EMPTY=0
+[[ "$(bench_wait_ready mk-bench-ab-ready app 10 | awk '{ print $4 }')" -eq 1 ]]
+# IPv4 と IPv6 の両方に publish されていたら、最初の行を使う
+rm -f "$BENCH_HELPER_TEST_CURL_COUNT"
+BENCH_HELPER_TEST_PORTS='127.0.0.1:32768\n[::1]:32768\n'
+bench_wait_ready mk-bench-ab-ready app 10 >/dev/null
+[[ "$(cat "$BENCH_HELPER_TEST_CURL_COUNT.url")" == http://127.0.0.1:32768/healthz ]]
+BENCH_HELPER_TEST_PORTS='127.0.0.1:32768\n'
+# 同じ service のコンテナが 2 つあれば、どちらを測っているか分からないので失敗する
+BENCH_HELPER_TEST_IDS='abc\ndef\n'
+before=$(date +%s)
+if bench_wait_ready mk-bench-ab-ready app 10 >/dev/null; then
+  echo "two containers of one service were measured" >&2
+  exit 1
+fi
+[[ $(($(date +%s) - before)) -lt 5 ]]
+BENCH_HELPER_TEST_IDS='abc\n'
+# 応答しないまま上限を過ぎたら失敗する
+rm -f "$BENCH_HELPER_TEST_CURL_COUNT"
+BENCH_HELPER_TEST_CURL_FAILS=1000000
+if bench_wait_ready mk-bench-ab-ready app 1 >/dev/null; then
+  echo "an app that never answered was reported ready" >&2
+  exit 1
+fi
+# 起動の直後に止まったら、上限 (10 秒) まで待たずに失敗する
+export BENCH_HELPER_TEST_RUNNING=false
+before=$(date +%s)
+if bench_wait_ready mk-bench-ab-ready app 10 >/dev/null; then
+  echo "a stopped app was reported ready" >&2
+  exit 1
+fi
+[[ $(($(date +%s) - before)) -lt 5 ]]
+# port を引く前に止まっても (止まったコンテナは port を返さない)、上限まで待たない
+before=$(date +%s)
+if BENCH_HELPER_TEST_PORTS='' bench_wait_ready mk-bench-ab-ready app 10 >/dev/null; then
+  echo "a stopped app without a port was reported ready" >&2
+  exit 1
+fi
+[[ $(($(date +%s) - before)) -lt 5 ]]
+unset BENCH_HELPER_TEST_RUNNING
+# 呼んだ側が先に終わっていたら、上限まで待たずに抜ける
+true &
+gone=$!
+wait "$gone"
+before=$(date +%s)
+if bench_wait_ready mk-bench-ab-ready app 10 "$gone" >/dev/null; then
+  echo "a poller whose parent was gone kept running" >&2
+  exit 1
+fi
+[[ $(($(date +%s) - before)) -lt 5 ]]
+# 裏で始めると、呼んだ shell が親になる。呼んだ shell が先に終わったら、上限 (10 秒) まで
+# 待たずに抜ける
+( bench_start_ready_poller mk-bench-ab-ready app 10 "$tmp/ready-orphan"; echo "$bench_ready_poller" > "$tmp/poller-pid" )
+orphan=$(cat "$tmp/poller-pid")
+for _ in $(seq 50); do kill -0 "$orphan" 2>/dev/null || break; /bin/sleep 0.1; done
+if kill -0 "$orphan" 2>/dev/null; then
+  echo "a poller outlived the shell that started it" >&2
+  exit 1
+fi
+# 呼んだ shell が生きていれば、最後まで待って結果を書く
+rm -f "$BENCH_HELPER_TEST_CURL_COUNT"
+BENCH_HELPER_TEST_CURL_FAILS=1
+bench_start_ready_poller mk-bench-ab-ready app 10 "$tmp/ready-live"
+wait "$bench_ready_poller"
+[[ "$(awk '{ print $1, $4 }' "$tmp/ready-live")" == "abc 2" ]]
+BENCH_HELPER_TEST_CURL_FAILS=1000000
+# 生きている呼び出し元なら続ける
+rm -f "$BENCH_HELPER_TEST_CURL_COUNT"
+BENCH_HELPER_TEST_CURL_FAILS=0
+bench_wait_ready mk-bench-ab-ready app 10 "$$" >/dev/null
+BENCH_HELPER_TEST_CURL_FAILS=1000000
+# 起動の時刻が 1 回目の確認より後なら (時計が合わない)、測れていないとして失敗する
+rm -f "$BENCH_HELPER_TEST_CURL_COUNT"
+BENCH_HELPER_TEST_CURL_FAILS=0
+saved_started=$BENCH_HELPER_TEST_STARTED
+BENCH_HELPER_TEST_STARTED=$(date -u -d '+1 hour' +%Y-%m-%dT%H:%M:%S.%NZ)
+if bench_wait_ready mk-bench-ab-ready app 10 >/dev/null; then
+  echo "a start after the first poll was accepted" >&2
+  exit 1
+fi
+BENCH_HELPER_TEST_STARTED=$saved_started
+BENCH_HELPER_TEST_CURL_FAILS=1000000
+# コンテナが現れないまま上限を過ぎたら失敗する
+BENCH_HELPER_TEST_IDS=''
+if bench_wait_ready mk-bench-ab-ready app 1 >/dev/null; then
+  echo "a missing container was reported ready" >&2
+  exit 1
+fi
+BENCH_HELPER_TEST_IDS='abc\n'
+
+cg="$tmp/cg/system.slice/docker-abc.scope"
+printf 'usage_usec 1000000\nuser_usec 1\n' > "$cg/cpu.stat"
+printf '314572800\n' > "$cg/memory.current"
+printf 'anon 209715200\nfile 104857600\n' > "$cg/memory.stat"
+export BENCH_HELPER_TEST_CGROUP="$cg"
+idle_json=$(bench_measure_idle abc 2.345 0.051 40 30)
+[[ "$idle_json" == '{"readySeconds": 2.345, "firstPollSeconds": 0.051, "readyPolls": 40, "idleSeconds": 30, "idleCpuUsec": 250000, "idleMemoryBytes": 314572800, "idleAnonBytes": 209715200}' ]]
+python3 -c 'import json, sys; json.loads(sys.argv[1])' "$idle_json"
+# memory.stat に anon が無ければ失敗する (空の値を JSON に書かない)
+printf 'file 104857600\n' > "$cg/memory.stat"
+if bench_measure_idle abc 2.345 0.051 40 30 >/dev/null; then
+  echo "a cgroup without anon was measured" >&2
+  exit 1
+fi
+unset BENCH_HELPER_TEST_CGROUP
 echo "run helper checks passed"

@@ -73,6 +73,46 @@ type Run struct {
 	// endpoint metrics and resource samples.
 	Delivery      *DeliveryStats
 	DeliveryError string
+	// Startup is how the app started and idled before the load (#4452).
+	Startup StartupStats
+}
+
+// StartupStats is startup.json of one run: the time from the app's container
+// start to its first healthy answer, and what it used while idle for
+// IdleSeconds after that, before any load (#4452).
+type StartupStats struct {
+	ReadySeconds float64 `json:"readySeconds"`
+	// FirstPollSeconds is when the first poll of /healthz was sent, from the
+	// container's start, and ReadyPolls how many polls it took. When the
+	// first poll was answered, ReadySeconds is only an upper bound.
+	FirstPollSeconds float64 `json:"firstPollSeconds"`
+	ReadyPolls       int     `json:"readyPolls"`
+	IdleSeconds      float64 `json:"idleSeconds"`
+	// IdleCPUUsec is the CPU time (usage_usec of cpu.stat) used while idle.
+	IdleCPUUsec int64 `json:"idleCpuUsec"`
+	// IdleMemoryBytes is memory.current at the end of the idle time (with
+	// the page cache), IdleAnonBytes the anon line of memory.stat.
+	IdleMemoryBytes int64 `json:"idleMemoryBytes"`
+	IdleAnonBytes   int64 `json:"idleAnonBytes"`
+}
+
+// validate rejects a startup.json that does not describe a measurement.
+func (s StartupStats) validate() error {
+	switch {
+	case s.ReadySeconds <= 0:
+		return fmt.Errorf("readySeconds is %v, want more than 0", s.ReadySeconds)
+	case s.ReadyPolls < 1:
+		return fmt.Errorf("readyPolls is %d, want 1 or more", s.ReadyPolls)
+	case s.FirstPollSeconds < 0 || s.FirstPollSeconds > s.ReadySeconds:
+		return fmt.Errorf("firstPollSeconds is %v, want 0 to readySeconds (%v)", s.FirstPollSeconds, s.ReadySeconds)
+	case s.IdleSeconds <= 0:
+		return fmt.Errorf("idleSeconds is %v, want more than 0", s.IdleSeconds)
+	case s.IdleCPUUsec < 0:
+		return fmt.Errorf("idleCpuUsec is %d, want 0 or more", s.IdleCPUUsec)
+	case s.IdleMemoryBytes <= 0 || s.IdleAnonBytes <= 0:
+		return fmt.Errorf("idle memory is %d (anon %d), want more than 0", s.IdleMemoryBytes, s.IdleAnonBytes)
+	}
+	return nil
 }
 
 // DeliveryStats is the outbound delivery artifact produced from receiver stats.
@@ -227,6 +267,14 @@ func loadRun(dir string) (*Run, error) {
 	run.Delivery, err = readDeliveryStats(filepath.Join(dir, "delivery.json"))
 	if err != nil {
 		return nil, fmt.Errorf("delivery.json: %w", err)
+	}
+	// 起動と待機の記録は、計測を終えた回には必ずある (run.sh が書けなければ回ごと失敗にする)。
+	// 無い回を 0 と読むと、速く起動したように見える
+	if err := readJSON(filepath.Join(dir, "startup.json"), &run.Startup); err != nil {
+		return nil, err
+	}
+	if err := run.Startup.validate(); err != nil {
+		return nil, fmt.Errorf("startup.json: %w", err)
 	}
 	var summary k6Summary
 	if err := readJSON(filepath.Join(dir, "k6-summary.json"), &summary); err != nil {
