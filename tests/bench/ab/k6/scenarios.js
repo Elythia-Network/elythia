@@ -1,9 +1,10 @@
 // base / head の比較 (#3544) で流す k6 のシナリオ。
 //
 // tests/bench/http と同じ 7 つのエンドポイント (ENDPOINT_SET=core、既定) か、それ以外の
-// よく通る 5 つのエンドポイント (ENDPOINT_SET=extra、#4014) を、1 つずつ順に流す。結果は
-// tools/benchcompare が読む。extra は週 1 回の bench-upstream の時間を延ばさないよう、
-// 別の実行に分けてある (run.sh --endpoints extra)。
+// よく通る 5 つのエンドポイント (ENDPOINT_SET=extra、#4014) か、重い処理の 4 つ
+// (ENDPOINT_SET=heavy、#4454) を、1 つずつ順に流す。結果は tools/benchcompare が読む。
+// extra と heavy は週 1 回の bench-upstream の時間を延ばさないよう、別の実行に分けてある
+// (run.sh --endpoints extra / heavy)。
 //
 // 負荷は constant-arrival-rate (open-loop) で、エンドポイントごとの率 (lib/config.js の
 // arrivalRates) で送る (#3656)。応答が遅れても送る間隔は変わらないので、両側で同じ件数を
@@ -68,6 +69,8 @@ const userIds = seedData.userIds;
 const noteIds = seedData.noteIds;
 const noteOwners = seedData.noteOwners;
 const reaction = seedData.reaction;
+// heavy の seed だけが書く (絵文字・ハッシュタグ・検索語・写真のファイル名、#4454)
+const heavy = seedData.heavy;
 
 // 認証の要るエンドポイントは、iteration ごとに利用者を順に替える。VU ごとに
 // 固定すると、notes/create の利用者ごとの上限 (1 時間に 300) に数人だけが当たり、
@@ -97,10 +100,34 @@ const endpointSets = {
     { name: "reactions-create", exec: "reactionsCreate" },
     { name: "drive-files-create", exec: "driveFilesCreate" },
   ],
+  // photo-upload は最後に置く。写真の処理は 1 件で 1 秒前後かかり、詰まると区間の終わりにも
+  // 処理が残る。本家は要求が切られても処理を続け、Elythia はやめるので、次の区間に流れ込む
+  // CPU が両側で違ってしまう
+  heavy: [
+    { name: "emoji-reaction", exec: "emojiReaction" },
+    { name: "notes-search", exec: "notesSearch" },
+    { name: "hashtag-timeline", exec: "hashtagTimeline" },
+    { name: "photo-upload", exec: "photoUpload" },
+  ],
 };
-const endpoints = endpointSets[ENDPOINT_SET];
+// ウォームアップの直後に計測を始めるので、ウォームアップでは photo-upload を先頭に回す。
+// 最後のままだと、切られた写真の処理 (本家は続ける) が計測の最初の区間に流れ込む。先頭に
+// 置けば、残りはウォームアップの次の区間に入り、捨てられる。リアクションの組はウォーム
+// アップと計測で範囲を分けているので、並びを変えても重ならない
+const endpoints = (() => {
+  const set = endpointSets[ENDPOINT_SET];
+  if (!set || !(WARMUP && ENDPOINT_SET === "heavy")) return set;
+  return [...set.filter((e) => e.name === "photo-upload"), ...set.filter((e) => e.name !== "photo-upload")];
+})();
 if (!endpoints) throw new Error(`unknown ENDPOINT_SET: ${ENDPOINT_SET}`);
-if (ENDPOINT_SET === "extra" && !(Array.isArray(noteOwners) && noteOwners.length === noteIds.length)) {
+// リアクションのシナリオ (extra の reactions-create、heavy の emoji-reaction) が使う
+const reacts = ENDPOINT_SET === "extra" || ENDPOINT_SET === "heavy";
+if (ENDPOINT_SET === "heavy" && !(heavy && heavy.emojiReaction && heavy.hashtag && heavy.searchQuery && heavy.photo)) {
+  // seed が heavy の準備をしていない (SEED_HEAVY を渡していない) と、絵文字やハッシュタグが
+  // 無いまま 4xx か空の応答を測ることになる
+  throw new Error("seed-data.json has no heavy section (run the seed with SEED_HEAVY=1)");
+}
+if (reacts && !(Array.isArray(noteOwners) && noteOwners.length === noteIds.length)) {
   // 持ち主が分からないと、自分のノートへのリアクションを避けられない。自分のノートへの
   // リアクションは、本家でも Elythia でも通知を作らない (本家は注目のランキングの更新も
   // 飛ばす) ので、測りたい処理を通らない
@@ -115,8 +142,12 @@ const duration = SHORT ? SHORT_DURATION : ARRIVAL_DURATION;
 // 足すと、その初期化 (スクリプトの評価と seed の取り出し) の CPU も計測の区間に入る。
 // VU はシナリオの間で使い回すので、作るのは初期化のときの 100 個だけ。100 個が全部応答を
 // 待っているほど遅いときは、送れなかった分が dropped_iterations に数えられる
-const PRE_ALLOCATED_VUS = 100;
-const MAX_VUS = 100;
+//
+// heavy は 30 にする。写真 (約 2.5MB) は VU ごとに init で読み込む (open は VU の間で共有
+// されない) ので、100 個では k6 のメモリの上限 (512M) に近づく。heavy の率は低く、30 個で
+// 足りる (足りなければ dropped_iterations に出る)
+const PRE_ALLOCATED_VUS = ENDPOINT_SET === "heavy" ? 30 : 100;
+const MAX_VUS = PRE_ALLOCATED_VUS;
 
 const scenarios = {};
 const thresholds = {};
@@ -228,7 +259,7 @@ export function usersNotes() {
 // ウォームアップが slot 0〜1、計測が slot 2〜3。medium の 150 人 × 20 ノート (1 人 10 個) では、
 // ウォームアップが 100 件 ÷ 149 で 1 個 (slot 0)、計測が 600 件 ÷ 149 で 5 個 (slot 5)
 const reactionNotes = (() => {
-  if (ENDPOINT_SET !== "extra") return [];
+  if (!reacts) return [];
   const byOwner = tokens.map(() => []);
   for (let k = 0; k < noteIds.length; k += 2) byOwner[noteOwners[k]].push(k);
   return byOwner;
@@ -237,13 +268,13 @@ const reactionSlots = Math.min(...reactionNotes.map((n) => n.length));
 const reactionStart = WARMUP ? 0 : Math.floor(reactionSlots / 2) * tokens.length;
 const reactionEnd = WARMUP ? Math.floor(reactionSlots / 2) * tokens.length : reactionSlots * tokens.length;
 
-function reactionPair(iteration) {
+function reactionPair(endpoint, iteration) {
   const others = tokens.length - 1;
   const p = reactionStart + Math.floor(iteration / others);
   if (p >= reactionEnd) {
     // 例外で iteration を落とすだけでは、要求の数が減るだけで benchcompare が気付かない。
     // k6 ごと止めて、その回を失敗にする (run.sh が「k6 exited with」として残す)
-    exec.test.abort(`reactions-create ran out of notes at iteration ${iteration}`);
+    exec.test.abort(`${endpoint} ran out of notes at iteration ${iteration}`);
   }
   const owner = p % tokens.length;
   const note = reactionNotes[owner][Math.floor(p / tokens.length)];
@@ -252,8 +283,35 @@ function reactionPair(iteration) {
 }
 
 export function reactionsCreate() {
-  const p = reactionPair(exec.scenario.iterationInTest);
+  const p = reactionPair("reactions-create", exec.scenario.iterationInTest);
   record("reactions-create", client.createReaction(p.noteId, reaction, p.token));
+}
+
+// カスタム絵文字のリアクション (#4454)。組の選び方は reactions-create と同じ。heavy の
+// seed はリアクションを付けないので、偶数の位置のノートはまだ誰も付けていない
+export function emojiReaction() {
+  const p = reactionPair("emoji-reaction", exec.scenario.iterationInTest);
+  record("emoji-reaction", client.createReaction(p.noteId, heavy.emojiReaction, p.token));
+}
+
+// 検索とハッシュタグのタイムラインは、空の結果でも 200 を返す。seed の不備や方針の
+// 書き漏れで空になると、組み立てを通らないぶん速く見えるので、k6 ごと止めてその回を
+// 失敗にする (run.sh が「k6 exited with」として残す)
+//
+// Elythia (Go の JSON encoder) は末尾に改行を付けるので、前後の空白を除いて比べる
+function requireNonEmpty(endpoint, res) {
+  if (res.status === 200 && typeof res.body === "string" && res.body.trim() === "[]") {
+    exec.test.abort(`${endpoint} returned no notes`);
+  }
+  return res;
+}
+
+export function notesSearch() {
+  record("notes-search", requireNonEmpty("notes-search", client.searchNotes(heavy.searchQuery, token(), 20)));
+}
+
+export function hashtagTimeline() {
+  record("hashtag-timeline", requireNonEmpty("hashtag-timeline", client.notesByTag(heavy.hashtag, token(), 20)));
 }
 
 // 1x1 の PNG。本家も Elythia も、公式の frontend と同じく force=true で上げるので、
@@ -261,6 +319,30 @@ export function reactionsCreate() {
 const png = encoding.b64decode(
   "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HBgTAAAAC0lEQVR42mNk+M8AAAMCAQDJQ2ozAAAAAElFTkSuQmCC",
 );
+
+// heavy の写真 (#4454)。init で読むので VU ごとに 1 つ持つ (上の PRE_ALLOCATED_VUS)
+const photo = ENDPOINT_SET === "heavy" ? open(`/seed/${heavy.photo}`, "b") : null;
+
+// 写真の処理 (blurhash・サムネイル・縮小版) は、どちらも読めない画像や途中で切られた要求では
+// 飛ばして 200 を返しうる。軽い処理だけで返った応答は速く見えるので、blurhash と幅を見て、
+// 写真として処理されていなければ k6 ごと止める (1 件/秒なので応答を読む負担は小さい)
+export function photoUpload() {
+  const name = `bench-photo-${exec.scenario.iterationInTest}.jpg`;
+  const res = client.uploadFile(name, photo, "image/jpeg", token());
+  if (res.status === 200) {
+    let file;
+    try {
+      file = res.json();
+    } catch (e) {
+      // 200 で JSON でない応答は、例外で iteration が落ちるだけで、どこにも数えられない
+      exec.test.abort(`photo-upload returned a body that is not JSON: ${String(res.body).slice(0, 200)}`);
+    }
+    if (!file || !file.blurhash || !file.properties || file.properties.width !== 3000) {
+      exec.test.abort(`photo-upload was not processed as a photo: ${res.body.slice(0, 200)}`);
+    }
+  }
+  record("photo-upload", res);
+}
 
 export function driveFilesCreate() {
   const name = `bench-${exec.scenario.iterationInTest}.png`;

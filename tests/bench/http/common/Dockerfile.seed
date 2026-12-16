@@ -1,4 +1,7 @@
 FROM python:3.12-slim
-RUN pip install --no-cache-dir "httpx>=0.28.0"
+# pillow は --endpoints heavy の seed が写真を作るのに使う (#4454)。版を固定するのは、
+# 版が変わると同じ乱数からでも JPEG のバイトと大きさが変わり、週をまたいで比べられなく
+# なるため
+RUN pip install --no-cache-dir "httpx>=0.28.0" "pillow==13.0.0"
 WORKDIR /app
 CMD ["python", "/app/seed.py"]
