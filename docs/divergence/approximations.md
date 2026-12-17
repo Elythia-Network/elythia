@@ -90,6 +90,12 @@ entropy も sharp と一致する (gif は完全一致、他は差 0.03 以下)�
 
 `draw.Draw` / `At()` は逆に alpha は正しいが premultiplied なので**完全に透明な画素の RGB が 0 に潰れる**。`normalizeForResize` が Y / Cb / Cr / A の plane を自分で読んで両方とも正しく取る。**resize 経路だけでなく `processBadge` もここを通す**必要がある。
 
+### アップロードした画像の blurhash (#4469)
+
+本家 (`FileInfoService.getBlurhash`) は元の画像を 64px に縮めてから blurhash を計算する。Elythia は、webpublic を作る画像 (縦横のどちらかが 2048px を超えるものなど) では、webpublic 用に 2048px へ縮めた像を 64px に縮めて計算する。元の像を Lanczos で直接縮める処理が重いため (3000x2000 の写真で 1 コア 123ms → 45ms)。2048px 以下の画像は、本家と同じく元の像から計算する。
+
+値は 2048px を超える画像でだけわずかに変わる (上の写真では 54 文字のうち 1 文字)。blurhash は、画像を読み込む前や隠している間のぼかし、アバターの平均色などに使う。どれも低い周波数の成分しか見ないので、表示の差は見えない。Elythia は連合で `_misskey_blurhash` を送らないので、連合先への影響は無い。既存のファイルの値は変えていない。
+
 ### MFM の HTML 変換 (`mfm.ToHTML`)
 
 ノートの `content`、プロフィールの `summary`、chat の `content`、RSS / Atom の本文に使う。#3329 で本家 `MfmService.toHtml` にバイト単位で揃えた (改行は CRLF / CR / LF のどれも `<br />`、plain は `<span>`、数式ブロックは `<pre><code>`、ハッシュタグの href は `encodeURIComponent`、ruby / unixtime の出し方も本家どおり)。link / url / メンションの href は、本家の `new URL(x).href` を `internal/activitypub/mfm/whatwg_url.go` で書き写して正規化する (ホストの小文字化と IDN の punycode 化、IPv4 / IPv6 の正規化、既定のポートの削除、`.` / `..` の解決、パス・クエリ・フラグメントの % エスケープ)。合わせた先は本家が動く **Node 26 (ada 3.4)** で、Node 22 とはパスの `^` の扱いが違う。

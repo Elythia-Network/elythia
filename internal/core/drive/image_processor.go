@@ -395,20 +395,18 @@ func (p *DefaultImageProcessor) processAll(body []byte, mimeType string, withDet
 		out.Detection, _ = normalizeDecodedForDetection(img)
 	}
 
-	// blurhash は元の像から作る。サムネイルから作ると値が変わる。
-	out.Blurhash = blurhashOf(img)
-
-	thumbSrc := img
-	if !skipWebpublicBeforeDecode(body, mimeType) && needsWebpublic(body, mimeType, srcW, srcH) {
-		// サムネイルは 2048 の縮小から作る。4032→498 の Lanczos が 2048→498 に
-		// なり、12MP で 132ms → 48ms (#3609)。
-		//
-		// **ここから先で元の像を読まない。** 元の像 (12MP の JPEG で約 18MB) は
-		// webpublic のエンコード (WASM で数十 MB を確保する) の間に GC が回収
-		// できる。読むと、1 回だけデコードする形のほうが個別に処理していたころより
-		// 長く大きな像を抱えることになる。エンコードに入る時点の生存ヒープは
-		// 個別の処理と同じだった (#3609 の計測)。
-		thumbSrc = resizeFit(img, webpublicMax, webpublicMax)
+	// サムネイルと blurhash は 2048 の縮小から作る。4032→498 の Lanczos が
+	// 2048→498 になり、12MP で 132ms → 48ms (#3609)。blurhash も 6MP の写真で
+	// 1 コア 123ms → 45ms (#4469)。
+	//
+	// **ここから先で元の像を読まない。** 元の像 (12MP の JPEG で約 18MB) は
+	// webpublic のエンコード (WASM で数十 MB を確保する) の間に GC が回収
+	// できる。読むと、1 回だけデコードする形のほうが個別に処理していたころより
+	// 長く大きな像を抱えることになる。エンコードに入る時点の生存ヒープは
+	// 個別の処理と同じだった (#3609 の計測)。
+	thumbSrc, makeWebpublic := webpublicSource(body, mimeType, img)
+	out.Blurhash = blurhashOf(thumbSrc)
+	if makeWebpublic {
 		out.Webpublic, _ = encodeWebpublic(thumbSrc, mimeType)
 	}
 
@@ -478,5 +476,22 @@ func (p *DefaultImageProcessor) CalculateBlurhash(body []byte, mimeType string) 
 	if err != nil {
 		return "", err
 	}
-	return blurhashOf(img), nil
+	src, _ := webpublicSource(body, mimeType, img)
+	return blurhashOf(src), nil
+}
+
+// webpublicSource returns the image the webpublic is encoded from, and
+// whether a webpublic is produced. The image is img itself when it fits in
+// webpublicMax or when no webpublic is produced.
+//
+// blurhash もこの像から作る (#4469)。2048 を超える画像だけ値が元の像から
+// 作った場合とわずかに変わる (6MP の写真で 1 文字)。ProcessAll と個別の
+// CalculateBlurhash が同じ値を返すよう、両方がここを通る。CPU が減るのは、縮小を
+// webpublic と共有する ProcessAll の経路だけ (個別の経路では縮小が 1 回増える)。
+func webpublicSource(body []byte, mimeType string, img image.Image) (image.Image, bool) {
+	b := img.Bounds()
+	if skipWebpublicBeforeDecode(body, mimeType) || !needsWebpublic(body, mimeType, b.Dx(), b.Dy()) {
+		return img, false
+	}
+	return resizeFit(img, webpublicMax, webpublicMax), true
 }

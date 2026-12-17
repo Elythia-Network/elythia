@@ -522,3 +522,73 @@ func TestProcessImage_UsesSingleDecode(t *testing.T) {
 	assert.Nil(t, got.thumbnail)
 	assert.Nil(t, got.webpublic)
 }
+
+// TestProcessAll_BlurhashFromWebpublicSource checks #4469: an image larger
+// than webpublicMax gets its blurhash from the 2048 downscale the webpublic
+// is encoded from, and an image without a webpublic or within webpublicMax
+// from the image itself.
+func TestProcessAll_BlurhashFromWebpublicSource(t *testing.T) {
+	p := NewDefaultImageProcessor()
+	gifOf := func(t *testing.T, img *image.NRGBA) []byte {
+		var buf bytes.Buffer
+		require.NoError(t, gif.Encode(&buf, img, nil))
+		return buf.Bytes()
+	}
+	pngOf := func(t *testing.T, img *image.NRGBA) []byte { return encodePNGForTest(t, img) }
+	cases := []struct {
+		name   string
+		mime   string
+		img    *image.NRGBA
+		encode func(*testing.T, *image.NRGBA) []byte
+		shrink bool
+	}{
+		// ノイズの画像は縮めても値が変わらないので、細い縞にする。
+		{name: "larger than webpublicMax", mime: "image/png", img: stripedImage(2100, 1400), encode: pngOf, shrink: true},
+		{name: "within webpublicMax", mime: "image/png", img: noisyImage(300, 200, false), encode: pngOf},
+		// メタデータの無い GIF は 2048 を超えても webpublic を作らないので、元の像から作る。
+		{name: "larger than webpublicMax without webpublic", mime: "image/gif", img: stripedImage(2100, 200), encode: gifOf},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			body := tc.encode(t, tc.img)
+			img, err := decodeImage(body, tc.mime)
+			require.NoError(t, err)
+			fromOriginal := blurhashOf(img)
+			fromShrunk := blurhashOf(resizeFit(img, webpublicMax, webpublicMax))
+			if img.Bounds().Dx() > webpublicMax {
+				// fixture が縮小の有無で値の変わる画像であることを先に確かめる。
+				// 同じ値になる画像では、取り違えても通ってしまう。
+				require.NotEqual(t, fromOriginal, fromShrunk, "the fixture must tell the two apart")
+			}
+			want := fromOriginal
+			if tc.shrink {
+				want = fromShrunk
+			}
+
+			got := p.ProcessAll(body, tc.mime)
+			require.NotNil(t, got)
+			assert.Equal(t, want, got.Blurhash)
+			assert.Equal(t, tc.shrink, got.Webpublic != nil, "webpublic produced")
+
+			hash, err := p.CalculateBlurhash(body, tc.mime)
+			require.NoError(t, err)
+			assert.Equal(t, want, hash)
+		})
+	}
+}
+
+// stripedImage returns vertical stripes 3px wide in two colours, whose
+// blurhash differs between the image and its 2048 downscale.
+func stripedImage(w, h int) *image.NRGBA {
+	img := image.NewNRGBA(image.Rect(0, 0, w, h))
+	for y := range h {
+		for x := range w {
+			c := color.NRGBA{R: 255, G: 40, A: 255}
+			if (x/3)%2 == 1 {
+				c = color.NRGBA{G: 60, B: 255, A: 255}
+			}
+			img.SetNRGBA(x, y, c)
+		}
+	}
+	return img
+}
