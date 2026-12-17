@@ -29,6 +29,11 @@ apiVersion: 1
 Go側のcallbackを持たずフロントだけを配布する場合は `frontendOnly: true` を指定し、
 `frontend/index.ts` を置く。この場合、Go moduleや`plugin.go`は作らず、frontend bundle
 だけに含める。
+**ブラウザの制限を緩める宣言(`Definition.Browser`)が要るなら、`frontendOnly`は使えない。**
+宣言はGoの`Definition`に書くので、callbackを持たなくてもGo moduleと`plugin.go`を置く
+(「ブラウザの制限を緩める」の節)。`frontendOnly`のまま配っても、ビルドも起動も通る。
+そのうえで、CSPを`enforce`にした構成では接続とWebAssemblyが止まり、マイクはCSPの設定に
+関係なく常に使えない。
 
 `disabled: true` を書くとビルドから除外される（詳細は[運営者向け](operating.md)）。この判定は `apiVersion` の検査より先に行われるので、ビルドが通らない状態のプラグインでも無効化はできる。
 
@@ -893,6 +898,7 @@ var Plugin = plugin.Definition{
 - **インスタンス全体の守りが弱まる。** XSSが起きたとき、`ConnectAnyHTTPS`は読み取ったデータを任意の宛先へ送れるようにし、`Microphone`はマイクへ手を伸ばす余地を作る。要らないものは宣言しない
 - 宣言は管理画面のサーバープラグインの一覧に出る。起動のログ(`plugin relaxes the browser policy`)には、有効なプラグインのぶんだけ出る
 - カメラと画面の共有は、本体が元から禁止していないので、宣言は要らない
+- **ルートやジョブを持たず、`Browser`だけを宣言するプラグインでもよい(#4484)。** フロントエンドだけで動くクライアントのように、許可を宣言するためだけにGoの`Definition`を置く形。許可を1つも立てない`Browser`は、宣言していないのと同じに扱う
 
 ## 外へ HTTP を出す
 
