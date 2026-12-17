@@ -14,6 +14,7 @@ import { uiSigninAs } from '../../../fixtures/ui_auth';
 import { clickByTestId } from '../../../fixtures/ui_click';
 import {
   clickMenuItem,
+  clickOnlyTestId,
   mousedownOnlyTestId,
   openPostForm,
   postTextValue,
@@ -23,6 +24,10 @@ import {
 import { coversRoutes, gotoRoute } from '../../../fixtures/ui_route';
 
 const DISCARD = 'The original note has been deleted.';
+
+// 確認のダイアログのボタンは clickOnlyTestId で押す。直前に閉じたダイアログ (削除の確認
+// や、やめた確認) が DOM に残っている間は同じ testid が 2 つあり、clickByTestId は先頭の
+// 古いほうを押してしまう。
 
 test.describe('UI: delete and edit', () => {
   test.setTimeout(90_000);
@@ -37,23 +42,23 @@ test.describe('UI: delete and edit', () => {
     await expect(page.getByText(text, { exact: true })).toBeVisible({ timeout: 20_000 });
     await mousedownOnlyTestId(page, 'note-menu');
     await clickMenuItem(page, 'Delete and edit');
-    await clickByTestId(page, 'modal-dialog-ok');
+    await clickOnlyTestId(page, 'modal-dialog-ok');
     await waitForPostForm(page);
     expect(await postTextValue(page)).toBe(text);
 
     // 閉じるボタンでも Esc でも確かめ、やめればフォームと内容が残る
     await clickByTestId(page, 'post-form-cancel');
     await expect(page.getByText(DISCARD)).toBeVisible();
-    await clickByTestId(page, 'modal-dialog-cancel');
+    await clickOnlyTestId(page, 'modal-dialog-cancel');
     await expect(page.getByText(DISCARD)).toHaveCount(0);
     await page.getByTestId('post-form-text').press('Escape');
     await expect(page.getByText(DISCARD)).toBeVisible();
-    await clickByTestId(page, 'modal-dialog-cancel');
+    await clickOnlyTestId(page, 'modal-dialog-cancel');
     expect(await postTextValue(page)).toBe(text);
 
     // 承知すれば閉じる
     await clickByTestId(page, 'post-form-cancel');
-    await clickByTestId(page, 'modal-dialog-ok');
+    await clickOnlyTestId(page, 'modal-dialog-ok');
     await expect(page.getByTestId('post-form-text')).toHaveCount(0);
   });
 
