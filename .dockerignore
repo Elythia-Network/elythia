@@ -79,6 +79,9 @@ frontend/node_modules
 frontend/packages/*/node_modules
 frontend/packages-private/*/node_modules
 frontend/packages/*/built
+# サーバープラグインの frontend の依存 (#4481)。build-pre が image の中で入れ直すので、
+# 手元で入れたものを build context に持ち込まない
+plugins/*/frontend/node_modules
 # ただし emoji-assets だけは image に入る。Dockerfile が /twemoji と /fluent-emoji を
 # ここから COPY する。pnpm が実体を置く .pnpm 側を再包含し、COPY が通る symlink
 # (frontend/node_modules/@misskey-dev/emoji-assets) も除外した frontend/node_modules

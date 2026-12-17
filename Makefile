@@ -92,6 +92,8 @@ frontend-check: | $(FRONTEND_PLUGINS_GENERATED) ## frontend/ を型チェック�
 	# Elythia が書いたファイルは misskey-js を直接 import しない (#4028)。frontend の
 	# eslint は src/ と public/loader/ しか見ないので、test/ も含めて別の script で検査する
 	cd frontend && node --test scripts/check-elythia-imports.test.mjs && node scripts/check-elythia-imports.mjs
+	# サーバープラグインの frontend の依存を入れる処理 (#4481)
+	cd frontend && node --test scripts/install-plugin-deps.test.mjs
 	# 本家の語に Elythia の語 (frontend/locales-elythia) を重ねる処理 (#4071)
 	cd frontend && node --test scripts/i18n-overlay.test.mjs
 	# ja-JP の語は en-US にもある (#4047)。無い語は英語の UI でも日本語のまま出る。

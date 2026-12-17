@@ -243,7 +243,7 @@ docを直すと、直した先で新しい誤りを作りやすくなります�
 | `ci.yml` test | push / PR | ○ | 4 shardで`-race -count=1 -shuffle=3`、パッケージごとのカバレッジ閾値、中継Worker(`tools/workers-relay`)のテスト、WebPのエンコードをlibwebpで行う経路のテスト |
 | `ci.yml` lint | push / PR | ○ | vet / gofmt / actionlint / golangci-lint / テストfixtureのID重複 |
 | `ci.yml` plugin-tests | push / PR | | 同梱プラグインのテスト、`authoring.md`のスニペットのコンパイル |
-| `frontend` | push / PR | ○ | `frontend/`の検査(10 workspaceのeslint、typecheck、SPDX、Elythiaのファイルのimport、en-USの語の抜け、Elythiaの語が書き換える本家の語の一覧、日本語の直書き、ルートとPlaywrightのspecの対応付け、設定のページの`prefer.model`のキーとPlaywrightの設定の表の対応付け、管理画面の`admin/update-meta`のキーとロールのポリシーのキーとPlaywrightの管理画面の表の対応付け、locale、本番ビルド、vitest)、絵文字の正規表現。frontendに関係しない変更ではlintとtestをskipし、集約jobの`frontend`だけが成功する |
+| `frontend` | push / PR | ○ | `frontend/`の検査(10 workspaceのeslint、typecheck、SPDX、Elythiaのファイルのimport、en-USの語の抜け、Elythiaの語が書き換える本家の語の一覧、日本語の直書き、ルートとPlaywrightのspecの対応付け、設定のページの`prefer.model`のキーとPlaywrightの設定の表の対応付け、管理画面の`admin/update-meta`のキーとロールのポリシーのキーとPlaywrightの管理画面の表の対応付け、locale、本番ビルド、vitest、npmの依存を持つプラグインのビルド)、絵文字の正規表現。frontendに関係しない変更ではlintとtestをskipし、集約jobの`frontend`だけが成功する |
 | `ci.yml` vulncheck | push / PR | | govulncheck(`make vulncheck`。`tools/vulncheckgate/allow.tsv`との突き合わせ)、`go.mod`とDockerfileのGoの版の一致 |
 | `dependency-review` | PR | | PRが持ち込む依存の既知脆弱性 |
 | `codeql` | PR / push / 週1回 | | Goとworkflowの静的解析 |
@@ -310,6 +310,7 @@ docを直すと、直した先で新しい誤りを作りやすくなります�
 
 このファイル自体を変えたときだけ、1行で追記します(新しいものを上に)。経緯の本文はリンク先にあります。個別のfixの履歴は`CHANGELOG.md`にあります。
 
+- 2026-12-18: CIの`frontend`で、npmの依存を持つプラグインを組めることと、規則に合わないプラグインでビルドが落ちることを確かめるようにしたので、Section 8の`frontend`の行に足した (#4481) → [docs/plugins/authoring.md](docs/plugins/authoring.md#npm-のパッケージを使う)
 - 2026-12-17: WebPのエンコードをlibwebpで行う経路のテスト(`webp-native` job)を`ci.yml`の`test`の集約に足したので、Section 8の`test`の行に足した (#4468) → [docs/ci.md](docs/ci.md)
 - 2026-11-30: 中継Worker(`tools/workers-relay`)のテストを`ci.yml`の`test`の集約に足したので、Section 8の`test`の行に足した (#4304) → [docs/ci.md](docs/ci.md)
 - 2026-11-23: CherryPickのDBを移せるかを確かめる`cherrypick` workflowを足したので、Section 8の表に1行を足した (#4249) → [docs/testing.md](docs/testing.md#cherrypick-からの移行-4249)

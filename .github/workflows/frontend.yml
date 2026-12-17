@@ -91,7 +91,7 @@ jobs:
           # 切るのは、日本語などのパスが "frontend/\346..." と引用されて ^frontend/ に
           # 一致しなくなるため。
           files=$(git -c core.quotePath=false diff --no-renames --name-only "$base" HEAD)
-          if grep -qE '^(frontend/|plugins/|plugin/|tools/pluginbuild/|tools/emojiregex/|tests/playwright/|\.github/workflows/frontend\.yml$|Makefile$|go\.(mod|sum)$)' <<< "$files"; then
+          if grep -qE '^(frontend/|plugins/|plugin/|tools/pluginbuild/|tools/emojiregex/|tests/playwright/|tests/plugin-frontend-deps/|\.github/workflows/frontend\.yml$|Makefile$|go\.(mod|sum)$)' <<< "$files"; then
             echo "frontend=true" >> "$GITHUB_OUTPUT"
           else
             echo "frontend=false" >> "$GITHUB_OUTPUT"
@@ -122,6 +122,13 @@ jobs:
         with:
           go-version-file: go.mod
 
+      # npm の依存を持つプラグインを組めることを確かめる (#4481)。テスト用のプラグインを
+      # plugins/ に写してから生成すると、build-pre がその依存を入れ、Vite がプラグインの
+      # 側の node_modules から解決する。
+      - name: Add the plugin with npm dependencies
+        working-directory: .
+        run: cp -r tests/plugin-frontend-deps/depfixture plugins/depfixture
+
       - name: Generate plugin artifacts
         working-directory: .
         run: make plugins-all
@@ -131,6 +138,30 @@ jobs:
       - run: pnpm i --frozen-lockfile
 
       - run: pnpm build
+
+      # 依存がプラグインの側に入り、プラグインが遅延読み込みする別の chunk に入ったこと
+      - name: The plugin's npm dependency is installed and bundled
+        working-directory: .
+        run: |
+          set -euo pipefail
+          test -f plugins/depfixture/frontend/node_modules/left-pad/package.json
+          node tests/plugin-frontend-deps/check-bundle.mjs frontend/built/_frontend_vite_/ja-JP
+
+      # 規則に合わないプラグインでは、ビルドが落ちること。lockfile を消すと build-pre が
+      # 0 以外で終わる。
+      - name: A plugin without a lockfile fails the build
+        working-directory: .
+        run: |
+          set -euo pipefail
+          mv plugins/depfixture/frontend/pnpm-lock.yaml "$RUNNER_TEMP/"
+          if (cd frontend && node scripts/build-pre.mjs) 2> "$RUNNER_TEMP/build-pre.err"; then
+            echo "build-pre succeeded without the plugin's lockfile" >&2
+            exit 1
+          fi
+          cat "$RUNNER_TEMP/build-pre.err"
+          # 別の理由 (pnpm が無いなど) で落ちたのを、検出したと数えない
+          grep -q 'pnpm-lock.yaml が無い' "$RUNNER_TEMP/build-pre.err"
+          mv "$RUNNER_TEMP/pnpm-lock.yaml" plugins/depfixture/frontend/
 
       - name: eslint
         run: >-
@@ -178,6 +209,10 @@ jobs:
 
       - name: check-locale-overrides self test
         run: node --test scripts/check-locale-overrides.test.mjs
+
+      # サーバープラグインの frontend の依存を入れる処理 (#4481)
+      - name: install-plugin-deps self test
+        run: node --test scripts/install-plugin-deps.test.mjs
 
       # Elythia の語が本家の語を書き換える・消すのは、一覧にあるものだけ (#4071)
       - name: Locale overrides

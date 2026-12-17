@@ -1050,6 +1050,33 @@ import { MkRadios } from '@/plugin-api.js';
 
 **ここに出ているものだけが「壊さないと約束する範囲」。** プラグインは同じバンドルに入るので技術的には何でも import できるが、それ以外は upstream のリファクタで黙って壊れる。必要なものがあれば Elythia 側に要求すること。
 
+### npm のパッケージを使う
+
+プラグインの frontend は、自分の npm の依存を持てる(#4481)。`frontend/`に`package.json`と`pnpm-lock.yaml`を置くと、本体の frontend をビルドするとき(`build-pre`)に、その場所へ入る。Vite は、import したファイルの場所から`node_modules`を探すので、プラグインのコードからそのまま`import`できる。
+
+```
+plugins/<名前>/frontend/
+  index.ts
+  package.json      # dependencies に使うパッケージ
+  pnpm-lock.yaml    # pnpm install --lockfile-only で作る
+```
+
+- **入れ方の規則は本体が決める。** lockfile で固定し(`--frozen-lockfile`)、install script を動かさず(`--ignore-scripts`)、公開から 7 日たっていない版は入れない(本体の`minimumReleaseAge`)。本体の依存より厳しく、本体が許している install script と、7 日を待たない例外の一覧は引き継がない。lockfile が無い、`package.json`と合わない、新しすぎる版を含む、のどれかならビルドが落ちる
+- **lockfile は、同じ規則で作る。** 規則を付けずに作ると、7 日たっていない版を選んだ lockfile になり、ビルドで落ちる
+
+```bash
+cd plugins/<名前>/frontend
+pnpm install --lockfile-only --ignore-scripts --ignore-workspace --config.minimum-release-age=10080
+```
+
+- **依存はレジストリの版だけにする。** git・tarball の URL・`file:`・`link:`の依存には公開時刻が無く、7 日の規則で判定できないので、lockfile にあればビルドを落とす。lockfile の`resolution`が`integrity`だけでない依存(`jsr:`の依存など、レジストリの標準と違う場所から取るもの)も落とす
+- **`pnpm-workspace.yaml`・`.npmrc`・`.pnpmfile.*`を、`frontend/`にもプラグインのディレクトリ(`plugins/<名前>/`)にも置かない。** `package.json`に`packageManager`・`devEngines`・`pnpm`を書かない。どれも入れ方を変えられるので、あればビルドを落とす。`pnpm init`で作ると`packageManager`が入るので、消しておく
+- **`node_modules`はプラグインのリポジトリで gitignore する。** ビルドが入れる
+- **`make frontend-check`(型の検査)は依存を入れない。** 先に`node scripts/install-plugin-deps.mjs`(`frontend/`で)を流して、プラグインの側に`node_modules`を作っておく。`pnpm dev`は起動のときに入れる。動かしている間に`package.json`を変えたら、起動し直す
+- **`vue`は依存に書かない。** 本体のものを使う(`@vitejs/plugin-vue`が本体の`vue`にそろえる)。書くとビルドを落とす
+- **大きなパッケージは遅延読み込みにする。** プラグインの入口(`index.ts`)は起動時に全員が読み込む。入口から静的に import すると、そのプラグインを使わない利用者も起動のたびに読み込むことになる。画面は`defineAsyncComponent(() => import(...))`で、パッケージはその画面の中で import する
+- 型は、パッケージが持っていればそのまま使える。本体の型チェック(`vue-tsc`)も、プラグインの側の`node_modules`から読む
+
 ### API 呼び出し
 
 ```ts

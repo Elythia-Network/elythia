@@ -44,6 +44,8 @@ make build          # または docker build / make uds-build
 
 **フロントエンドのビルド後は Elythia の再起動が必須。** Elythia は起動時に一度だけ manifest を読むので、ビルドしただけでは古いファイルを指したままになる（存在しないファイルを指すと画面が真っ白になる）。
 
+**npm の依存を持つプラグイン**(`frontend/package.json`がある、#4481)は、frontend のビルドの中(`build-pre`)で、その依存を npm のレジストリから取ってくる。ビルドする環境はレジストリへ繋がる必要がある。取ってくるものは、プラグインが置いた lockfile で固定し、公開から 7 日たっていない版、install script、レジストリの外(git・tarball の URL・ローカルのパス)の依存は拒む。本体の依存より厳しい(本体が許している install script と、7 日を待たない例外の一覧は、プラグインには引き継がない)。**プラグインの依存は、本体の依存と同じく、ビルドの供給網の危険に加わる。** 入れる前に、プラグインの`package.json`と lockfile を確かめること。
+
 ## GitHub Actions でビルドする
 
 **運用は 2GB のVPSに載るが、ビルドは載らない。** 実測では定常運用が 343 MiB（Elythia 91 / PostgreSQL 181 / valkey 69 / nginx 2）なのに対し、Go のビルドは 1200MB 制限・既定の並列度で OOM する（`-p 1` なら通る）。フロントエンドのビルドはさらに重い。
