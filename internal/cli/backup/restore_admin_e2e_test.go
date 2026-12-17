@@ -737,6 +737,20 @@ backup:
 		_ = res.Body.Close()
 		return res.StatusCode == http.StatusUnauthorized
 	}, 30*time.Second, 50*time.Millisecond, "the control API listens")
+	// runDaemon は制御 API の待ち受けを d.Run より先に始め、Run は世代の一覧を
+	// 読んでから動き出す。API が応答しても、その間はジョブの枠を取れない (#4466)。
+	require.Eventually(t, func() bool {
+		d := r.daemon.Load()
+		if d == nil {
+			return false
+		}
+		release, err := d.Acquire(daemon.JobVerify)
+		if err != nil {
+			return false
+		}
+		release()
+		return true
+	}, 30*time.Second, 50*time.Millisecond, "the daemon takes jobs")
 	return r
 }
 
