@@ -149,6 +149,37 @@ type Definition struct {
 	// (notes/create) だが、配送はキューを担うプロセスからも走る (投票の
 	// Update(Question)など)。片方でしか登録しないと、そちらの配送だけ絞られない。
 	NoteDelivery func(Context) (NoteDeliveryRegistration, error)
+
+	// Browser declares what the plugin's frontend needs the browser to allow
+	// beyond Elythia's defaults (#4477). The zero value asks for nothing.
+	//
+	// **緩めるのは、このプラグインが有効なときだけ。** 本体の CSP と
+	// Permissions-Policy は XSS が起きたときの被害を抑えるためのもので、緩めると
+	// インスタンス全体の守りが弱まる。宣言は起動のログと管理画面に出る。
+	Browser BrowserAllowances
+}
+
+// BrowserAllowances lists what a plugin's frontend needs the browser to allow
+// (#4477).
+//
+// **選べるのはここにあるものだけ。** 任意の CSP の文字列を受け付けると、
+// プラグインを 1 つ足しただけでインスタンス全体の守りがどこまでも緩む。必要に
+// なったものを、意味と危険を書いてから足す。
+type BrowserAllowances struct {
+	// ConnectAnyHTTPS adds `https:` to the CSP connect-src of the SPA: the
+	// frontend may fetch from any HTTPS origin. For clients of services whose
+	// server the user chooses (e.g. a Matrix homeserver).
+	//
+	// XSS が起きたときに、読み取ったデータを任意の HTTPS の宛先へ送れるようになる。
+	ConnectAnyHTTPS bool
+
+	// WebAssembly adds 'wasm-unsafe-eval' to the CSP script-src of the SPA, so
+	// that WebAssembly modules can be compiled. JavaScript eval stays blocked.
+	WebAssembly bool
+
+	// Microphone lets the SPA use the microphone (Permissions-Policy
+	// microphone=(self)). The browser still asks the user for permission.
+	Microphone bool
 }
 
 // Validate reports whether the definition is usable.

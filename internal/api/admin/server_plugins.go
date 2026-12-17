@@ -36,6 +36,10 @@ type ServerPluginInfo struct {
 	// 設定済みかどうかも返さない** — この一覧はモデレーターにも見えるので、
 	// 状態は管理者だけが叩ける `plugin/<name>/_secrets` で返す。
 	Secrets []string `json:"secrets"`
+	// Browser lists what the plugin asks the browser to allow beyond the
+	// defaults (#4477), in the terms of the header it changes
+	// (`connect-src https:` など)。有効なときだけ実際に緩む。
+	Browser []string `json:"browser"`
 }
 
 // PluginOrphanSchemaLister returns plugin schemas that no compiled-in plugin

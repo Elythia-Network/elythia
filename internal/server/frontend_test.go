@@ -16,6 +16,7 @@ import (
 	"github.com/elythia-network/elythia/internal/frontendutil"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/testutil"
+	"github.com/elythia-network/elythia/plugin"
 	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -34,7 +35,7 @@ func TestFrontendHTML_SplashStructure(t *testing.T) {
 
 	t.Run("default fallback to /static-assets/splash.png", func(t *testing.T) {
 		repo := testutil.NewMockMetaRepository()
-		handler := frontendHTML(cfg, repo, nil, nil, nil, nil, nil)
+		handler := frontendHTML(cfg, repo, nil, nil, nil, nil, nil, pluginBrowserPolicy{})
 
 		e := echo.New()
 		rec := httptest.NewRecorder()
@@ -67,7 +68,7 @@ func TestFrontendHTML_SplashStructure(t *testing.T) {
 		customIcon := "https://example.test/files/server-icon.png"
 		repo.Meta = &model.Meta{ID: "x", IconURL: &customIcon}
 
-		handler := frontendHTML(cfg, repo, nil, nil, nil, nil, nil)
+		handler := frontendHTML(cfg, repo, nil, nil, nil, nil, nil, pluginBrowserPolicy{})
 		e := echo.New()
 		rec := httptest.NewRecorder()
 		c := e.NewContext(httptest.NewRequest(http.MethodGet, "/", nil), rec)
@@ -85,7 +86,7 @@ func TestFrontendHTML_SplashStructure(t *testing.T) {
 		mascot := "https://example.test/custom-mascot.png"
 		repo.Meta = &model.Meta{ID: "x", MascotImageURL: &mascot}
 
-		handler := frontendHTML(cfg, repo, nil, nil, nil, nil, nil)
+		handler := frontendHTML(cfg, repo, nil, nil, nil, nil, nil, pluginBrowserPolicy{})
 		e := echo.New()
 		rec := httptest.NewRecorder()
 		c := e.NewContext(httptest.NewRequest(http.MethodGet, "/", nil), rec)
@@ -123,7 +124,7 @@ func TestFrontendHTML_IconLinks(t *testing.T) {
 		if m != nil {
 			repo.Meta = m
 		}
-		handler := frontendHTML(cfg, repo, nil, nil, nil, nil, nil)
+		handler := frontendHTML(cfg, repo, nil, nil, nil, nil, nil, pluginBrowserPolicy{})
 		e := echo.New()
 		rec := httptest.NewRecorder()
 		c := e.NewContext(httptest.NewRequest(http.MethodGet, "/", nil), rec)
@@ -194,7 +195,7 @@ func TestFrontendHTML_EmbeddedMetaPolicies(t *testing.T) {
 		t.Helper()
 		repo := testutil.NewMockMetaRepository()
 		repo.Meta = m
-		handler := frontendHTML(cfg, repo, nil, nil, nil, nil, nil)
+		handler := frontendHTML(cfg, repo, nil, nil, nil, nil, nil, pluginBrowserPolicy{})
 
 		e := echo.New()
 		rec := httptest.NewRecorder()
@@ -270,17 +271,17 @@ func TestFrontendHTML_EmbedsChunkedUploadCapability(t *testing.T) {
 	}
 
 	// 未対応構成では field ごと出さない (純正 Misskey と同じ undefined)。
-	got := extract(t, frontendHTML(cfg, repo, nil, func() (int64, bool) { return 0, false }, nil, nil, nil))
+	got := extract(t, frontendHTML(cfg, repo, nil, func() (int64, bool) { return 0, false }, nil, nil, nil, pluginBrowserPolicy{}))
 	_, present := got["chunkedUpload"]
 	assert.False(t, present)
 
 	// 未配線でも落ちない。
-	got = extract(t, frontendHTML(cfg, repo, nil, nil, nil, nil, nil))
+	got = extract(t, frontendHTML(cfg, repo, nil, nil, nil, nil, nil, pluginBrowserPolicy{}))
 	_, present = got["chunkedUpload"]
 	assert.False(t, present)
 
 	// 利用可能なら /api/meta と同じ shape で出す。
-	got = extract(t, frontendHTML(cfg, repo, nil, func() (int64, bool) { return 10 * 1024 * 1024, true }, nil, nil, nil))
+	got = extract(t, frontendHTML(cfg, repo, nil, func() (int64, bool) { return 10 * 1024 * 1024, true }, nil, nil, nil, pluginBrowserPolicy{}))
 	require.NotNil(t, got["chunkedUpload"])
 	assert.Equal(t, float64(10*1024*1024), got["chunkedUpload"].(map[string]any)["chunkSize"])
 }
@@ -303,8 +304,8 @@ func TestFrontendHTML_EmbedsNoteDeliveryPlugins(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(html.UnescapeString(m[1])), &out))
 		return out
 	}
-	assert.Equal(t, []any{}, extract(t, frontendHTML(cfg, repo, nil, nil, nil, nil, nil))["noteDeliveryPlugins"])
-	got := extract(t, frontendHTML(cfg, repo, nil, nil, nil, nil, func() []string { return []string{"targets"} }))
+	assert.Equal(t, []any{}, extract(t, frontendHTML(cfg, repo, nil, nil, nil, nil, nil, pluginBrowserPolicy{}))["noteDeliveryPlugins"])
+	got := extract(t, frontendHTML(cfg, repo, nil, nil, nil, nil, func() []string { return []string{"targets"} }, pluginBrowserPolicy{}))
 	assert.Equal(t, []any{"targets"}, got["noteDeliveryPlugins"])
 }
 
@@ -314,7 +315,7 @@ func TestFrontendHTML_EmbedsNoteDeliveryPlugins(t *testing.T) {
 func TestFrontendHTML_ExternalMediaProxyOriginInCSP(t *testing.T) {
 	serve := func(cfg *config.Config) string {
 		t.Helper()
-		handler := frontendHTML(cfg, testutil.NewMockMetaRepository(), nil, nil, nil, nil, nil)
+		handler := frontendHTML(cfg, testutil.NewMockMetaRepository(), nil, nil, nil, nil, nil, pluginBrowserPolicy{})
 		e := echo.New()
 		rec := httptest.NewRecorder()
 		c := e.NewContext(httptest.NewRequest(http.MethodGet, "/", nil), rec)
@@ -366,7 +367,7 @@ func TestFrontendHTML_CaptchaOriginsInCSP(t *testing.T) {
 		if meta != nil {
 			repo.Meta = meta
 		}
-		handler := frontendHTML(cfg, repo, nil, nil, nil, nil, nil)
+		handler := frontendHTML(cfg, repo, nil, nil, nil, nil, nil, pluginBrowserPolicy{})
 		e := echo.New()
 		rec := httptest.NewRecorder()
 		c := e.NewContext(httptest.NewRequest(http.MethodGet, "/", nil), rec)
@@ -550,7 +551,7 @@ func TestFrontendHTML_OpenGraph(t *testing.T) {
 		e := echo.New()
 		rec := httptest.NewRecorder()
 		c := e.NewContext(httptest.NewRequest(http.MethodGet, "/", nil), rec)
-		require.NoError(t, frontendHTML(cfg, repo, nil, nil, nil, nil, nil)(c))
+		require.NoError(t, frontendHTML(cfg, repo, nil, nil, nil, nil, nil, pluginBrowserPolicy{})(c))
 		return rec.Body.String()
 	}
 
@@ -639,7 +640,7 @@ func TestFrontendHTML_UpstreamHeadTags(t *testing.T) {
 		e := echo.New()
 		rec := httptest.NewRecorder()
 		c := e.NewContext(httptest.NewRequest(http.MethodGet, "/", nil), rec)
-		require.NoError(t, frontendHTML(cfg, repo, nil, nil, nil, nil, nil)(c))
+		require.NoError(t, frontendHTML(cfg, repo, nil, nil, nil, nil, nil, pluginBrowserPolicy{})(c))
 		return rec.Body.String()
 	}
 
@@ -661,7 +662,7 @@ func TestFrontendHTML_UpstreamHeadTags(t *testing.T) {
 		e := echo.New()
 		rec := httptest.NewRecorder()
 		c := e.NewContext(httptest.NewRequest(http.MethodGet, "/", nil), rec)
-		require.NoError(t, frontendHTML(trailing, repo, nil, nil, nil, nil, nil)(c))
+		require.NoError(t, frontendHTML(trailing, repo, nil, nil, nil, nil, nil, pluginBrowserPolicy{})(c))
 
 		assert.Contains(t, rec.Body.String(), `href="https://example.test/opensearch.xml"`)
 		assert.NotContains(t, rec.Body.String(), "//opensearch.xml")
@@ -733,7 +734,7 @@ func TestRenderFrontendShell_Overrides(t *testing.T) {
 		e := echo.New()
 		rec := httptest.NewRecorder()
 		c := e.NewContext(httptest.NewRequest(http.MethodGet, "/", nil), rec)
-		require.NoError(t, renderFrontendShell(c, cfg, repo, nil, nil, nil, nil, nil, frontendutil.ClientEntryInfo{}, frontendutil.LoaderAssets{}, ov))
+		require.NoError(t, renderFrontendShell(c, cfg, repo, nil, nil, nil, nil, nil, frontendutil.ClientEntryInfo{}, frontendutil.LoaderAssets{}, ov, pluginBrowserPolicy{}))
 		return rec.Body.String()
 	}
 
@@ -798,7 +799,7 @@ func TestRenderFrontendShell_CacheControl(t *testing.T) {
 		e := echo.New()
 		rec := httptest.NewRecorder()
 		c := e.NewContext(httptest.NewRequest(http.MethodGet, "/", nil), rec)
-		require.NoError(t, renderFrontendShell(c, cfg, repo, nil, nil, nil, nil, nil, frontendutil.ClientEntryInfo{}, frontendutil.LoaderAssets{}, ov))
+		require.NoError(t, renderFrontendShell(c, cfg, repo, nil, nil, nil, nil, nil, frontendutil.ClientEntryInfo{}, frontendutil.LoaderAssets{}, ov, pluginBrowserPolicy{}))
 		return rec
 	}
 
@@ -833,7 +834,7 @@ func TestFrontendConsentHTML_IsNotCacheable(t *testing.T) {
 	e := echo.New()
 	rec := httptest.NewRecorder()
 	c := e.NewContext(httptest.NewRequest(http.MethodGet, "/oauth/authorize", nil), rec)
-	require.NoError(t, frontendConsentHTML(cfg, repo, nil, nil, nil, nil, nil)(c, oauth.ConsentMeta{
+	require.NoError(t, frontendConsentHTML(cfg, repo, nil, nil, nil, nil, nil, pluginBrowserPolicy{})(c, oauth.ConsentMeta{
 		TransactionID: "tx-secret",
 		ClientName:    "Test App",
 		Scope:         "read:account",
@@ -841,6 +842,29 @@ func TestFrontendConsentHTML_IsNotCacheable(t *testing.T) {
 
 	assert.Equal(t, "no-store", rec.Header().Get("Cache-Control"))
 	assert.Contains(t, rec.Body.String(), `content="tx-secret"`)
+}
+
+// TestFrontendConsentHTML_PluginBrowserAllowances checks that the consent
+// shell carries the plugins' CSP allowances (#4477). 同意の画面からも SPA の中で
+// プラグインの画面へ移れるので、ほかの shell と同じだけ緩める。
+func TestFrontendConsentHTML_PluginBrowserAllowances(t *testing.T) {
+	cfg := &config.Config{URL: "https://example.test", Version: "0.0.1-test", FrontendContentSecurityPolicy: CSPModeEnforce}
+	repo := testutil.NewMockMetaRepository()
+	repo.Meta = &model.Meta{ID: "x"}
+	render := func(browser pluginBrowserPolicy) string {
+		e := echo.New()
+		rec := httptest.NewRecorder()
+		c := e.NewContext(httptest.NewRequest(http.MethodGet, "/oauth/authorize", nil), rec)
+		require.NoError(t, frontendConsentHTML(cfg, repo, nil, nil, nil, nil, nil, browser)(c, oauth.ConsentMeta{TransactionID: "tx", ClientName: "App", Scope: "read:account"}))
+		return rec.Header().Get("Content-Security-Policy")
+	}
+	relaxed := render(pluginBrowserPolicy{allow: plugin.BrowserAllowances{ConnectAnyHTTPS: true, WebAssembly: true}})
+	require.NotEmpty(t, relaxed)
+	assert.Contains(t, relaxed, "'wasm-unsafe-eval'")
+	assert.Regexp(t, `connect-src [^;]*\bhttps:(\s|;|$)`, relaxed)
+	plain := render(pluginBrowserPolicy{})
+	assert.NotContains(t, plain, "'wasm-unsafe-eval'")
+	assert.NotRegexp(t, `connect-src [^;]*\shttps:(\s|;|$)`, plain)
 }
 
 // boot.js は shell が出す canvas を id で引いて星を描く。
@@ -866,7 +890,7 @@ func TestFrontendHTML_SplashIgnoresThemeColor(t *testing.T) {
 	evil := "red}body{display:none"
 	repo.Meta = &model.Meta{ID: "x", ThemeColor: &evil}
 
-	handler := frontendHTML(cfg, repo, nil, nil, nil, nil, nil)
+	handler := frontendHTML(cfg, repo, nil, nil, nil, nil, nil, pluginBrowserPolicy{})
 	e := echo.New()
 	rec := httptest.NewRecorder()
 	c := e.NewContext(httptest.NewRequest(http.MethodGet, "/", nil), rec)
@@ -895,7 +919,7 @@ func TestFrontendHTML_InlinesLoaderAssets(t *testing.T) {
 	t.Setenv("MISSKEY_FRONTEND_DIR", dir)
 
 	cfg := &config.Config{URL: "https://example.test", Version: "0.0.1-test"}
-	handler := frontendHTML(cfg, testutil.NewMockMetaRepository(), nil, nil, nil, nil, nil)
+	handler := frontendHTML(cfg, testutil.NewMockMetaRepository(), nil, nil, nil, nil, nil, pluginBrowserPolicy{})
 
 	e := echo.New()
 	rec := httptest.NewRecorder()
@@ -916,7 +940,7 @@ func TestFrontendHTML_FallsBackToLoaderReferences(t *testing.T) {
 	t.Setenv("MISSKEY_FRONTEND_DIR", t.TempDir())
 
 	cfg := &config.Config{URL: "https://example.test", Version: "0.0.1-test"}
-	handler := frontendHTML(cfg, testutil.NewMockMetaRepository(), nil, nil, nil, nil, nil)
+	handler := frontendHTML(cfg, testutil.NewMockMetaRepository(), nil, nil, nil, nil, nil, pluginBrowserPolicy{})
 
 	e := echo.New()
 	rec := httptest.NewRecorder()
@@ -957,10 +981,10 @@ func TestShells_ReadLoaderAtConstruction(t *testing.T) {
 		build func() echo.HandlerFunc
 	}{
 		{name: "SPA shell", dir: spa, build: func() echo.HandlerFunc {
-			return frontendHTML(cfg, repo, nil, nil, nil, nil, nil)
+			return frontendHTML(cfg, repo, nil, nil, nil, nil, nil, pluginBrowserPolicy{})
 		}},
 		{name: "OAuth consent", dir: spa, build: func() echo.HandlerFunc {
-			render := frontendConsentHTML(cfg, repo, nil, nil, nil, nil, nil)
+			render := frontendConsentHTML(cfg, repo, nil, nil, nil, nil, nil, pluginBrowserPolicy{})
 			return func(c *echo.Context) error {
 				return render(c, oauth.ConsentMeta{TransactionID: "tx", ClientName: "client", Scope: "read:account"})
 			}
@@ -1008,7 +1032,7 @@ func TestFrontendHTML_DevModeKeepsReferences(t *testing.T) {
 	t.Setenv("MISSKEY_FRONTEND_DIR", dir)
 
 	cfg := &config.Config{URL: "https://example.test", Version: "0.0.1-test", Dev: true}
-	handler := frontendHTML(cfg, testutil.NewMockMetaRepository(), nil, nil, nil, nil, nil)
+	handler := frontendHTML(cfg, testutil.NewMockMetaRepository(), nil, nil, nil, nil, nil, pluginBrowserPolicy{})
 
 	e := echo.New()
 	rec := httptest.NewRecorder()
@@ -1029,7 +1053,7 @@ func TestFrontendHTML_PacksThemeAsJSON(t *testing.T) {
 	repo.Meta = &model.Meta{ID: "x", DefaultDarkTheme: &theme}
 
 	cfg := &config.Config{URL: "https://example.test", Version: "0.0.1-test"}
-	handler := frontendHTML(cfg, repo, nil, nil, nil, nil, nil)
+	handler := frontendHTML(cfg, repo, nil, nil, nil, nil, nil, pluginBrowserPolicy{})
 
 	e := echo.New()
 	rec := httptest.NewRecorder()
@@ -1052,7 +1076,7 @@ func TestFrontendHTML_BrokenThemeBecomesNull(t *testing.T) {
 	repo.Meta = &model.Meta{ID: "x", DefaultDarkTheme: &broken}
 
 	cfg := &config.Config{URL: "https://example.test", Version: "0.0.1-test"}
-	handler := frontendHTML(cfg, repo, nil, nil, nil, nil, nil)
+	handler := frontendHTML(cfg, repo, nil, nil, nil, nil, nil, pluginBrowserPolicy{})
 
 	e := echo.New()
 	rec := httptest.NewRecorder()
@@ -1091,7 +1115,7 @@ func TestFrontendHTML_EmbedsBuildRevision(t *testing.T) {
 	cfg := &config.Config{URL: "https://example.test", Version: "0.0.1-test"}
 	repo := testutil.NewMockMetaRepository()
 	repo.Meta = &model.Meta{ID: "x"}
-	handler := frontendHTML(cfg, repo, nil, nil, nil, nil, nil)
+	handler := frontendHTML(cfg, repo, nil, nil, nil, nil, nil, pluginBrowserPolicy{})
 
 	e := echo.New()
 	rec := httptest.NewRecorder()
@@ -1119,7 +1143,7 @@ func TestFrontendHTML_ProvidesTarballIgnoresConfigFlag(t *testing.T) {
 
 	repo := testutil.NewMockMetaRepository()
 	repo.Meta = &model.Meta{ID: "x"}
-	handler := frontendHTML(cfg, repo, nil, nil, nil, nil, nil)
+	handler := frontendHTML(cfg, repo, nil, nil, nil, nil, nil, pluginBrowserPolicy{})
 
 	e := echo.New()
 	rec := httptest.NewRecorder()
@@ -1142,7 +1166,7 @@ func TestFrontendHTML_CreditImageOriginsInCSP(t *testing.T) {
 		URL: "https://example.test", Version: "0.0.1-test",
 		FrontendContentSecurityPolicy: CSPModeEnforce,
 	}
-	handler := frontendHTML(cfg, testutil.NewMockMetaRepository(), nil, nil, nil, nil, nil)
+	handler := frontendHTML(cfg, testutil.NewMockMetaRepository(), nil, nil, nil, nil, nil, pluginBrowserPolicy{})
 	e := echo.New()
 	rec := httptest.NewRecorder()
 	c := e.NewContext(httptest.NewRequest(http.MethodGet, "/", nil), rec)
@@ -1194,7 +1218,7 @@ func TestRenderFrontendShell_ClientPreloads(t *testing.T) {
 		e := echo.New()
 		rec := httptest.NewRecorder()
 		c := e.NewContext(httptest.NewRequest(http.MethodGet, "/", nil), rec)
-		require.NoError(t, renderFrontendShell(c, cfg, testutil.NewMockMetaRepository(), nil, nil, nil, nil, nil, entry, frontendutil.LoaderAssets{}, shellOverrides{}))
+		require.NoError(t, renderFrontendShell(c, cfg, testutil.NewMockMetaRepository(), nil, nil, nil, nil, nil, entry, frontendutil.LoaderAssets{}, shellOverrides{}, pluginBrowserPolicy{}))
 		return rec.Body.String(), rec.Header().Get("Content-Security-Policy")
 	}
 	scriptHash := func(t *testing.T, body string) string {

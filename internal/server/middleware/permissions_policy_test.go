@@ -11,14 +11,14 @@ import (
 func TestPermissionsPolicy_AppliesEverywhere(t *testing.T) {
 	for _, p := range []string{"/", "/api/meta", "/files/abc.pdf", "/embed/notes/abc"} {
 		assert.Equal(t, permissionsPolicyValue,
-			serveHeaderMW(t, PermissionsPolicy(), p).Header().Get("Permissions-Policy"), "path=%s", p)
+			serveHeaderMW(t, PermissionsPolicy(false), p).Header().Get("Permissions-Policy"), "path=%s", p)
 	}
 }
 
 // **値の中身を固定する。** 「header が付いている」だけを見ると、機能を全部
 // 許可する値に変えても通ってしまう。
 func TestPermissionsPolicy_Value(t *testing.T) {
-	got := serveHeaderMW(t, PermissionsPolicy(), "/").Header().Get("Permissions-Policy")
+	got := serveHeaderMW(t, PermissionsPolicy(false), "/").Header().Get("Permissions-Policy")
 	require.NotEmpty(t, got)
 
 	// 使わないと確認した機能は空 allowlist で落とす。
@@ -41,4 +41,28 @@ func TestPermissionsPolicy_Value(t *testing.T) {
 		assert.Truef(t, strings.HasSuffix(strings.TrimSpace(part), "=()"),
 			"空 allowlist 以外の指定がある: %q", strings.TrimSpace(part))
 	}
+}
+
+// TestPermissionsPolicy_Microphone checks that a plugin's declaration (#4477)
+// allows only the microphone, only for this origin, and keeps the rest.
+func TestPermissionsPolicy_Microphone(t *testing.T) {
+	got := serveHeaderMW(t, PermissionsPolicy(true), "/").Header().Get("Permissions-Policy")
+	assert.Contains(t, got, "microphone=(self)")
+	assert.NotContains(t, got, "microphone=()")
+	assert.NotContains(t, got, "microphone=*")
+	for _, feature := range []string{"geolocation", "payment"} {
+		assert.Containsf(t, got, feature+"=()", "%s を落としていない", feature)
+	}
+}
+
+// TestPermissionsPolicy_MicrophoneNotOnEmbed checks that a plugin's microphone
+// never reaches the embed pages, which third-party sites frame (#4477).
+func TestPermissionsPolicy_MicrophoneNotOnEmbed(t *testing.T) {
+	for _, path := range []string{"/embed/notes/abc", "/embed/user-timeline/u"} {
+		got := serveHeaderMW(t, PermissionsPolicy(true), path).Header().Get("Permissions-Policy")
+		assert.Equal(t, permissionsPolicyValue, got, path)
+	}
+	// /embed で始まるだけの別のパスは緩める側
+	got := serveHeaderMW(t, PermissionsPolicy(true), "/embedded").Header().Get("Permissions-Policy")
+	assert.Equal(t, permissionsPolicyWithMicrophone, got)
 }

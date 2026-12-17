@@ -358,6 +358,7 @@ func serverPluginInfos(plugins []plugin.Definition, settings map[string]map[stri
 			Schema:            schema,
 			ConfigKeys:        keys,
 			Secrets:           secretNames(def.Secrets),
+			Browser:           browserAllowanceLabels(def.Browser),
 		})
 	}
 	return infos

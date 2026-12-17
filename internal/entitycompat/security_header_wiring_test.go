@@ -21,12 +21,12 @@ import (
 // ソースを読む gate 共通の限界。囲み方には依存しない — 判定は `wiringNodes` の
 // AST 照合なので、`//` でも `/* */` でも落ちる (#2856)。
 var securityHeaderMiddlewares = []string{
-	"e.Use(middleware.FrameGuard())",                      // X-Frame-Options (upstream 相当)
-	"e.Use(middleware.ReferrerPolicy())",                  // Referrer-Policy (#2404、mk-go 独自)
-	"e.Use(middleware.HSTS(cfg.URL, cfg.DisableHSTS))",    // Strict-Transport-Security (upstream 相当)
-	"e.Use(middleware.NoSniff())",                         // X-Content-Type-Options (#2782、mk-go 独自)
-	"e.Use(middleware.PermissionsPolicy())",               // Permissions-Policy (#2782、mk-go 独自)
-	"e.Use(middleware.COOP(cfg.CrossOriginOpenerPolicy))", // Cross-Origin-Opener-Policy (既定 off)
+	"e.Use(middleware.FrameGuard())",                                      // X-Frame-Options (upstream 相当)
+	"e.Use(middleware.ReferrerPolicy())",                                  // Referrer-Policy (#2404、mk-go 独自)
+	"e.Use(middleware.HSTS(cfg.URL, cfg.DisableHSTS))",                    // Strict-Transport-Security (upstream 相当)
+	"e.Use(middleware.NoSniff())",                                         // X-Content-Type-Options (#2782、mk-go 独自)
+	"e.Use(middleware.PermissionsPolicy(browserPolicy.allow.Microphone))", // Permissions-Policy (#2782、mk-go 独自。マイクはプラグインの宣言で、#4477)
+	"e.Use(middleware.COOP(cfg.CrossOriginOpenerPolicy))",                 // Cross-Origin-Opener-Policy (既定 off)
 }
 
 // #2782: `X-Content-Type-Options` は drive のファイル配信とプラグイン proxy に

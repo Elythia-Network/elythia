@@ -1068,6 +1068,8 @@ _mkgoServerPlugins:
   data: "Data"
   schemaWithMigrations: "{schema} (migrations: {n})"
   configKeys: "Configuration keys"
+  browser: "Relaxed browser restrictions"
+  browserNote: "While this plugin is enabled, the CSP and Permissions-Policy of the web UI are relaxed as listed. This makes the damage of an XSS larger, so disable the plugin if you do not use it."
   configKeysHidden: "{keys} (values are not shown)"
   count: "{n}"
   pages: "Pages"

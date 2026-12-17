@@ -48,6 +48,14 @@ SPDX-License-Identifier: AGPL-3.0-only
 							<template #key>{{ i18n.ts._mkgoServerPlugins.data }}</template>
 							<template #value>{{ i18n.tsx._mkgoServerPlugins.schemaWithMigrations({ schema: p.schema, n: p.migrations }) }}</template>
 						</MkKeyValue>
+						<!-- ブラウザの制限を緩めている内容 (#4477)。有効なときだけ実際に緩む -->
+						<MkKeyValue v-if="p.browser.length > 0">
+							<template #key>{{ i18n.ts._mkgoServerPlugins.browser }}</template>
+							<template #value>
+								<div>{{ p.browser.join(', ') }}</div>
+								<div :class="$style.browserNote">{{ i18n.ts._mkgoServerPlugins.browserNote }}</div>
+							</template>
+						</MkKeyValue>
 						<MkKeyValue v-if="p.configKeys.length > 0" oneline>
 							<template #key>{{ i18n.ts._mkgoServerPlugins.configKeys }}</template>
 							<template #value>{{ i18n.tsx._mkgoServerPlugins.configKeysHidden({ keys: p.configKeys.join(', ') }) }}</template>
@@ -146,6 +154,11 @@ definePage(() => ({
 </script>
 
 <style lang="scss" module>
+.browserNote {
+	font-size: 0.85em;
+	opacity: 0.8;
+}
+
 .pageIcon {
 	margin-right: 6px;
 	opacity: 0.8;

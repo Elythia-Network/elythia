@@ -243,6 +243,18 @@ INFO plugin disabled name=foo version=0.2.0
 
 `elythia config-dump` にも設定と有効・無効が出る。
 
+### ブラウザの制限を緩めるプラグイン
+
+プラグインは、画面のCSPとPermissions-Policyを緩めるよう宣言できる(`Definition.Browser`、#4477)。宣言は一覧の「ブラウザの制限の緩和」に出る。起動のログには、有効なプラグインのぶんだけ出る。CSPの2つ(`connect-src`と`script-src`)は、`frontendContentSecurityPolicy`が`report-only`か`enforce`のときだけ効く(既定の`off`ではCSP自体を付けない)。
+
+```
+INFO plugin relaxes the browser policy plugin=matrix allows="[connect-src https: script-src 'wasm-unsafe-eval' microphone=(self)]"
+```
+
+- **緩むのは、そのプラグインが有効なときだけ。** 止める(`enabled: false`)と、再起動の後は元の制限に戻る。ただし、ブラウザやCDNが持っている画面は、キャッシュが切れるまで緩んだまま残る(多くの画面は数十秒。リバーシの対局とお知らせの画面は最大1時間)。埋め込みの画面(`/embed/`)は緩めない
+- **緩めるとインスタンス全体の守りが弱まる。** XSSが起きたとき、`connect-src https:`は読み取ったデータを任意の宛先へ送れるようにし、`microphone=(self)`はマイクへ手を伸ばす余地を作る。使っていないプラグインは止める
+- 緩められるのは本体が決めた3つ(`connect-src https:`、`script-src 'wasm-unsafe-eval'`、`microphone=(self)`)だけで、プラグインが任意の値を足すことはできない
+
 ## 消したあとのデータ
 
 **プラグインを消しても、そのデータは自動では消えない。**
