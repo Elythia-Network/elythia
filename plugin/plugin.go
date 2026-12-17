@@ -215,8 +215,8 @@ func (d Definition) Validate() error {
 		}
 		seen[sp.Name] = struct{}{}
 	}
-	if d.Routes == nil && d.Jobs == nil && d.EffectivePolicies == nil && d.Peer == nil && d.Notifications == nil && d.AbuseReports == nil && d.NoteDelivery == nil {
-		return fmt.Errorf("plugin %q: Routes も Jobs も EffectivePolicies も Peer も Notifications も AbuseReports も NoteDelivery も設定されていません", d.Name)
+	if d.Routes == nil && d.Jobs == nil && d.EffectivePolicies == nil && d.Peer == nil && d.Notifications == nil && d.AbuseReports == nil && d.NoteDelivery == nil && d.Browser == (BrowserAllowances{}) {
+		return fmt.Errorf("plugin %q: Routes も Jobs も EffectivePolicies も Peer も Notifications も AbuseReports も NoteDelivery も Browser も設定されていません", d.Name)
 	}
 	return nil
 }

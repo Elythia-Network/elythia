@@ -78,6 +78,12 @@ func TestDefinition_Validate_Accepts(t *testing.T) {
 		return NoteDeliveryRegistration{}, nil
 	}}
 	require.NoError(t, deliveryOnly.Validate())
+
+	// ブラウザの許可の宣言だけでもよい (#4484。フロントエンドだけで動くクライアントのプラグイン)。
+	for _, b := range []BrowserAllowances{{ConnectAnyHTTPS: true}, {WebAssembly: true}, {Microphone: true}} {
+		browserOnly := Definition{Name: "x", APIVersion: APIVersion, Browser: b}
+		require.NoError(t, browserOnly.Validate(), "%+v", b)
+	}
 }
 
 func TestDefinition_Validate_Rejects(t *testing.T) {
@@ -94,6 +100,12 @@ func TestDefinition_Validate_Rejects(t *testing.T) {
 		{
 			name: "no callbacks",
 			def:  Definition{Name: "x", APIVersion: APIVersion},
+			want: "Routes も Jobs も",
+		},
+		{
+			// 許可を何も立てていない Browser は、宣言していないのと同じ
+			name: "zero browser allowances",
+			def:  Definition{Name: "x", APIVersion: APIVersion, Browser: BrowserAllowances{}},
 			want: "Routes も Jobs も",
 		},
 		{

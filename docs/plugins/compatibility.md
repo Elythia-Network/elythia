@@ -42,7 +42,7 @@ Elythia 本体を変更する人向け。**公開面を広げてよい条件**�
 
 `DeliveryTargets.Hosts`に自分のサーバーのホストを書いたときの意味の追加 (#4203) も同じ扱い。型も`Allows`も変えておらず、ログインしていない閲覧者に見せるかを同じ条件で判定するようにしただけなので、`APIVersion`は1のまま。**includeで自分のホストを入れていないノートは、埋め込み・フィード・ログインしていないときの`notes/show`に出なくなる** (今までは出ていた)。ActivityPubで届く先を絞ったノートを、ログインしていない閲覧者にも見せないほうに倒した。署名もUser-Agentのホストも無いActivityPubの照会も自分のホストとして判定するので、条件に自分のホストを入れたノートだけは、その照会への結果が変わる (includeなら見せ、excludeなら見せない)。自分のホストを入れていない条件の照会の結果は変わらない。
 
-`Definition.Browser`と`plugin.BrowserAllowances`の追加 (#4477) も同じ扱い。宣言しないプラグインの挙動は変わらず、本体のCSPとPermissions-Policyも今のまま。`APIVersion`は1のまま。
+`Definition.Browser`と`plugin.BrowserAllowances`の追加 (#4477) も同じ扱い。宣言しないプラグインの挙動は変わらず、本体のCSPとPermissions-Policyも今のまま。`APIVersion`は1のまま。#4484で、`Validate`も`Browser`だけを宣言したプラグインを通すよう緩めた (それまでは`plugin.Register`でpanicしていた)。
 
 `NoteDeliveryRegistration.ForgetNotes` / `ForgetUser`の追加 (#4202) も同じ扱い。どちらも省略でき、省略したプラグインの挙動は変わらない。同じ#4202で、`Targets`の返したホストにホスト名として読めない値があると、そのノートをどこにも配らないようにした。今までは一致しないまま比べていたので、excludeに書いた値は効いておらず、includeに書いた値は一致する相手が無かった。読めない値を返していないプラグインの挙動は変わらない。**`NoteDeliveryRegistration`をpositional / unkeyed literalで組み立てているコードは、フィールドが増えたのでコンパイルが通らなくなる** (keyed struct literalだけを互換対象とする扱いは`plugin.Definition`と同じ)。
 
