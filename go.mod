@@ -12,6 +12,7 @@ require (
 	github.com/aws/smithy-go v1.24.2
 	github.com/bbrks/go-blurhash v1.2.0
 	github.com/blezek/tga v0.0.0-20150626111426-80720cbc1017
+	github.com/ebitengine/purego v0.10.0
 	github.com/elythia-network/mfm v0.1.3
 	github.com/elythia-network/mkq v1.8.0
 	github.com/forPelevin/gomoji v1.4.1
@@ -94,7 +95,6 @@ require (
 	github.com/docker/docker v28.5.2+incompatible // indirect
 	github.com/docker/go-connections v0.6.0 // indirect
 	github.com/docker/go-units v0.5.0 // indirect
-	github.com/ebitengine/purego v0.10.0 // indirect
 	github.com/felixge/httpsnoop v1.0.4 // indirect
 	github.com/ftrvxmtrx/tga v0.0.0-20150524081124-bd8e8d5be13a // indirect
 	github.com/fxamacker/cbor/v2 v2.9.1 // indirect

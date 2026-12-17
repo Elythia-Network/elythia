@@ -279,11 +279,29 @@ jobs:
       - name: Test the relay worker
         run: make workers-relay-test
 
+  # WebP のエンコードを libwebp で行う経路 (#4468)。test-shards は build tag を付けずに
+  # 回すので、webpnative の側はここで通す。libwebp7 を入れ、読めなければ落とす
+  # (make webpenc-native-test が MK_WEBPENC_REQUIRE_NATIVE を渡す)。
+  webp-native:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+
+      - name: Install libwebp
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libwebp7
+
+      - name: Test the libwebp encoder
+        run: make webpenc-native-test
+
   # ブランチ保護で必要な `test` check を満たす集約 job。全 shard と bench-helpers、
-  # workers-relay の結果を集約する。依存先の失敗後も実行するため `if: always()` が必要。
+  # workers-relay、webp-native の結果を集約する。依存先の失敗後も実行するため `if: always()` が必要。
   test:
     runs-on: ubuntu-latest
-    needs: [test-shards, bench-helpers, workers-relay]
+    needs: [test-shards, bench-helpers, workers-relay, webp-native]
     if: always()
     steps:
       - name: Verify all shards passed
@@ -309,6 +327,14 @@ jobs:
             exit 1
           fi
           echo "Relay worker tests passed"
+
+      - name: Verify libwebp encoder tests passed
+        run: |
+          if [ "${{ needs.webp-native.result }}" != "success" ]; then
+            echo "webp-native result: ${{ needs.webp-native.result }}"
+            exit 1
+          fi
+          echo "libwebp encoder tests passed"
 
   # 同梱プラグインのテストを実行する (#2588)。
   #
@@ -487,7 +513,9 @@ jobs:
           fi
           # 行は `<path>:<lineno>:FROM [--flag ...] <image> [AS <name>]`。
           # image は FROM の後ろで最初の `--` で始まらない語。
-          printf '%s\n' "$lines" | awk -v want="golang:${gomod}-alpine" '
+          # builder は alpine か trixie のどちらか。公開する image は glibc の実行環境で
+          # libwebp を読むので trixie で作る (#4468)。他は alpine のまま。
+          printf '%s\n' "$lines" | awk -v alpine="golang:${gomod}-alpine" -v trixie="golang:${gomod}-trixie" '
             {
               split($0, p, ":")
               loc = p[1] ":" p[2]
@@ -499,7 +527,8 @@ jobs:
                 image = w[i]; break
               }
               print loc " " image
-              # 配る Dockerfile は `golang:<ver>-alpine@sha256:<digest>` で tag と
+              # 配る Dockerfile は `golang:<ver>-alpine@sha256:<digest>` (公開する image は
+              # `-trixie`) で tag と
               # digest を併記している。照合するのは tag 側で、digest は形だけ見る
               # (tag と digest の対応は registry に問い合わせないと分からない)。
               tag = image
@@ -513,8 +542,8 @@ jobs:
                 printf "::error::%s の builder (%s) の digest が sha256:<64 桁> の形でない\n", loc, image > "/dev/stderr"
                 bad = 1
               }
-              if (tag != want) {
-                printf "::error::%s の builder (%s) が go.mod と同じ patch version (%s) を指していない\n", loc, image, want > "/dev/stderr"
+              if (tag != alpine && tag != trixie) {
+                printf "::error::%s の builder (%s) が go.mod と同じ patch version の alpine か trixie (%s / %s) を指していない\n", loc, image, alpine, trixie > "/dev/stderr"
                 bad = 1
               }
             }

@@ -17,6 +17,7 @@ import (
 	"github.com/elythia-network/elythia/internal/config"
 	"github.com/elythia-network/elythia/internal/core/cache"
 	"github.com/elythia-network/elythia/internal/maintmode"
+	"github.com/elythia-network/elythia/internal/misc/webpenc"
 )
 
 // defaultDrainTimeout bounds how long stopping a generation waits for the
@@ -443,7 +444,7 @@ func (s *Supervisor) listen() (net.Listener, error) {
 		if err != nil {
 			return nil, err
 		}
-		slog.Info("starting Elythia "+what, "socket", s.cfg.Socket, "url", s.cfg.URL)
+		slog.Info("starting Elythia "+what, "socket", s.cfg.Socket, "url", s.cfg.URL, "webpEncoder", webpenc.Backend())
 		return ln, nil
 	}
 	addr := fmt.Sprintf(":%d", s.cfg.Port)
@@ -451,7 +452,7 @@ func (s *Supervisor) listen() (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	slog.Info("starting Elythia "+what, "addr", addr, "url", s.cfg.URL)
+	slog.Info("starting Elythia "+what, "addr", addr, "url", s.cfg.URL, "webpEncoder", webpenc.Backend())
 	return ln, nil
 }
 

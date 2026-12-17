@@ -68,7 +68,8 @@ ENV REVISION_LDFLAGS="-X github.com/elythia-network/elythia/internal/config.MkGo
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     GOWORK=off go run ./tools/pluginbuild \
- && go build -trimpath -ldflags="-s -w $REVISION_LDFLAGS" -o /app/built/elythia ./cmd/elythia
+ && CGO_ENABLED=0 go build -tags "nodynamic webpnative" -trimpath -ldflags="-s -w $REVISION_LDFLAGS" -o /app/built/elythia ./cmd/elythia \
+ && CGO_ENABLED=0 go test -c -tags "nodynamic webpnative" -o /app/check/webpenc.test ./internal/misc/webpenc/
 
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
@@ -82,7 +83,17 @@ RUN apk upgrade --no-cache
 
 # curl は healthcheck で `--unix-socket` を使って mk-go を叩くので必須。
 # wget は UDS をサポートしていないため不可。
-RUN apk add --no-cache ca-certificates tzdata curl
+# libwebp は WebP のエンコードに使う (#4468)。バイナリは `webpnative` で libwebp を
+# dlopen し、`nodynamic` で WebP のデコードを WASM に固定する (外から来た画像を
+# ネイティブのコードに読ませない)。どちらの tag も無い以前のビルドは、libwebp が
+# 入っていなかったので、エンコードもデコードも WASM だった。
+RUN apk add --no-cache ca-certificates tzdata curl libwebp
+
+# **libwebp を読めて、musl の上で大きな半透明の画像もエンコードできることを、ビルドの
+# 中で確かめる (#4468)。** 読めなくても Elythia は WASM に戻って動くので、起動では
+# 気付けない。テストのバイナリは bind mount で渡すので、image には残らない。
+RUN --mount=type=bind,from=builder,source=/app/check,target=/check \
+    /check/webpenc.test -webpenc.require-native -test.run '^TestNative' -test.count=1
 
 # 非 root 専用ユーザーを作る。uid/gid 65532 は GoogleContainerTools の
 # distroless `nonroot` と同じ慣例で、複数のコンテナ間で衝突しない値。

@@ -12,10 +12,12 @@ import (
 
 	"github.com/bbrks/go-blurhash"
 	_ "github.com/gen2brain/avif" // AVIF input decode (mediaproxy と同じ wazero ベース)
-	"github.com/gen2brain/webp"
+	// WebP のデコーダ (WASM) を image.RegisterFormat させる。エンコードは webpenc。
+	_ "github.com/gen2brain/webp"
 	"github.com/kovidgoyal/imaging"
 
 	"github.com/elythia-network/elythia/internal/misc/imagedecode"
+	"github.com/elythia-network/elythia/internal/misc/webpenc"
 	_ "golang.org/x/image/bmp"
 	_ "golang.org/x/image/tiff"
 	_ "golang.org/x/image/webp"
@@ -151,11 +153,8 @@ var webpEncoderFunc = defaultEncodeWebP
 var pngEncoderFunc = defaultEncodePNG
 
 func defaultEncodeWebP(img image.Image, quality int) ([]byte, error) {
-	var buf bytes.Buffer
-	if err := webp.Encode(&buf, img, webp.Options{Quality: quality}); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
+	// libwebp があればそれを、無ければ WASM を使う (#4468)。
+	return webpenc.Encode(img, quality)
 }
 
 func defaultEncodePNG(img image.Image) ([]byte, error) {

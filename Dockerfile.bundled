@@ -26,11 +26,11 @@
 # と揃っていることを CI の `vulncheck` job が見る。tag だけでは中身が固定されない
 # ので digest を併記する (`Dockerfile` と同じ値。更新は dependabot の `docker` が
 # digest ごと上げる)。
-FROM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS plugingen
-
-# git は go mod download 時の private module fetch に使う (通常の Dockerfile と同じ)。
-# plugins/ のプラグインが private な依存を持つ場合にここで要る。
-RUN apk add --no-cache git
+#
+# **glibc の trixie で作る (`Dockerfile` と同じ、#4468)。** バイナリは libwebp を
+# dlopen するので動的リンクになり、builder の libc の動的リンカが埋め込まれる。
+# git (private module の fetch に使う) は golang の trixie image に入っている。
+FROM golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c AS plugingen
 
 WORKDIR /app
 COPY go.mod go.sum ./
@@ -47,13 +47,13 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 
 # Stage 2: Go binary
 #
-# `-tags nodynamic` は必須。CGO_ENABLED=0 だけでは gen2brain/webp の purego
-# (dlopen) 経路が残って musl に動的リンクされ、distroless で
-# `exec /app/elythia: no such file or directory` になる (#619)。
+# tag の意味は `Dockerfile` と同じ (#4468)。`nodynamic` で WebP のデコードを WASM に
+# 固定し、`webpnative` で WebP のエンコードだけを libwebp で行う。
 FROM plugingen AS builder
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    CGO_ENABLED=0 go build -tags nodynamic -trimpath -ldflags="-s -w" -o /out/bin/elythia ./cmd/elythia && \
+    CGO_ENABLED=0 go test -c -tags "nodynamic webpnative" -o /out/check/webpenc.test ./internal/misc/webpenc/ && \
+    CGO_ENABLED=0 go build -tags "nodynamic webpnative" -trimpath -ldflags="-s -w" -o /out/bin/elythia ./cmd/elythia && \
     ln -s elythia /out/bin/migrate
 
 # Stage 3: frontend
@@ -111,8 +111,28 @@ RUN --mount=type=cache,target=/pnpm-store \
     pnpm --filter frontend... --filter sw... --filter frontend-embed... build && \
     pnpm build-assets
 
+# Stage: webp-libs (`Dockerfile` と同じ、#4468)
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS webp-libs
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends libwebp7 libsharpyuv0 && \
+    mkdir -p /out && \
+    dpkg -L libwebp7 libsharpyuv0 | grep -E '\.so|/usr/share/doc/.*/copyright$' | tar -cf - -T - | tar -xf - -C /out && \
+    test -f /out/usr/share/doc/libwebp7/copyright && test -f /out/usr/share/doc/libsharpyuv0/copyright && \
+    rm -rf /var/lib/apt/lists/*
+
 # Stage 4: Runtime
-FROM gcr.io/distroless/static-debian13:latest@sha256:4c2cd1dee442c9a99924a378c7c126fac8fef14771579ef567c3f2bdd7a5122a
+#
+# distroless/base (glibc) にする (`Dockerfile` と同じ、#4468)。
+FROM gcr.io/distroless/base-debian13:latest@sha256:923cd61432dc06a56a66d41059814c462411d341c2e5aec92f3f281667a6dd69
+
+COPY --from=webp-libs /out/ /
+
+# **実行環境で libwebp を読めることを、ビルドの中で確かめる (`Dockerfile` と同じ、#4468)。** 読めなくても
+# Elythia は WASM に戻って動くので、COPY や soname が壊れても起動では気付けない。
+# 確かめるテストのバイナリは bind mount で渡すので、image には残らない。
+# このため image は amd64 と arm64 でしか作れない (`Dockerfile` と同じ)。
+RUN --mount=type=bind,from=builder,source=/out/check,target=/check \
+    ["/check/webpenc.test", "-webpenc.require-native", "-test.run", "^TestNative", "-test.count=1"]
 
 WORKDIR /app
 

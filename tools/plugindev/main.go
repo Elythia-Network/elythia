@@ -190,7 +190,9 @@ func (d *dev) rebuildAndRestart(ctx context.Context) error {
 	// 無く go.work 経由でしか解決できないので、呼び出し側から GOWORK=off を
 	// 継承すると `no required module provides package` で落ちる。空文字列は Go では
 	// auto 扱いで、exec.Cmd の env は後勝ちなので上の GOWORK=off を打ち消せる。
-	if err := d.exec(ctx, "go", []string{"build", "-o", bin, "./cmd/elythia"}, "GOWORK="); err != nil {
+	// tag は make build と同じ (#4468)。nodynamic が無いと、開発機に libwebp.so があれば
+	// WebP のデコードまでネイティブになる。
+	if err := d.exec(ctx, "go", []string{"build", "-tags", "nodynamic webpnative", "-o", bin, "./cmd/elythia"}, "GOWORK="); err != nil {
 		return fmt.Errorf("ビルドに失敗しました: %w", err)
 	}
 

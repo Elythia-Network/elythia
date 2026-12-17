@@ -3,8 +3,9 @@
 //
 // # なぜビルド時なのか
 //
-// mk-go は CGO_ENABLED=0 + `-tags nodynamic` の完全静的バイナリ (#619) で、
-// runtime stage は distroless (#621) のためシェルもインタプリタも持たない。
+// mk-go は CGO_ENABLED=0 でビルドし (#619。#4468 からは libwebp を cgo を使わずに
+// dlopen するので静的ではない)、runtime stage は distroless (#621) のためシェルも
+// インタプリタも持たない。
 // Go の `-buildmode=plugin` は cgo と動的リンクを要求するので使えず、外部
 // インタプリタの exec もできない。
 //
