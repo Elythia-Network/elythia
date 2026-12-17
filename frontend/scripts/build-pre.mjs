@@ -4,6 +4,9 @@
  */
 
 import * as fs from 'node:fs';
+// Elythia: サーバープラグインの frontend の npm の依存を入れる (#4481)。全部のビルドの
+// 経路がここを通る
+import { main as installPluginDeps } from './install-plugin-deps.mjs';
 
 const __dirname = import.meta.dirname;
 
@@ -21,6 +24,10 @@ function build() {
 }
 
 build();
+
+if (installPluginDeps() !== 0) {
+	process.exit(1);
+}
 
 if (process.argv.includes("--watch")) {
 	fs.watch(packageJsonPath, (event, filename) => {

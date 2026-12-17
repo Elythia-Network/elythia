@@ -1,0 +1,5 @@
+# プラグインの frontend の npm の依存を、ビルドで入れられるかを確かめるためのプラグイン
+# (#4481)。CI がこのディレクトリを plugins/ に写してから frontend をビルドする。
+name: depfixture
+apiVersion: 1
+frontendOnly: true
