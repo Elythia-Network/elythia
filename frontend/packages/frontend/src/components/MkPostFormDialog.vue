@@ -52,11 +52,21 @@ function onPosted() {
 	});
 }
 
+// Elythia: 閉じる確認 (canClose) を待つ間に、もう一度閉じようとしたか。Esc と外のタップが
+// 重なると _close が並行して走り、確認のダイアログが 2 枚重なっていた (#4471)
+let closing = false;
+
 async function _close() {
-	const canClose = await form.value?.canClose();
-	if (!canClose) return;
-	form.value?.abortUploader();
-	modal.value?.close();
+	if (closing) return;
+	closing = true;
+	try {
+		const canClose = await form.value?.canClose();
+		if (!canClose) return;
+		form.value?.abortUploader();
+		modal.value?.close();
+	} finally {
+		closing = false;
+	}
 }
 
 function onEsc() {
