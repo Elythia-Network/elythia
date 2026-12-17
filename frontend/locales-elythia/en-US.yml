@@ -1151,6 +1151,8 @@ _noteEdit:
   editing: "You are editing a note. Only the text, CW and attached files can be changed. The visibility, reply, quote and poll stay the same."
   editedAt: "Edited at {date}"
   discardConfirm: "Close without saving your edits?"
+_deleteAndEdit:
+  discardConfirm: "The original note has been deleted. Closing this form discards anything you have not saved. Close anyway?"
 _outbound:
   title: "Outbound requests"
   description: "Shows the state of the routes this server uses to send requests out (forward proxies, the relay Worker, direct) and the number of requests. Requests are counted by route, purpose and result, per UTC day."

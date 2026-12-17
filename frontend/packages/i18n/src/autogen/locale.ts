@@ -17782,6 +17782,12 @@ export interface Locale extends ILocale {
          */
         "discardConfirm": string;
     };
+    "_deleteAndEdit": {
+        /**
+         * 元のノートは削除しました。閉じると、保存していない内容は失われます。閉じますか？
+         */
+        "discardConfirm": string;
+    };
     "_outbound": {
         /**
          * 外向きの通信

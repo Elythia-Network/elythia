@@ -173,6 +173,7 @@ import { startTour } from '@/utility/tour.js';
 import { closeTip } from '@/tips.js';
 import { resolveLocalOnlyPreference } from '@/utility/account-federation.js';
 import { submitNoteEdit } from '@/utility/note-edit.js';
+import { deleteAndEditHasContent } from '@/utility/delete-and-edit.js';
 
 const $i = ensureSignin();
 
@@ -1764,7 +1765,29 @@ async function canClose() {
 		if (canceled) return false;
 	}
 
-	if (!uploader.allItemsUploaded.value) {
+	// Elythia: 削除して編集は、元のノートの削除を送るのと同時にフォームを開く。何も
+	// 変えずに閉じると下書きにも残らず (下書きの監視は元の内容を入れた後に始まる)、
+	// 内容が戻らないので、閉じる前に確かめる (#4471)
+	let discardConfirmed = false;
+	if (props.initialNote != null && deleteAndEditHasContent({
+		posted: posted.value,
+		text: text.value,
+		useCw: useCw.value,
+		cw: cw.value,
+		fileCount: files.value.length,
+		hasPoll: poll.value != null,
+		uploadingCount: uploader.items.value.length,
+	})) {
+		const { canceled } = await os.confirm({
+			type: 'warning',
+			text: i18n.ts._deleteAndEdit.discardConfirm,
+		});
+		if (canceled) return false;
+		discardConfirmed = true;
+	}
+
+	// 上で捨てると承知したなら、アップロード中のファイルを捨てるかを重ねて聞かない
+	if (!discardConfirmed && !uploader.allItemsUploaded.value) {
 		const { canceled } = await os.confirm({
 			type: 'question',
 			text: i18n.ts._postForm.quitInspiteOfThereAreUnuploadedFilesConfirm,
