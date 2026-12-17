@@ -30,7 +30,8 @@ import (
 	"github.com/gen2brain/avif"
 	_ "github.com/gen2brain/heic" // HEIC/HEIF input decode (iPhone uploads)
 	_ "github.com/gen2brain/jpegxl"
-	"github.com/gen2brain/webp"
+	// WebP のデコーダ (WASM) を image.RegisterFormat させる。エンコードは webpenc。
+	_ "github.com/gen2brain/webp"
 	"github.com/kovidgoyal/imaging"
 	_ "github.com/mrjoshuak/go-jpeg2000" // JP2/J2K input decode (#734)
 	_ "github.com/spakin/netpbm"         // PBM/PGM/PPM/PAM input decode (#672 Phase 1)
@@ -42,6 +43,7 @@ import (
 
 	coredrive "github.com/elythia-network/elythia/internal/core/drive"
 	"github.com/elythia-network/elythia/internal/misc/colfit"
+	"github.com/elythia-network/elythia/internal/misc/webpenc"
 	"github.com/elythia-network/elythia/internal/safehttp"
 )
 
@@ -1505,11 +1507,8 @@ func encodeWebP(img image.Image) ([]byte, error) {
 	nrgba := image.NewNRGBA(bounds)
 	draw.Draw(nrgba, bounds, img, bounds.Min, draw.Src)
 
-	var buf bytes.Buffer
-	if err := webp.Encode(&buf, nrgba, webp.Options{Quality: webpQuality}); err != nil {
-		return nil, err
-	}
-	return buf.Bytes(), nil
+	// libwebp があればそれを、無ければ WASM を使う (#4468)。
+	return webpenc.Encode(nrgba, webpQuality)
 }
 
 // encodeAVIF encodes img as AVIF using gen2brain/avif (wazero based, no cgo).

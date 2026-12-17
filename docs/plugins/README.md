@@ -31,7 +31,7 @@
 plugins/<name>/ に置く → make build → 再起動
 ```
 
-理由は、Elythia が `CGO_ENABLED=0` の完全静的バイナリで distroless 上で動くため。動的ライブラリの読み込みも外部インタプリタの実行もできない。
+理由は、Elythia が `CGO_ENABLED=0` でビルドされ、シェルもインタプリタも無い distroless 上で動くため。Go の`-buildmode=plugin`は cgo を要るので使えず、外部インタプリタの実行もできない。
 
 副次的に、**内部の変更でプラグインが壊れたときビルドが落ちて即座に分かる**。実行時読み込みだと本番で静かに壊れる。
 

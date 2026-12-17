@@ -703,9 +703,19 @@ make migrate-up
 ./built/elythia serve -config .config/default.yml
 ```
 
-前提条件: Go 1.27+ (ビルド時)、PostgreSQL 18推奨 (16以降で動作、CI検証は18)、Redis 7+。
+前提条件: Go 1.27+ (ビルド時)、PostgreSQL 18推奨 (16以降で動作、CI検証は18)、Redis 7+。libwebp (`libwebp.so.7`。Debian / Ubuntu は `libwebp7`、Alpine は `libwebp`) があると画像の処理が速くなる (下の「WebP のエンコード」)。
 
 設定ファイルの詳細は[設定リファレンス](configuration.md)を参照。
+
+### WebP のエンコード (libwebp、#4468)
+
+アップロードした画像の webpublic とサムネイル、メディアプロキシの変換は WebP で出力する。このエンコードは、**libwebp を読めればそれを、読めなければ WASM に組み込んだ libwebp を使う**。形式と設定 (quality・method) は同じで、違うのは速さ (3000x2000 の写真を webpublic の 2048x1365 に縮めたもののエンコードで、約 290ms → 76ms。libwebp 1.3.2 で実測)。出力のバイト列は、libwebp の版によって少し変わる。
+
+- **公開している image (`Dockerfile` / `Dockerfile.bundled`) は libwebp を入れてある。** 実行環境は `gcr.io/distroless/base-debian13` (glibc) で、libwebp は Debian 13 のパッケージから入れている。image のビルドの中で、実行環境から libwebp を読めることを確かめている (読めなければビルドが落ちる)。#4468 より前の image は `distroless/static` で、エンコードも WASM だった
+- **どちらを使っているかは、起動のログで分かる。** `starting Elythia server` の行の `webpEncoder` が `libwebp 1.5.0` のようなら libwebp、`wasm (...)` なら WASM で、括弧の中に読めなかった理由が出る
+- **自分でビルドするときは、`make build` が公開する image と同じ build tag (`nodynamic webpnative`) を付ける。** バイナリは静的ではなく、libc の動的リンカを要る (`CGO_ENABLED=0` のままでよい。libwebp は cgo を使わずに開く)。tag を付けずに `go build` したバイナリは、エンコードも WASM で動く
+- **libwebp が使うメモリは Go の heap の外にある。** 1 回のエンコードで十数 MB を C の側で確保して返す。`GOMEMLIMIT` はこの分を数えないので、コンテナのメモリの上限はその分の余裕を見る
+- **ネイティブで動くのはエンコードだけ。** 外から来た画像 (リモートのファイル、メディアプロキシが取ってくる画像) のデコードは、これまでどおり WASM と pure Go で行う。エンコードに渡すのは Elythia がデコード・縮小した画素だけなので、外から来たバイト列を libwebp が読むことは無い
 
 ## データ整合性チェック (fsck)
 

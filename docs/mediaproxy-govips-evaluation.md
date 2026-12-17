@@ -244,11 +244,25 @@ SIMD が無いことが原因。instantiation の削減では取れない。
 **AVIF / HEIC / JXL が実トラフィックに占める割合が未測定**なので、
 先にそれを測ること。
 
+## 追記 3 (#4468): WebP のエンコードだけを libwebp に寄せた
+
+本家との性能比較 (#4454) で、写真のアップロードだけが本家より遅かった (p50 で本家 713ms、Elythia 935ms)。段ごとに測ると、webpublic の WebP のエンコード (WASM) が処理の半分以上を占めていた (3000x2000 の写真を 2048x1365 に縮めたもののエンコードで約 290ms)。同じ処理を libwebp 1.3.2 で動かすと 76ms だった。
+
+この追記 2 で「静的バイナリと両立しない」として採らなかった動的リンク化を、**範囲を絞って採った**。
+
+- **エンコードだけを libwebp にする。** gen2brain/webp は libwebp を読めるとデコードもネイティブで行うので、`nodynamic` は付けたままにし、エンコードだけを呼ぶ小さな purego の呼び出しを自前で持つ (`internal/misc/webpenc`、build tag `webpnative`)。エンコードに渡すのは Elythia がデコード・縮小した画素で、外から来たバイト列ではない。外から来た画像のデコードは WASM と pure Go の隔離のまま
+- **実行環境を `distroless/static` から `distroless/base` (glibc) に替えた。** builder は glibc の `golang:<版>-trixie` にした (alpine で作ると musl の動的リンカが埋め込まれる、上の 2)。libwebp は soname (`libwebp.so.7`) で開くので、`-dev` パッケージは要らない (上の 3 とは開き方が違う)
+- **バックアップの image は静的なまま。** 実行環境が `postgres:18-alpine` (musl) で、画像を扱わないので `webpnative` を付けない
+- **libwebp を読めなければ WASM に戻る。** 上の 3 の「黙って遅くなる」を避けるため、起動のログに `webpEncoder` を出す。公開する image と本番 (`deploy/uds`) の image は、ビルドの中で実行環境から libwebp を読めることを確かめ、読めなければビルドを落とす。CI の `webp-native` job も、runner の libwebp を読めなければ落とす
+
+デコード (AVIF / HEIC / JXL / WebP) は今も WASM のままで、上の「再評価する条件」はデコードについてはそのまま残る。
+
 ## 関連
 
 - #672 (parent issue: media format 拡充)
 - #3032 (画像処理の同時実行枠。上記 GC 圧の測定元)
 - #618 / #619 / #620 (cgo 完全排除 → static binary 化)
+- #4468 (WebP のエンコードだけを libwebp に寄せた。上の追記 3)
 - #733 (Phase 1: Netpbm + TGA + JXR/MNG pass-through)
 - #736 (Phase 2: JPEG 2000 pure Go)
 - #3034 / #3035 / #3036 / #3037 (この調査から派生した `/proxy` のエラー写像の修正)

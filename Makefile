@@ -136,6 +136,15 @@ frontend-lint: | $(FRONTEND_PLUGINS_GENERATED) ## frontend/ の frontend と fro
 	cd frontend/packages/frontend && npm run --silent eslint
 	cd frontend/packages/frontend-embed && npm run --silent eslint
 
+.PHONY: webpenc-native-test
+webpenc-native-test: ## WebP のエンコードを libwebp で行う経路のテストを実行 (libwebp.so.7 が要る、#4468)
+	# test-shards は tag を付けずに回すので、ネイティブの経路はここだけで通す。
+	# MK_WEBPENC_REQUIRE_NATIVE は、libwebp を読めないときに skip ではなく落とす。
+	# CGO_ENABLED=0 は公開する image と同じ形 (purego の cgo を使わない dlopen)。
+	# vet / golangci-lint の本体の検査は tag を付けずに回るので、tag の側の vet もここで掛ける。
+	CGO_ENABLED=0 go vet -tags "$(BUILD_TAGS)" ./internal/misc/webpenc/
+	CGO_ENABLED=0 MK_WEBPENC_REQUIRE_NATIVE=1 go test -tags "$(BUILD_TAGS)" -count=1 -v ./internal/misc/webpenc/
+
 .PHONY: workers-relay-test
 workers-relay-test: ## 中継 Worker (tools/workers-relay) のテストを実行 (Node 22.18 以上)
 	cd tools/workers-relay && node --test test/index.test.ts
@@ -326,6 +335,10 @@ BUILD_DIR=./built
 
 # Go parameters
 GOFLAGS=-trimpath
+# 公開する image と同じ tag でビルドする (#4468)。webpnative は WebP のエンコードだけを
+# libwebp (libwebp.so.7) で行い、nodynamic は WebP のデコードを WASM に固定する (外から
+# 来た画像をネイティブのコードに読ませない)。libwebp が無ければエンコードも WASM で動く。
+BUILD_TAGS=nodynamic webpnative
 
 # バージョン情報。MisskeyVersion は /api/meta の version フィールド
 # (Misskey TS 互換クライアント向け) で使われる。
@@ -382,7 +395,7 @@ plugin-dev: ## プラグインを編集しながら動かす (PLUGIN=plugins/sta
 	GOWORK=off go run ./tools/plugindev $(if $(PLUGIN),-plugin $(PLUGIN),)
 
 build: plugins ## バイナリを ./built/elythia に生成
-	go build $(GOFLAGS) -ldflags "$(LDFLAGS) $(REVISION_LDFLAGS)" -o $(BUILD_DIR)/$(BINARY) ./cmd/elythia
+	go build $(GOFLAGS) -tags "$(BUILD_TAGS)" -ldflags "$(LDFLAGS) $(REVISION_LDFLAGS)" -o $(BUILD_DIR)/$(BINARY) ./cmd/elythia
 
 run: build ## build して起動
 	$(BUILD_DIR)/$(BINARY) serve -config .config/default.yml
@@ -399,7 +412,7 @@ dev: ## go run で直接起動 (ビルド済みフロントが無ければ Vite 
 		echo "make dev: ビルド済みフロントが無いので MK_DEV=1 で起動します (Vite dev server を localhost:5173 で立てること)"; \
 		export MK_DEV=1; \
 	fi; \
-	go run ./cmd/elythia serve -config .config/default.yml
+	go run -tags "$(BUILD_TAGS)" ./cmd/elythia serve -config .config/default.yml
 
 clean: ## ビルド成果物を削除
 	rm -rf $(BUILD_DIR)

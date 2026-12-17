@@ -22,12 +22,13 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 COPY . .
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
-    GOWORK=off go build -tags nodynamic -trimpath -ldflags="-s -w" -o /out/elythia ./cmd/elythia
+    GOWORK=off go build -tags "nodynamic webpnative" -trimpath -ldflags="-s -w" -o /out/elythia ./cmd/elythia
 
 FROM alpine:3.24@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf
 
-# wget は healthcheck 用
-RUN apk add --no-cache ca-certificates tzdata wget
+# wget は healthcheck 用。libwebp は WebP のエンコードに使う (#4468。本番と同じく
+# webpnative でビルドする。tag を知らない古い commit は、今までどおり WASM で動く)
+RUN apk add --no-cache ca-certificates tzdata wget libwebp
 WORKDIR /app
 COPY --from=builder /out/elythia /app/elythia
 COPY --from=builder /src/migration /app/migration

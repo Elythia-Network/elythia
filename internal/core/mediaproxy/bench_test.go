@@ -16,7 +16,7 @@ import (
 
 // #735 govips PoC: decode/encode/resize の現行 (gen2brain/* + std) 性能を
 // 計測する benchmark suite。govips との直接比較は行わない (cgo 必須で
-// project の static binary 方針 #618-620 と衝突するため。詳細は
+// project の cgo を使わない方針 #618-620 と衝突するため。詳細は
 // docs/mediaproxy-govips-evaluation.md)。
 //
 // 実行: go test -bench=. -benchmem -benchtime=3s ./internal/core/mediaproxy/...

@@ -17,12 +17,12 @@
 # ので、tag だけだと「どの builder で作ったか」を再現できない。digest があると
 # BuildKit は digest で pull する。tag は読む人向けと CI の版照合用に残す。
 # 更新は dependabot (`.github/dependabot.yml` の `docker`) が digest ごと上げる。
-FROM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS builder
-
-# Step 2 (#618) で chai2010/webp → gen2brain/webp (libwebp on wazero/WASM) に
-# 切替えたので cgo 依存はゼロ。build-base (gcc + musl libc) は不要になった。
-# git は go mod download 時の private module fetch に使うので残す。
-RUN apk add --no-cache git
+#
+# **builder は glibc の trixie にする (#4468)。** バイナリは libwebp を dlopen する
+# ので動的リンクになり、Go のリンカは builder の libc の動的リンカ (alpine なら musl)
+# を埋め込む。実行用の distroless/base は glibc なので、alpine で作ると起動できない。
+# git (go mod download 時の private module fetch に使う) は golang の trixie image に入っている。
+FROM golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c AS builder
 
 WORKDIR /app
 
@@ -52,11 +52,15 @@ RUN test -f frontend/node_modules/@misskey-dev/emoji-assets/built/twemoji/1f004.
 # BuildKit cache mount として永続化する。再ビルド時に変更の無いパッケージは
 # 再コンパイルされずに layer 完成までが秒単位になる (#432)。
 #
-# CGO_ENABLED=0 + `-tags nodynamic` で static binary を生成する (#619)。
-# - CGO_ENABLED=0: gen2brain/webp に切替えた今、cgo に依存するコードは無い。
-# - -tags nodynamic: gen2brain/webp は default で purego (dlopen) 経由の
-#   shared lib fallback を試みるため、これを切って WASM (wazero) 一本に
-#   固定する。これがないと dlopen を呼ぶ層が残り完全 static にならない。
+# CGO_ENABLED=0 + `-tags "nodynamic webpnative"` でビルドする (#619、#4468)。
+# - CGO_ENABLED=0: cgo に依存するコードは無い。libwebp は purego (cgo を使わない
+#   dlopen) で開く。
+# - nodynamic: gen2brain/webp の purego 経由の libwebp を切り、WebP のデコードを
+#   WASM (wazero) に固定する。外から来た画像のデコードを、ネイティブのコードに
+#   読ませないため。
+# - webpnative: WebP のエンコードだけを、実行用の image に入れた libwebp で行う
+#   (internal/misc/webpenc)。WASM の約 3.8 倍速い。バイナリは静的ではなくなり、
+#   glibc の動的リンカを要る。
 #
 # Video thumbnail 抽出は build tag ではなく外部 service (Misskey TS 互換の
 # videoThumbnailGenerator API) への HTTP/UDS 呼び出しで実現するので、ここに
@@ -77,8 +81,9 @@ ENV REVISION_LDFLAGS="-X github.com/elythia-network/elythia/internal/config.MkGo
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     GOWORK=off go run ./tools/pluginbuild && \
-    CGO_ENABLED=0 go build -tags nodynamic -trimpath -ldflags="-s -w $REVISION_LDFLAGS" -o /out/bin/elythia ./cmd/elythia && \
-    ln -s elythia /out/bin/migrate
+    CGO_ENABLED=0 go build -tags "nodynamic webpnative" -trimpath -ldflags="-s -w $REVISION_LDFLAGS" -o /out/bin/elythia ./cmd/elythia && \
+    ln -s elythia /out/bin/migrate && \
+    CGO_ENABLED=0 go test -c -tags "nodynamic webpnative" -o /out/check/webpenc.test ./internal/misc/webpenc/
 
 # Stage: backup (#3458)
 #
@@ -89,8 +94,11 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # から取れない)。
 #
 # builder とは別の stage でビルドする。builder は frontend/ の node_modules が無いと
-# 落ちるが、バックアップの image に frontend は要らない。命令は builder と同じ並びに
-# してあるので、BuildKit は go mod download までの layer を共有する。
+# 落ちるが、バックアップの image に frontend は要らない。
+#
+# **こちらは alpine のまま、webpnative を付けずに静的なバイナリを作る (#4468)。**
+# 実行用の postgres:18-alpine は musl で、glibc の動的リンカを持たない。バックアップは
+# 画像をエンコードしないので、libwebp は要らない。
 FROM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS backup-builder
 RUN apk add --no-cache git
 WORKDIR /app
@@ -141,12 +149,26 @@ USER postgres
 ENTRYPOINT ["/usr/local/bin/elythia", "backup"]
 CMD ["list", "-config", ".config/default.yml"]
 
+# Stage: webp-libs (#4468)
+#
+# 実行用の image に入れる libwebp (と、それが使う libsharpyuv) を、distroless/base と
+# 同じ Debian 13 (trixie) の公式パッケージから取り出す。パスはパッケージのまま
+# (/usr/lib/<multiarch>/) にするので、動的リンカの既定の探索先に入る。BSD のライセンスの
+# 表示 (/usr/share/doc/<パッケージ>/copyright) も一緒に入れる。
+# エンコードにしか使わない (デコードは WASM と pure Go のまま。internal/misc/webpenc)。
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS webp-libs
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends libwebp7 libsharpyuv0 && \
+    mkdir -p /out && \
+    dpkg -L libwebp7 libsharpyuv0 | grep -E '\.so|/usr/share/doc/.*/copyright$' | tar -cf - -T - | tar -xf - -C /out && \
+    test -f /out/usr/share/doc/libwebp7/copyright && test -f /out/usr/share/doc/libsharpyuv0/copyright && \
+    rm -rf /var/lib/apt/lists/*
+
 # Stage 2: Runtime
 #
-# distroless/static-debian13 (#621) を採用。Step 3 で binary が完全 static に
-# なったので、shell / pkg manager / wget / coreutils 等を持たない最小 image
-# でも起動できる。ca-certificates / tzdata は distroless に同梱されている
-# ので apk add は不要。
+# distroless/base-debian13 を採用 (#4468。それまでは distroless/static、#621)。
+# バイナリは libwebp を dlopen するので glibc が要る。shell / pkg manager / wget /
+# coreutils 等は持たない。ca-certificates / tzdata は distroless に同梱されている。
 #
 # 注意: distroless は shell も wget も持たないので、healthcheck は
 # `/app/elythia healthcheck` で binary 自身に叩かせる (internal/cli/diag)。
@@ -154,7 +176,17 @@ CMD ["list", "-config", ".config/default.yml"]
 #
 # tag を省くと `latest` になり、いつ build したかで中身が変わる。builder と
 # 同じく digest で固定する (distroless の更新は dependabot が digest ごと上げる)。
-FROM gcr.io/distroless/static-debian13:latest@sha256:4c2cd1dee442c9a99924a378c7c126fac8fef14771579ef567c3f2bdd7a5122a
+FROM gcr.io/distroless/base-debian13:latest@sha256:923cd61432dc06a56a66d41059814c462411d341c2e5aec92f3f281667a6dd69
+
+COPY --from=webp-libs /out/ /
+
+# **実行環境で libwebp を読めることを、ビルドの中で確かめる (#4468)。** 読めなくても
+# Elythia は WASM に戻って動くので、COPY や soname が壊れても起動では気付けない。
+# 確かめるテストのバイナリは bind mount で渡すので、image には残らない。
+# **このため image は amd64 と arm64 でしか作れない。** ほかの arch では webpnative の
+# コードが入らず、確かめるテストのフラグが無いので、ビルドが落ちる。
+RUN --mount=type=bind,from=builder,source=/out/check,target=/check \
+    ["/check/webpenc.test", "-webpenc.require-native", "-test.run", "^TestNative", "-test.count=1"]
 
 WORKDIR /app
 
@@ -212,7 +244,7 @@ EXPOSE 3000
 
 # Misskey TS の Dockerfile が `useradd -u 991 -g 991 misskey` で UID/GID 991
 # を採用しているので、drop-in 互換 (host volume `./files` の所有権が両者で
-# 一致する) のため mk-go も同じ UID 991 で起動する (#621)。distroless static
+# 一致する) のため mk-go も同じ UID 991 で起動する (#621)。distroless
 # には UID 991 の /etc/passwd エントリは無いが、mk-go は os/user.Current()
 # を呼ばないので numeric UID で問題なく動く。`:nonroot` tag (UID 65532) は
 # drop-in 互換を壊すので使わない。

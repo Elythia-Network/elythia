@@ -44,6 +44,10 @@ func TestGoVersionPinStepAcceptsDigest(t *testing.T) {
 		{"tag only", "FROM golang:1.27.1-alpine AS builder", true},
 		{"tag with digest", "FROM golang:1.27.1-alpine@" + digest + " AS builder", true},
 		{"platform flag with digest", "FROM --platform=$BUILDPLATFORM golang:1.27.1-alpine@" + digest + " AS builder", true},
+		// 公開する image は glibc の実行環境で libwebp を読むので trixie で作る (#4468)。
+		{"trixie with digest", "FROM golang:1.27.1-trixie@" + digest + " AS builder", true},
+		{"other distro", "FROM golang:1.27.1-bookworm@" + digest + " AS builder", false},
+		{"older patch trixie", "FROM golang:1.27.0-trixie@" + digest + " AS builder", false},
 		{"older patch", "FROM golang:1.27.0-alpine AS builder", false},
 		{"older patch with digest", "FROM golang:1.27.0-alpine@" + digest + " AS builder", false},
 		{"floating tag", "FROM golang:1.27-alpine AS builder", false},
