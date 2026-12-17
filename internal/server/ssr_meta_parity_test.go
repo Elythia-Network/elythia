@@ -207,7 +207,7 @@ func TestSSRMetaAdsEmptyWithoutRepoOrOnError(t *testing.T) {
 			metaRepo.Meta = &model.Meta{ID: "x"}
 			rec := httptest.NewRecorder()
 			c := echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/", nil), rec)
-			require.NoError(t, frontendHTML(cfg, metaRepo, nil, nil, nil, repo, nil)(c))
+			require.NoError(t, frontendHTML(cfg, metaRepo, nil, nil, nil, repo, nil, pluginBrowserPolicy{})(c))
 			require.Equal(t, http.StatusOK, rec.Code)
 			require.Equal(t, []any{}, extractEmbeddedMeta(t, rec.Body.String())["ads"])
 		})

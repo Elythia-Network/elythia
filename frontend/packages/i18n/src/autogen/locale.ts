@@ -17460,6 +17460,14 @@ export interface Locale extends ILocale {
          */
         "configKeys": string;
         /**
+         * ブラウザの制限の緩和
+         */
+        "browser": string;
+        /**
+         * このプラグインが有効な間、画面のCSPやPermissions-Policyをこのとおりに緩めます。XSSが起きたときの被害が大きくなるので、使わないなら無効にしてください。
+         */
+        "browserNote": string;
+        /**
          * {keys}（値は表示されません）
          */
         "configKeysHidden": ParameterizedString<"keys">;

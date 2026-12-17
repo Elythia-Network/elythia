@@ -42,6 +42,9 @@ type ssrMetaHandler struct {
 	adRepo        repository.AdRepository
 	clientEntry   frontendutil.ClientEntryInfo
 	loader        frontendutil.LoaderAssets
+	// browser is what the enabled plugins ask the browser to allow (#4477)。
+	// 通常の SPA shell と同じ CSP を出す。
+	browser pluginBrowserPolicy
 
 	userRepo      repository.UserRepository
 	noteRepo      repository.NoteRepository
@@ -101,6 +104,8 @@ type ssrMetaDeps struct {
 	Announcement repository.AnnouncementRepository
 	// IDGen は drive file の pack (createdAt の復元) に要る。
 	IDGen id.Generator
+	// Browser is what the enabled plugins ask the browser to allow (#4477).
+	Browser pluginBrowserPolicy
 }
 
 // newSSRMetaHandler builds the permalink SSR meta handler. entityPacker is the
@@ -127,6 +132,7 @@ func newSSRMetaHandler(
 		adRepo:        adRepo,
 		clientEntry:   clientEntryFor(cfg),
 		loader:        loaderAssetsFor(cfg),
+		browser:       deps.Browser,
 		userRepo:      deps.User,
 		noteRepo:      deps.Note,
 		piningRepo:    deps.Pining,
@@ -201,7 +207,7 @@ func (h *ssrMetaHandler) clipClientCtx(clipID string) string {
 
 // render serves the shell with the given per-page overrides.
 func (h *ssrMetaHandler) render(c *echo.Context, ov shellOverrides) error {
-	return renderFrontendShell(c, h.cfg, h.metaRepo, h.proxyResolver, h.chunkedUpload, h.setup, h.adRepo, h.noteDelivery.Names, h.clientEntry, h.loader, ov)
+	return renderFrontendShell(c, h.cfg, h.metaRepo, h.proxyResolver, h.chunkedUpload, h.setup, h.adRepo, h.noteDelivery.Names, h.clientEntry, h.loader, ov, h.browser)
 }
 
 // renderPlain serves the shell without any page-specific override. 対象が

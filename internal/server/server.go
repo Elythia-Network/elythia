@@ -131,6 +131,9 @@ type Server struct {
 	// 渡す。setupPlugins が中身を登録する (登録は配線より後になるため、値ではなく
 	// 共有の参照で渡す)。
 	noteDelivery *notedelivery.Registry
+	// browserPolicy is what the enabled plugins ask the browser to allow
+	// (#4477)。SPA の CSP に足す。
+	browserPolicy pluginBrowserPolicy
 	// migratedAccounts / migratedNotes are what "elythia cherrypick convert"
 	// deletes with (#4248, migration.go). setupRoutes が組み立てた管理 API の
 	// ハンドラと投稿の削除のサービスで、HTTP の経路と同じ処理を通す。
@@ -1018,7 +1021,9 @@ func newServer(cfg *config.Config, db *gorm.DB, redis *cache.RedisClients, plugi
 	e.Use(middleware.NoSniff())
 	// 使わないブラウザ機能 (カメラ / マイク / 位置情報 / 支払い) を落とす (#2782)。
 	// 同じく upstream には無い。fullscreen は動画プレイヤーが使うので落とさない。
-	e.Use(middleware.PermissionsPolicy())
+	// マイクは、使うと宣言したプラグインが有効なときだけ許す (#4477)。
+	browserPolicy := newPluginBrowserPolicy(slog.Default(), plugins, cfg.Plugins)
+	e.Use(middleware.PermissionsPolicy(browserPolicy.allow.Microphone))
 	// upstream ServerService と同じ HSTS。**disableHsts を設定として読んで
 	// いたのに header を出していなかった**ので、TS から切り替えると黙って
 	// 消えていた。https でない構成では付けない。
@@ -1078,6 +1083,7 @@ func newServer(cfg *config.Config, db *gorm.DB, redis *cache.RedisClients, plugi
 
 	s := &Server{
 		echo:           e,
+		browserPolicy:  browserPolicy,
 		userRepo:       userRepo,
 		userCache:      userRepo,
 		relationCache:  relationCache,

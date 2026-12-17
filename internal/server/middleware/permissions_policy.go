@@ -1,6 +1,10 @@
 package middleware
 
-import "github.com/labstack/echo/v5"
+import (
+	"strings"
+
+	"github.com/labstack/echo/v5"
+)
 
 // permissionsPolicyValue disables browser features the UI never uses.
 //
@@ -32,19 +36,34 @@ import "github.com/labstack/echo/v5"
 //   - `display-capture`: Sentry のフィードバック用スクリーンショットが
 //     `getDisplayMedia` を呼ぶ (ビルド成果物で確認)
 //
-// プラグインが frontend に .vue を注入できる (docs/plugins/) ので、将来ここに
-// 挙げた機能を使うプラグインが出たら値を緩める。
+// マイクは、使うと宣言したプラグイン (plugin.BrowserAllowances.Microphone) が有効な
+// ときだけ `microphone=(self)` にする (#4477。Matrix の通話など)。`/embed/` は緩めない。
+// 第三者のページに iframe で埋め込まれる唯一の経路で、プラグインの画面も無い。
 const permissionsPolicyValue = "microphone=(), geolocation=(), payment=()"
 
+// permissionsPolicyWithMicrophone is permissionsPolicyValue with the
+// microphone allowed for this origin.
+const permissionsPolicyWithMicrophone = "microphone=(self), geolocation=(), payment=()"
+
 // PermissionsPolicy returns a GLOBAL middleware that sets `Permissions-Policy`.
+// allowMicrophone allows the microphone for this origin; it is true only when
+// an enabled plugin declares that it needs it (#4477).
 //
 // **upstream には無い mk-go 独自の hardening** (#2782)。upstream の backend に
 // `Permissions-Policy` を付ける箇所は無い。XSS が別途成立したときに、攻撃者が
 // カメラやマイクへ手を伸ばす余地を先に潰しておく。
-func PermissionsPolicy() echo.MiddlewareFunc {
+func PermissionsPolicy(allowMicrophone bool) echo.MiddlewareFunc {
+	value := permissionsPolicyValue
+	if allowMicrophone {
+		value = permissionsPolicyWithMicrophone
+	}
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
-			c.Response().Header().Set("Permissions-Policy", permissionsPolicyValue)
+			v := value
+			if strings.HasPrefix(c.Request().URL.Path, "/embed/") {
+				v = permissionsPolicyValue
+			}
+			c.Response().Header().Set("Permissions-Policy", v)
 			return next(c)
 		}
 	}

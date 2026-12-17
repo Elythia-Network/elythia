@@ -1061,6 +1061,8 @@ _mkgoServerPlugins:
   data: "データ"
   schemaWithMigrations: "{schema}（migration {n}件）"
   configKeys: "設定キー"
+  browser: "ブラウザの制限の緩和"
+  browserNote: "このプラグインが有効な間、画面のCSPやPermissions-Policyをこのとおりに緩めます。XSSが起きたときの被害が大きくなるので、使わないなら無効にしてください。"
   configKeysHidden: "{keys}（値は表示されません）"
   count: "{n}件"
   pages: "ページ"

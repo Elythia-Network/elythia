@@ -1217,6 +1217,12 @@ export type ServerPluginInfo = {
 	 * are set; administrators read that from `plugin/<name>/_secrets`.
 	 */
 	secrets: string[];
+	/**
+	 * What the plugin asks the browser to allow beyond the defaults, in the
+	 * terms of the header it changes (e.g. `connect-src https:`). It takes
+	 * effect only while the plugin is enabled.
+	 */
+	browser: string[];
 };
 
 /** One secret of a server plugin, as `plugin/<name>/_secrets` returns it. The value is never returned. */

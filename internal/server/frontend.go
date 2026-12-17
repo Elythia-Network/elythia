@@ -51,13 +51,13 @@ func sameOriginURL(base, u string) bool {
 // proxyAccountName field; passing nil leaves the value as null (appropriate
 // for pre-setup instances).
 // adRepo supplies the embedded meta's active ads; passing nil leaves them empty.
-func frontendHTML(cfg *config.Config, metaRepo repository.MetaRepository, proxyAccountResolver meta.ProxyAccountResolver, chunkedUpload meta.ChunkedUploadCapability, setup *meta.SetupDetector, adRepo repository.AdRepository, noteDeliveryPlugins meta.NoteDeliveryPlugins) echo.HandlerFunc {
+func frontendHTML(cfg *config.Config, metaRepo repository.MetaRepository, proxyAccountResolver meta.ProxyAccountResolver, chunkedUpload meta.ChunkedUploadCapability, setup *meta.SetupDetector, adRepo repository.AdRepository, noteDeliveryPlugins meta.NoteDeliveryPlugins, browser pluginBrowserPolicy) echo.HandlerFunc {
 	// ビルド済みアセットからCLIENT_ENTRYを取得 (dev モードでは常に dev server を見る)
 	clientEntry := clientEntryFor(cfg)
 	loader := loaderAssetsFor(cfg)
 
 	return func(c *echo.Context) error {
-		return renderFrontendShell(c, cfg, metaRepo, proxyAccountResolver, chunkedUpload, setup, adRepo, noteDeliveryPlugins, clientEntry, loader, shellOverrides{})
+		return renderFrontendShell(c, cfg, metaRepo, proxyAccountResolver, chunkedUpload, setup, adRepo, noteDeliveryPlugins, clientEntry, loader, shellOverrides{}, browser)
 	}
 }
 
@@ -146,7 +146,7 @@ const splashMarkup = `<div id="splash">
 // clientEntry and loader are read at construction (clientEntryFor /
 // loaderAssetsFor) and passed in, so each generation renders the frontend it
 // was built with.
-func renderFrontendShell(c *echo.Context, cfg *config.Config, metaRepo repository.MetaRepository, proxyAccountResolver meta.ProxyAccountResolver, chunkedUpload meta.ChunkedUploadCapability, setup *meta.SetupDetector, adRepo repository.AdRepository, noteDeliveryPlugins meta.NoteDeliveryPlugins, clientEntry frontendutil.ClientEntryInfo, loader frontendutil.LoaderAssets, ov shellOverrides) error {
+func renderFrontendShell(c *echo.Context, cfg *config.Config, metaRepo repository.MetaRepository, proxyAccountResolver meta.ProxyAccountResolver, chunkedUpload meta.ChunkedUploadCapability, setup *meta.SetupDetector, adRepo repository.AdRepository, noteDeliveryPlugins meta.NoteDeliveryPlugins, clientEntry frontendutil.ClientEntryInfo, loader frontendutil.LoaderAssets, ov shellOverrides, browser pluginBrowserPolicy) error {
 	instanceName := config.DisplayName
 	// og:description の既定値は upstream views/_.ts の defaultDescription。
 	// `<meta name="description">` の方は upstream と同じく meta.description が
@@ -234,6 +234,10 @@ func renderFrontendShell(c *echo.Context, cfg *config.Config, metaRepo repositor
 		cspExtra.Style = captchaEx.Style
 	}
 	cspExtra.Media = cspMediaExtras(cfg, cspMeta)
+	// 有効なプラグインが宣言した分だけ緩める (#4477)。SPA shell だけで、embed shell
+	// には足さない (プラグインの画面は SPA にしか無い)。
+	cspExtra.Connect = append(cspExtra.Connect, browser.cspConnect()...)
+	cspExtra.Script = append(cspExtra.Script, browser.cspScript()...)
 	// **SPA shell にだけ足す。** `/about-misskey` は embed shell には無いので、
 	// captcha の origin を embed に足さないのと同じ判断 (使っていない host を
 	// CSP に載せない、#2892)。
@@ -414,7 +418,7 @@ func renderFrontendShell(c *echo.Context, cfg *config.Config, metaRepo repositor
 // SPA shell with the misskey:oauth:* meta tags injected, so the frontend's
 // OAuth component can render the authorization prompt (#1899). Values are
 // HTML-escaped (client name/logo are attacker-suppliable via discovery).
-func frontendConsentHTML(cfg *config.Config, metaRepo repository.MetaRepository, proxyAccountResolver meta.ProxyAccountResolver, chunkedUpload meta.ChunkedUploadCapability, setup *meta.SetupDetector, adRepo repository.AdRepository, noteDeliveryPlugins meta.NoteDeliveryPlugins) oauth.ConsentRenderer {
+func frontendConsentHTML(cfg *config.Config, metaRepo repository.MetaRepository, proxyAccountResolver meta.ProxyAccountResolver, chunkedUpload meta.ChunkedUploadCapability, setup *meta.SetupDetector, adRepo repository.AdRepository, noteDeliveryPlugins meta.NoteDeliveryPlugins, browser pluginBrowserPolicy) oauth.ConsentRenderer {
 	clientEntry := clientEntryFor(cfg)
 	loader := loaderAssetsFor(cfg)
 	return func(c *echo.Context, m oauth.ConsentMeta) error {
@@ -431,7 +435,7 @@ func frontendConsentHTML(cfg *config.Config, metaRepo repository.MetaRepository,
 		return renderFrontendShell(c, cfg, metaRepo, proxyAccountResolver, chunkedUpload, setup, adRepo, noteDeliveryPlugins, clientEntry, loader, shellOverrides{
 			Head:         sb.String(),
 			CacheControl: "no-store",
-		})
+		}, browser)
 	}
 }
 

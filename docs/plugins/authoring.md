@@ -870,6 +870,30 @@ import { MkPluginSecrets } from '@/plugin-api.js';
 
 **入力口が無いと 200 + `{}` が返ることがある。** `Secrets` を宣言していない・無効になっているプラグインには予約パスを張らない。そのプラグインがルートか peer の受け口を持っていれば `POST /api/plugin/<name>/_secrets*` は 404 になるが、どちらも持たないとき・無効なとき・入っていないときは本体の API の catchall に落ち、エラーではなく `200 {}` になる (GET 以外の未登録エンドポイントと同じ扱い)。スクリプトから叩くときは、一覧の応答に `secrets` 配列があるか、保存が 204 で返ったかを見ること。`MkPluginSecrets` はこの形を見分けてエラーとして出す。
 
+## ブラウザの制限を緩める
+
+`Definition.Browser`で、プラグインのフロントエンドに要るブラウザの許可を宣言する(#4477)。本体はSPAの画面にCSPとPermissions-Policyを付けていて、既定では次のことができない。CSPの2つ(`ConnectAnyHTTPS`と`WebAssembly`)が効くのは、運営者がCSPを有効にしている(`frontendContentSecurityPolicy`が`report-only`か`enforce`。既定は`off`)ときだけ。それでも、CSPを有効にした構成で動くよう、要るものは宣言しておく。
+
+| 宣言 | 緩めるもの | 使いどころ |
+|---|---|---|
+| `ConnectAnyHTTPS` | CSPの`connect-src`に`https:`を足す。任意のHTTPSの宛先へ`fetch`できる | 利用者が接続先を決めるサービスのクライアント(Matrixのhomeserverなど) |
+| `WebAssembly` | CSPの`script-src`に`'wasm-unsafe-eval'`を足す。WebAssemblyをコンパイルできる(JavaScriptの`eval`は禁止のまま) | 暗号のライブラリなど、WASMで配られるもの |
+| `Microphone` | Permissions-Policyを`microphone=(self)`にする。マイクの許可を利用者に求められる | 通話・録音 |
+
+```go
+var Plugin = plugin.Definition{
+	Name:       "matrix",
+	APIVersion: plugin.APIVersion,
+	Browser:    plugin.BrowserAllowances{ConnectAnyHTTPS: true, WebAssembly: true, Microphone: true},
+}
+```
+
+- **緩むのは、そのプラグインが有効なときだけ。** 有効なプラグインの宣言を合わせて、SPAの画面(SSRのページと、OAuthの同意の画面を含む)に付ける。埋め込みの画面(`/embed/`)は、CSPもPermissions-Policyも緩めない。Permissions-Policyは、それ以外の全応答(APIなど)に付く
+- **選べるのはこの3つだけ。** 任意のCSPの文字列は受け付けない。ほかの許可が要るなら、意味と危険を書いて本体に足す
+- **インスタンス全体の守りが弱まる。** XSSが起きたとき、`ConnectAnyHTTPS`は読み取ったデータを任意の宛先へ送れるようにし、`Microphone`はマイクへ手を伸ばす余地を作る。要らないものは宣言しない
+- 宣言は管理画面のサーバープラグインの一覧に出る。起動のログ(`plugin relaxes the browser policy`)には、有効なプラグインのぶんだけ出る
+- カメラと画面の共有は、本体が元から禁止していないので、宣言は要らない
+
 ## 外へ HTTP を出す
 
 **自分で `&http.Client{}` を作らないこと。** `ctx.HTTP()` が返す client を使う。
@@ -1633,8 +1657,14 @@ type Definition struct
   EffectivePolicies func(Context, EffectivePolicyInvalidator) (EffectivePolicyRegistration, error)
   Secrets    []SecretSpec
   NoteDelivery func(Context) (NoteDeliveryRegistration, error)
+  Browser    BrowserAllowances
 
 func (Definition) Validate() error
+
+type BrowserAllowances struct
+  ConnectAnyHTTPS bool
+  WebAssembly     bool
+  Microphone      bool
 
 type NoteDeliveryRegistration struct
   Prepare     func(ctx context.Context, req NoteDeliveryPrepareRequest) error

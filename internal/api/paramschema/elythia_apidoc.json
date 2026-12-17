@@ -5281,6 +5281,16 @@
 						"optional": false,
 						"nullable": false
 					}
+				},
+				"browser": {
+					"type": "array",
+					"optional": false,
+					"nullable": false,
+					"items": {
+						"type": "string",
+						"optional": false,
+						"nullable": false
+					}
 				}
 			}
 		},

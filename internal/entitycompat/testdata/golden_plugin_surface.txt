@@ -106,8 +106,12 @@ plugin:   field Blob.Body []byte
 plugin:   field Blob.CacheControl string
 plugin:   field Blob.ContentType string
 plugin:   field Blob.WriteTimeout time.Duration
+plugin:   field BrowserAllowances.ConnectAnyHTTPS bool
+plugin:   field BrowserAllowances.Microphone bool
+plugin:   field BrowserAllowances.WebAssembly bool
 plugin:   field Definition.APIVersion int
 plugin:   field Definition.AbuseReports func(Context, AbuseReports) error
+plugin:   field Definition.Browser BrowserAllowances
 plugin:   field Definition.EffectivePolicies func(Context, EffectivePolicyInvalidator) (EffectivePolicyRegistration, error)
 plugin:   field Definition.Jobs func(Context, Jobs) error
 plugin:   field Definition.Migrations []Migration
@@ -262,6 +266,7 @@ plugin: type Account struct
 plugin: type Accounts interface
 plugin: type ActiveRoleAssignment struct
 plugin: type Blob struct
+plugin: type BrowserAllowances struct
 plugin: type Caller interface
 plugin: type CheckedRolePolicyRequest interface
 plugin: type CheckedUserRolePolicyContext interface
