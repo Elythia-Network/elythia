@@ -1,0 +1,19 @@
+# サーバープラグインの frontend の npm の依存を入れるときの、本体が決める規則
+# (scripts/install-plugin-deps.mjs が読む。#4481 / #4486)。
+#
+# 公開から 7 日 (本体の pnpm-workspace.yaml の minimumReleaseAge) たっていない版は
+# 入れない。ここに書いた版だけを、その例外にする。依存にセキュリティの修正版が出て、
+# 7 日待てないときに使う。
+#
+# - **版を限って書く (`名前@x.y.z`)。** 名前だけ・範囲・`*` は install-plugin-deps が
+#   拒む。次の版は、これまでどおり 7 日待つ
+# - 書くときは、理由 (どのプラグインの、何の修正か) をコメントに残す
+# - 公開から 7 日たったら外してよい (例外が要らなくなる)。期限の検査はしない。版を
+#   限っているので、残っても次の版は通らない。日付で落とすと、関係の無い PR の CI が
+#   その日から落ちる
+# - 本体の pnpm-workspace.yaml の minimumReleaseAgeExclude は、プラグインには効かない
+minimumReleaseAgeExclude:
+  # Matrix のプラグイン (#4476) が使う暗号のライブラリのセキュリティの修正版
+  # (2026-12-17 公開。matrix-js-sdk 45.4.0 がこれを使う)。2026-12-24 以降は外してよい
+  - matrix-js-sdk@45.4.0
+  - '@matrix-org/matrix-sdk-crypto-wasm@19.3.1'

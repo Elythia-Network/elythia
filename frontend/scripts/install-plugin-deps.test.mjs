@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
-import { checkLockfile, checkPluginDir, installAll, main, minimumReleaseAge, pluginFrontendDirs, pnpmInstallArgs } from './install-plugin-deps.mjs';
+import { checkLockfile, checkPluginDir, installAll, main, minimumReleaseAge, pluginFrontendDirs, pnpmEnv, pnpmInstall, pnpmInstallArgs, releaseAgeExclude } from './install-plugin-deps.mjs';
 
 function tmp() {
 	return fs.mkdtempSync(path.join(os.tmpdir(), 'plugin-deps-'));
@@ -129,16 +129,28 @@ test('main installs from the manifest and returns the exit code', () => {
 	fs.writeFileSync(manifestPath, JSON.stringify({ aliases: { '@mkplugin/a': 'plugins/a/frontend/index.ts' } }));
 	const quiet = (fn) => { const log = console.log; console.log = () => {}; try { return fn(); } finally { console.log = log; } };
 
-	assert.equal(main({ manifestPath: path.join(root, 'none.json'), workspacePath: ws, run: () => 1 }), 0, 'no manifest: nothing to do');
+	const noPolicy = path.join(root, 'no-plugin-deps.yaml');
+	assert.equal(main({ manifestPath: path.join(root, 'none.json'), workspacePath: ws, policyPath: noPolicy, run: () => 1 }), 0, 'no manifest: nothing to do');
 	const ran = [];
-	assert.equal(quiet(() => main({ manifestPath, workspacePath: ws, run: (d, env) => { ran.push([d, env]); return 0; } })), 0);
-	assert.deepEqual(ran, [[dir, { pnpm_config_minimum_release_age: '10080' }]]);
+	assert.equal(quiet(() => main({ manifestPath, workspacePath: ws, policyPath: noPolicy, run: (d, env) => { ran.push([d, env]); return 0; } })), 0);
+	assert.deepEqual(ran, [[dir, { pnpm_config_minimum_release_age: '10080', pnpm_config_minimum_release_age_exclude: '[]' }]]);
+	// plugin-deps.yaml の版を限った例外を渡す
+	const policyPath = path.join(root, 'plugin-deps.yaml');
+	fs.writeFileSync(policyPath, "minimumReleaseAgeExclude:\n  - a@1.2.3\n  - '@s/b@4.5.6'\n");
+	ran.length = 0;
+	assert.equal(quiet(() => main({ manifestPath, workspacePath: ws, policyPath, run: (d, env) => { ran.push([d, env]); return 0; } })), 0);
+	assert.deepEqual(ran, [[dir, { pnpm_config_minimum_release_age: '10080', pnpm_config_minimum_release_age_exclude: '["a@1.2.3","@s/b@4.5.6"]' }]]);
 	const err = console.error;
 	console.error = () => {};
 	try {
-		assert.equal(quiet(() => main({ manifestPath, workspacePath: ws, run: () => 1 })), 1, 'a failed install fails the build');
+		assert.equal(quiet(() => main({ manifestPath, workspacePath: ws, policyPath: noPolicy, run: () => 1 })), 1, 'a failed install fails the build');
+		// 版を限らない例外があれば、何も入れずに落とす
+		fs.writeFileSync(policyPath, 'minimumReleaseAgeExclude:\n  - a\n');
+		const ranBad = [];
+		assert.equal(main({ manifestPath, workspacePath: ws, policyPath, run: (d) => { ranBad.push(d); return 0; } }), 1, 'an unpinned exception: refuse');
+		assert.deepEqual(ranBad, []);
 		fs.writeFileSync(ws, 'packages: []\n');
-		assert.equal(main({ manifestPath, workspacePath: ws, run: () => 0 }), 1, 'no release age: refuse');
+		assert.equal(main({ manifestPath, workspacePath: ws, policyPath: noPolicy, run: () => 0 }), 1, 'no release age: refuse');
 	} finally {
 		console.error = err;
 	}
@@ -156,7 +168,78 @@ test('installAll installs only plugins with a package.json, with the core releas
 		log: () => {},
 	});
 	assert.deepEqual(failures, []);
-	assert.deepEqual(calls, [[withDeps, { pnpm_config_minimum_release_age: '10080' }]]);
+	assert.deepEqual(calls, [[withDeps, { pnpm_config_minimum_release_age: '10080', pnpm_config_minimum_release_age_exclude: '[]' }]]);
+});
+
+test('releaseAgeExclude accepts only entries pinned to one version', () => {
+	assert.deepEqual(releaseAgeExclude(null), { exclude: [], errors: [] });
+	assert.deepEqual(releaseAgeExclude('minimumReleaseAgeExclude: []\n'), { exclude: [], errors: [] });
+	assert.deepEqual(releaseAgeExclude('# nothing\n'), { exclude: [], errors: [] });
+	const ok = releaseAgeExclude("minimumReleaseAgeExclude:\n  - matrix-js-sdk@45.4.0\n  - '@matrix-org/matrix-sdk-crypto-wasm@19.3.1'\n  - a.b_c-d@1.0.0-rc.1\n");
+	assert.deepEqual(ok, { exclude: ['matrix-js-sdk@45.4.0', '@matrix-org/matrix-sdk-crypto-wasm@19.3.1', 'a.b_c-d@1.0.0-rc.1'], errors: [] });
+	assert.deepEqual(releaseAgeExclude('minimumReleaseAgeExclude:\n  - JSONStream@1.3.5\n').exclude, ['JSONStream@1.3.5']);
+	for (const bad of ['a', '@s/a', 'a@*', 'a@^1.0.0', 'a@1.x', 'a@1.0', '@s/*', 'a@1.0.0 || 2.0.0', 'a@>=1.0.0', '*', 'a@1.0.0+build', ' a@1.0.0']) {
+		const r = releaseAgeExclude(`minimumReleaseAgeExclude:\n  - '${bad}'\n`);
+		assert.deepEqual(r.exclude, [], bad);
+		assert.equal(r.errors.length, 1, bad);
+	}
+	assert.equal(releaseAgeExclude('minimumReleaseAgeExclude:\n  - 1\n').errors.length, 1);
+	assert.equal(releaseAgeExclude('minimumReleaseAgeExclude: a@1.0.0\n').errors.length, 1);
+	assert.equal(releaseAgeExclude('minimumReleaseAgeExclude: [\n').errors.length, 1);
+	// 綴り違いのキーや、形の違う文書は黙って空にしない
+	assert.equal(releaseAgeExclude('minimumReleaseAgeExcludes:\n  - a@1.0.0\n').errors.length, 1);
+	assert.equal(releaseAgeExclude('- a@1.0.0\n').errors.length, 1);
+	assert.equal(releaseAgeExclude('a@1.0.0\n').errors.length, 1);
+	assert.deepEqual(releaseAgeExclude('---\n'), { exclude: [], errors: [] });
+});
+
+test('pnpmInstall runs pnpm with the release age settings only from the core', () => {
+	const saved = process.env.PNPM_CONFIG_MINIMUM_RELEASE_AGE_EXCLUDE;
+	process.env.PNPM_CONFIG_MINIMUM_RELEASE_AGE_EXCLUDE = '["*"]';
+	try {
+		const calls = [];
+		const status = pnpmInstall('/p', { pnpm_config_minimum_release_age: '10080', pnpm_config_minimum_release_age_exclude: '[]' }, (cmd, args, opts) => {
+			calls.push({ cmd, args, opts });
+			return { status: 0 };
+		});
+		assert.equal(status, 0);
+		assert.equal(calls[0].cmd, 'pnpm');
+		assert.equal(calls[0].opts.cwd, '/p');
+		assert.ok(calls[0].args.includes('--config.minimum-release-age=10080'));
+		assert.equal(calls[0].opts.env.pnpm_config_minimum_release_age_exclude, '[]');
+		assert.equal(calls[0].opts.env.PNPM_CONFIG_MINIMUM_RELEASE_AGE_EXCLUDE, undefined);
+	} finally {
+		if (saved == null) delete process.env.PNPM_CONFIG_MINIMUM_RELEASE_AGE_EXCLUDE;
+		else process.env.PNPM_CONFIG_MINIMUM_RELEASE_AGE_EXCLUDE = saved;
+	}
+});
+
+test('pnpmEnv drops inherited release age settings in any spelling and keeps the rest', () => {
+	const base = {
+		PATH: '/bin',
+		pnpm_config_store_dir: '/store',
+		pnpm_config_minimum_release_age_exclude: '["*"]',
+		PNPM_CONFIG_MINIMUM_RELEASE_AGE_EXCLUDE: '["*"]',
+		npm_config_minimum_release_age_exclude: '["*"]',
+		'npm_config_minimum-release-age': '0',
+		NPM_CONFIG_MINIMUM_RELEASE_AGE: '0',
+		pnpm_config_trust_lockfile: 'true',
+		PNPM_CONFIG_REGISTRY_SUPPORTS_TIME_FIELD: 'false',
+		npm_config_reference_time: '2099-01-01',
+		pnpm_config_minimumReleaseAgeExclude: '["*"]',
+	};
+	const env = pnpmEnv(base, { pnpm_config_minimum_release_age: '10080', pnpm_config_minimum_release_age_exclude: '[]' });
+	assert.deepEqual(env, {
+		PATH: '/bin',
+		pnpm_config_store_dir: '/store',
+		pnpm_config_minimum_release_age: '10080',
+		pnpm_config_minimum_release_age_exclude: '[]',
+	});
+});
+
+test('the core plugin-deps.yaml is valid', () => {
+	const text = fs.readFileSync(path.join(import.meta.dirname, '..', 'plugin-deps.yaml'), 'utf8');
+	assert.deepEqual(releaseAgeExclude(text).errors, []);
 });
 
 test('installAll reports a refused plugin and a failed install, and does not run the refused one', () => {

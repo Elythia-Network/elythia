@@ -1092,11 +1092,15 @@ plugins/<名前>/frontend/
 ```
 
 - **入れ方の規則は本体が決める。** lockfile で固定し(`--frozen-lockfile`)、install script を動かさず(`--ignore-scripts`)、公開から 7 日たっていない版は入れない(本体の`minimumReleaseAge`)。本体の依存より厳しく、本体が許している install script と、7 日を待たない例外の一覧は引き継がない。lockfile が無い、`package.json`と合わない、新しすぎる版を含む、のどれかならビルドが落ちる
+- **7 日を待てないとき(依存のセキュリティの修正版など)は、本体の`frontend/plugin-deps.yaml`に版を限って書く(#4486)。** 書けるのは`名前@x.y.z`だけで、名前だけ・範囲・`*`を書くとビルドが落ちる。書いた版だけが例外になり、次の版はまた 7 日待つ。プラグインの側から例外を足す方法は無い(本体の運営者が決める)。公開から 7 日たったら、その行は外してよい
+- その版で lockfile を作るときは、同じ版だけを例外にする。`--config.minimum-release-age=0`で作ると、ほかの依存まで 7 日たっていない版に上がる
 - **lockfile は、同じ規則で作る。** 規則を付けずに作ると、7 日たっていない版を選んだ lockfile になり、ビルドで落ちる
 
 ```bash
 cd plugins/<名前>/frontend
 pnpm install --lockfile-only --ignore-scripts --ignore-workspace --config.minimum-release-age=10080
+# plugin-deps.yaml に書いた版を入れるときは、その版だけを例外にする
+pnpm_config_minimum_release_age_exclude='["<名前>@<版>"]' pnpm install --lockfile-only --ignore-scripts --ignore-workspace --config.minimum-release-age=10080
 ```
 
 - **依存はレジストリの版だけにする。** git・tarball の URL・`file:`・`link:`の依存には公開時刻が無く、7 日の規則で判定できないので、lockfile にあればビルドを落とす。lockfile の`resolution`が`integrity`だけでない依存(`jsr:`の依存など、レジストリの標準と違う場所から取るもの)も落とす
