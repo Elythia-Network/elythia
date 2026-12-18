@@ -11,6 +11,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 			See https://github.com/misskey-dev/misskey/issues/10905
 		-->
 		<button v-if="showDeckNav" class="_buttonPrimary" :class="$style.deckNav" @click="goToDeck">{{ i18n.ts.goToDeck }}</button>
+		<XPluginBanner/>
 
 		<div style="flex: 1; min-height: 0;">
 			<RouterView/>
@@ -25,6 +26,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 import { computed, provide, ref } from 'vue';
 import { instanceName, ui } from '@@/js/config.js';
 import XCommon from './_common_/common.vue';
+import XPluginBanner from '@/ui/_common_/plugin-banner.vue';
 import type { PageMetadata } from '@/page.js';
 import { provideMetadataReceiver, provideReactiveMetadata } from '@/page.js';
 import { i18n } from '@/i18n.js';

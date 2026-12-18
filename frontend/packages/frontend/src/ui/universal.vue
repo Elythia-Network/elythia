@@ -16,6 +16,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 				<XPreferenceRestore v-if="shouldSuggestRestoreBackup"/>
 				<XThemePreviewing v-if="isThemePreviewMode"/>
 				<XAnnouncements v-if="$i"/>
+				<XPluginBanner/>
 				<XStatusBars :class="$style.statusbars"/>
 			</div>
 			<StackingRouterView v-if="prefer.s['experimental.stackingRouterView']" :class="$style.content"/>
@@ -44,6 +45,7 @@ import XReloadSuggestion from '@/ui/_common_/ReloadSuggestion.vue';
 import XThemePreviewing from '@/ui/_common_/ThemePreviewing.vue';
 import XTitlebar from '@/ui/_common_/titlebar.vue';
 import XSidebar from '@/ui/_common_/navbar.vue';
+import XPluginBanner from '@/ui/_common_/plugin-banner.vue';
 import { isPreviewMode as isThemePreviewMode } from '@/theme.js';
 import * as os from '@/os.js';
 import { i18n } from '@/i18n.js';
