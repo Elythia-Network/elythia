@@ -12,7 +12,7 @@
 // **規則は本体が決める。** lockfile で固定し (--frozen-lockfile)、install script を
 // 動かさず (--ignore-scripts)、公開から間もない版を入れない (本体の pnpm-workspace.yaml の
 // minimumReleaseAge)。本体の allowBuilds と minimumReleaseAgeExclude は引き継がないので、
-// 本体より厳しい。
+// 本体より厳しい。7 日の例外は、版を限ったものだけを plugin-deps.yaml に置ける (#4486)。
 //
 // プラグインが規則を緩める経路は塞ぐ。pnpm は cwd から上へ pnpm-workspace.yaml を探し、
 // 見つけた workspace の .npmrc・.pnpmfile.cjs (任意の JS が走る)・lockfile を使うので、
@@ -33,6 +33,7 @@ import { load as loadYaml } from 'js-yaml';
 
 const frontendRoot = path.resolve(import.meta.dirname, '..');
 const defaultManifestPath = path.join(frontendRoot, 'packages/frontend/mk-plugins.generated.json');
+const defaultPolicyPath = path.join(frontendRoot, 'plugin-deps.yaml');
 
 /** Files that would change how pnpm installs, refused in a plugin. */
 const PNPM_SETTING_FILES = ['pnpm-workspace.yaml', '.npmrc', '.pnpmfile.cjs', '.pnpmfile.mjs'];
@@ -62,6 +63,47 @@ export function pluginFrontendDirs(manifest, base) {
 export function minimumReleaseAge(text) {
 	const m = /^minimumReleaseAge:\s*(\d+)/m.exec(text);
 	return m ? Number(m[1]) : null;
+}
+
+// 名前@x.y.z (プレリリースの -rc.1 なども許す)。範囲・`*`・名前だけは通さない。名前の
+// 大文字は、古いパッケージ (JSONStream など) にあるので許す
+const PINNED_SPEC = /^(@[A-Za-z0-9][A-Za-z0-9._-]*\/)?[A-Za-z0-9][A-Za-z0-9._-]*@\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/;
+
+/**
+ * Reads the release age exceptions for plugin dependencies from plugin-deps.yaml.
+ * Every entry must name one version (`name@x.y.z`).
+ *
+ * **版を限らない例外は拒む。** 名前だけや範囲を許すと、その名前の次の版まで 7 日を
+ * 待たずに入る。7 日の規則は、乗っ取られた公開を避けるためのもの。
+ * @param {string | null} text the file, or null when it does not exist
+ * @returns {{ exclude: string[], errors: string[] }}
+ */
+export function releaseAgeExclude(text) {
+	// コメントだけのファイルは空 (この js-yaml は空の文書を読むと例外になる)
+	if (text == null || !/^[ \t]*[^#\s]/m.test(text)) return { exclude: [], errors: [] };
+	let doc;
+	try {
+		doc = loadYaml(text);
+	} catch (err) {
+		return { exclude: [], errors: [`plugin-deps.yaml を読めない: ${err.message}`] };
+	}
+	if (doc == null) return { exclude: [], errors: [] };
+	// 綴りを違えたキーは黙って無視せず落とす (書いたのに効かない、を避ける)
+	if (typeof doc !== 'object' || Array.isArray(doc)) return { exclude: [], errors: ['plugin-deps.yaml の形が違う (minimumReleaseAgeExclude: の配列を書く)'] };
+	const unknown = Object.keys(doc).filter(k => k !== 'minimumReleaseAgeExclude');
+	if (unknown.length > 0) return { exclude: [], errors: [`plugin-deps.yaml に知らないキーがある: ${unknown.join(', ')}`] };
+	const list = doc.minimumReleaseAgeExclude ?? [];
+	if (!Array.isArray(list)) return { exclude: [], errors: ['plugin-deps.yaml の minimumReleaseAgeExclude が配列でない'] };
+	const errors = [];
+	const exclude = [];
+	for (const entry of list) {
+		if (typeof entry === 'string' && PINNED_SPEC.test(entry)) {
+			exclude.push(entry);
+		} else {
+			errors.push(`plugin-deps.yaml の ${JSON.stringify(entry)} は版を限っていない (名前@x.y.z で書く)`);
+		}
+	}
+	return { exclude, errors };
 }
 
 /**
@@ -162,10 +204,14 @@ export function checkLockfile(text) {
 
 /**
  * Installs the dependencies of every plugin frontend that has a package.json.
- * @param {{ dirs: string[], releaseAge: number, run: (dir: string, env: Record<string, string>) => number, log?: (msg: string) => void }} opts
+ *
+ * **例外の一覧は、空でも必ず渡す。** 渡さないと、ビルドを流す環境の
+ * pnpm_config_minimum_release_age_exclude がそのまま pnpm に届き、版を限らない例外が
+ * 入りうる。
+ * @param {{ dirs: string[], releaseAge: number, exclude?: string[], run: (dir: string, env: Record<string, string>) => number, log?: (msg: string) => void }} opts
  * @returns {string[]} the failures, empty when all succeeded
  */
-export function installAll({ dirs, releaseAge, run, log = console.log }) {
+export function installAll({ dirs, releaseAge, exclude = [], run, log = console.log }) {
 	const failures = [];
 	for (const dir of dirs) {
 		if (!fs.existsSync(path.join(dir, 'package.json'))) continue;
@@ -175,7 +221,10 @@ export function installAll({ dirs, releaseAge, run, log = console.log }) {
 			continue;
 		}
 		log(`[plugin-deps] ${dir}`);
-		const status = run(dir, { pnpm_config_minimum_release_age: String(releaseAge) });
+		const status = run(dir, {
+			pnpm_config_minimum_release_age: String(releaseAge),
+			pnpm_config_minimum_release_age_exclude: JSON.stringify(exclude),
+		});
 		if (status !== 0) failures.push(`${dir}: pnpm install が失敗した (exit ${status})`);
 	}
 	return failures;
@@ -202,11 +251,41 @@ export function pnpmInstallArgs(releaseAge) {
 	];
 }
 
-function pnpmInstall(dir, env) {
-	const res = spawnSync('pnpm', pnpmInstallArgs(env.pnpm_config_minimum_release_age), {
+// pnpm は pnpm_config_ と npm_config_ の両方を、大文字でも読む。リリースの時刻の規則に
+// 関わる設定だけは、ビルドを流す環境から引き継がない。綴りの揺れ (大文字、`-`、
+// camelCase) は、小文字にして区切りを消してから比べる
+const RELEASE_AGE_SETTINGS = /^p?npmconfig(?:minimumreleaseage|trustlockfile|registrysupportstimefield|referencetime)/;
+
+/**
+ * The environment of the pnpm install: the inherited one without the settings
+ * of the release age rule, plus the core's values.
+ *
+ * **外の環境変数で規則を緩めさせない。** 本体の値と別の綴り (大文字、npm_config_) で
+ * 例外の一覧を渡されると、どちらが効くかは pnpm 次第になる。
+ * @param {Record<string, string | undefined>} base the inherited environment
+ * @param {Record<string, string>} env the core's values
+ * @returns {Record<string, string | undefined>}
+ */
+export function pnpmEnv(base, env) {
+	const out = {};
+	for (const [k, v] of Object.entries(base)) {
+		if (!RELEASE_AGE_SETTINGS.test(k.toLowerCase().replace(/[-_]/g, ''))) out[k] = v;
+	}
+	return { ...out, ...env };
+}
+
+/**
+ * Runs the pnpm install for one plugin.
+ * @param {string} dir
+ * @param {Record<string, string>} env the core's values (installAll)
+ * @param {typeof spawnSync} [spawn]
+ * @returns {number} the exit status
+ */
+export function pnpmInstall(dir, env, spawn = spawnSync) {
+	const res = spawn('pnpm', pnpmInstallArgs(env.pnpm_config_minimum_release_age), {
 		cwd: dir,
 		stdio: 'inherit',
-		env: { ...process.env, ...env },
+		env: pnpmEnv(process.env, env),
 		// Windows では pnpm は pnpm.cmd なので、shell を通さないと見つからない
 		shell: process.platform === 'win32',
 	});
@@ -215,10 +294,10 @@ function pnpmInstall(dir, env) {
 }
 
 /**
- * @param {{ manifestPath?: string, workspacePath?: string, run?: (dir: string, env: Record<string, string>) => number }} [opts]
+ * @param {{ manifestPath?: string, workspacePath?: string, policyPath?: string, run?: (dir: string, env: Record<string, string>) => number }} [opts]
  * @returns {number} the exit code
  */
-export function main({ manifestPath = defaultManifestPath, workspacePath = path.join(frontendRoot, 'pnpm-workspace.yaml'), run = pnpmInstall } = {}) {
+export function main({ manifestPath = defaultManifestPath, workspacePath = path.join(frontendRoot, 'pnpm-workspace.yaml'), policyPath = defaultPolicyPath, run = pnpmInstall } = {}) {
 	if (!fs.existsSync(manifestPath)) return 0;
 	const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
 	const releaseAge = minimumReleaseAge(fs.readFileSync(workspacePath, 'utf8'));
@@ -226,9 +305,15 @@ export function main({ manifestPath = defaultManifestPath, workspacePath = path.
 		console.error('[plugin-deps] 本体の pnpm-workspace.yaml から minimumReleaseAge を読めない');
 		return 1;
 	}
+	const policy = releaseAgeExclude(fs.existsSync(policyPath) ? fs.readFileSync(policyPath, 'utf8') : null);
+	if (policy.errors.length > 0) {
+		for (const e of policy.errors) console.error(`[plugin-deps] ${e}`);
+		return 1;
+	}
 	const failures = installAll({
 		dirs: pluginFrontendDirs(manifest, path.dirname(manifestPath)),
 		releaseAge,
+		exclude: policy.exclude,
 		run,
 	});
 	for (const f of failures) console.error(`[plugin-deps] ${f}`);
