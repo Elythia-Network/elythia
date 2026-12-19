@@ -66,3 +66,27 @@ func TestReferrerPolicy_Value(t *testing.T) {
 	assert.NotEqual(t, "unsafe-url", got, "path を cross-origin へ送らない")
 	assert.Equal(t, "strict-origin-when-cross-origin", got)
 }
+
+// 秘密を query で受けた応答は、Referer を送らせない (#4497)。同じオリジンへの
+// 要求にも完全な URL が載り、前段のリバースプロキシのログに残るため。
+func TestReferrerPolicy_NoReferrerWhenQueryCarriesSecret(t *testing.T) {
+	cases := map[string]string{
+		"/plugin/matrix/callback?sso_state=s&loginToken=t": "no-referrer",
+		"/streaming?i=token":      "no-referrer",
+		"/api/i?i=%zz":            "no-referrer",
+		"/notes/abc?q=%zz":        "no-referrer",
+		"/notes/abc?foo=bar":      "strict-origin-when-cross-origin",
+		"/plugin/matrix/callback": "strict-origin-when-cross-origin",
+	}
+	for target, want := range cases {
+		t.Run(target, func(t *testing.T) {
+			e := echo.New()
+			h := middleware.ReferrerPolicy()(func(c *echo.Context) error { return c.NoContent(http.StatusOK) })
+			rec := httptest.NewRecorder()
+			c := e.NewContext(httptest.NewRequest(http.MethodGet, target, nil), rec)
+
+			require.NoError(t, h(c))
+			assert.Equal(t, want, rec.Header().Get("Referrer-Policy"))
+		})
+	}
+}

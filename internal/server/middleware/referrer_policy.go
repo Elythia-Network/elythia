@@ -1,8 +1,13 @@
 package middleware
 
-import "github.com/labstack/echo/v5"
+import (
+	"github.com/labstack/echo/v5"
 
-// referrerPolicyValue is the policy applied to every response.
+	"github.com/elythia-network/elythia/internal/misc/redact"
+)
+
+// referrerPolicyValue is the policy applied to every response, except those
+// for requests whose query carries a secret (sensitiveReferrerPolicyValue).
 //
 // same-origin へは完全な URL を、cross-origin へは origin だけを送り、
 // HTTPS → HTTP のダウングレード時は何も送らない。
@@ -16,6 +21,15 @@ import "github.com/labstack/echo/v5"
 // 画像 hotlink の判断など)、upstream も含め Fediverse の慣行から外れる。
 const referrerPolicyValue = "strict-origin-when-cross-origin"
 
+// sensitiveReferrerPolicyValue is the policy for a response to a request whose
+// query carries a secret (redact.SensitiveQueryParams).
+//
+// strict-origin-when-cross-origin でも、同じオリジンへの要求には完全な URL が
+// Referer として載る。秘密を query で受けたページ (Matrix のプラグインの SSO の
+// 戻り先 `?loginToken=` など、#4497) は、URL を消すまでの間にアセットや API を
+// 読むので、その Referer が前段のリバースプロキシのアクセスログに残る。
+const sensitiveReferrerPolicyValue = "no-referrer"
+
 // ReferrerPolicy returns a GLOBAL middleware that sets `Referrer-Policy`.
 //
 // **upstream Misskey には無い。** mk-go 独自の hardening で、意図的な
@@ -27,11 +41,16 @@ const referrerPolicyValue = "strict-origin-when-cross-origin"
 // 遷移先に閲覧内容が漏れることになる。
 //
 // path prefix による除外は設けない。Referer を必要とする経路が mk-go には無く、
-// cross-origin でも origin は送られるので hotlink 判定なども壊れない。
+// cross-origin でも origin は送られるので hotlink 判定なども壊れない。例外は、
+// query に秘密を含む要求への応答だけで、origin も送らせない (no-referrer、#4497)。
 func ReferrerPolicy() echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
-			c.Response().Header().Set("Referrer-Policy", referrerPolicyValue)
+			v := referrerPolicyValue
+			if redact.HasSensitive(c.Request().URL.RawQuery) {
+				v = sensitiveReferrerPolicyValue
+			}
+			c.Response().Header().Set("Referrer-Policy", v)
 			return next(c)
 		}
 	}
