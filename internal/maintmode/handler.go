@@ -310,7 +310,10 @@ func (h *handler) page(w http.ResponseWriter, r *http.Request) {
 		"default-src 'none'; script-src 'nonce-"+nonce+"'; style-src 'nonce-"+nonce+"'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	w.Header().Set("Referrer-Policy", "same-origin")
+	// この画面は自分自身と StatusPath しか読まず、Referer は要らない。same-origin だと、
+	// 秘密を query に持つ URL (Matrix のプラグインの SSO の戻り先など、#4497) で開いたとき、
+	// 状態を 5 秒ごとに取りに行く要求の Referer に完全な URL が載り、前段のログに残る
+	w.Header().Set("Referrer-Policy", "no-referrer")
 	w.WriteHeader(http.StatusServiceUnavailable)
 	if r.Method == http.MethodHead {
 		return

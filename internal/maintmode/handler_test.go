@@ -98,6 +98,8 @@ func TestHandler_Responses(t *testing.T) {
 			assert.NotContains(t, body, "<b>DB</b>")
 			// SPA の shell (meta を埋めた HTML) ではない。
 			assert.NotContains(t, body, "data-generated-at")
+			// 状態を取りに行く要求に、開いた URL (秘密の query を含みうる) を載せない (#4497)
+			assert.Equal(t, "no-referrer", rec.Header().Get("Referrer-Policy"))
 			csp := rec.Header().Get("Content-Security-Policy")
 			require.Contains(t, csp, "script-src 'nonce-")
 			nonce := csp[strings.Index(csp, "'nonce-")+len("'nonce-"):]

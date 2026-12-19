@@ -36,6 +36,11 @@ func TestURI(t *testing.T) {
 		},
 		{"secret param name is matched case-insensitively", "/api/i?I=abcdef", "/api/i?I=REDACTED"},
 		{
+			"matrix sso login token is redacted",
+			"/plugin/matrix/callback?sso_state=abc&loginToken=syl_secret",
+			"/plugin/matrix/callback?loginToken=REDACTED&sso_state=abc",
+		},
+		{
 			"repeated secret param redacts every occurrence",
 			"/api/i?i=one&i=two",
 			"/api/i?i=REDACTED&i=REDACTED",
@@ -109,5 +114,26 @@ func TestUnparseableQueryNeverReturnsInput(t *testing.T) {
 	}
 	if got != "" {
 		t.Errorf("Query(%q) = %q, want empty on failure", bad, got)
+	}
+}
+
+func TestHasSensitive(t *testing.T) {
+	tests := []struct {
+		query string
+		want  bool
+	}{
+		{"", false},
+		{"limit=10", false},
+		{"i=tok", true},
+		{"sso_state=s&loginToken=t", true},
+		{"LOGINTOKEN=t", true},
+		{"i=%zz", true},
+		// 秘密でない名前でも、読めない query は含む側に倒す
+		{"q=%zz", true},
+	}
+	for _, tt := range tests {
+		if got := HasSensitive(tt.query); got != tt.want {
+			t.Errorf("HasSensitive(%q) = %v, want %v", tt.query, got, tt.want)
+		}
 	}
 }

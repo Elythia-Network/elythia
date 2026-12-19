@@ -24,6 +24,11 @@ const Placeholder = "REDACTED"
 // アカウントを乗っ取れる状態になる。
 //
 // OAuth 系 (`code` / `*_token` / `client_secret`) も同じ理由で伏せる。
+//
+// `loginToken` は Matrix の旧来の SSO のログインで、homeserver が戻り先の query に
+// 付けて返す 1 回だけ使えるトークン (#4497)。Matrix のプラグインは戻り先を
+// `/plugin/matrix/callback` にするので、Elythia に届く。使われずに残ったものは、
+// homeserver が決めた期限までログインに使える。
 var SensitiveQueryParams = map[string]struct{}{
 	"i":             {},
 	"token":         {},
@@ -33,6 +38,7 @@ var SensitiveQueryParams = map[string]struct{}{
 	"client_secret": {},
 	"secret":        {},
 	"password":      {},
+	"logintoken":    {},
 }
 
 // Query returns rawQuery with the values of sensitive parameters replaced by
@@ -80,4 +86,25 @@ func URI(rawURI string) string {
 		return path
 	}
 	return path + "?" + redacted
+}
+
+// HasSensitive reports whether rawQuery carries a parameter listed in
+// SensitiveQueryParams. A query that cannot be parsed counts as one.
+//
+// 解析できないものを「含む」側に倒すのは、Query と同じく、失敗が漏らす方向に
+// 倒れないようにするため。
+func HasSensitive(rawQuery string) bool {
+	if rawQuery == "" {
+		return false
+	}
+	values, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return true
+	}
+	for key := range values {
+		if _, sensitive := SensitiveQueryParams[strings.ToLower(key)]; sensitive {
+			return true
+		}
+	}
+	return false
 }

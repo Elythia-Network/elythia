@@ -1,6 +1,8 @@
 package server
 
 import (
+	"bytes"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -558,4 +560,20 @@ func TestCSPMediaExtras(t *testing.T) {
 			assert.Equal(t, tt.want, cspMediaExtras(tt.cfg, tt.meta))
 		})
 	}
+}
+
+// 報告の URL は query を残すので、秘密を query で受けたページの違反を伏せて書く (#4497)。
+func TestCSPReportHandler_RedactsSecretsInURLs(t *testing.T) {
+	var buf bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	postCSPReport(t, `{"csp-report":{"document-uri":"https://x.example/plugin/matrix/callback?sso_state=s&loginToken=doc-secret","violated-directive":"img-src","blocked-uri":"https://x.example/a.png?i=blocked-secret"}}`)
+
+	out := buf.String()
+	assert.Contains(t, out, "csp-report")
+	assert.NotContains(t, out, "doc-secret")
+	assert.NotContains(t, out, "blocked-secret")
+	assert.Contains(t, out, "loginToken=REDACTED")
 }

@@ -7,6 +7,8 @@ import (
 	"net/http"
 
 	"github.com/labstack/echo/v5"
+
+	"github.com/elythia-network/elythia/internal/misc/redact"
 )
 
 // cspReportMaxBody bounds the accepted report size.
@@ -77,8 +79,9 @@ func cspReportHandler() echo.HandlerFunc {
 		// ログレベルで見えないと意味がない。
 		slog.Info("csp-report",
 			"directive", directive,
-			"blockedUri", r.Body.BlockedURI,
-			"documentUri", r.Body.DocumentURI,
+			// 報告の URL は query を残す。秘密を query で受けたページの違反を、そのまま書かない
+			"blockedUri", redact.URI(r.Body.BlockedURI),
+			"documentUri", redact.URI(r.Body.DocumentURI),
 		)
 		return c.NoContent(http.StatusNoContent)
 	}
