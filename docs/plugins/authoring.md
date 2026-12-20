@@ -1143,6 +1143,22 @@ await host.openMedia([{ id, type: 'image', blob, alt: 'Preview' }], id);
 メディアビューアへ渡す。表示用URLはビューアを閉じたときに解放される。
 `PluginMediaItem`の`isSensitive`を真にすると、ビューアの中では利用者の設定どおりに隠す。
 
+### 自分のページへ移る (`host.navigate`)
+
+処理の結果に応じて自分のページを開くときは、`host.navigate`を使う (#4502)。
+パスはページの登録の`path`と同じ書き方で、`/plugin/<自分のプラグイン名>`の下へ移る。
+
+```ts
+await host.navigate('/call'); // /plugin/<name>/call へ移る
+```
+
+**自分の名前空間の外へは移れない。** `/`で始まらないパス、`.`や`..`の区切り、`//`、
+`\`、`%`、`?`、`#`、空白を含むパスは投げる。
+
+- **本体のメインのルーターで移る。** ページウィンドウの中から呼んでも、そのウィンドウは移らない(`MkA`はウィンドウの中ではウィンドウを移る)。デッキで「ウィンドウで開く」設定のときと、メインのカラムが無いときは、新しいページウィンドウで開く。利用者が押して移るだけなら、`MkA`のリンクを使う
+- 管理画面のページ(`admin: true`、`/admin/plugin/<name>`の下)へは移れない
+- 登録していないパスを渡しても投げない。見つからない画面になる(メインの画面ならページ全体を読み直し、ページウィンドウなら別のタブで開く)
+
 ### センシティブなメディアの表示 (`MkSensitiveMedia`)
 
 カードの中に外部の画像や動画を並べるときは、`MkSensitiveMedia`で包む (#4191)。
@@ -1961,6 +1977,7 @@ host.preview.register(provider)
 host.api<T>(endpoint, params, { signal? })
 host.fetch(path, options?)
 host.openMedia(items, initialId?)
+host.navigate(path)
 host.shouldHideSensitiveMedia(isSensitive)
 host.canRevealSensitiveMedia(isSensitive)
 host.postForm.registerPasteTransform(id, transform, options?)
