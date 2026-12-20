@@ -474,6 +474,15 @@ export type PluginHost = {
 	openMedia(items: PluginMediaItem[], initialId?: string): Promise<void>;
 
 	/**
+	 * Moves to one of this plugin's pages (#4502).
+	 *
+	 * `path` はページの登録の `path` と同じ書き方で、`/call` なら `/plugin/<name>/call` へ移る。
+	 * **自分の名前空間の外へは移れない。** `/` で始まらないもの、`.` や `..` の区切り、
+	 * `//`、`\`、`%`、`?`、`#`、空白を含むものは投げる。
+	 */
+	navigate(path: string): Promise<void>;
+
+	/**
 	 * Reports whether media should start hidden under the user's settings.
 	 *
 	 * `MkSensitiveMedia` と同じ判定 (`nsfw` の設定とデータセーバー)。部品で足りないときに使う。
@@ -773,6 +782,14 @@ function toSlotUser(v: { id: string; username: string; host: string | null } | n
 	return { id: v.id, username: v.username, host: v.host };
 }
 
+// プラグインが移ってよいパスか。名前空間 (/plugin/<name>) の外へ出られる形と、ルーターが
+// パスとして読まない部分 (クエリ、#) を持つ形は受け付けない
+function isPluginPagePath(path: string): boolean {
+	if (typeof path !== 'string' || !path.startsWith('/') || path.includes('//')) return false;
+	if (/[\\%?#\s]/.test(path)) return false;
+	return !path.split('/').some(segment => segment === '.' || segment === '..');
+}
+
 /** pagePath namespaces a plugin's path so it cannot collide with mk-go's own. */
 function pagePath(name: string, path: string): string {
 	const rest = path === '/' ? '' : path;
@@ -892,6 +909,12 @@ function buildHost(name: string, sensitive: SensitiveMediaJudge): PluginHost {
 				revoke();
 				throw err;
 			}
+		},
+		async navigate(path) {
+			if (!isPluginPagePath(path)) throw new Error(`Plugin navigate must stay inside /plugin/${name}: ${path}`);
+			// ルーターはここで読む。plugin-api を読むだけでルーターを巻き込まないため
+			const { mainRouter } = await import('@/router.js');
+			mainRouter.pushByPath(pagePath(name, path));
 		},
 		shouldHideSensitiveMedia(isSensitive) {
 			return sensitive.shouldHideSensitiveMediaByDefault(isSensitive === true);
