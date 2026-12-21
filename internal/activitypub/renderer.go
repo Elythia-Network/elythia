@@ -530,6 +530,8 @@ func (r *Renderer) RenderPerson(u *model.User, profile *model.UserProfile, publi
 		ManuallyApproves: APTruthyBool(u.IsLocked),
 		Discoverable:     new(APLenientBool(u.IsExplorable)),
 		IsCat:            APLenientBool(u.IsCat),
+		// Misskey は知らない語なので、届いても今までどおり isCat だけで「にゃ」化する (#4499)
+		SpeakAsCat: new(APLenientBool(!u.NoSpeakAsCat)),
 	}
 	// アカウントの作成日時を `published` として載せる (#3465)。upstream の
 	// renderPerson は出さないが、Mastodon は出しており、受信側は無ければ
@@ -1240,6 +1242,12 @@ func (r *Renderer) RenderUpdate(person *Person) *Update {
 		Object: person,
 	}
 	AddContext(u)
+	// 中の Person の speakAsCat (#4499) の語を、外側の context で定義する。リレーへは LD
+	// 署名を付けて送り、本家系の受け手は compact した本文の Person をそのまま使うので、
+	// 定義が無いと値が落ちる (署名の検証が未定義の語を拒む実装なら、Update ごと捨てられる)
+	if ctx, ok := u.Context.([]any); ok {
+		u.Context = append(ctx, speakAsCatContext)
+	}
 	return u
 }
 

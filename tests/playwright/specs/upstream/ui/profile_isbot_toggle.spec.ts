@@ -7,10 +7,8 @@
 // switch (folder 内 2 番目の checkbox) を toggle → /api/i/update が走る
 // write-flow spec。
 //
-// profile.vue の advancedSettings 折り畳み内には isCat / isBot 2 個の
-// MkSwitch があり、expand 後の checkbox 列の (folder 前 N 個) + 2 番目が
-// isBot。サインアップ直後は folder 前は 0 個なので isBot = index 1。
-// (profile.vue:142-147)
+// profile.vue の advancedSettings 折り畳み内には isCat / speakAsCat (#4499) /
+// isBot の MkSwitch がある。isBot はラベルで引く。
 
 import { readFileSync } from 'node:fs';
 import { expect, test } from '@playwright/test';
@@ -68,17 +66,19 @@ test.describe('UI: /settings/profile isBot toggle flow', () => {
       { timeout: 10_000 },
     );
 
-    // isCat (index = beforeCheckboxes) の次 = isBot (index + 1)
+    // isBot の switch は、ラベル (en-US の flagAsBot) で引く。並び順で引くと、isCat との間に
+    // 猫語の switch (#4499、猫でないときは disabled) が入ったように、項目が増えると別の
+    // switch を押してしまう
     const updateResp = page.waitForResponse(
       (r) => r.url().includes('/api/i/update') && r.status() < 300,
       { timeout: 15_000 },
     );
-    await clickWhenReady(page, 'isBot の checkbox', (before) => {
-      const cbs = Array.from(
+    await clickWhenReady(page, 'isBot の checkbox', () => {
+      const cbs = (Array.from(
         document.querySelectorAll('input[type="checkbox"]'),
-      ) as HTMLInputElement[];
-      return cbs[before + 1];
-    }, beforeCheckboxes);
+      ) as HTMLInputElement[]).filter((cb) => (cb.parentElement?.textContent ?? '').includes('Mark this account as a bot'));
+      return cbs.length === 1 ? cbs[0] : undefined;
+    });
     const update = await updateResp;
     const body = await update.json();
     // beforeAll の API reset で false から始まるので、click 後は必ず true

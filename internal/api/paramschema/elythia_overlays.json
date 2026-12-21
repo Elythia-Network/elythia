@@ -465,6 +465,10 @@
 			}
 		},
 		"x-elythia-properties": {
+			"speakAsCat": {
+				"description": "Whether the notes of a cat (isCat) are shown in cat speech; false keeps the ears without it (#4499). Federated as firefish:speakAsCat.",
+				"type": "boolean"
+			},
 			"followApprovalAction": {
 				"description": "How a follow from an account younger than followApprovalLocalSeconds / followApprovalRemoteSeconds is handled (#3466); null leaves it as it is.",
 				"type": "string",

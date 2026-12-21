@@ -157,6 +157,11 @@ export type ElythiaRequestExtensions = {
 		 * `followApprovalRemoteSeconds` is handled. Elythia-only.
 		 */
 		followApprovalAction?: FollowApprovalAction;
+		/**
+		 * Whether the notes of a cat (`isCat`) are shown in cat speech. `false`
+		 * keeps the ears without it (#4499). Elythia-only.
+		 */
+		speakAsCat?: boolean;
 	};
 	'federation/instances': {
 		/** The cursor of the paginator (#493). */

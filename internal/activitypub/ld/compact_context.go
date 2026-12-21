@@ -61,6 +61,11 @@ func InboxCompactContext() []any {
 				"@type": "schema:text",
 			},
 			"isCat": "misskey:isCat",
+			// Firefish / Sharkey / Elythia (#4499)。upstream の CONTEXT には無い。今は compact
+			// した本文から Person を読む handler は無い (Update(Person) は actor を取り直す) が、
+			// 読むようになったときに完全 IRI で残って見落とさないよう、語を揃えておく
+			"firefish":   "https://joinfirefish.org/ns#",
+			"speakAsCat": "firefish:speakAsCat",
 			// vcard
 			"vcard": "http://www.w3.org/2006/vcard/ns#",
 		},

@@ -57,6 +57,10 @@ type UserLite struct {
 	Emojis            map[string]string       `json:"emojis"`
 	OnlineStatus      string                  `json:"onlineStatus"`
 	FederationStatus  *model.FederationStatus `json:"federationStatus,omitempty"`
+	// SpeakAsCat は、猫 (isCat) でも文章を「にゃ」化しないときだけ false で出す (#4499、
+	// Elythia独自)。猫でない人と既定の人の応答は本家と同じ形のまま。本人向け (MeDetailed、
+	// meUpdated) は常に出す
+	SpeakAsCat *bool `json:"speakAsCat,omitempty"`
 	// BadgeRoles は local user では常に present (空でも `[]`)、remote user では
 	// meta.showRoleBadgesOfRemoteUsers が off なら省略する (upstream: undefined)。
 	// 「空配列 present」と「absent」を区別するため *[]any + omitempty を使う
@@ -214,6 +218,7 @@ type MeDetailed struct {
 	AvatarID           *string `json:"avatarId"`
 	BannerID           *string `json:"bannerId"`
 	IsExplorable       bool    `json:"isExplorable"`
+	SpeakAsCat         bool    `json:"speakAsCat"` // #4499。本人には常に出す (UserLite の false だけの形を shadow)。$i に古い false が残らないように (meUpdated も同じ)
 	IsDeleted          bool    `json:"isDeleted"`
 	HideOnlineStatus   bool    `json:"hideOnlineStatus"`
 	NoCrawle           bool    `json:"noCrawle"`
@@ -362,6 +367,7 @@ func AsMeDetailed(d UserDetailed, u *model.User, profile *model.UserProfile) MeD
 		AvatarID:         u.AvatarID,
 		BannerID:         u.BannerID,
 		IsExplorable:     u.IsExplorable,
+		SpeakAsCat:       !u.NoSpeakAsCat,
 		IsDeleted:        u.IsDeleted,
 		HideOnlineStatus: u.HideOnlineStatus,
 		// default は upstream UserEntityService と同じ値。profile が
@@ -600,6 +606,9 @@ func (pkr *Packer) PackUserLite(u *model.User) UserLite {
 		Emojis:            make(map[string]string),
 		OnlineStatus:      computeOnlineStatus(u),
 		BadgeRoles:        pkr.packBadgeRoles(u),
+	}
+	if u.IsCat && u.NoSpeakAsCat {
+		out.SpeakAsCat = new(false)
 	}
 	if u.IsLocal() {
 		status := u.FederationStatus

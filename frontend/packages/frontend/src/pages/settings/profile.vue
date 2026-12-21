@@ -139,6 +139,13 @@ SPDX-License-Identifier: AGPL-3.0-only
 						</MkSwitch>
 					</SearchMarker>
 
+					<SearchMarker :keywords="['cat', 'nyaize']">
+						<MkSwitch v-model="profile.speakAsCat" :disabled="!profile.isCat" data-testid="settings-speak-as-cat">
+							<template #label><SearchLabel>{{ i18n.ts.speakAsCat }}</SearchLabel></template>
+							<template #caption>{{ i18n.ts.speakAsCatDescription }}</template>
+						</MkSwitch>
+					</SearchMarker>
+
 					<SearchMarker :keywords="['bot']">
 						<MkSwitch v-model="profile.isBot">
 							<template #label><SearchLabel>{{ i18n.ts.flagAsBot }}</SearchLabel></template>
@@ -207,6 +214,7 @@ const profile = reactive({
 	lang: assertVaildLang($i.lang) ? $i.lang : null,
 	isBot: $i.isBot ?? false,
 	isCat: $i.isCat ?? false,
+	speakAsCat: $i.speakAsCat !== false,
 });
 
 watch(() => profile, () => {
@@ -257,6 +265,7 @@ function save() {
 		lang: profile.lang || null,
 		isBot: !!profile.isBot,
 		isCat: !!profile.isCat,
+		speakAsCat: profile.speakAsCat,
 	}, undefined, {
 		'0b3f9f6a-2f4d-4b1f-9fb4-49d3a2fd7191': {
 			title: i18n.ts.yourNameContainsProhibitedWords,

@@ -1149,6 +1149,8 @@ _objectStorageMigration:
 pluginNoteOptionsCannotBeDrafted: "Plugin options cannot be saved to drafts or scheduled posts. Clear the options before saving, or post without scheduling."
 pluginNoteOptionsDroppedFromDraft: "Some plugin options in the unfinished post are no longer available and were removed. Check the options before posting."
 pluginNoteOptionsDroppedFromRemembered: "Some plugin options carried over from your previous post are no longer available and were removed. Check the options before posting."
+speakAsCat: "Speak as a cat"
+speakAsCatDescription: "Available while your account is marked as a cat. When turned off, your avatar keeps its cat ears but your notes are shown without cat speech. This is shared with Elythia and other servers that support the setting. On Misskey and others, your notes are still shown in cat speech."
 _noteEdit:
   editing: "You are editing a note. Only the text, CW and attached files can be changed. The visibility, reply, quote and poll stay the same."
   editedAt: "Edited at {date}"

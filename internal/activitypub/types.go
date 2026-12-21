@@ -1028,6 +1028,7 @@ type Person struct {
 	// RenderPerson は常に値を入れるので、こちらから出す形は変わらない
 	Discoverable *APLenientBool  `json:"discoverable"`
 	IsCat        APLenientBool   `json:"isCat"`
+	SpeakAsCat   *APLenientBool  `json:"speakAsCat,omitempty"` // #4499。猫の文章を「にゃ」化するか。Misskey は送らないので、無いときは「にゃ」化する。値があれば Sharkey と同じく true のときだけ
 	VcardBday    APLenientString `json:"vcard:bday,omitempty"`
 	VcardAddress APLenientString `json:"vcard:Address,omitempty"`
 	// #2106 L50: upstream renderPerson は _misskey_summary / _misskey_followedMessage を常時
@@ -1529,6 +1530,15 @@ var personContext = []any{
 	MultikeyContextURL,
 	DataIntegrityContextURL,
 	MisskeyContext,
+	speakAsCatContext,
+}
+
+// speakAsCatContext は、猫でも文章を「にゃ」化しない設定 `speakAsCat` (#4499) の語。
+// Firefish が決め、Sharkey も使う IRI に揃えて、それらとも同じ意味で通じるようにする。
+// Person にしか出ないので、他のオブジェクトの context には足さない
+var speakAsCatContext = map[string]any{
+	"firefish":   "https://joinfirefish.org/ns#",
+	"speakAsCat": "firefish:speakAsCat",
 }
 
 // newContext returns a fresh copy of fullContext so callers cannot

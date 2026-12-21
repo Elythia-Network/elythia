@@ -97,3 +97,65 @@ func TestResolveActor_DB_RefreshFollowsIsCatAndDiscoverable(t *testing.T) {
 	assert.True(t, isCat)
 	assert.True(t, isExplorable)
 }
+
+func storedNoSpeakAsCat(t *testing.T, db *gorm.DB, uri string) bool {
+	t.Helper()
+	var row model.User
+	require.NoError(t, db.Where(`"uri" = ?`, uri).First(&row).Error)
+	return row.NoSpeakAsCat
+}
+
+// 猫のまま「にゃ」化しない設定 (Firefish / Sharkey / Elythia の speakAsCat) を、作るときに
+// 取り込む (#4499)。無いとき (Misskey) は今までどおり「にゃ」化する。
+func TestResolveActor_DB_StoresSpeakAsCat(t *testing.T) {
+	db := openResyncDB(t)
+	for _, tc := range []struct {
+		name  string
+		extra string
+		want  bool
+	}{
+		{"cat without speech", `"isCat":true,"speakAsCat":false`, true},
+		{"cat with speech", `"isCat":true,"speakAsCat":true`, false},
+		{"misskey cat", `"isCat":true`, false},
+		{"null speakAsCat", `"isCat":true,"speakAsCat":null`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			uri := "https://cat-explorable.example/users/sc_" + strings.ReplaceAll(tc.name, " ", "_")
+			cleanupActor(t, db, uri)
+			f := newRouteFetcher()
+			f.bodies[uri] = actorDocWith(t, uri, "sc_user", tc.extra)
+			r := newAccountCreatedAtResolver(t, db, f)
+
+			u, err := r.ResolveActor(uri)
+			require.NoError(t, err)
+			assert.True(t, u.IsCat)
+			assert.Equal(t, tc.want, u.NoSpeakAsCat)
+			assert.Equal(t, tc.want, storedNoSpeakAsCat(t, db, uri), "noSpeakAsCat を列に保存すること")
+		})
+	}
+}
+
+// 更新でも追従し、speakAsCat が無くなったら「にゃ」化に戻す (#4499)。
+func TestResolveActor_DB_RefreshFollowsSpeakAsCat(t *testing.T) {
+	db := openResyncDB(t)
+	const uri = "https://cat-explorable.example/users/sc_refresh"
+	cleanupActor(t, db, uri)
+	f := newRouteFetcher()
+	f.bodies[uri] = actorDocWith(t, uri, "sc_refresh", `"isCat":true`)
+	r := newAccountCreatedAtResolver(t, db, f)
+	_, err := r.ResolveActor(uri)
+	require.NoError(t, err)
+	require.False(t, storedNoSpeakAsCat(t, db, uri))
+
+	f.bodies[uri] = actorDocWith(t, uri, "sc_refresh", `"isCat":true,"speakAsCat":false`)
+	u, err := r.ForceResolveActor(uri)
+	require.NoError(t, err)
+	assert.True(t, u.NoSpeakAsCat)
+	assert.True(t, storedNoSpeakAsCat(t, db, uri), "speakAsCat: false を取り込むこと")
+
+	f.bodies[uri] = actorDocWith(t, uri, "sc_refresh", `"isCat":true`)
+	u, err = r.ForceResolveActor(uri)
+	require.NoError(t, err)
+	assert.False(t, u.NoSpeakAsCat)
+	assert.False(t, storedNoSpeakAsCat(t, db, uri), "speakAsCat が無くなったら「にゃ」化に戻すこと")
+}

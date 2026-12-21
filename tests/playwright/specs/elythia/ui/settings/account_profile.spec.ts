@@ -88,6 +88,7 @@ const FOLLOWED_MESSAGE = 'pw-followed-message';
 const FIELD = { name: 'pw-field-label', value: 'pw-field-value' };
 const CAT = 'Mark this account as a cat';
 const BOT = 'Mark this account as a bot';
+const SPEAK_AS_CAT = 'Speak as a cat';
 const METADATA = 'Edit additional Information';
 
 // アバターとバナーの行が、set で上げたファイルを read と効き目に渡す
@@ -205,6 +206,31 @@ test.describe('settings: account (profile)', () => {
         const noteId = await postNote(request, user, `banana ${runTag('pwcat')}`);
         await gotoRoute(page, baseURL, `/notes/${noteId}`);
         await expect(pageBody(page).getByTestId('note-detailed')).toContainText('banyanya', { timeout: 20_000 });
+      },
+    },
+    {
+      // 猫耳はそのままで「にゃ」化だけを止める (#4499)。スイッチは猫のときだけ押せる
+      name: 'speakAsCat → false', route: '/settings/profile',
+      setup: async ({ request, user }) => { await apiOk(request, 'i/update', { i: user.token, isCat: true }); },
+      set: async ({ page }) => {
+        // 画面の $i が登録した直後のままなら、猫のスイッチが切れていてこちらが押せない。
+        // 入れたら保存を待つ (待たずに押すと i/update が 2 本並び、順が入れ替わると戻る)
+        const cat = await labeledSwitch(page, CAT);
+        if (await cat.getAttribute('data-checked') !== 'true') {
+          const saved = page.waitForResponse((r) => r.url().endsWith('/api/i/update') && r.ok());
+          await cat.click();
+          await saved;
+        }
+        await (await labeledSwitch(page, SPEAK_AS_CAT)).click();
+      },
+      read: (me) => [me.isCat, me.speakAsCat], expected: [true, false],
+      shows: async ({ page }) => expect(await labeledSwitch(page, SPEAK_AS_CAT)).toHaveAttribute('data-checked', 'false'),
+      effect: async ({ page, request, baseURL, user }) => {
+        // 猫のままでも、本文の「na」を「nya」にしない
+        const tag = runTag('pwspeak');
+        const noteId = await postNote(request, user, `banana ${tag}`);
+        await gotoRoute(page, baseURL, `/notes/${noteId}`);
+        await expect(pageBody(page).getByTestId('note-detailed')).toContainText(`banana ${tag}`, { timeout: 20_000 });
       },
     },
     {
