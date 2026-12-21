@@ -46,6 +46,7 @@ type UpdateRequest struct {
 	IsLocked          *bool           `json:"isLocked"`
 	IsBot             *bool           `json:"isBot"`
 	IsCat             *bool           `json:"isCat"`
+	SpeakAsCat        *bool           `json:"speakAsCat"` // #4499 (Elythia独自)
 	IsExplorable      *bool           `json:"isExplorable"`
 	HideOnlineStatus  *bool           `json:"hideOnlineStatus"`
 	AlwaysMarkNsfw    *bool           `json:"alwaysMarkNsfw"`
@@ -479,6 +480,7 @@ func (h *Handler) Update(c *echo.Context) error {
 		IsLocked:                 req.IsLocked,
 		IsBot:                    req.IsBot,
 		IsCat:                    req.IsCat,
+		SpeakAsCat:               req.SpeakAsCat,
 		IsExplorable:             req.IsExplorable,
 		HideOnlineStatus:         req.HideOnlineStatus,
 		AlwaysMarkNsfw:           req.AlwaysMarkNsfw,

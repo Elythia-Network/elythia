@@ -10,7 +10,7 @@ import { miLocalStorage } from '@/local-storage.js';
 
 // TODO: 他のタブと永続化されたstateを同期
 
-type AccountWithToken = Misskey.entities.MeDetailed & { federationStatus?: Elythia.FederationStatus; token: string };
+type AccountWithToken = Misskey.entities.MeDetailed & { federationStatus?: Elythia.FederationStatus; speakAsCat?: boolean; token: string };
 
 const accountData = miLocalStorage.getItem('account');
 

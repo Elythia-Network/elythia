@@ -529,6 +529,7 @@ type UpdateInput struct {
 	IsLocked          *bool
 	IsBot             *bool
 	IsCat             *bool
+	SpeakAsCat        *bool
 	IsExplorable      *bool
 	HideOnlineStatus  *bool
 	AlwaysMarkNsfw    *bool
@@ -670,6 +671,9 @@ func (s *Service) UpdateProfile(userID string, in UpdateInput) (*UserWithProfile
 	}
 	if in.IsCat != nil {
 		userFields["isCat"] = *in.IsCat
+	}
+	if in.SpeakAsCat != nil {
+		userFields["noSpeakAsCat"] = !*in.SpeakAsCat
 	}
 	if in.IsExplorable != nil {
 		userFields["isExplorable"] = *in.IsExplorable
@@ -1031,6 +1035,10 @@ func (s *Service) publishMeUpdated(bundle *UserWithProfile) {
 	// pin のたびに自分のフォロー数の表示が 0 に化ける** (リロードまで戻らない)。
 	// upstream `UserEntityService.pack` も `isMe` に実数を返す。
 	entity.GateCountVisibility(&body, true, false, false)
+	// 「にゃ」化するかは、本人には既定 (true) でも載せる (#4499、/api/i の MeDetailed と同じ)。
+	// UserLite は false のときしか載せないので、そのままだと戻したときに他のタブの `$i` へ
+	// 古い false が残り、その画面でプロフィールを保存すると false で上書きしてしまう
+	body.SpeakAsCat = new(!bundle.User.NoSpeakAsCat)
 	// meUpdated は本人自身の main channel に流す self event なので、
 	// follower-only の followedMessage も本人には見せる (#1558)。PackUserDetailed
 	// は followedMessage を set しない (privacy gate) ため、self event では

@@ -875,6 +875,27 @@ func TestService_UpdateProfile_MeUpdatedCarriesFollowedMessage(t *testing.T) {
 	assert.Equal(t, msg, m["followedMessage"], "meUpdated body は本人の followedMessage を含む")
 }
 
+// #4499 meUpdated は本人向けなので、「にゃ」化するか (speakAsCat) を既定 (true) でも
+// 載せる。載せないと、戻したときに他のタブの $i に古い false が残る。
+func TestService_UpdateProfile_MeUpdatedCarriesSpeakAsCat(t *testing.T) {
+	for _, want := range []bool{false, true} {
+		svc, repo, _, _ := newFullSvc(t)
+		repo.Users["u1"] = &model.User{ID: "u1", Username: "alice", IsCat: true, NoSpeakAsCat: !want}
+		pub := &stubMainStreamPublisher{}
+		svc.SetMainStreamPublisher(pub)
+
+		_, err := svc.UpdateProfile("u1", user.UpdateInput{SpeakAsCat: ptr(want)})
+		require.NoError(t, err)
+
+		require.Len(t, pub.calls, 1)
+		raw, err := json.Marshal(pub.calls[0].body)
+		require.NoError(t, err)
+		var m map[string]any
+		require.NoError(t, json.Unmarshal(raw, &m))
+		assert.Equal(t, want, m["speakAsCat"], "meUpdated body は本人の speakAsCat を常に含む")
+	}
+}
+
 func TestService_UpdateProfile_UserUpdateError_DoesNotPublish(t *testing.T) {
 	mockUR := testutil.NewMockUserRepository()
 	mockUR.Users["u1"] = &model.User{ID: "u1", Username: "alice"}

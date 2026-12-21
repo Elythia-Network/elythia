@@ -414,3 +414,13 @@ inbox に届いた投稿 (Create) とリノート (Announce) のうち、この�
   - actor を取り込むとき (初めて知ったとき・取り直しの期限が切れたとき) のピン留めの一覧 (featured) は、その actor をこのサーバーの誰かがフォローしている (申請中を含む) ときだけ取りに行く。**upstream はいつも取りに行く**。署名を確かめるための actor の取り込みは Create / Announce の判定より前に起きるので、以前は捨てる投稿を送っても、送った actor のピン留め (最大 5 件) が入っていた
   - ピン留めは、ログインしている人がリモートの人のプロフィール (`users/show` の単体の取得) を開いたときにも、裏で取りに行く。フォローされている人も含める (フォローされていないうちに取り込まれた人をフォローした直後は、actor を取り直すまでピン留めが無いので、開いたときに埋める)。1 人につき 24 時間に 1 回まで (間隔は Redis に置く。置けなければ取りに行かない) で、同時に 4 件まで (混んでいたら取りに行かず、次に開いたときに取りに行く)。その応答には間に合わない。未ログインの閲覧では取りに行かない (クローラにこちらから相手のサーバーへ要求を出させない)。acct で開いた `users/show` は 24 時間を過ぎた人を取り直すが、そこでもフォローされていない人のピン留めは上の規則で飛ばすので、これが無いとフォローされていない人のピン留めが出ないか、古いまま残る
 - TS へ戻すと列は読まれず、upstream と同じく取り込む
+
+### 3-13. 猫耳と「にゃ」化を分ける (Elythia 独自、#4499)
+
+本家は、猫 (`isCat`) の人の投稿を、表示する側の画面で「にゃ」化する。Elythia は、猫耳はそのままで「にゃ」化だけを止める設定を持つ。
+
+- **Person に `speakAsCat` を載せる。** 語は Firefish が決め Sharkey も使う `firefish:speakAsCat` (`https://joinfirefish.org/ns#speakAsCat`) にし、Person の context に定義を足す。常に載せ、「にゃ」化しない人は `false`。プロフィールの更新で送る Update(Person) は中の Person の context を外すので、外側の context にも同じ定義を足す (本家系の受け手は、LD 署名で届いた Update を compact した本文の Person をそのまま使うため、定義が無いと値が落ちる)
+- **Misskey へは今までどおり。** 本家は `speakAsCat` を読まないので、`isCat` だけを見て「にゃ」化する
+- **受け取るときは、値があれば `true` のときだけ「にゃ」化する** (Sharkey と同じ)。無いとき (Misskey) と `null` は「にゃ」化する。actor を取得・更新するたびに読み、無くなったら「にゃ」化に戻す。既に取り込んだ Firefish / Sharkey の人は、次に取り直すまで「にゃ」化される
+- LD 署名で届いた活動を compact する受信用の context (`ld.InboxCompactContext`) にも同じ語を足した。本家の CONTEXT には無い。今は compact した本文から Person を読む処理は無く (Elythia は Update(Person) を受けたら actor を取り直す)、読むようになったときのための備え
+- 保存は `user."noSpeakAsCat"` ([DB の差分](db.md))、API は `speakAsCat` ([API の差分](api.md))

@@ -17776,6 +17776,14 @@ export interface Locale extends ILocale {
      * 前の投稿から引き継いだプラグインの指定のうち、使えなくなったものを外しました。指定を確かめてから投稿してください。
      */
     "pluginNoteOptionsDroppedFromRemembered": string;
+    /**
+     * 投稿を猫語にする
+     */
+    "speakAsCat": string;
+    /**
+     * 猫にしているときに使えます。オフにすると、アイコンの猫耳はそのままで、投稿の文章は「にゃ」に変えずに表示されます。Elythiaや、同じ設定を持つサーバーにも伝わります。Misskeyなどでは、これまでどおり猫語で表示されます。
+     */
+    "speakAsCatDescription": string;
     "_noteEdit": {
         /**
          * ノートを編集しています。変えられるのは本文・CW・添付ファイルだけです。公開範囲・返信先・引用先・投票は変わりません。

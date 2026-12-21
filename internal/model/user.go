@@ -62,6 +62,7 @@ type User struct {
 	IsLocked                     bool           `gorm:"column:isLocked;default:false" json:"isLocked"`
 	IsBot                        bool           `gorm:"column:isBot;default:false" json:"isBot"`
 	IsCat                        bool           `gorm:"column:isCat;default:false" json:"isCat"`
+	NoSpeakAsCat                 bool           `gorm:"column:noSpeakAsCat;default:false" json:"noSpeakAsCat"` // #4499。猫でも文章を「にゃ」化しない。否定で持つのは、Go のゼロ値と列の既定値を「今までどおり」に揃えるため (肯定で既定 true にすると GORM が false を INSERT から外す)
 	IsExplorable                 bool           `gorm:"column:isExplorable;default:true" json:"isExplorable"`
 	IsHibernated                 bool           `gorm:"column:isHibernated;default:false" json:"isHibernated"`
 	RequireSigninToViewContents  bool           `gorm:"column:requireSigninToViewContents;default:false" json:"requireSigninToViewContents"`

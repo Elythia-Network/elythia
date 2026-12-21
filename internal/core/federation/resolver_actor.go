@@ -255,6 +255,7 @@ func (r *Resolver) resolveActorOnceWithID(uri string, allowCrossHost bool, preas
 		// 本家と同じく、`isCat` が true のときだけ猫にする (#4022)。猫耳と、ノートの
 		// 文章の nyaize は、画面の側がこの値を見て行う
 		IsCat:         actor.IsCat.Bool(),
+		NoSpeakAsCat:  remoteNoSpeakAsCat(actor),
 		IsExplorable:  remoteExplorable(actor, true),
 		LastFetchedAt: &now,
 		// 「コンテンツの表示にログインを必須にする」と、ノートを過去の分から
@@ -483,6 +484,13 @@ const (
 	maxRemoteAvatarURLLen = 1024
 	maxRemoteBannerURLLen = 512
 )
+
+// remoteNoSpeakAsCat reports whether the actor turned off cat speech while
+// keeping the ears (`speakAsCat` of Firefish / Sharkey / Elythia, #4499).
+// Without a value it is false, so a Misskey cat is shown in cat speech as before.
+func remoteNoSpeakAsCat(actor *activitypub.Person) bool {
+	return actor.SpeakAsCat != nil && !actor.SpeakAsCat.Bool()
+}
 
 // remoteExplorable maps the actor's `discoverable` to isExplorable (#4022).
 // Without a value it returns fallback: the column default (true) on create and

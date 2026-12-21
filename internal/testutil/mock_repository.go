@@ -1069,6 +1069,10 @@ func applyUserFields(u *model.User, fields map[string]any) {
 			if b, ok := v.(bool); ok {
 				u.IsCat = b
 			}
+		case "noSpeakAsCat":
+			if b, ok := v.(bool); ok {
+				u.NoSpeakAsCat = b
+			}
 		case "isExplorable":
 			if b, ok := v.(bool); ok {
 				u.IsExplorable = b

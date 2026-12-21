@@ -22,6 +22,11 @@ export type AccountFederationState = {
 /** A user DTO with Elythia's federation status. */
 export type UserWithFederationStatus = Misskey.entities.UserDetailed & {
 	federationStatus?: FederationStatus;
+	/**
+	 * Whether this cat (`isCat`) speaks as a cat (#4499). Other users carry it
+	 * only when it is `false`; the user themselves always carry it.
+	 */
+	speakAsCat?: boolean;
 };
 
 /** A field of the signup application form (approval-based signup). */
@@ -551,6 +556,12 @@ export type ElythiaMeDetailedFields = {
 	 * known, and from when this server first saw the account otherwise.
 	 */
 	followApprovalAction?: FollowApprovalAction;
+	/**
+	 * Whether the notes of this cat (`isCat`) are shown in cat speech. `false`
+	 * keeps the ears without it (#4499). Elythia-only; always present for the
+	 * user themselves. Other users carry it only when it is `false`.
+	 */
+	speakAsCat?: boolean;
 };
 
 export type MeDetailed = Misskey.entities.MeDetailed & ElythiaMeDetailedFields;

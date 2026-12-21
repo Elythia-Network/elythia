@@ -134,6 +134,11 @@ func (r *Resolver) refreshActorInMove(existing *model.User, uri string, skipFeat
 	// (本家の updatePerson は undefined を書かない)
 	fields["isCat"] = actor.IsCat.Bool()
 	existing.IsCat = actor.IsCat.Bool()
+	// 「にゃ」化しない設定は、無いときは外す (#4499)。相手が設定を戻したときや、
+	// speakAsCat を送らない版に戻ったときに、こちらに古い値を残さない
+	noSpeakAsCat := remoteNoSpeakAsCat(actor)
+	fields["noSpeakAsCat"] = noSpeakAsCat
+	existing.NoSpeakAsCat = noSpeakAsCat
 	explorable := remoteExplorable(actor, existing.IsExplorable)
 	fields["isExplorable"] = explorable
 	existing.IsExplorable = explorable

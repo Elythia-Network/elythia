@@ -9,6 +9,7 @@ import { h } from 'vue';
 import * as mfm from './mfm.js';
 import * as Misskey from 'misskey-js';
 import { host } from './config.js';
+import { speaksAsCat } from './speak-as-cat.js';
 import type { Component, VNode, SetupContext } from 'vue';
 
 function safeParseFloat(str: unknown): number | null {
@@ -98,7 +99,8 @@ export function createMfmRenderer<P extends MfmBaseProps = MfmBaseProps>(config:
 		const { Url, Link, Mention, A, Time, Emoji, CustomEmoji, Code, CodeInline, Search, Sparkle } = config.components();
 
 		const isNote = props.isNote ?? true;
-		const shouldNyaize = props.nyaize ? props.nyaize === 'respect' ? props.author?.isCat : false : false;
+		// Elythia (#4499): 猫でも speakAsCat が false なら「にゃ」化しない
+		const shouldNyaize = props.nyaize ? props.nyaize === 'respect' ? speaksAsCat(props.author) : false : false;
 
 		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
 		if (props.text == null || props.text === '') return;
