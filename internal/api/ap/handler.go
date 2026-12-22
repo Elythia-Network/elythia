@@ -231,6 +231,18 @@ func (h *Handler) resolveAPUser(c *echo.Context, userID string) (*model.User, er
 	return user, nil
 }
 
+// userLookupFailed answers a collection request whose owner lookup failed:
+// 404 when the user does not exist, 500 otherwise.
+func userLookupFailed(c *echo.Context, userID string, err error) error {
+	if lookupMiss(err) {
+		return c.NoContent(http.StatusNotFound)
+	}
+	// **DB 障害を not-found に丸めない** (#4517)。404 だと相手は「無い」として扱い、
+	// コレクションを空として持ってしまう。
+	slog.Error("ap: find collection owner", "userId", userID, "err", err)
+	return c.NoContent(http.StatusInternalServerError)
+}
+
 // resolveAPAuthor returns the author of n for the reference check, reusing the
 // author row the note query loaded with n.
 func (h *Handler) resolveAPAuthor(c *echo.Context, n *model.Note) (*model.User, error) {
@@ -529,7 +541,12 @@ func (h *Handler) User(c *echo.Context) error {
 	bundle, err := h.userService.ShowByID(id)
 	if err != nil {
 		// 既存仕様: AP client は 404、browser も 404 (ID 不正)
-		return c.NoContent(http.StatusNotFound)
+		if lookupMiss(err) {
+			return c.NoContent(http.StatusNotFound)
+		}
+		// **DB 障害を not-found に丸めない** (#4517)。404 は相手に「無い」と伝わる。
+		slog.Error("ap: find user", "userId", id, "err", err)
+		return c.NoContent(http.StatusInternalServerError)
 	}
 	if bundle.User.IsDeleted && bundle.User.IsLocal() {
 		return c.NoContent(http.StatusNotFound)
@@ -659,7 +676,12 @@ func (h *Handler) UserByAcct(c *echo.Context) error {
 	// 強制できる増幅面になる。
 	bundle, err := h.userService.ShowByUsernameDB(username, host)
 	if err != nil {
-		return c.NoContent(http.StatusNotFound)
+		if lookupMiss(err) {
+			return c.NoContent(http.StatusNotFound)
+		}
+		// **DB 障害を not-found に丸めない** (#4517)。
+		slog.Error("ap: find user by acct", "username", username, "err", err)
+		return c.NoContent(http.StatusInternalServerError)
 	}
 	return h.apUserInfo(c, bundle)
 }
@@ -820,6 +842,12 @@ func (h *Handler) APIGet(c *echo.Context) error {
 	if err == nil {
 		return c.JSON(http.StatusOK, obj)
 	}
+	// **DB 障害でリモートの取得に進まない** (#4517)。自分の URL を取りに行き、
+	// NO_SUCH_OBJECT と答えることになる。
+	if !lookupMiss(err) {
+		slog.Error("ap/get: resolve local object", "err", err)
+		return apierr.JSONInternalError(c)
+	}
 
 	// リモートフェッチ
 	if h.remoteFetcher != nil {
@@ -864,6 +892,12 @@ func (h *Handler) APIShow(c *echo.Context) error {
 	// 自ホストの /notes/<id> ならローカルのノートを返す
 	if noteID := h.localObjectID(uri, "notes"); noteID != "" {
 		n, err := h.queryService.Show(nil, noteID)
+		// **DB 障害で外への解決に進まない** (#4517)。自分の URL を取りに行き、
+		// 「無い」と答えることになる。本家も DB の例外は 500 で返す。
+		if err != nil && !lookupMiss(err) {
+			slog.Error("ap/show: find local note", "noteId", noteID, "err", err)
+			return apierr.JSONInternalError(c)
+		}
 		if err == nil && n.UserHost == nil {
 			// 退会したローカルの利用者のノートは、users/show と同じくモデレーター
 			// 以外には見つからない扱いにする (#3207 で行もノートも残る)。
@@ -881,6 +915,10 @@ func (h *Handler) APIShow(c *echo.Context) error {
 	// 自ホストの /users/<id> ならローカルの利用者を返す
 	if userID := h.localObjectID(uri, "users"); userID != "" {
 		bundle, err := h.userService.ShowByID(userID)
+		if err != nil && !lookupMiss(err) {
+			slog.Error("ap/show: find local user", "userId", userID, "err", err)
+			return apierr.JSONInternalError(c)
+		}
 		if err == nil && bundle.User.Host == nil {
 			// **凍結・退会した利用者は、users/show と同じくモデレーター以外には
 			// 見つからない扱いにする。** 退会しても行を残す設定 (#3207) では、
@@ -911,9 +949,21 @@ func (h *Handler) APIShow(c *echo.Context) error {
 	// なり、要らないのに「誰が照会したか」を相手に伝える。見られない人には
 	// packNoteForAPI が隠す。
 	if h.noteRepo != nil {
-		if found, err := h.noteRepo.FindByURI(uri); err == nil && found.UserHost != nil {
+		found, err := h.noteRepo.FindByURI(uri)
+		// DB 障害のときも外へ取りに行かない (#4517)。取りに行くと、上の理由で
+		// 避けている照会した人の鍵での取り直しが起きうる。
+		if err != nil && !lookupMiss(err) {
+			slog.Error("ap/show: find note by uri", "err", err)
+			return apierr.JSONInternalError(c)
+		}
+		if err == nil && found.UserHost != nil {
 			// 包むのに作者と埋め込みが要るので、他の経路と同じく関係ごと読み直す。
-			if n, err := h.noteRepo.FindByIDWithRelations(found.ID); err == nil {
+			n, err := h.noteRepo.FindByIDWithRelations(found.ID)
+			if err != nil && !lookupMiss(err) {
+				slog.Error("ap/show: load note", "noteId", found.ID, "err", err)
+				return apierr.JSONInternalError(c)
+			}
+			if err == nil {
 				return c.JSON(http.StatusOK, map[string]any{
 					"type":   "Note",
 					"object": h.packNoteForAPI(middleware.GetUser(c), n),
@@ -1062,6 +1112,18 @@ func apShowGateHost(uri string) string {
 	return idnhost.HostPort(u)
 }
 
+// lookupMiss reports whether a lookup error means there is nothing to serve
+// (missing, hidden, or not a local object) rather than a failed read.
+//
+// 列に入らない ID (NUL など) は、repository が引く前に not-found にする (#3025)
+// ので、ここでは見なくてよい。
+func lookupMiss(err error) bool {
+	return errors.Is(err, http.ErrNotSupported) ||
+		errors.Is(err, corenote.ErrNoteNotFound) ||
+		errors.Is(err, coreuser.ErrUserNotFound) ||
+		repository.IsNotFound(err)
+}
+
 // resolveLocal attempts to resolve a local URI to an AP object.
 func (h *Handler) resolveLocal(uri string) (any, error) {
 	if noteID := h.localObjectID(uri, "notes"); noteID != "" {
@@ -1208,7 +1270,11 @@ func (h *Handler) Note(c *echo.Context) error {
 	// 署名の無い GET には公開ノートだけを返す (viewer=nil)。CanSeeNote(nil) は
 	// public / home を通すので、upstream の visibility ∈ {public, home} フィルタと
 	// 一致する。それ以外は、署名した人が見てよいときだけ返す (#3914)。
-	n := h.showNoteForFetch(c, noteID)
+	n, err := h.showNoteForFetch(c, noteID)
+	if err != nil {
+		slog.Error("ap: find note", "noteId", noteID, "err", err)
+		return c.NoContent(http.StatusInternalServerError)
+	}
 	if n == nil {
 		return c.NoContent(http.StatusNotFound)
 	}
@@ -1284,7 +1350,7 @@ func (h *Handler) Featured(c *echo.Context) error {
 	id := c.Param("id")
 	bundle, err := h.userService.ShowByID(id)
 	if err != nil {
-		return c.NoContent(http.StatusNotFound)
+		return userLookupFailed(c, id, err)
 	}
 	// local user 専用 (remote actor の featured collection は serve しない)。
 	// 退会したローカルの利用者は actor と同じく 404 (#4385)。
@@ -1376,7 +1442,7 @@ func (h *Handler) Decorations(c *echo.Context) error {
 	// 使うのは利用者の行だけなので、profile は引かない (ShowByID だと 1 回多く読む)。
 	user, err := h.resolveAPUser(c, id)
 	if err != nil {
-		if errors.Is(err, coreuser.ErrUserNotFound) {
+		if lookupMiss(err) {
 			return c.NoContent(http.StatusNotFound)
 		}
 		// **DB 障害を not-found に丸めない** (#2799)。404 は相手に「無い」と伝わる。
@@ -1446,7 +1512,7 @@ func (h *Handler) serveFollowCollection(c *echo.Context, followers bool) error {
 	userID := c.Param("id")
 	bundle, err := h.userService.ShowByID(userID)
 	if err != nil {
-		return c.NoContent(http.StatusNotFound)
+		return userLookupFailed(c, userID, err)
 	}
 	// 退会したローカルの利用者は actor と同じく 404 (#4385)。行もノートも
 	// 残るので、ここで止めないとコレクションから中身が読める。
@@ -1612,7 +1678,7 @@ func (h *Handler) Outbox(c *echo.Context) error {
 	userID := c.Param("id")
 	bundle, err := h.userService.ShowByID(userID)
 	if err != nil {
-		return c.NoContent(http.StatusNotFound)
+		return userLookupFailed(c, userID, err)
 	}
 	// 退会したローカルの利用者は actor と同じく 404 (#4385)。行もノートも
 	// 残るので、ここで止めないとコレクションから中身が読める。
@@ -1718,7 +1784,12 @@ func (h *Handler) NoteActivity(c *echo.Context) error {
 	if h.federationDisabled() {
 		return c.NoContent(http.StatusForbidden)
 	}
-	n := h.showNoteForFetch(c, c.Param("id"))
+	noteID := c.Param("id")
+	n, err := h.showNoteForFetch(c, noteID)
+	if err != nil {
+		slog.Error("ap: find note", "noteId", noteID, "err", err)
+		return c.NoContent(http.StatusInternalServerError)
+	}
 	if n == nil {
 		return c.NoContent(http.StatusNotFound)
 	}

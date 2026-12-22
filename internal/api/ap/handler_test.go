@@ -52,7 +52,8 @@ func (m *memoryKeypairRepo) FindByUserID(userID string) (*model.UserKeypair, err
 	}
 	k, ok := m.items[userID]
 	if !ok {
-		return nil, errors.New("not found")
+		// 本物の repository と同じ not-found を返す (ap/get は種類で分ける、#4517)。
+		return nil, testutil.ErrNotFound
 	}
 	return k, nil
 }
@@ -707,12 +708,21 @@ func TestAPIGet_RemoteNoteViaLocalURI_NotFound(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), "NO_SUCH_OBJECT")
 }
 
+// A keypair that cannot be read is a server error, not a missing object (#4517).
 func TestAPIGet_UserKeypairError(t *testing.T) {
 	h, userRepo, _, keypairRepo := newHandler(t)
 	userRepo.Users["u1"] = &model.User{ID: "u1", Username: "alice"}
 	keypairRepo.err = errors.New("db down")
 	rec := postJSON(h.APIGet, `{"uri":"https://example.com/users/u1"}`)
-	// keypairエラー → 404
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Contains(t, rec.Body.String(), "INTERNAL_ERROR")
+}
+
+// A local user without a keypair is not served, as before (#4517).
+func TestAPIGet_UserKeypairMissing(t *testing.T) {
+	h, userRepo, _, _ := newHandler(t)
+	userRepo.Users["u1"] = &model.User{ID: "u1", Username: "alice"}
+	rec := postJSON(h.APIGet, `{"uri":"https://example.com/users/u1"}`)
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	assert.Contains(t, rec.Body.String(), "NO_SUCH_OBJECT")
 }
