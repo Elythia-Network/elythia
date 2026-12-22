@@ -113,6 +113,8 @@ type transportOptions struct {
 	// connectWait はテストで、proxy への CONNECT の 1 つの IP への答えの待ち
 	// (connectAttemptTimeout) を縮めるための hook。0 なら既定。
 	connectWait time.Duration
+	// hostPolicies は連合先ごとの経路と address family (#4510)。nil なら全部既定。
+	hostPolicies HostPolicies
 }
 
 // lookupFunc resolves host to its IP addresses (signature of
@@ -298,22 +300,36 @@ func NewSSRFSafeTransport(allowedCIDRs []string, opts ...Option) *http.Transport
 			return nil, fmt.Errorf("safehttp: DNS lookup failed for %q: %w", host, err)
 		}
 
+		// 連合先ごとの family (#4510) があれば、全体の outgoingAddressFamily の
+		// 代わりに使う。prefer-* は絞らず、該当する family を先に試す。
+		filter, prefer := familyFilter, ""
+		switch hostPolicy(o.hostPolicies, policyHost(host)).Family {
+		case HostFamilyIPv4:
+			filter = "ipv4"
+		case HostFamilyIPv6:
+			filter = "ipv6"
+		case HostFamilyPreferIPv4:
+			filter, prefer = "", "ipv4"
+		case HostFamilyPreferIPv6:
+			filter, prefer = "", "ipv6"
+		}
+
 		// outgoingAddressFamily が ipv4/ipv6 指定なら該当 family で
 		// 絞り込み (#496)。dual / 空文字なら全 IP を維持。filter 結果が
 		// 0 件になった場合は明示的にエラーを返して曖昧な fallback を
 		// 避ける (operator が ipv4 強制したのに AAAA しか無い host 等)。
-		if familyFilter != "" {
+		if filter != "" {
 			// in-place slice filter: ips[:0] が underlying array を共有する
 			// が、ips は LookupIPAddr の戻り (毎回新規) で書き込み index は
 			// 読み込み index 以下、かつ goroutine 共有もしないので safe。
 			filtered := ips[:0]
 			for _, ipAddr := range ips {
-				if matchFamily(ipAddr.IP, familyFilter) {
+				if matchFamily(ipAddr.IP, filter) {
 					filtered = append(filtered, ipAddr)
 				}
 			}
 			if len(filtered) == 0 {
-				return nil, fmt.Errorf("safehttp: no %s address resolved for %q", familyFilter, host)
+				return nil, fmt.Errorf("safehttp: no %s address resolved for %q", filter, host)
 			}
 			ips = filtered
 		}
@@ -323,6 +339,9 @@ func NewSSRFSafeTransport(allowedCIDRs []string, opts ...Option) *http.Transport
 			if isPrivateIP(ipAddr.IP, allowedNets) {
 				return nil, ErrSSRFBlocked
 			}
+		}
+		if prefer != "" {
+			ips = orderByFamily(ips, prefer)
 		}
 		return ips, nil
 	}
@@ -482,6 +501,13 @@ func NewSSRFSafeTransport(allowedCIDRs []string, opts ...Option) *http.Transport
 				return nil, err
 			}
 			if _, ok := bypass[host]; ok {
+				traceChosenRoute(req.Context(), RouteNameDirect)
+				return nil, nil
+			}
+			// 連合先ごとの経路が direct なら、proxyBypassHosts と同じく直接つなぐ
+			// (#4510)。宛先の検査は DialContext が直接の接続と同じく行う。
+			if hostPolicy(o.hostPolicies, host).Route == HostRouteDirect {
+				logHostRoute(o.logger, host, HostRouteDirect)
 				traceChosenRoute(req.Context(), RouteNameDirect)
 				return nil, nil
 			}

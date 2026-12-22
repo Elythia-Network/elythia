@@ -142,6 +142,7 @@ type pinRigOptions struct {
 	connectWait time.Duration
 	// handlerDelay は宛先が応答するまでの待ち。
 	handlerDelay time.Duration
+	policies     HostPolicies
 }
 
 func newPinRig(t *testing.T, o pinRigOptions) *pinRig {
@@ -175,7 +176,7 @@ func newPinRig(t *testing.T, o pinRigOptions) *pinRig {
 	if allowed == nil {
 		allowed = []string{"127.0.0.0/8"}
 	}
-	tr := NewSSRFSafeTransport(allowed, WithProxy(proxyURL, nil), WithLookup(lookup), WithAddressFamily(o.family), withConnectWait(o.connectWait))
+	tr := NewSSRFSafeTransport(allowed, WithProxy(proxyURL, nil), WithLookup(lookup), WithAddressFamily(o.family), withConnectWait(o.connectWait), WithHostPolicies(o.policies))
 	// 宛先と https の proxy は、httptest の同じ証明書を使う。
 	tr.TLSClientConfig = target.Client().Transport.(*http.Transport).TLSClientConfig.Clone()
 	t.Cleanup(tr.CloseIdleConnections)

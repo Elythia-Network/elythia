@@ -17,11 +17,15 @@ type Routes struct {
 	pool *proxyPool
 	// relayAt は一覧で中継 Worker より前にあるプロキシの数。無ければ -1。
 	relayAt int
+	// hostPolicies は連合先ごとの経路 (#4510)。nil なら全部既定。
+	hostPolicies HostPolicies
+	logger       *slog.Logger
 }
 
 // NewRoutes builds the routes of entries: proxy URLs, and RelayRouteName at
-// the position of the relay. opts are read for the test hooks of the proxy
-// pool only.
+// the position of the relay. opts are read for WithHostPolicies (the
+// per-server route, #4510) and for the test hooks of the proxy pool; the
+// transport given to WithRoutes must have the same WithHostPolicies.
 //
 // 少なくとも 1 つのプロキシが要る (internal/config が検査する)。プロキシの無い
 // 一覧では、中継を使えない要求が直接つながってしまうため。
@@ -51,6 +55,8 @@ func NewRoutes(entries []string, opts ...Option) (*Routes, error) {
 		proxies = append(proxies, e)
 	}
 	r.pool = newProxyPool(proxies, o.now, logger)
+	r.hostPolicies = o.hostPolicies
+	r.logger = logger
 	if r.pool == nil {
 		return nil, errors.New("safehttp: routes need at least one forward proxy")
 	}
@@ -126,6 +132,16 @@ func (f *routeFailover) RoundTrip(req *http.Request) (*http.Response, error) {
 		// 経路を選ぶと、止まったプロキシの試し直しの番を使わずに捨ててしまう。
 		return f.next.RoundTrip(req)
 	}
+	// 連合先ごとの経路 (#4510)。direct は bypass と同じく直接つなぐ (Transport.Proxy
+	// も同じ設定を読んで nil を返す)。
+	var policy HostPolicy
+	host, hostErr := proxyDestHost(req.URL.Hostname())
+	if hostErr == nil {
+		policy = hostPolicy(f.routes.hostPolicies, host)
+	}
+	if policy.Route == HostRouteDirect {
+		return f.next.RoundTrip(req)
+	}
 	// 宛先の検査を、経路を選ぶ前に行う。選ぶと止まった経路の試し直しの番を
 	// 取るので、どの経路でも断る宛先に番を使わせない。プロキシの経路
 	// (Transport.Proxy) と中継の経路も、それぞれ同じ検査をする。
@@ -147,6 +163,21 @@ func (f *routeFailover) RoundTrip(req *http.Request) (*http.Response, error) {
 		// 用途ごとに中継を先頭へ繰り上げる (#4413)。繰り上げるのは中継の位置
 		// だけで、プロキシ同士の並びは変えない。中継が使えなければ、残りは
 		// proxies の並びのとおりに試す。
+		relayAt = 0
+	}
+	switch policy.Route {
+	case HostRouteProxy:
+		// 中継を使わない。プロキシの並びは変えない。
+		if relayOK {
+			logHostRoute(f.routes.logger, host, HostRouteProxy)
+		}
+		relayOK = false
+	case HostRouteRelay:
+		// 用途を問わず、中継を先頭へ繰り上げる。中継が受け付けない要求
+		// (eligible が false) は、今どおりプロキシで送る。
+		if relayOK && relayAt != 0 {
+			logHostRoute(f.routes.logger, host, HostRouteRelay)
+		}
 		relayAt = 0
 	}
 	r := req.WithContext(ctx)

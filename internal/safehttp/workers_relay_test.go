@@ -168,6 +168,7 @@ type relayRigOptions struct {
 	bypass   []string
 	allowed  []string
 	endpoint string
+	policies HostPolicies
 }
 
 func newRelayRig(t *testing.T, w *fakeRelay, o relayRigOptions) *relayRig {
@@ -201,7 +202,7 @@ func newRelayRig(t *testing.T, w *fakeRelay, o relayRigOptions) *relayRig {
 	})
 	require.NoError(t, err)
 	r.relay = relay
-	r.routes, err = NewRoutes(o.entries, withClock(r.clock.Now), withLogger(logger))
+	r.routes, err = NewRoutes(o.entries, withClock(r.clock.Now), withLogger(logger), WithHostPolicies(o.policies))
 	require.NoError(t, err)
 	r.tr = NewSSRFSafeTransport(o.allowed,
 		WithRoutes(r.routes, o.bypass),
@@ -209,6 +210,7 @@ func newRelayRig(t *testing.T, w *fakeRelay, o relayRigOptions) *relayRig {
 		withClock(r.clock.Now),
 		withDial(r.net.dial),
 		withLogger(logger),
+		WithHostPolicies(o.policies),
 	)
 	t.Cleanup(r.tr.CloseIdleConnections)
 	return r
