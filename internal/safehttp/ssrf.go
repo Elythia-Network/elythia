@@ -6,6 +6,7 @@ package safehttp
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"log/slog"
 	"net"
@@ -109,6 +110,9 @@ type transportOptions struct {
 	logger *slog.Logger
 	// routes は WithRoutes で渡した経路の一覧。proxyURLs より優先する。
 	routes *Routes
+	// connectWait はテストで、proxy への CONNECT の 1 つの IP への答えの待ち
+	// (connectAttemptTimeout) を縮めるための hook。0 なら既定。
+	connectWait time.Duration
 }
 
 // lookupFunc resolves host to its IP addresses (signature of
@@ -123,6 +127,11 @@ type lookupFunc func(ctx context.Context, host string) ([]net.IPAddr, error)
 // transport ごとに渡す。本番の組み立ては渡さない。
 func WithLookup(fn func(ctx context.Context, host string) ([]net.IPAddr, error)) Option {
 	return func(o *transportOptions) { o.lookup = fn }
+}
+
+// withConnectWait overrides connectAttemptTimeout. Test-only.
+func withConnectWait(d time.Duration) Option {
+	return func(o *transportOptions) { o.connectWait = d }
 }
 
 // withClock overrides the clock used by the proxy destination cache. Test-only.
@@ -279,22 +288,69 @@ func NewSSRFSafeTransport(allowedCIDRs []string, opts ...Option) *http.Transport
 		dial = o.dial
 	}
 
-	tr := &http.Transport{
+	// resolve は宛先の名前を、接続してよいアドレスの一覧にする。直接つなぐときと、
+	// proxy へ CONNECT するとき (#4509) の両方で使う。
+	resolve := func(ctx context.Context, host string) ([]net.IPAddr, error) {
+		// DNS解決して実IPを取得。Goのresolverは「nil err + 空slice」を
+		// 返さない契約のため、呼び出し元のloopは必ず1回以上実行される。
+		ips, err := lookup(ctx, host)
+		if err != nil {
+			return nil, fmt.Errorf("safehttp: DNS lookup failed for %q: %w", host, err)
+		}
+
+		// outgoingAddressFamily が ipv4/ipv6 指定なら該当 family で
+		// 絞り込み (#496)。dual / 空文字なら全 IP を維持。filter 結果が
+		// 0 件になった場合は明示的にエラーを返して曖昧な fallback を
+		// 避ける (operator が ipv4 強制したのに AAAA しか無い host 等)。
+		if familyFilter != "" {
+			// in-place slice filter: ips[:0] が underlying array を共有する
+			// が、ips は LookupIPAddr の戻り (毎回新規) で書き込み index は
+			// 読み込み index 以下、かつ goroutine 共有もしないので safe。
+			filtered := ips[:0]
+			for _, ipAddr := range ips {
+				if matchFamily(ipAddr.IP, familyFilter) {
+					filtered = append(filtered, ipAddr)
+				}
+			}
+			if len(filtered) == 0 {
+				return nil, fmt.Errorf("safehttp: no %s address resolved for %q", familyFilter, host)
+			}
+			ips = filtered
+		}
+
+		// 全解決IPがプライベートでないか検証
+		for _, ipAddr := range ips {
+			if isPrivateIP(ipAddr.IP, allowedNets) {
+				return nil, ErrSSRFBlocked
+			}
+		}
+		return ips, nil
+	}
+
+	var tr *http.Transport
+	tr = &http.Transport{
 		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
 			// proxy 経由のリクエストでは Transport.Proxy callback の結果に
 			// 沿って http.Transport が proxy host:port で DialContext を
 			// 呼ぶ。proxy はオペレーターが明示設定したエンドポイントなので
 			// proxy への接続自体には SSRF check (private IP 拒否) を適用しない。
-			// その代わり宛先ホストの検査は tr.Proxy の callback が proxy へ
-			// 渡す前に行う (ここに来る時点で宛先は検証済み)。bypass 経路や
+			// 宛先ホストの検査は tr.Proxy の callback が proxy へ渡す前に行い、
+			// https の宛先は、CONNECT を書き換えるときにもう一度解決して検査した
+			// IP にだけつなぐ (#4509、proxy_connect.go)。bypass 経路や
 			// proxy 未指定の direct dial には従来通りここで SSRF を適用する。
 			// proxy への接続の成否は、どの proxy を使うかの判断に使う (#4291)。
-			if pool != nil && pool.isProxyAddr(addr) {
-				conn, err := pool.dial(ctx, dial, network, addr)
-				if err != nil {
-					return nil, err
+			if pool != nil {
+				if ep, ok := pool.endpointByAddr(addr); ok {
+					open := pool.openProxy(ep, dial, network, func() *tls.Config { return tr.TLSClientConfig })
+					conn, err := open(ctx)
+					if err != nil {
+						return nil, err
+					}
+					if ep.pinsConnect() {
+						conn = newPinnedConnectConn(ctx, conn, open, resolve, o.connectWait)
+					}
+					return &routedConn{Conn: conn, route: RouteNameProxy(addr)}, nil
 				}
-				return &routedConn{Conn: conn, route: RouteNameProxy(addr)}, nil
 			}
 
 			host, port, err := net.SplitHostPort(addr)
@@ -302,39 +358,9 @@ func NewSSRFSafeTransport(allowedCIDRs []string, opts ...Option) *http.Transport
 				return nil, fmt.Errorf("safehttp: invalid address %q: %w", addr, err)
 			}
 
-			// DNS解決して実IPを取得。Goのresolverは「nil err + 空slice」を
-			// 返さない契約のため、以降のloopは必ず1回以上実行される。
-			ips, err := lookup(ctx, host)
+			ips, err := resolve(ctx, host)
 			if err != nil {
-				return nil, fmt.Errorf("safehttp: DNS lookup failed for %q: %w", host, err)
-			}
-
-			// outgoingAddressFamily が ipv4/ipv6 指定なら該当 family で
-			// 絞り込み (#496)。dual / 空文字なら全 IP を維持。filter 結果が
-			// 0 件になった場合は明示的にエラーを返して曖昧な fallback を
-			// 避ける (operator が ipv4 強制したのに AAAA しか無い host 等)。
-			if familyFilter != "" {
-				// in-place slice filter: ips[:0] が underlying array を共有する
-				// が、この closure 内では ips は LookupIPAddr の戻り (毎回新規)
-				// で書き込み index は読み込み index 以下、かつ goroutine
-				// 共有もしないので safe。
-				filtered := ips[:0]
-				for _, ipAddr := range ips {
-					if matchFamily(ipAddr.IP, familyFilter) {
-						filtered = append(filtered, ipAddr)
-					}
-				}
-				if len(filtered) == 0 {
-					return nil, fmt.Errorf("safehttp: no %s address resolved for %q", familyFilter, host)
-				}
-				ips = filtered
-			}
-
-			// 全解決IPがプライベートでないか検証
-			for _, ipAddr := range ips {
-				if isPrivateIP(ipAddr.IP, allowedNets) {
-					return nil, ErrSSRFBlocked
-				}
+				return nil, err
 			}
 
 			// 検証済みIPで接続（最初に成功したものを使う）
@@ -433,9 +459,12 @@ func NewSSRFSafeTransport(allowedCIDRs []string, opts ...Option) *http.Transport
 		// 込み) で検査する。Transport.Proxy は redirect 後の各リクエストでも
 		// 呼ばれるので、redirect 先も同じく検査される。
 		//
-		// 残る窓: proxy は宛先ホスト名を自分で再解決するので、ここで検査した
-		// 後に DNS の応答を内部 IP へ切り替えられる (DNS rebinding) と防げない。
-		// proxy 側でも内部宛てを拒否する設定にすることを docs で求めている。
+		// https の宛先は、CONNECT を書き換えるときに名前を解決し直し、検査した
+		// IP へだけ CONNECT する (#4509、proxy_connect.go)。proxy は名前を引かない
+		// ので、ここで検査した後に DNS の応答を内部 IP へ切り替えられても
+		// (DNS rebinding) 届かない。**http:// の宛先と socks5 の proxy には窓が
+		// 残る** — proxy が宛先ホスト名を自分で解決するため。proxy 側でも内部宛て
+		// を拒否する設定にすることを docs で求めている。
 		//
 		// **host は net/http が dial する形 (idna.Lookup) に揃えてから扱う。**
 		// Unicode の IDN をそのまま pure-Go resolver に渡すと必ず解決に失敗し、
@@ -501,11 +530,12 @@ func proxyDestHost(host string) (string, error) {
 //
 // proxy 経由では keep-alive の接続があっても Transport.Proxy が**リクエスト
 // ごとに**呼ばれるので、キャッシュしないと毎回 DNS を引く。30 秒の間は前回の
-// 判定を使う。**DNS rebinding の窓はこれで実質広がらない** — proxy は宛先を
-// 自分で解決し直すので、ここで検査した直後に応答を内部 IP へ切り替えられる窓は
-// 元から残っており (docs で proxy 側の拒否設定を求めている)、TTL の短い応答を
-// 使う攻撃者にとって 30 秒の差は意味を持たない。通過した結果だけを覚え、拒否は
-// 覚えない。
+// 判定を使う。**DNS rebinding の窓はこれで実質広がらない** — https の宛先は
+// CONNECT のときに解決し直して検査した IP へつなぐ (#4509) ので、この判定には
+// 頼らない。http:// の宛先と socks5 の proxy は proxy が宛先を自分で解決し直す
+// ので、ここで検査した直後に応答を内部 IP へ切り替えられる窓は元から残っており
+// (docs で proxy 側の拒否設定を求めている)、TTL の短い応答を使う攻撃者にとって
+// 30 秒の差は意味を持たない。通過した結果だけを覚え、拒否は覚えない。
 const proxyCheckTTL = 30 * time.Second
 
 // proxyCheckCacheMax caps the number of remembered hosts. When full the cache
@@ -566,9 +596,10 @@ func checkProxiedHost(ctx context.Context, lookup lookupFunc, host string, allow
 	if endsInNumber(host) && net.ParseIP(host) == nil {
 		return fmt.Errorf("safehttp: non-canonical numeric host %q: %w", host, ErrSSRFBlocked)
 	}
-	// outgoingAddressFamily の絞り込みはここでは掛けない。実際にどの family で
-	// 接続するかは proxy 側が決めるので、解決された全アドレスを検査するほうが
-	// 安全側になる。
+	// outgoingAddressFamily の絞り込みはここでは掛けない。http:// の宛先と
+	// socks5 の proxy では、実際にどの family で接続するかは proxy 側が決めるので、
+	// 解決された全アドレスを検査するほうが安全側になる。https の宛先は CONNECT の
+	// ときに、絞った後の IP を検査してつなぐ (#4509)。
 	ips, err := lookup(ctx, host)
 	if err != nil {
 		// 手元で解決できない宛先は検証できないので proxy に渡さない。proxy だけが
