@@ -219,6 +219,12 @@ type Meta struct {
 	DeeplAuthKey *string `gorm:"column:deeplAuthKey;type:varchar(1024)" json:"deeplAuthKey"`
 	DeeplIsPro   bool    `gorm:"column:deeplIsPro;default:false" json:"deeplIsPro"`
 
+	// 翻訳のエンジンと LibreTranslate (3、#4505)。列は CherryPick と同じ。
+	// TranslatorType が "libretranslate" (大文字・小文字は問わない) のときだけ LibreTranslate を使い、それ以外は DeepL。
+	TranslatorType         *string `gorm:"column:translatorType;type:varchar(1024)" json:"translatorType"`
+	LibreTranslateEndPoint *string `gorm:"column:libreTranslateEndPoint;type:varchar(1024)" json:"libreTranslateEndPoint"`
+	LibreTranslateAPIKey   *string `gorm:"column:libreTranslateApiKey;type:varchar(1024)" json:"libreTranslateApiKey"`
+
 	// Indexing / stats / machine (7)
 	EnableIdenticonGeneration         bool `gorm:"column:enableIdenticonGeneration;default:true" json:"enableIdenticonGeneration"`
 	EnableIPLogging                   bool `gorm:"column:enableIpLogging;default:false" json:"enableIpLogging"`

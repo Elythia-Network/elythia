@@ -134,6 +134,7 @@ var serializableSecretLike = map[string]string{
 	"Meta.ObjectStorageSecretKey":        "同上",
 	"Meta.SensitiveMediaDetectionAPIKey": "同上",
 	"Meta.DeeplAuthKey":                  "同上",
+	"Meta.LibreTranslateAPIKey":          "同上",
 	"Meta.TruemailAuthKey":               "同上",
 	"Meta.VerifymailAuthKey":             "同上",
 

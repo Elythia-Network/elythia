@@ -17,6 +17,7 @@ import (
 	"github.com/elythia-network/elythia/internal/config"
 	"github.com/elythia-network/elythia/internal/core/role"
 	"github.com/elythia-network/elythia/internal/core/signup"
+	coretranslate "github.com/elythia-network/elythia/internal/core/translate"
 	"github.com/elythia-network/elythia/internal/frontendutil"
 	"github.com/elythia-network/elythia/internal/misc/htmltext"
 	"github.com/elythia-network/elythia/internal/model"
@@ -452,7 +453,7 @@ func buildMetaJSON(cfg *config.Config, m *model.Meta, proxyAccountResolver meta.
 		mascot = *m.MascotImageURL
 	}
 	// translatorAvailable
-	translatorAvailable := m.DeeplAuthKey != nil && *m.DeeplAuthKey != ""
+	translatorAvailable := coretranslate.MetaSettings(m).Available()
 
 	// SSR 埋め込み meta の policies は upstream HtmlTemplateService と同じく
 	// packDetailed 相当 (= DEFAULT_POLICIES に instance.policies を上書き) に

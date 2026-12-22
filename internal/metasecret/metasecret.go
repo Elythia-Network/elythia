@@ -23,6 +23,7 @@ var Fields = []string{
 	"swPrivateKey",
 	"objectStorageSecretKey",
 	"deeplAuthKey",
+	"libreTranslateApiKey",
 	"verifymailAuthKey",
 	"truemailAuthKey",
 	"sensitiveMediaDetectionApiKey",

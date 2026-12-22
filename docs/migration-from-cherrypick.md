@@ -105,8 +105,10 @@ CherryPickは`approved`の列を既定値`false`で足し、それまでの利�
 - 利用者ごとの古い投稿の自動削除の設定(`user.autoDeleteNotesAfterDays`)。以後は消えません
 - 下書きに付いた削除の予約(`note_draft.deleteAt`)。投稿された後に消えません
 - リモートの投稿の予約削除。元のサーバーがDeleteを送れば消えます
-- 配送先の指定(`note.deliveryTargets`)、`meta.bubbleInstances`、翻訳の設定など、CherryPickだけの設定
+- 配送先の指定(`note.deliveryTargets`)、`meta.bubbleInstances`、LibreTranslate以外の翻訳の設定(Google翻訳・Cloud Translation)など、CherryPickだけの設定。翻訳のエンジンにそれらを選んでいた場合は、DeepLとして扱う(DeepLの鍵があれば使う)
 - リモートの利用者の`user.canChat`(相手のサーバーが知らせた値の控え)
+
+翻訳のエンジンにLibreTranslateを選んでいた場合は、その設定(`meta.translatorType` / `libreTranslateEndPoint` / `libreTranslateApiKey`)をそのまま使います(#4505)。**LibreTranslateを内部のアドレスやdockerの内部の名前で使っていた場合は、Elythiaの設定ファイルの`libreTranslate.allowedPrivateNetworks`にその範囲を書きます**([configuration.md](configuration.md))。書かないと、内部の宛先への接続が断られ、翻訳が失敗します。
 
 ## 後始末(任意)
 

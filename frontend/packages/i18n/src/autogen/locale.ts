@@ -18360,4 +18360,38 @@ export interface Locale extends ILocale {
             "connection_failed": string;
         };
     };
+    "_translator": {
+        /**
+         * 翻訳のエンジン
+         */
+        "title": string;
+        /**
+         * 使うエンジン
+         */
+        "engine": string;
+        /**
+         * 投稿の翻訳に使うサービスです。DeepLを選んだときは下のDeepLの設定を使います。
+         */
+        "engineDescription": string;
+        /**
+         * LibreTranslate
+         */
+        "libreTranslate": string;
+        /**
+         * LibreTranslateのURL
+         */
+        "endpoint": string;
+        /**
+         * 自分で立てたLibreTranslateのURLです(例: http://127.0.0.1:5000)。このURLに /translate を付けて送ります。内部のネットワークのアドレスに送るには、設定ファイルの libreTranslate.allowedPrivateNetworks にその範囲を書きます。
+         */
+        "endpointDescription": string;
+        /**
+         * APIキー
+         */
+        "apiKey": string;
+        /**
+         * LibreTranslateがAPIキーを求めるときだけ入れます。URLを変えるときは、APIキーも入れ直します。
+         */
+        "apiKeyDescription": string;
+    };
 }

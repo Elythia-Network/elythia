@@ -625,6 +625,21 @@
 				"items": {
 					"type": "string"
 				}
+			},
+			"translatorType": {
+				"description": "The translation engine (#4505): \"deepl\" or \"libretranslate\" in any case (stored in lower case, as CherryPick does); null or an empty string uses DeepL. Other values are rejected with INVALID_PARAM.",
+				"type": "string",
+				"nullable": true
+			},
+			"libreTranslateEndPoint": {
+				"description": "The base URL of the LibreTranslate server (#4505); requests go to <url>/translate. An http(s) URL without a query or a fragment; null or an empty string clears it.",
+				"type": "string",
+				"nullable": true
+			},
+			"libreTranslateApiKey": {
+				"description": "The API key of the LibreTranslate server (#4505), if it requires one; null or an empty string clears it. admin/meta returns it masked.",
+				"type": "string",
+				"nullable": true
 			}
 		}
 	},

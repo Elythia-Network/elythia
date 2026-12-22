@@ -157,10 +157,14 @@ func fakeDeepLServers(t *testing.T) (free, pro *httptest.Server, got *[]string) 
 	return free, pro, &calls
 }
 
-func TestMetaDeepL_ReadsSettingsOnEveryCall(t *testing.T) {
+func deepLOnly(key *string, isPro *bool) SettingsFunc {
+	return func() (Settings, error) { return Settings{DeepLAuthKey: *key, DeepLIsPro: *isPro}, nil }
+}
+
+func TestMetaTranslator_ReadsDeepLSettingsOnEveryCall(t *testing.T) {
 	free, pro, calls := fakeDeepLServers(t)
 	key, isPro := "", false
-	m := NewMetaDeepL(func() (string, bool, error) { return key, isPro, nil }, free.Client())
+	m := NewMetaTranslator(deepLOnly(&key, &isPro), free.Client(), nil)
 	m.freeURL, m.proURL = free.URL, pro.URL
 
 	_, err := m.Translate(context.Background(), "text", "en")
@@ -183,8 +187,8 @@ func TestMetaDeepL_ReadsSettingsOnEveryCall(t *testing.T) {
 	assert.Equal(t, []string{"free DeepL-Auth-Key free-key", "pro DeepL-Auth-Key pro-key"}, *calls)
 }
 
-func TestMetaDeepL_SettingsError(t *testing.T) {
-	m := NewMetaDeepL(func() (string, bool, error) { return "", false, errors.New("db down") }, nil)
+func TestMetaTranslator_SettingsError(t *testing.T) {
+	m := NewMetaTranslator(func() (Settings, error) { return Settings{}, errors.New("db down") }, nil, nil)
 	_, err := m.Translate(context.Background(), "text", "en")
 	require.ErrorIs(t, err, ErrSettingsUnavailable)
 	assert.Contains(t, err.Error(), "db down")
@@ -192,24 +196,36 @@ func TestMetaDeepL_SettingsError(t *testing.T) {
 	assert.NotErrorIs(t, err, ErrRequestFailed)
 }
 
-func TestNewMetaDeepL_DefaultEndpoints(t *testing.T) {
-	m := NewMetaDeepL(func() (string, bool, error) { return "", false, nil }, nil)
+func TestNewMetaTranslator_Defaults(t *testing.T) {
+	m := NewMetaTranslator(func() (Settings, error) { return Settings{}, nil }, nil, nil)
 	assert.Equal(t, deeplFreeURL, m.freeURL)
 	assert.Equal(t, deeplProURL, m.proURL)
-	assert.Same(t, http.DefaultClient, m.client)
+	assert.Same(t, http.DefaultClient, m.deeplClient)
+	// LibreTranslate の client を渡さなければ、DeepL と同じものを使う
+	assert.Same(t, http.DefaultClient, m.libreClient)
 }
 
-// Configured reads the current settings: true only when a key is set, and
-// ErrSettingsUnavailable when the settings cannot be read (#3847).
-func TestMetaDeepL_Configured(t *testing.T) {
-	key, settingsErr := "", error(nil)
-	m := NewMetaDeepL(func() (string, bool, error) { return key, false, settingsErr }, nil)
+// Configured reads the current settings: true only when the selected engine
+// is set up, and ErrSettingsUnavailable when the settings cannot be read (#3847).
+func TestMetaTranslator_Configured(t *testing.T) {
+	s, settingsErr := Settings{}, error(nil)
+	m := NewMetaTranslator(func() (Settings, error) { return s, settingsErr }, nil, nil)
 
 	ok, err := m.Configured()
 	require.NoError(t, err)
 	assert.False(t, ok)
 
-	key = "free-key"
+	s.DeepLAuthKey = "free-key"
+	ok, err = m.Configured()
+	require.NoError(t, err)
+	assert.True(t, ok)
+
+	// LibreTranslate を選ぶと、DeepL の鍵があっても接続先が無ければ使えない
+	s.Engine = EngineLibreTranslate
+	ok, err = m.Configured()
+	require.NoError(t, err)
+	assert.False(t, ok)
+	s.LibreTranslateEndpoint = "http://lt.internal:5000"
 	ok, err = m.Configured()
 	require.NoError(t, err)
 	assert.True(t, ok)
@@ -219,4 +235,45 @@ func TestMetaDeepL_Configured(t *testing.T) {
 	require.ErrorIs(t, err, ErrSettingsUnavailable)
 	assert.Contains(t, err.Error(), "db down")
 	assert.False(t, ok)
+}
+
+// CherryPick の translatorType のうち LibreTranslate 以外 (と null) は DeepL を使う。
+// 本家や CherryPick から移した DB で、今の挙動を変えない。LibreTranslate は大文字・
+// 小文字を区別しない (今の CherryPick は小文字、古い CherryPick は "Libretranslate")
+func TestSettings_LibreTranslateIgnoresCase(t *testing.T) {
+	for _, engine := range []string{"", "deepl", "ctav3", "google_no_api", "web", "libre translate", "libretranslate "} {
+		s := Settings{Engine: engine, DeepLAuthKey: "k", LibreTranslateEndpoint: "http://lt"}
+		assert.False(t, s.UsesLibreTranslate(), engine)
+	}
+	for _, engine := range []string{"libretranslate", "Libretranslate", "LibreTranslate", "LIBRETRANSLATE"} {
+		assert.True(t, Settings{Engine: engine}.UsesLibreTranslate(), engine)
+	}
+}
+
+func TestMetaTranslator_SwitchesEnginePerCall(t *testing.T) {
+	free, _, deeplCalls := fakeDeepLServers(t)
+	var libreCalls []string
+	lt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		libreCalls = append(libreCalls, r.URL.Path+" "+body["target"].(string))
+		_, _ = w.Write([]byte(`{"translatedText":"Hallo","detectedLanguage":{"confidence":90,"language":"EN"}}`))
+	}))
+	t.Cleanup(lt.Close)
+
+	s := Settings{DeepLAuthKey: "free-key"}
+	m := NewMetaTranslator(func() (Settings, error) { return s, nil }, free.Client(), lt.Client())
+	m.freeURL = free.URL
+
+	res, err := m.Translate(context.Background(), "text", "de")
+	require.NoError(t, err)
+	assert.Equal(t, "Hello", res.Text)
+
+	s.Engine, s.LibreTranslateEndpoint = EngineLibreTranslate, lt.URL+"/"
+	res, err = m.Translate(context.Background(), "text", "de-DE")
+	require.NoError(t, err)
+	assert.Equal(t, &TranslateResult{SourceLang: "en", Text: "Hallo"}, res)
+
+	assert.Len(t, *deeplCalls, 1)
+	assert.Equal(t, []string{"/translate de"}, libreCalls)
 }

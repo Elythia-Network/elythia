@@ -236,6 +236,7 @@ var secretDestinationCases = []struct {
 	{"truemailAuthKey", "truemailInstance", "https://truemail.example", "https://truemail.example.attacker.example", []any{"https://TRUEMAIL.example/", " https://truemail.example "}},
 	{"sensitiveMediaDetectionApiKey", "sensitiveMediaDetectionApiUrl", "https://detect.example/api", "https://detect.example/api2", []any{"https://detect.example/api/", "HTTPS://detect.example/api"}},
 	{"mcaptchaSecretKey", "mcaptchaInstanceUrl", "https://mcaptcha.example", "http://mcaptcha.example", []any{"https://mcaptcha.example/"}},
+	{"libreTranslateApiKey", "libreTranslateEndPoint", "https://lt.example", "https://lt.example.attacker.example", []any{"https://lt.example/", " https://LT.example "}},
 }
 
 func newDestinationHandler(t *testing.T, secret, dest string, stored any) (*apiadmin.Handler, *testutil.MockMetaRepository) {

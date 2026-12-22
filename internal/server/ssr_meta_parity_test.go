@@ -213,3 +213,29 @@ func TestSSRMetaAdsEmptyWithoutRepoOrOnError(t *testing.T) {
 		})
 	}
 }
+
+// translatorAvailable は、SSR と /api/meta のどちらも、選んだエンジンの設定がそろって
+// いるかで決める (#4505)。LibreTranslate を選ぶと DeepL の鍵があっても URL が要り、
+// それ以外 (null・deepl・CherryPick の ctav3 など) は DeepL の鍵で決まる。
+func TestMetaTranslatorAvailableFollowsTheSelectedEngine(t *testing.T) {
+	cfg := &config.Config{Version: config.MisskeyVersion, URL: "https://example.test"}
+	str := func(s string) *string { return &s }
+	for _, tc := range []struct {
+		name string
+		meta model.Meta
+		want bool
+	}{
+		{"nothing", model.Meta{}, false},
+		{"deepl key", model.Meta{DeeplAuthKey: str("k")}, true},
+		{"cherrypick ctav3 with a deepl key", model.Meta{TranslatorType: str("ctav3"), DeeplAuthKey: str("k")}, true},
+		{"libretranslate without url", model.Meta{TranslatorType: str("Libretranslate"), DeeplAuthKey: str("k")}, false},
+		{"libretranslate with url", model.Meta{TranslatorType: str("Libretranslate"), LibreTranslateEndPoint: str("http://lt.internal")}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := tc.meta
+			m.ID = "x"
+			require.Equal(t, tc.want, buildSSRMetaKeys(t, cfg, &m)["translatorAvailable"], "SSR")
+			require.Equal(t, tc.want, buildAPIMetaKeys(t, cfg, &m)["translatorAvailable"], "/api/meta")
+		})
+	}
+}

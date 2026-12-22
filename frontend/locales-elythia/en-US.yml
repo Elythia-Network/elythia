@@ -1299,3 +1299,12 @@ _federationErrors:
     server_error: "Remote server error (5xx)"
     timeout: "Timed out"
     connection_failed: "Could not connect (DNS, TCP or TLS)"
+_translator:
+  title: "Translation engine"
+  engine: "Engine"
+  engineDescription: "The service used to translate notes. When DeepL is chosen, the DeepL settings below are used."
+  libreTranslate: "LibreTranslate"
+  endpoint: "LibreTranslate URL"
+  endpointDescription: "The URL of your LibreTranslate server (e.g. http://127.0.0.1:5000). Requests go to this URL with /translate appended. To use an address on an internal network, list its range in libreTranslate.allowedPrivateNetworks of the config file."
+  apiKey: "API key"
+  apiKeyDescription: "Only when your LibreTranslate server requires an API key. Enter it again when you change the URL."

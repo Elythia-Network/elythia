@@ -1,5 +1,5 @@
-// Package translate provides note translation via external APIs.
-// Currently supports DeepL (Free and Pro).
+// Package translate provides note translation via external APIs: DeepL
+// (Free and Pro) and LibreTranslate (#4505).
 package translate
 
 import (
@@ -53,63 +53,102 @@ func NewDeepL(authKey string, isPro bool, client *http.Client) *DeepLClient {
 	return &DeepLClient{authKey: authKey, apiURL: apiURL, client: client}
 }
 
-// Translator translates note text. *DeepLClient and *MetaDeepL implement it.
+// Translator translates note text. *DeepLClient, *LibreTranslateClient and
+// *MetaTranslator implement it.
 type Translator interface {
 	Translate(ctx context.Context, text, targetLang string) (*TranslateResult, error)
 }
 
-// DeepLSettings returns the DeepL auth key and whether it is a Pro key. An
-// empty key means translation is not configured.
-type DeepLSettings func() (authKey string, isPro bool, err error)
+// EngineLibreTranslate is the meta.translatorType that selects LibreTranslate
+// (#4505), compared ignoring case. CherryPick と同じく小文字で保存し、大文字・小文字を
+// 区別せずに比べる (古い CherryPick は "Libretranslate" と書いていた)。
+const EngineLibreTranslate = "libretranslate"
 
-// MetaDeepL is a DeepL translator that reads its key and plan on every call,
-// so changes in the admin settings apply without rebuilding the server (#3663).
+// Settings are the translator settings in meta.
+type Settings struct {
+	// Engine is meta.translatorType. Only EngineLibreTranslate (in any case)
+	// selects LibreTranslate; anything else (null, "deepl", the other engines
+	// of CherryPick) uses DeepL as before.
+	Engine                 string
+	DeepLAuthKey           string
+	DeepLIsPro             bool
+	LibreTranslateEndpoint string
+	LibreTranslateAPIKey   string
+}
+
+// UsesLibreTranslate reports whether LibreTranslate is the selected engine.
+func (s Settings) UsesLibreTranslate() bool {
+	return strings.EqualFold(s.Engine, EngineLibreTranslate)
+}
+
+// Available reports whether the selected engine is set up: a DeepL key, or a
+// LibreTranslate endpoint (its API key is optional).
+func (s Settings) Available() bool {
+	if s.UsesLibreTranslate() {
+		return s.LibreTranslateEndpoint != ""
+	}
+	return s.DeepLAuthKey != ""
+}
+
+// SettingsFunc returns the current translator settings.
+type SettingsFunc func() (Settings, error)
+
+// MetaTranslator is a translator that reads its settings on every call, so
+// changes in the admin settings apply without rebuilding the server (#3663).
 //
-// 起動時の値で DeepLClient を作ると、キーを入れても外しても Pro を切り替えても、
+// 起動時の値で翻訳器を作ると、キーを入れても外しても Pro やエンジンを切り替えても、
 // プロセスか世代を作り直すまで変わらなかった。本家は `meta` を
 // `metaUpdated` で差し替え、翻訳のたびにそこから読む。ここでは settings に
 // meta のキャッシュ (metaUpdated で捨てられる) を読む関数を渡す。
-type MetaDeepL struct {
-	settings DeepLSettings
-	client   *http.Client
-	freeURL  string
-	proURL   string
+type MetaTranslator struct {
+	settings    SettingsFunc
+	deeplClient *http.Client
+	libreClient *http.Client
+	freeURL     string
+	proURL      string
 }
 
-// NewMetaDeepL creates a translator that resolves the DeepL settings per call.
-// client は NewDeepL と同じく、本番では SSRF-safe な outbound client を渡す。
-func NewMetaDeepL(settings DeepLSettings, client *http.Client) *MetaDeepL {
-	if client == nil {
-		client = http.DefaultClient
+// NewMetaTranslator creates a translator that resolves the settings per call.
+// deeplClient と libreClient は、本番では SSRF-safe な outbound client を渡す。
+// libreClient は、設定で許した内部の宛先へだけ直接つなぐ経路を重ねたもの (#4505)。
+func NewMetaTranslator(settings SettingsFunc, deeplClient, libreClient *http.Client) *MetaTranslator {
+	if deeplClient == nil {
+		deeplClient = http.DefaultClient
 	}
-	return &MetaDeepL{settings: settings, client: client, freeURL: deeplFreeURL, proURL: deeplProURL}
+	if libreClient == nil {
+		libreClient = deeplClient
+	}
+	return &MetaTranslator{settings: settings, deeplClient: deeplClient, libreClient: libreClient, freeURL: deeplFreeURL, proURL: deeplProURL}
 }
 
-// Configured reports whether an auth key is currently set. err is
+// Configured reports whether the selected engine is currently set up. err is
 // ErrSettingsUnavailable when the settings could not be read.
-func (m *MetaDeepL) Configured() (bool, error) {
-	key, _, err := m.settings()
+func (m *MetaTranslator) Configured() (bool, error) {
+	s, err := m.settings()
 	if err != nil {
 		return false, fmt.Errorf("%w: %v", ErrSettingsUnavailable, err)
 	}
-	return key != "", nil
+	return s.Available(), nil
 }
 
-// Translate reads the current settings and translates text. It returns
-// ErrNotConfigured when no auth key is set.
-func (m *MetaDeepL) Translate(ctx context.Context, text, targetLang string) (*TranslateResult, error) {
-	key, isPro, err := m.settings()
+// Translate reads the current settings and translates text with the selected
+// engine. It returns ErrNotConfigured when that engine is not set up.
+func (m *MetaTranslator) Translate(ctx context.Context, text, targetLang string) (*TranslateResult, error) {
+	s, err := m.settings()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrSettingsUnavailable, err)
 	}
-	if key == "" {
+	if !s.Available() {
 		return nil, ErrNotConfigured
 	}
+	if s.UsesLibreTranslate() {
+		return NewLibreTranslate(s.LibreTranslateEndpoint, s.LibreTranslateAPIKey, m.libreClient).Translate(ctx, text, targetLang)
+	}
 	apiURL := m.freeURL
-	if isPro {
+	if s.DeepLIsPro {
 		apiURL = m.proURL
 	}
-	return NewDeepLWithClient(key, apiURL, m.client).Translate(ctx, text, targetLang)
+	return NewDeepLWithClient(s.DeepLAuthKey, apiURL, m.deeplClient).Translate(ctx, text, targetLang)
 }
 
 // NewDeepLWithClient allows injecting a custom http.Client (for tests).

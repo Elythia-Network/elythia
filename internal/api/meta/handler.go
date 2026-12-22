@@ -10,6 +10,7 @@ import (
 	"github.com/elythia-network/elythia/internal/config"
 	"github.com/elythia-network/elythia/internal/core/role"
 	"github.com/elythia-network/elythia/internal/core/signup"
+	"github.com/elythia-network/elythia/internal/core/translate"
 	"github.com/elythia-network/elythia/internal/misc/json5"
 	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/labstack/echo/v5"
@@ -269,7 +270,7 @@ func (h *Handler) buildMeta(detail bool) (map[string]any, error) {
 		// mascotImageUrl: meta 値があればそれを返す。空または nil なら従来の
 		// /assets/ai.png にフォールバック (フロントエンドが no-image にならないため)。
 		"mascotImageUrl":            mascotURL(m.MascotImageURL),
-		"translatorAvailable":       m.DeeplAuthKey != nil && *m.DeeplAuthKey != "",
+		"translatorAvailable":       translate.MetaSettings(m).Available(),
 		"enableEmail":               m.EnableEmail,
 		"enableUrlPreview":          m.URLPreviewEnabled,
 		"ads":                       ActiveAds(h.adRepo, time.Now()),

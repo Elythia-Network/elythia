@@ -229,6 +229,12 @@ func (m *MockMetaRepository) Update(fields map[string]any) error {
 			setNullableStr(&m.Meta.RepositoryURL, v)
 		case "deeplAuthKey":
 			setNullableStr(&m.Meta.DeeplAuthKey, v)
+		case "translatorType":
+			setNullableStr(&m.Meta.TranslatorType, v)
+		case "libreTranslateEndPoint":
+			setNullableStr(&m.Meta.LibreTranslateEndPoint, v)
+		case "libreTranslateApiKey":
+			setNullableStr(&m.Meta.LibreTranslateAPIKey, v)
 		case "googleAnalyticsMeasurementId":
 			setNullableStr(&m.Meta.GoogleAnalyticsMeasurementID, v)
 		case "verifymailAuthKey":

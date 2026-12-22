@@ -135,6 +135,16 @@ export type ElythiaRequestExtensions = {
 		bannedEmailMxHosts?: string[] | null;
 		/** Drops notes delivered to the inbox that are not related to this server (#4433). */
 		rejectUnrelatedNotes?: boolean;
+		/**
+		 * The translation engine (#4505): `deepl` or `libretranslate` in any
+		 * case, stored in lower case as in CherryPick. Null or an empty string
+		 * uses DeepL.
+		 */
+		translatorType?: string | null;
+		/** The base URL of the LibreTranslate server; null or an empty string clears it. */
+		libreTranslateEndPoint?: string | null;
+		/** The API key of the LibreTranslate server; null or an empty string clears it. */
+		libreTranslateApiKey?: string | null;
 	};
 	'antennas/update': {
 		/**
@@ -248,6 +258,13 @@ export type ResponseOverrides = {
 		 * Elythia.
 		 */
 		rejectUnrelatedNotes?: boolean;
+		/**
+		 * The translation engine, the LibreTranslate URL and its API key (masked)
+		 * (#4505). Missing on upstream backends and on older Elythia.
+		 */
+		translatorType?: string | null;
+		libreTranslateEndPoint?: string | null;
+		libreTranslateApiKey?: string | null;
 	};
 	/**
 	 * Elythia adds the plugin that manages the account (#3468). Missing on
