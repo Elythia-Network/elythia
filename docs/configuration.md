@@ -212,7 +212,27 @@ Elythiaの接続は、既定でPostgreSQLのJITを切って動く(#4327)。
 | `allowedPrivateNetworks` | []string | - | プライベート IP / loopback / metadata service へのアウトバウンド接続を許可する CIDR allowlist。AP fetch / URL preview / mediaproxy / `RemoteStatsFetcher` (#943) で共通に効く。`proxy` (`proxies`) 設定時も同じ判定を proxy へ渡す前の宛先検査に使うので、ここに入れた範囲は proxy 経由でも許可される (proxy 自体への接続はこの設定と無関係に常に許可)。開発時の self-loop 用途 (`127.0.0.0/8` 等)、本番では空のまま運用する |
 | `outgoingAddress` | string | - | 外向き HTTP の送信元 IP として bind するアドレス。複数 NIC 環境で federation 配信の source IP を固定する用途 (#496)。不正値は警告のみで kernel auto-pick に fallback |
 | `trustProxy` | []string / string / `false` | private + loopback (下記) | `X-Forwarded-For` を信頼する前段 proxy。詳細は下記 |
-| `outgoingAddressFamily` | string | `dual` | DNS 解決後の IP family 制限。`"ipv4"` / `"ipv6"` 指定で該当 family のみで dial、`"dual"` または空で両方 (#496)。`http` / `https` の proxy を通す https の宛先にも効く (CONNECT の宛先を絞った後の IP にする、#4509)。http:// の宛先と `socks5` の proxy では、proxy が family を決めるので効かない |
+| `outgoingAddressFamily` | string | `dual` | DNS 解決後の IP family 制限。`"ipv4"` / `"ipv6"` 指定で該当 family のみで dial、`"dual"` または空で両方 (#496)。`http` / `https` の proxy を通す https の宛先にも効く (CONNECT の宛先を絞った後の IP にする、#4509)。http:// の宛先と `socks5` の proxy では、proxy が family を決めるので効かない。連合先のサーバーごとの設定 (下記) があれば、そちらが優先する |
+
+#### 連合先のサーバーごとの経路とIPv4/IPv6 (#4510)
+
+**Elythia独自。** 連合先のサーバー(`instance`の行)ごとに、外向きの接続の経路とaddress familyを持てる。設定はDBの`instance."outboundRoute"`と`instance."outboundAddressFamily"`にある。管理画面とAPIから変えられるようにするのは#4511で、それまではDBの列を直接書き換える(書き換えたら、前の読み込みから1分を過ぎた後の最初の接続で、裏で読み直す)。既定はどちらも`default`で、上の表の設定どおりに動く。
+
+| 列 | 値 | 意味 |
+|---|---|---|
+| `outboundRoute` | `default` | サーバー全体の設定(`proxy` / `proxies` / `workersRelay` / `proxyBypassHosts`)どおり |
+| | `direct` | プロキシも中継Workerも使わず、直接つなぐ(`proxyBypassHosts`に書いたのと同じ)。宛先の検査(`allowedPrivateNetworks`を含む)は直接の接続と同じく行う |
+| | `proxy` | 中継Workerを使わず、プロキシだけを使う(プロキシが止まっていても中継へ回さない) |
+| | `relay` | 中継Workerを、用途を問わず(`preferFor`に無い用途でも)プロキシより先に使う。中継が受け付けない要求(`purposes`に無い用途、http、GETとPOST以外など)は今どおりプロキシで送る。中継を設定していないサーバーでは`default`と同じ |
+| `outboundAddressFamily` | `default` | `outgoingAddressFamily`どおり |
+| | `ipv4` / `ipv6` | そのfamilyのアドレスだけにつなぐ(無ければエラー)。`outgoingAddressFamily`より優先する |
+| | `prefer-ipv4` / `prefer-ipv6` | そのfamilyのアドレスを先に試し、残りを後に試す(`outgoingAddressFamily`で絞らない) |
+
+- 判定はホスト名(小文字、IDNはpunycode、末尾のドットは外す)で行う。`instance.host`がportを含むとき(`host:port`)は、portを外した名前で引く。portだけが違う行が複数あれば、portの無い行の設定を使う(どれもportを含むなら、`host`の文字列の小さい行)。ActivityPub以外の通信(メディアプロキシ、URLプレビューなど)も、同じホストへなら同じ設定に従う
+- address familyは、直接つなぐときと、`http` / `https`のプロキシを通すhttpsの宛先(CONNECTの宛先をIPにする、#4509)に効く。**中継Workerを通すときは効かない**(Workerから先のfamilyはCloudflareが決める)。http://の宛先をプロキシへ渡す形と`socks5`のプロキシでも効かない(プロキシが名前を引く)
+- `proxy` / `relay`は、プロキシの無いサーバーでは`default`と同じ(直接つなぐ)
+- 設定はプロセスの中に持ち、接続のたびにDBを引かない。管理画面とAPIから変えたとき(#4511)は、変えたプロセスがその場で読み直し、他のプロセス(workerなど)は通知を受けて裏で読み直す。通知を取りこぼしても、前の読み込みから1分を過ぎた後の最初の接続で、裏で読み直す(その接続自身は前の設定で出る)。DBが読めない間は前の設定のまま動き、10秒おきに読み直しを試す
+- 設定で経路を変えた要求は、ログに`safehttp: route chosen by the host's setting`(debug)が出る。経路ごとの数(管理画面)は経路の名前で数えるので、設定で選んだかは数には出ない
 
 #### 前段 proxy の信頼 (`trustProxy`)
 

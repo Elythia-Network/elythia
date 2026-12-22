@@ -47,9 +47,9 @@
 
 `__chart__*` / `__chart_day__*` 24 テーブルは独自ではない (upstream では `models/` ではなく `core/chart/charts/entities/` で定義されるため、`models/` だけを見ると誤検出する)。
 
-### 2-2. 独自カラム (48 = 実使用 45 + 未使用の残存 3)
+### 2-2. 独自カラム (50 = 実使用 47 + 未使用の残存 3)
 
-うち **Elythia が実際に読み書きするのは 45 件** (cherrypick 由来 3 + Elythia 独自 42)。残り 3 件は fresh な Elythia DB に列だけ残る未使用列で、#2243 で依存を外した。`user_profile` の `followApprovalLocalSeconds` / `followApprovalRemoteSeconds` (#3466 で本家 PR 17998 から先に取り込んだ列) と `announcement` の `autoArchiveAt` (#3809) は、本家 2026.10.1 に同じ列が入ったので独自ではなくなった。`following` の `requestId` (#4277) も、本家 2026.11.1 の列なので独自に数えない。
+うち **Elythia が実際に読み書きするのは 47 件** (cherrypick 由来 3 + Elythia 独自 44)。残り 3 件は fresh な Elythia DB に列だけ残る未使用列で、#2243 で依存を外した。`user_profile` の `followApprovalLocalSeconds` / `followApprovalRemoteSeconds` (#3466 で本家 PR 17998 から先に取り込んだ列) と `announcement` の `autoArchiveAt` (#3809) は、本家 2026.10.1 に同じ列が入ったので独自ではなくなった。`following` の `requestId` (#4277) も、本家 2026.11.1 の列なので独自に数えない。
 
 | テーブル | カラム | 由来 | 理由 |
 |---|---|---|---|
@@ -67,6 +67,8 @@
 | `user` | `accountCreatedAt` | Elythia 独自 | リモートの人がアカウントを作った日時 (#3465)。`createdAt` は id から出るので、リモートの人では「このサーバーが初めて知った日時」にしかならない。actor の `published` か、Misskey 系なら相手の `/api/users/show` の `createdAt` から埋める ([連合の差分](federation.md#3-7-リモートのアカウントの作成日時-elythia-独自))。ローカルの人と、どちらからも取れなかった人は NULL。**TS はこの列を認識しない**ので、TS へ戻すと読まれないだけで害は無い |
 | `user` | `federationStatus` / `federationEnabledAt` / `firstExternalReferenceAt` / `firstExternalReferenceReason` / `firstExternalReferenceHost` | Elythia 独自 | アカウント単位の連合状態 (`pending` / `off` / `on`) と、ON にした時刻・最初の外部参照の時刻・理由・相手 host を記録する。外部参照の記録は最初の一度だけで、OFF への切り替え可否にも使う。既存のローカルアカウントは migration で `on`・外部参照済みにする。`firstExternalReferenceHost` は nullable な観測メタデータで、アカウントの `host` や行の関連付けには使わない |
 | `user` | `managedByPlugin` | Elythia 独自 | プラグインが管理するアカウント (#3468) のプラグイン名。NULL は普通のアカウント。埋まっているアカウントには本体がどの経路からもログインさせず、ネイティブトークンをプロセス内の呼び出しでだけ受け付ける ([security.md](security.md) §6)。**TS はこの列を認識しない**ため、TS へ戻すと普通のアカウントとして扱われ、トークンも外から使えるようになる (パスワードは持たないので、パスワードではログインできないまま) |
+| `instance` | `outboundRoute` | Elythia 独自 | 連合先のサーバーへの外向きの経路 (`default` / `direct` / `proxy` / `relay`、#4510)。既定は `default` で、サーバー全体の設定どおり。TS は列を読まないので、TS へ戻すとどのサーバーへも全体の設定どおりの経路になる |
+| `instance` | `outboundAddressFamily` | Elythia 独自 | 連合先のサーバーへつなぐときの IPv4 / IPv6 (`default` / `ipv4` / `ipv6` / `prefer-ipv4` / `prefer-ipv6`、#4510)。既定は `default` で、`outgoingAddressFamily` どおり。TS へ戻すと全体の設定 (TS には family の設定が無い) に戻る |
 | `user` | `noSpeakAsCat` | Elythia 独自 | 猫 (`isCat`) でも投稿の文章を「にゃ」化しない設定 (#4499)。既定は false で、今までどおり「にゃ」化する。API では `speakAsCat` (逆の意味) として読み書きし、ActivityPub では Firefish / Sharkey と同じ `firefish:speakAsCat` で連合する。TS は列を読まないので、TS へ戻すと猫の人はすべて「にゃ」化される |
 | `user_profile` | `followApprovalAction` | Elythia 独自 | 作られてから `followApprovalLocalSeconds` / `followApprovalRemoteSeconds` (本家と同じ列) に満たないアカウントからのフォローの止め方 (#3466)。`request` (既定、本家と同じ) / `silentRequest` / `silentFollow`。`NOT NULL DEFAULT 'request'` なので、TS から移ってきた行も本家と同じ動きになる。TS はこの列を読まない |
 | `drive_file` | `objectStorageMigratedAt` | Elythia 独自 | ローカルに置いたファイルを、移す処理 (#4180) でオブジェクトストレージへ写した日時。初めからオブジェクトストレージへアップロードしたファイルは NULL のまま。戻す処理 (#4183) は、この列のある行だけを戻し、戻した行の列を NULL に戻す。値の無い列なので、足しても表を書き直さない。TS は未知の列を無視するが、写したファイルは `storedInternal=false` なので TS では `/files/` が 204 になる。戻す処理で戻せば TS でも読める ([migration-from-ts.md](../migration-from-ts.md#戻らなくなったもの)) |
