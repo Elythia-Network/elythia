@@ -147,6 +147,8 @@ var secretDestinations = []struct {
 	{"truemailAuthKey", []string{"truemailInstance"}},
 	{"sensitiveMediaDetectionApiKey", []string{"sensitiveMediaDetectionApiUrl"}},
 	{"mcaptchaSecretKey", []string{"mcaptchaInstanceUrl"}},
+	// LibreTranslate (#4505) は api_key を本文に入れて接続先へ送る
+	{"libreTranslateApiKey", []string{"libreTranslateEndPoint"}},
 }
 
 // keptSecretForNewDestination returns the secret field that update-meta would

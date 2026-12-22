@@ -9,7 +9,7 @@
 // 戻す (この spec は admin/update-meta を書くので meta の project で流れる)。
 
 import { expect, type Page, test } from '@playwright/test';
-import { type AdminRowContext, coversMeta, expectApiOk, expectField, fillField, type MetaRow, pickRadio, rangeToMax, runMetaRow, saveFolder, savePage, setSwitch, switchByLabel, switchIn } from '../../../../fixtures/admin_table';
+import { type AdminRowContext, coversMeta, expectApiOk, expectField, expectRadio, fillField, type MetaRow, pickRadio, rangeToMax, runMetaRow, saveFolder, savePage, setSwitch, switchByLabel, switchIn } from '../../../../fixtures/admin_table';
 import { randomUsername, signupUser } from '../../../../fixtures/auth';
 import { pageBody } from '../../../../fixtures/ui_timeline';
 import { coversRoutes } from '../../../../fixtures/ui_route';
@@ -344,6 +344,24 @@ const ROWS: MetaRow[] = [
     expected: ({ data }: AdminRowContext) => [true, (data as Record<string, boolean>).deeplIsPro],
     shows: async ({ page, data }) => { await expect(await switchByLabel(page, 'Pro account')).toHaveAttribute('data-checked', String((data as Record<string, boolean>).deeplIsPro)); },
     // 鍵があると翻訳を使えると利用者に知らせる。Pro かどうかは DeepL の API の宛先だけを変える
+    effect: async ({ request }) => { expect((await expectApiOk(request, 'meta', { detail: true })).translatorAvailable, '/api/meta の translatorAvailable').toBe(true); },
+  },
+  {
+    // 翻訳のエンジンに LibreTranslate を選ぶ (Elythia 独自、#4505)。APIキーは伏せ字で返るので、設定済みかで見る
+    name: 'translator (LibreTranslate, URL, API key)', keys: ['translatorType', 'libreTranslateEndPoint', 'libreTranslateApiKey'], route: '/admin/external-services',
+    set: async ({ page }) => {
+      await pickRadio(page, 'Engine', 'LibreTranslate');
+      await fillField(page, 'LibreTranslate URL', 'http://127.0.0.1:5000');
+      await fillField(page, 'API key', 'pw-libretranslate-key');
+      await saveFolder(page, 'Translation engine');
+    },
+    read: (meta) => [meta.translatorType, meta.libreTranslateEndPoint, meta.hasLibreTranslateApiKey],
+    expected: ['libretranslate', 'http://127.0.0.1:5000', true],
+    shows: async ({ page }) => {
+      await expectRadio(page, 'Engine', 'LibreTranslate');
+      await expectField(page, 'LibreTranslate URL', 'http://127.0.0.1:5000');
+    },
+    // DeepL の鍵が無くても (行の後に戻している)、LibreTranslate の URL があれば翻訳を使えると利用者に知らせる
     effect: async ({ request }) => { expect((await expectApiOk(request, 'meta', { detail: true })).translatorAvailable, '/api/meta の translatorAvailable').toBe(true); },
   },
   // --- /admin/relays

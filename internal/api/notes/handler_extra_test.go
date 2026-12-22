@@ -1451,7 +1451,7 @@ func TestTranslate_NELOnlyText_IsTranslated(t *testing.T) {
 	assert.Equal(t, "\u0085", *sent)
 }
 
-// notConfiguredTranslator answers like a MetaDeepL whose meta has no key.
+// notConfiguredTranslator answers like a MetaTranslator whose meta has no key.
 type notConfiguredTranslator struct{ calls int }
 
 func (n *notConfiguredTranslator) Translate(context.Context, string, string) (*translate.TranslateResult, error) {

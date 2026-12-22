@@ -22,6 +22,7 @@ import (
 	"github.com/elythia-network/elythia/internal/core/role"
 	"github.com/elythia-network/elythia/internal/core/signup"
 	"github.com/elythia-network/elythia/internal/core/signupapplication"
+	"github.com/elythia-network/elythia/internal/core/translate"
 	"github.com/elythia-network/elythia/internal/core/webpush"
 	"github.com/elythia-network/elythia/internal/misc/jsstr"
 	"github.com/elythia-network/elythia/internal/model"
@@ -171,10 +172,15 @@ func (h *Handler) AdminMeta(c *echo.Context) error {
 		"serverErrorImageUrl": m.ServerErrorImageURL, "notFoundImageUrl": m.NotFoundImageURL,
 		"infoImageUrl": m.InfoImageURL, "mascotImageUrl": m.MascotImageURL,
 		// Misc
-		"translatorAvailable": m.DeeplAuthKey != nil,
+		"translatorAvailable": adminTranslatorAvailable(m),
 		"notesPerOneAd":       m.NotesPerOneAd,
 		"clientOptions":       metaJSONValue(m.ClientOptions, map[string]any{}),
 		"deeplAuthKey":        m.DeeplAuthKey, "deeplIsPro": m.DeeplIsPro,
+		// 翻訳のエンジンと LibreTranslate (#4505、CherryPick と同じ名前)。APIキーは
+		// 伏せ字にする (metasecret)
+		"translatorType":               m.TranslatorType,
+		"libreTranslateEndPoint":       m.LibreTranslateEndPoint,
+		"libreTranslateApiKey":         m.LibreTranslateAPIKey,
 		"googleAnalyticsMeasurementId": m.GoogleAnalyticsMeasurementID,
 		"manifestJsonOverride":         m.ManifestJSONOverride,
 		"bannedEmailDomains":           m.BannedEmailDomains,
@@ -254,6 +260,9 @@ func (h *Handler) UpdateMeta(c *echo.Context) error {
 	// drastic な network 遮断や匿名 view 不可化を引き起こすので、こちらは
 	// silent corruption 防止としても重要。
 	if err := validateUpdateMetaEnums(fields); err != nil {
+		return c.JSON(http.StatusBadRequest, apierr.Error("INVALID_PARAM", err.Error(), "3d81ceae-475f-4600-b2a8-2bc116157532"))
+	}
+	if err := normalizeTranslatorSettings(fields); err != nil {
 		return c.JSON(http.StatusBadRequest, apierr.Error("INVALID_PARAM", err.Error(), "3d81ceae-475f-4600-b2a8-2bc116157532"))
 	}
 	if err := validateUpdateMetaNumericMinimums(fields); err != nil {
@@ -877,7 +886,7 @@ func normalizeUpdateMetaFields(fields map[string]any) {
 		}
 	}
 	// 空文字→null の string columns (deeplAuthKey 等)。
-	for _, key := range []string{"deeplAuthKey", "verifymailAuthKey", "truemailInstance", "truemailAuthKey", "googleAnalyticsMeasurementId"} {
+	for _, key := range []string{"deeplAuthKey", "libreTranslateApiKey", "verifymailAuthKey", "truemailInstance", "truemailAuthKey", "googleAnalyticsMeasurementId"} {
 		if v, ok := fields[key]; ok {
 			if s, ok := v.(string); ok && s == "" {
 				fields[key] = nil
@@ -1214,4 +1223,15 @@ func isSoftwareSuspensionList(v any) bool {
 		}
 	}
 	return true
+}
+
+// adminTranslatorAvailable is admin/meta's translatorAvailable. DeepL は本家と
+// 同じく鍵が null でないか (空文字も「ある」とみなす)、LibreTranslate (#4505) は
+// 接続先があるかで決める。
+func adminTranslatorAvailable(m *model.Meta) bool {
+	s := translate.MetaSettings(m)
+	if s.UsesLibreTranslate() {
+		return s.Available()
+	}
+	return m.DeeplAuthKey != nil
 }

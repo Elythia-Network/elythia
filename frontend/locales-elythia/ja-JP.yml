@@ -1292,3 +1292,12 @@ _federationErrors:
     server_error: "相手のサーバーのエラー(5xx)"
     timeout: "時間切れ"
     connection_failed: "接続できない(DNS・TCP・TLS)"
+_translator:
+  title: "翻訳のエンジン"
+  engine: "使うエンジン"
+  engineDescription: "投稿の翻訳に使うサービスです。DeepLを選んだときは下のDeepLの設定を使います。"
+  libreTranslate: "LibreTranslate"
+  endpoint: "LibreTranslateのURL"
+  endpointDescription: "自分で立てたLibreTranslateのURLです(例: http://127.0.0.1:5000)。このURLに /translate を付けて送ります。内部のネットワークのアドレスに送るには、設定ファイルの libreTranslate.allowedPrivateNetworks にその範囲を書きます。"
+  apiKey: "APIキー"
+  apiKeyDescription: "LibreTranslateがAPIキーを求めるときだけ入れます。URLを変えるときは、APIキーも入れ直します。"

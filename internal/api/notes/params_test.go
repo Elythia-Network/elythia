@@ -173,7 +173,7 @@ func TestTranslate_EmptyTargetLangAfterTheConfiguredCheck(t *testing.T) {
 	viewer := &model.User{ID: "viewer"}
 	nid := f.seed(&model.User{ID: "author"}, time.Hour)
 	body := `{"noteId":"` + nid + `","targetLang":""}`
-	// MetaDeepL は本物の DeepL の URL へ送るので、送ったら落ちる transport で試す。
+	// MetaTranslator は本物の DeepL の URL へ送るので、送ったら落ちる transport で試す。
 	// 判定を外す変異でも、外へは出ない。
 	called := false
 	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
@@ -182,7 +182,9 @@ func TestTranslate_EmptyTargetLangAfterTheConfiguredCheck(t *testing.T) {
 	})}
 
 	key, settingsErr := "", error(nil)
-	f.h.SetTranslator(translate.NewMetaDeepL(func() (string, bool, error) { return key, false, settingsErr }, client))
+	f.h.SetTranslator(translate.NewMetaTranslator(func() (translate.Settings, error) {
+		return translate.Settings{DeepLAuthKey: key}, settingsErr
+	}, client, client))
 
 	code, _ := translateBody(t, postExtra(f.h.Translate, body, viewer))
 	assert.Equal(t, "UNAVAILABLE", code)

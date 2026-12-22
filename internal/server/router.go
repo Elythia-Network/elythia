@@ -1861,16 +1861,35 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// 管理画面でキーを入れても外しても、プロセスか世代を作り直すまで変わら
 	// なかった。metaRepo はキャッシュだが、`internal:metaUpdated` で全プロセスの
 	// 分が捨てられる。
-	notesHandler.SetTranslator(coretranslate.NewMetaDeepL(func() (string, bool, error) {
+	// LibreTranslate (#4505) は、設定ファイルの libreTranslate.allowedPrivateNetworks の
+	// 範囲へだけ直接つなぐ。範囲の外はいつもの経路 (SSRF の守りとプロキシ)。範囲は
+	// 起動時に検査済みなので、ここで失敗したらいつもの経路だけにする。
+	// 範囲の中への直結は、外向きの要求の計数 (用途 other) に入らない。数えるのは
+	// インターネットへ出る要求で、内部のサービスへの通信は含めない (範囲の外は
+	// いつもの経路で数える)。
+	// **リダイレクトは追わない。** 追うと、公開の接続先が 307 で範囲の中の別の内部の
+	// 宛先へ向けられ、直結の経路で届いてしまう。本文 (api_key を含む) も付け直して送る
+	translateClient := s.outboundClient(safehttp.PurposeOther, 10*time.Second)
+	libreTransport := translateClient.Transport
+	if rt, err := safehttp.NewPrivateRoute(s.config.LibreTranslateAllowedPrivateNetworks, libreTransport); err != nil {
+		slog.Error("libreTranslate.allowedPrivateNetworks is not usable; the translator uses the usual route only", "err", err)
+	} else {
+		libreTransport = rt
+	}
+	libreClient := &http.Client{
+		Timeout:   translateClient.Timeout,
+		Transport: libreTransport,
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	notesHandler.SetTranslator(coretranslate.NewMetaTranslator(func() (coretranslate.Settings, error) {
 		m, err := metaRepo.Fetch()
 		if err != nil {
-			return "", false, err
+			return coretranslate.Settings{}, err
 		}
-		if m.DeeplAuthKey == nil {
-			return "", false, nil
-		}
-		return *m.DeeplAuthKey, m.DeeplIsPro, nil
-	}, s.outboundClient(safehttp.PurposeOther, 10*time.Second)))
+		return coretranslate.MetaSettings(m), nil
+	}, translateClient, libreClient))
 	// Notes extra endpoints (Phase 6)
 	notesHandler.SetFavoriteRepo(noteFavoriteRepo)
 	notesHandler.SetAchievementGranter(achievementService)

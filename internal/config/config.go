@@ -252,6 +252,7 @@ type Source struct {
 	ProxyBypassHosts          []string               `mapstructure:"proxyBypassHosts"`
 	WorkersRelay              WorkersRelaySource     `mapstructure:"workersRelay"`
 	AllowedPrivateNetworks    []string               `mapstructure:"allowedPrivateNetworks"`
+	LibreTranslate            LibreTranslateSource   `mapstructure:"libreTranslate"`
 	MaxFileSize               *int64                 `mapstructure:"maxFileSize"`
 	ClusterLimit              *int                   `mapstructure:"clusterLimit"`
 	ID                        string                 `mapstructure:"id"`
@@ -509,6 +510,10 @@ type Config struct {
 	// only when `proxies` names RelayRouteName.
 	WorkersRelay           WorkersRelayOptions
 	AllowedPrivateNetworks []string
+	// LibreTranslateAllowedPrivateNetworks are the CIDRs the translator reaches
+	// directly (libreTranslate.allowedPrivateNetworks, #4505). They do not
+	// widen AllowedPrivateNetworks.
+	LibreTranslateAllowedPrivateNetworks []string
 
 	MaxFileSize           int64
 	ClusterLimit          *int
@@ -945,6 +950,10 @@ func resolve(src *Source) (*Config, error) {
 	if err := validateProxyURL("proxySmtp", src.ProxySMTP, smtpProxySchemes); err != nil {
 		return nil, err
 	}
+	libreTranslateNetworks, err := resolveLibreTranslateNetworks(src.LibreTranslate)
+	if err != nil {
+		return nil, err
+	}
 	if err := validateJobConcurrency(src); err != nil {
 		return nil, err
 	}
@@ -1001,6 +1010,8 @@ func resolve(src *Source) (*Config, error) {
 		ProxySMTP:              src.ProxySMTP,
 		ProxyBypassHosts:       src.ProxyBypassHosts,
 		AllowedPrivateNetworks: src.AllowedPrivateNetworks,
+
+		LibreTranslateAllowedPrivateNetworks: libreTranslateNetworks,
 
 		MaxFileSize:           maxFileSize,
 		ClusterLimit:          src.ClusterLimit,

@@ -823,7 +823,7 @@ func (h *Handler) Translate(c *echo.Context) error {
 }
 
 // translatorConfigured is implemented by translators that read their settings
-// per call (translate.MetaDeepL), so the handler can answer UNAVAILABLE before
+// per call (translate.MetaTranslator), so the handler can answer UNAVAILABLE before
 // rejecting an empty targetLang, in upstream's order.
 type translatorConfigured interface {
 	Configured() (bool, error)

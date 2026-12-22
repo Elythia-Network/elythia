@@ -535,6 +535,14 @@ id: 'aidx'
 #  dailyLimit: 90000
 #  viaProxy: false
 
+# LibreTranslate on an internal network (Elythia only, #4505): when the
+# translation engine is LibreTranslate (control panel, external services) and
+# its URL resolves only into these CIDRs, translation requests go there
+# directly, without the proxy. Other outbound requests are not affected.
+#libreTranslate:
+#  allowedPrivateNetworks:
+#    - 127.0.0.1/32
+
 # Hosts that bypass `proxy` / `proxies` (exact hostname match). Pre-populated with the
 # common SaaS endpoints whose API keys the operator already trusts, so they
 # keep working even when the forward proxy denies CONNECT.

@@ -48,7 +48,7 @@ type metaRuntimeHarness struct {
 
 // metaRuntimeColumns are the meta columns the #3663 tests change. 元の値を
 // 戻さないと、同じパッケージの後続のテストが変えた値で起動する。
-var metaRuntimeColumns = []string{"name", "deeplAuthKey", "deeplIsPro", "enableReactionsBuffering", "enableIpLogging", "enableServerMachineStats"}
+var metaRuntimeColumns = []string{"name", "deeplAuthKey", "deeplIsPro", "enableReactionsBuffering", "enableIpLogging", "enableServerMachineStats", "translatorType", "libreTranslateEndPoint", "libreTranslateApiKey"}
 
 func newMetaRuntimeHarness(t *testing.T, beforeSetup ...func(*Server)) *metaRuntimeHarness {
 	t.Helper()
@@ -87,7 +87,7 @@ func newMetaRuntimeHarnessWith(t *testing.T, opts metaRuntimeOptions, beforeSetu
 	})
 	require.NoError(t, db.Model(&model.Meta{}).Where("1 = 1").Updates(map[string]any{
 		"name": "before", "deeplAuthKey": nil, "deeplIsPro": false, "enableReactionsBuffering": false,
-		"enableServerMachineStats": false,
+		"enableServerMachineStats": false, "translatorType": nil, "libreTranslateEndPoint": nil, "libreTranslateApiKey": nil,
 	}).Error)
 
 	mr := miniredis.RunT(t)
@@ -640,4 +640,65 @@ func TestMetaRuntime_HTMLAdsAreCachedAndFollowChanges(t *testing.T) {
 	require.NoError(t, h.rdb.Publish(context.Background(), "internal:adsUpdated", "{}").Err())
 	require.Eventually(t, func() bool { return strings.Contains(html(), prefix+"else") }, 10*time.Second, 10*time.Millisecond,
 		"an ad changed by another process must be in the HTML after internal:adsUpdated")
+}
+
+// LibreTranslate (#4505) へは、設定ファイルの libreTranslate.allowedPrivateNetworks の
+// 範囲にあるときだけ、内部のアドレスでも直接届く。範囲が無ければ、いつもの経路 (SSRF の
+// 守り) が内部の宛先を断る。組み立て (router) が翻訳器に正しい client を渡しているかも見る。
+func TestMetaRuntime_LibreTranslateReachesOnlyTheAllowedPrivateNetwork(t *testing.T) {
+	var got []map[string]any
+	var mu sync.Mutex
+	lt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		got = append(got, body)
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{"translatedText":"hello","detectedLanguage":{"confidence":90,"language":"ja"}}`))
+	}))
+	t.Cleanup(lt.Close)
+	calls := func() int {
+		mu.Lock()
+		defer mu.Unlock()
+		return len(got)
+	}
+
+	// 307 で LibreTranslate へ向ける接続先。リダイレクトは追わない (追うと、公開の接続先が
+	// 範囲の中の別の内部の宛先へ向けられ、api_key 入りの本文ごと届く)
+	redirector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, lt.URL+r.URL.Path, http.StatusTemporaryRedirect)
+	}))
+	t.Cleanup(redirector.Close)
+
+	for _, tc := range []struct {
+		name     string
+		networks []string
+		endpoint string
+		want     int
+	}{
+		{"not allowed", nil, lt.URL, http.StatusInternalServerError},
+		{"allowed", []string{"127.0.0.0/8"}, lt.URL, http.StatusOK},
+		{"redirect is not followed", []string{"127.0.0.0/8"}, redirector.URL, http.StatusInternalServerError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := calls()
+			h := newMetaRuntimeHarness(t, func(s *Server) { s.config.LibreTranslateAllowedPrivateNetworks = tc.networks })
+			noteID := h.createNote(h.rootID, "こんにちは")
+			h.updateMetaHere(map[string]any{"translatorType": "Libretranslate", "libreTranslateEndPoint": tc.endpoint, "libreTranslateApiKey": "lt-key"})
+			rec := h.post("/api/notes/translate", h.rootToken, map[string]any{"noteId": noteID, "targetLang": "en-US"})
+			require.Equal(t, tc.want, rec.Code, rec.Body.String())
+			if tc.want != http.StatusOK {
+				assert.Equal(t, before, calls(), "the request does not reach LibreTranslate")
+				return
+			}
+			assert.JSONEq(t, `{"sourceLang":"ja","text":"hello"}`, rec.Body.String())
+			// 入力の検査 (宣言) を通っても、null で消せる (列挙に null が要る)
+			h.updateMetaHere(map[string]any{"translatorType": nil, "libreTranslateEndPoint": nil, "libreTranslateApiKey": nil})
+			require.Equal(t, before+1, calls())
+			mu.Lock()
+			last := got[len(got)-1]
+			mu.Unlock()
+			assert.Equal(t, map[string]any{"q": "こんにちは", "source": "auto", "target": "en", "format": "text", "api_key": "lt-key"}, last)
+		})
+	}
 }
