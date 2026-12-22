@@ -35,20 +35,28 @@ func (h *Handler) SetFetchSigner(a FetchSignerAuthenticator, delivery DeliveryGa
 }
 
 // showNoteForFetch returns the note a GET of /notes/:id may serve, or nil for 404.
+// A non-nil error means the note could not be read (500), not that it is hidden.
 //
 // Public and home notes are served to anyone, signed or not. Otherwise the
 // request must be signed by a remote user who may see the note (noteForSigner).
-func (h *Handler) showNoteForFetch(c *echo.Context, noteID string) *model.Note {
+func (h *Handler) showNoteForFetch(c *echo.Context, noteID string) (*model.Note, error) {
 	n, err := h.queryService.Show(nil, noteID)
 	if err != nil {
-		n = h.noteForSigner(c, noteID)
+		// **DB 障害を not-found に丸めない** (#4517)。404 は相手に「無い」と伝わる。
+		if !lookupMiss(err) {
+			return nil, err
+		}
+		n, err = h.noteForSigner(c, noteID)
+		if err != nil {
+			return nil, err
+		}
 	}
 	// 退会したローカルの利用者のノート (#3207 で行もノートも残る) は連合にも
 	// 出さない。Delete(actor) を配った後なので、無いのと同じ 404 にする。
 	if n != nil && notesfilter.IsDeletedLocalAuthor(n.User) {
-		return nil
+		return nil, nil
 	}
-	return n
+	return n, nil
 }
 
 // noteForSigner returns a local note that is not visible anonymously when the
@@ -65,34 +73,37 @@ func (h *Handler) showNoteForFetch(c *echo.Context, noteID string) *model.Note {
 //   - there is no block between the signer and the author, in either direction
 //
 // Any other outcome is nil, so a caller answers 404 whether the note is missing
-// or hidden.
-func (h *Handler) noteForSigner(c *echo.Context, noteID string) *model.Note {
+// or hidden. The error is non-nil only when the note could not be read.
+func (h *Handler) noteForSigner(c *echo.Context, noteID string) (*model.Note, error) {
 	req := c.Request()
 	if h.fetchSigner == nil || req.Header.Get("Signature") == "" {
-		return nil
+		return nil, nil
 	}
 	signer, err := h.authenticateFetch(c)
 	if err != nil {
 		slog.Debug("ap: signed fetch not authenticated", "noteId", noteID, "error", err)
-		return nil
+		return nil, nil
 	}
 	if signer == nil || signer.IsSuspended || signer.IsDeleted || !h.signerHostAllowed(signer) {
-		return nil
+		return nil, nil
 	}
 	n, err := h.queryService.Show(signer, noteID)
 	if err != nil {
-		return nil
+		if !lookupMiss(err) {
+			return nil, err
+		}
+		return nil, nil
 	}
 	// **ローカルの投稿だけ。** リモートの投稿は原本へ転送するもので、見せるか
 	// どうかは原本のサーバーが決める。ここで見せると、こちらが持っている
 	// フォローの記録で、原本のサーバーの判断を上書きしてしまう。
 	if n.UserHost != nil {
-		return nil
+		return nil, nil
 	}
 	if h.blockedEitherWay(n.UserID, signer.ID) {
-		return nil
+		return nil, nil
 	}
-	return n
+	return n, nil
 }
 
 // signerHostAllowed reports whether a signer's host may read non-public notes:
