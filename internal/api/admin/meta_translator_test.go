@@ -49,6 +49,9 @@ func TestUpdateMeta_TranslatorSettingsRejected(t *testing.T) {
 		`{"libreTranslateEndPoint":"http://lt.internal/#"}`,
 		`{"libreTranslateEndPoint":"http://lt.internal/#x"}`,
 		`{"libreTranslateEndPoint":"http:///translate"}`,
+		`{"libreTranslateEndPoint":"https://user:pass@lt.internal"}`,
+		`{"libreTranslateEndPoint":"https://user@lt.internal"}`,
+		`{"libreTranslateEndPoint":"https://@lt.internal"}`,
 		`{"libreTranslateEndPoint":true}`,
 		`{"libreTranslateApiKey":1}`,
 	} {
