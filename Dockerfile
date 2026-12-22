@@ -99,7 +99,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # **こちらは alpine のまま、webpnative を付けずに静的なバイナリを作る (#4468)。**
 # 実行用の postgres:18-alpine は musl で、glibc の動的リンカを持たない。バックアップは
 # 画像をエンコードしないので、libwebp は要らない。
-FROM golang:1.27.5-alpine@sha256:116c17d8c68fa18fe4d06e6701246279c4640780f2b45d91282fa33b3bc8e3b1 AS backup-builder
+FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS backup-builder
 RUN apk add --no-cache git
 WORKDIR /app
 COPY go.mod go.sum ./
@@ -118,7 +118,7 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 # digest で固定する (理由は builder と同じ)。DB のサーバーの版を上げたら、ここも
 # 同じか新しい版へ上げる。マイナー版でも、DB のサーバーより古いと、確かめるときに
 # dump を使い捨ての PostgreSQL へ戻せないことがある (#4152、docs/backup.md)。
-FROM postgres:18-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58 AS backup
+FROM postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5 AS backup
 # pg_bigm を入れておく。UDS の構成の DB (deploy/postgres-bigm) は pg_bigm 入りで、
 # CREATE EXTENSION した DB の dump を戻すには、戻す側にも拡張が要る。verify (#3459) は
 # この image の中で使い捨ての PostgreSQL に戻すので、無いと CREATE EXTENSION pg_bigm で
