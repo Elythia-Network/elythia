@@ -512,6 +512,35 @@ _inboundIpBlock:
   preview: "Show the servers that delivered from this list"
   previewNone: "No servers are recorded."
   previewFailed: "Could not load."
+_federationOutboundPolicy:
+  label: "Connections to this server"
+  description: "The route of outgoing connections to this server, and whether they use IPv4 or IPv6. Changes apply without a restart: the route from the next request, the IP version from the next new connection (open connections are reused until they close). Only administrators can change these."
+  route: "Route"
+  family: "IPv4 and IPv6"
+  _routes:
+    default: "Default"
+    direct: "Connect directly"
+    proxy: "Proxies only"
+    relay: "Relay worker first"
+  _routeCaptions:
+    default: "Uses the proxies and the relay worker as the server-wide settings say."
+    direct: "Uses neither the proxies nor the relay worker, and connects directly from this server's IP address. The other server sees this server's IP address. The destination is still checked as usual."
+    proxy: "Uses only the proxies, not the relay worker, even while the proxies are down. Connects directly when no proxy is set."
+    relay: "Uses the relay worker before the proxies, for every purpose. Requests the relay worker does not accept go through the proxies. Same as the default when no relay worker is set."
+  _families:
+    default: "Default"
+    ipv4: "IPv4 only"
+    ipv6: "IPv6 only"
+    prefer-ipv4: "IPv4 first"
+    prefer-ipv6: "IPv6 first"
+  _familyCaptions:
+    default: "Follows the server-wide setting (outgoingAddressFamily)."
+    ipv4: "Connects only to IPv4 addresses. Fails when the server has none."
+    ipv6: "Connects only to IPv6 addresses. Fails when the server has none."
+    prefer-ipv4: "Tries the IPv4 addresses first, then the IPv6 addresses."
+    prefer-ipv6: "Tries the IPv6 addresses first, then the IPv4 addresses."
+  familyNote: "Has no effect through the relay worker. Also has no effect for http:// destinations sent through a proxy, and through socks5 proxies (the proxy looks up the name)."
+  saveFailed: "Could not save."
 _federationInboundIp:
   label: "Source IPs of deliveries"
   description: "The IP addresses this server delivered from. While IP address logging is on, only deliveries whose signature was verified are recorded, and a record is removed {n} days after it was last seen. Only administrators can see them."

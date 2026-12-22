@@ -116,6 +116,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 			<!-- Elythia: 連合の配送元のIP (#4339)。呼び出す API が管理者だけなので、管理者のときだけ置く。 -->
 			<MkFederationInboundIPs v-if="iAmAdmin" :host="host"/>
 
+			<!-- Elythia: このサーバーへの接続の経路とIPv4/IPv6 (#4511)。変えられるのは管理者だけ。 -->
+			<MkFederationOutboundPolicy v-if="iAmAdmin" :instance="instance"/>
+
 			<FormSection>
 				<MkKeyValue oneline style="margin: 1em 0;">
 					<template #key>Following (Pub)</template>
@@ -227,6 +230,7 @@ import { Paginator } from '@/utility/paginator.js';
 import { signatureCapabilityOf } from '@/utility/signature-capability.js';
 import MkFederationInboundIPs from '@/components/MkFederationInboundIPs.vue';
 import MkFederationErrorsLink from '@/components/MkFederationErrorsLink.vue';
+import MkFederationOutboundPolicy from '@/components/MkFederationOutboundPolicy.vue';
 
 const props = defineProps<{
 	host: string;

@@ -15300,6 +15300,112 @@ export interface Locale extends ILocale {
          */
         "previewFailed": string;
     };
+    "_federationOutboundPolicy": {
+        /**
+         * このサーバーへの接続
+         */
+        "label": string;
+        /**
+         * このサーバーへ外向きにつなぐときの経路と、IPv4とIPv6のどちらを使うかです。再起動しなくても効きます。経路は次の要求から、IPv4とIPv6は新しく張る接続から効きます(張ってある接続は、閉じるまで使い回します)。変えられるのは管理者だけです。
+         */
+        "description": string;
+        /**
+         * 経路
+         */
+        "route": string;
+        /**
+         * IPv4とIPv6
+         */
+        "family": string;
+        "_routes": {
+            /**
+             * 既定
+             */
+            "default": string;
+            /**
+             * 直接つなぐ
+             */
+            "direct": string;
+            /**
+             * プロキシだけ
+             */
+            "proxy": string;
+            /**
+             * 中継Workerを先に使う
+             */
+            "relay": string;
+        };
+        "_routeCaptions": {
+            /**
+             * サーバー全体の設定どおりに、プロキシと中継Workerを使います。
+             */
+            "default": string;
+            /**
+             * プロキシも中継Workerも使わず、このサーバーのIPアドレスから直接つなぎます。相手にこのサーバーのIPアドレスが見えます。宛先の検査は通常どおり行います。
+             */
+            "direct": string;
+            /**
+             * 中継Workerを使わず、プロキシだけを使います。プロキシが止まっていても中継Workerへは回しません。プロキシを設定していなければ直接つなぎます。
+             */
+            "proxy": string;
+            /**
+             * 用途を問わず、中継Workerをプロキシより先に使います。中継Workerが受け付けない要求はプロキシで送ります。中継Workerを設定していなければ既定と同じです。
+             */
+            "relay": string;
+        };
+        "_families": {
+            /**
+             * 既定
+             */
+            "default": string;
+            /**
+             * IPv4だけ
+             */
+            "ipv4": string;
+            /**
+             * IPv6だけ
+             */
+            "ipv6": string;
+            /**
+             * IPv4を先に試す
+             */
+            "prefer-ipv4": string;
+            /**
+             * IPv6を先に試す
+             */
+            "prefer-ipv6": string;
+        };
+        "_familyCaptions": {
+            /**
+             * サーバー全体の設定(outgoingAddressFamily)どおりにします。
+             */
+            "default": string;
+            /**
+             * IPv4のアドレスだけにつなぎます。IPv4のアドレスが無ければ失敗します。
+             */
+            "ipv4": string;
+            /**
+             * IPv6のアドレスだけにつなぎます。IPv6のアドレスが無ければ失敗します。
+             */
+            "ipv6": string;
+            /**
+             * IPv4のアドレスを先に試し、つながらなければIPv6のアドレスを試します。
+             */
+            "prefer-ipv4": string;
+            /**
+             * IPv6のアドレスを先に試し、つながらなければIPv4のアドレスを試します。
+             */
+            "prefer-ipv6": string;
+        };
+        /**
+         * 中継Workerを通すときは効きません。http://の宛先をプロキシで送るときと、socks5のプロキシでも効きません(プロキシの側で名前を引くため)。
+         */
+        "familyNote": string;
+        /**
+         * 保存できませんでした。
+         */
+        "saveFailed": string;
+    };
     "_federationInboundIp": {
         /**
          * 配送元のIP
