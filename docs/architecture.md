@@ -2974,7 +2974,7 @@ setupRoutes()
 | ロール | `roles` (`role.Service`。利用者のロール・ロールの一覧と、プラグインの policy の結果) | #3725 |
 | 絵文字とデコレーション | `emojis` (`CachedEmojiRepository`。ローカルの一覧と (name, host) の entry)・`emojiDecorations` (`avatardecoration.EmojiResolver`)・`avatarDecorations` (`avatardecoration.Resolver`。catalog) | #3727 |
 | 連合 (その 1) | `instances` (`instance.Service`。ホストの停止の判定と応答の健全)・`relays` (`relay.Service`。承認済みの relay の一覧)・`fedRules` (`fedrule.Service`。連合のルールのスナップショット) | #3729 |
-| 連合 (その 2) | `deliverEd25519` (`DeliverService`。相手の Ed25519 の対応と、送る側の Ed25519 と RSA の鍵。RSA は #4221 から)・`federationPublicKeys` (`Resolver`。相手の公開鍵と、Ed25519 の鍵が無いことの記憶)・`deliverSigningKeys` (`DeliverProcessor` の解析済みの署名鍵)・`instanceActorSigner` (instance actor の秘密鍵) | #3732 |
+| 連合 (その 2) | `deliverEd25519` (`DeliverService`。相手の Ed25519 の対応と、送る側の Ed25519 と RSA の鍵。RSA は #4221 から)・`federationPublicKeys` (`Resolver`。相手の公開鍵と、Ed25519 の鍵が無いことの記憶)・`deliverSigningKeys` (`DeliverProcessor` の解析済みの署名鍵)・`instanceActorSigner` (instance actor の秘密鍵)・`instanceOutboundPolicy` (`CachedInstanceOutboundPolicies`。連合先ごとの経路と IPv4/IPv6。捨てると全部の連合先が既定の経路に戻るので、捨てずにその場で読み直す。#4510) | #3732 |
 | 投稿・タイムライン・通知 | `antennas` (`CachedAntennaRepository`。有効なアンテナの全件)・`userWebhooks` (`CachedWebhookRepository`。有効な利用者の webhook の全件、#4218)・`pushSubscriptions` (`webpush.SubscriptionCache` のメモリの層)・`featuredNotes` (`notes.FeaturedRankingCache`。注目ノートの全体の順位)・`notePublisher` (`stream.NotePublisher`。直前に pack したノート)・`timelineJSON` (`notes.TimelineJSONCache`。opt-in のタイムラインの最初の頁) | #3736 |
 | 管理画面と統計 | `driveUsage` (`driveusage.Service`。ドライブの使用量の集計)・`dbHealth` (`dbhealth.Service`。DB の統計)・`statsCounts` (`stats.Handler`。`/api/stats` の instance と note_reaction の総数)・`ipLogWindow` (`iplog.Service`。書いた (利用者, IP) の印) | #3738 |
 | 外部とファイル | `urlPreview` (`urlpreview.Fetcher`。URL ごとのプレビュー)・`remoteStats` (`federation.RemoteStatsFetcher`。リモート利用者の統計の件数と作成日時)・`fetchRSS` (`fetchrss.Handler`。URL ごとの pack 済みの本文)・`pluginPeers` (`nodeInfoPeerLister`。相手の nodeinfo にあるプラグインの名前)・`twemojiBadge` (`twemojiBadgeHandler`。名前ごとの焼いた PNG) | #3776 |
@@ -3378,11 +3378,11 @@ upstream に無い、または cherrypick 由来の加算機能（wire 互換を
 
 `MK_` プレフィックスの環境変数でオーバーライド可（例 `MK_DB_HOST`）。詳細は [configuration.md](configuration.md)。
 
-マイグレーション（`migration/`、golang-migrate、現在 201 本）:
+マイグレーション（`migration/`、golang-migrate、現在 202 本）:
 
 - TS Misskey の既存テーブルへは原則**追加のみ**。例外が 55 件あり、うち 48 件は Elythia が自分で作ったものの除去・初期化か upstream 追随、Elythia が使わない本家の index の除去、または書き込みを減らすための index の置き換え ([TS版からの移行](migration-from-ts.md#破壊的なマイグレーション))。Go 固有の追加列・テーブルは `IF NOT EXISTS`。
 - drop-in テストで発見した補完列は専用マイグレーションで追加。
-- down スクリプトは必須（data loss する場合は `-- data loss:` で明記する）。**ただしこれは今後の規約で、既存の down は守れていない** — 宣言があるのは 45 本だけで、宣言が無いまま `DROP TABLE` / `DROP COLUMN` する down が 52 本ある (数え方は migration-from-ts.md と同じ)（[migration-from-ts.md](migration-from-ts.md#elythia-内での切り戻し)）。
+- down スクリプトは必須（data loss する場合は `-- data loss:` で明記する）。**ただしこれは今後の規約で、既存の down は守れていない** — 宣言があるのは 46 本だけで、宣言が無いまま `DROP TABLE` / `DROP COLUMN` する down が 52 本ある (数え方は migration-from-ts.md と同じ)（[migration-from-ts.md](migration-from-ts.md#elythia-内での切り戻し)）。
 
 ```bash
 make migrate-up      # 最新まで

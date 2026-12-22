@@ -30,6 +30,7 @@ func (s *Server) outboundOpts() []safehttp.Option {
 		safehttp.WithAddressFamily(s.config.OutgoingAddressFamily),
 		// nil なら既定の resolver のまま (本番)。
 		safehttp.WithLookup(s.outboundLookup),
+		s.outboundHostPolicyOption(),
 	}
 }
 
@@ -47,7 +48,7 @@ func (s *Server) outboundRoutes() *safehttp.Routes {
 		if !s.config.UsesWorkersRelay() && len(s.config.OutboundProxies()) == 0 {
 			return
 		}
-		routes, err := safehttp.NewRoutes(s.config.OutboundRoutes())
+		routes, err := safehttp.NewRoutes(s.config.OutboundRoutes(), s.outboundHostPolicyOption())
 		if err != nil {
 			// 設定の検査 (internal/config) を通った値では起きない。起きたら
 			// プロキシだけで送る (outboundOpts は WithProxies に戻る)。

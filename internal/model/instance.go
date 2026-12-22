@@ -40,6 +40,11 @@ type Instance struct {
 	ThemeColor              *string         `gorm:"column:themeColor;type:varchar(64)" json:"themeColor"`
 	InfoUpdatedAt           *time.Time      `gorm:"column:infoUpdatedAt;type:timestamp with time zone" json:"infoUpdatedAt"`
 	ModerationNote          string          `gorm:"column:moderationNote;type:varchar(16384);default:''" json:"moderationNote"`
+	// OutboundRoute と OutboundAddressFamily は、このサーバーへの外向きの接続の経路と
+	// address family (#4510、Elythia独自)。"default" はサーバー全体の設定どおり。
+	// 応答には出さない (出すかどうかは管理画面の entity で決める、#4511)。
+	OutboundRoute         string `gorm:"column:outboundRoute;type:varchar(16);not null;default:'default'" json:"-"`
+	OutboundAddressFamily string `gorm:"column:outboundAddressFamily;type:varchar(16);not null;default:'default'" json:"-"`
 }
 
 func (Instance) TableName() string { return "instance" }

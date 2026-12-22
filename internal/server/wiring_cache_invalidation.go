@@ -293,6 +293,22 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 		cachedWebhook.Invalidate()
 	})
 
+	// #4510: 連合先ごとの経路と address family。webhook と同じ形で、書き込んだ
+	// プロセスが自分の分を読み直してから internal:instanceOutboundPolicyUpdated を
+	// publish し、他のプロセスは受けて読み直す。捨てずに読み直す (捨てると、読み直す
+	// までの間すべての連合先が既定の経路に戻る)。
+	if hostPolicies := s.outboundHostPolicies(); hostPolicies != nil {
+		hostPolicies.SetInvalidationHook(func() {
+			if err := internalPubSub.Publish(context.Background(), "instanceOutboundPolicyUpdated", struct{}{}); err != nil {
+				slog.Warn("instance outbound policy: publish instanceOutboundPolicyUpdated failed", "err", err)
+			}
+		})
+		internalPubSub.Subscribe(context.Background(), "instanceOutboundPolicyUpdated", func([]byte) {
+			hostPolicies.Invalidate()
+		})
+		s.addCache("instanceOutboundPolicy", cacheFromDB, hostPolicies)
+	}
+
 	// #4276: 広告の cross-worker cache invalidation。webhook と同じ形で、書き込んだ
 	// プロセスが自分のキャッシュを捨ててから internal:adsUpdated を publish し、他の
 	// プロセスは受けて捨てる。/api/meta の応答のキャッシュも広告を含むので、一緒に

@@ -236,8 +236,12 @@ type Server struct {
 	// 中継 Worker (outboundRelay)。
 	outboundRoutesOnce sync.Once
 	outboundRoutesV    *safehttp.Routes
-	outboundRelayOnce  sync.Once
-	outboundRelayV     *safehttp.WorkersRelay
+	// outboundHostPoliciesV は連合先ごとの経路と address family (#4510)。
+	// outboundHostPolicies が最初に呼ばれたときに作る。DB の無い構成では nil。
+	outboundHostPoliciesOnce sync.Once
+	outboundHostPoliciesV    *repository.CachedInstanceOutboundPolicies
+	outboundRelayOnce        sync.Once
+	outboundRelayV           *safehttp.WorkersRelay
 	// outboundByPurpose は outboundRT に、数える層と用途の印を重ねたもの
 	// (outboundRoundTripperFor、#4303)。用途ごとに 1 つ作って使い回す。
 	outboundByPurposeOnce sync.Once
