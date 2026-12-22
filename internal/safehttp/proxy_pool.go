@@ -38,7 +38,7 @@ type proxyEndpoint struct {
 // rule as net/http's canonicalAddr (the host as IDNA ASCII, the scheme's
 // default port when the URL has none).
 //
-// **net/http と 1 文字でも違うと isProxyAddr が外れ**、プロキシへの接続が宛先の
+// **net/http と 1 文字でも違うと endpointByAddr が外れ**、プロキシへの接続が宛先の
 // SSRF の検査に回って (loopback や LAN のプロキシなら) 拒否され、毎回送り直される。
 // ASCII の host は小文字にしない (net/http もしない)。
 func proxyDialAddr(u *url.URL) string {
@@ -101,15 +101,23 @@ type proxyPool struct {
 
 // newProxyPool parses rawURLs into a pool. Entries that cannot be parsed are
 // skipped (internal/config rejects them at startup); nil is returned when no
-// entry is usable.
+// entry is usable. Of entries with the same dial address, only the first is
+// kept.
 func newProxyPool(rawURLs []string, now func() time.Time, logger *slog.Logger) *proxyPool {
+	if logger == nil {
+		logger = slog.Default()
+	}
 	var eps []proxyEndpoint
+	seen := proxyAddrSet{}
 	for _, raw := range rawURLs {
 		if raw == "" {
 			continue
 		}
 		u, err := url.Parse(raw)
 		if err != nil || u.Host == "" {
+			continue
+		}
+		if seen.skip(raw, logger) {
 			continue
 		}
 		eps = append(eps, proxyEndpoint{url: u, addr: proxyDialAddr(u)})
@@ -120,19 +128,33 @@ func newProxyPool(rawURLs []string, now func() time.Time, logger *slog.Logger) *
 	if now == nil {
 		now = time.Now
 	}
-	if logger == nil {
-		logger = slog.Default()
-	}
 	return &proxyPool{endpoints: eps, now: now, logger: logger, health: make(map[string]*proxyHealth)}
 }
 
-// isProxyAddr reports whether addr is the dial address of a configured proxy.
-func (p *proxyPool) isProxyAddr(addr string) bool {
-	for _, ep := range p.endpoints {
-		if ep.addr == addr {
-			return true
-		}
+// proxyAddrSet remembers the dial addresses of the proxies already listed.
+//
+// 接続を開くときは dial のアドレスで proxy を見分ける (endpointByAddr) ので、同じ
+// アドレスを別の scheme で書くと (1 つの port で http と socks5 を話す proxy など)、
+// TLS を張るかや CONNECT を書き換えるかを取り違える。最初のものだけを使う (#4509)。
+// NewRoutes も中継の位置を数える前に同じ判定で捨てる (数えた後で捨てると、中継の
+// 位置がずれる)。
+type proxyAddrSet map[string]bool
+
+// skip reports whether raw has the dial address of a proxy listed before, and
+// remembers it otherwise. Entries that cannot be parsed are not skipped here
+// (newProxyPool skips them).
+func (s proxyAddrSet) skip(raw string, logger *slog.Logger) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Host == "" {
+		return false
 	}
+	addr := proxyDialAddr(u)
+	if s[addr] {
+		// URL は認証情報を含みうるので、アドレスだけを出す (markDown と同じ)。
+		logger.Warn("safehttp: proxy with the same address as an earlier one is ignored", slog.String("proxy", addr))
+		return true
+	}
+	s[addr] = true
 	return false
 }
 
@@ -283,7 +305,9 @@ func (p *proxyPool) proxyFor(req *http.Request) (*url.URL, error) {
 		return nil, errNoProxyLeft
 	}
 	att.chose(p, i)
-	return p.endpoints[i].url, nil
+	// https の proxy も http として渡す。TLS はこちらで張り、その中で CONNECT を
+	// 書き換える (#4509、proxy_connect.go)。
+	return p.endpoints[i].goURL(), nil
 }
 
 // dial dials a proxy address and updates its health.

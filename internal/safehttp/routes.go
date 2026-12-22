@@ -3,6 +3,7 @@ package safehttp
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net/http"
 )
 
@@ -29,9 +30,17 @@ func NewRoutes(entries []string, opts ...Option) (*Routes, error) {
 	for _, fn := range opts {
 		fn(&o)
 	}
+	logger := o.logger
+	if logger == nil {
+		logger = slog.Default()
+	}
 	var proxies []string
+	seen := proxyAddrSet{}
 	r := &Routes{relayAt: -1}
 	for _, e := range entries {
+		if e != RelayRouteName && seen.skip(e, logger) {
+			continue
+		}
 		if e == RelayRouteName {
 			if r.relayAt >= 0 {
 				return nil, errors.New("safehttp: the relay worker is listed twice")
@@ -41,7 +50,7 @@ func NewRoutes(entries []string, opts ...Option) (*Routes, error) {
 		}
 		proxies = append(proxies, e)
 	}
-	r.pool = newProxyPool(proxies, o.now, o.logger)
+	r.pool = newProxyPool(proxies, o.now, logger)
 	if r.pool == nil {
 		return nil, errors.New("safehttp: routes need at least one forward proxy")
 	}

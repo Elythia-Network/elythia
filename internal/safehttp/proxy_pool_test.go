@@ -764,8 +764,10 @@ func TestNewProxyPool(t *testing.T) {
 		addrs = append(addrs, ep.addr)
 	}
 	assert.Equal(t, []string{"a.example:80", "b.example:443", "[::1]:1080", "c.example:3128"}, addrs)
-	assert.True(t, p.isProxyAddr("b.example:443"))
-	assert.False(t, p.isProxyAddr("b.example:80"))
+	_, ok := p.endpointByAddr("b.example:443")
+	assert.True(t, ok)
+	_, ok = p.endpointByAddr("b.example:80")
+	assert.False(t, ok)
 	assert.NotNil(t, p.now)
 	assert.NotNil(t, p.logger)
 }
@@ -847,6 +849,19 @@ func TestProxyDialAddr(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int32(1), live.hits.Load())
 	assert.Equal(t, 1, r.net.dialCount("LocalHost:"+port), "net/http は大文字のまま dial する")
+}
+
+// 同じアドレスを別の scheme で書いたら、最初のものだけを使う (1 つの port で
+// http と socks5 を話す proxy で、接続の開き方を取り違えないように)。
+func TestNewProxyPool_KeepsTheFirstOfTheSameAddress(t *testing.T) {
+	var logs strings.Builder
+	p := newProxyPool([]string{"http://p.example:7890", "socks5://p.example:7890", "https://q.example"}, nil,
+		slog.New(slog.NewTextHandler(&logs, nil)))
+	require.NotNil(t, p)
+	require.Len(t, p.endpoints, 2)
+	assert.Equal(t, "http", p.endpoints[0].url.Scheme)
+	assert.Equal(t, "q.example:443", p.endpoints[1].addr)
+	assert.Contains(t, logs.String(), "same address")
 }
 
 func TestProxyAttempt(t *testing.T) {

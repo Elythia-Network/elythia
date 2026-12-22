@@ -593,6 +593,27 @@ func TestNewRoutes(t *testing.T) {
 	require.Error(t, err)
 	_, err = NewRoutes([]string{RelayRouteName})
 	require.Error(t, err, "プロキシが要る")
+
+	// 同じアドレスの proxy は、中継の位置を数える前に捨てる (#4509)。数えた後で
+	// 捨てると、中継が書いた位置より後ろへずれるか、選ばれなくなる。
+	for _, tc := range []struct {
+		entries []string
+		relayAt int
+		addrs   []string
+	}{
+		{[]string{"http://a.example:3128", "http://a.example:3128", RelayRouteName}, 1, []string{"a.example:3128"}},
+		{[]string{"http://a.example:3128", "http://b.example:3128", "socks5://a.example:3128", RelayRouteName, "http://c.example:3128"}, 2,
+			[]string{"a.example:3128", "b.example:3128", "c.example:3128"}},
+	} {
+		r, err := NewRoutes(tc.entries, withLogger(slog.New(slog.NewTextHandler(io.Discard, nil))))
+		require.NoError(t, err)
+		assert.Equal(t, tc.relayAt, r.relayAt, tc.entries)
+		var addrs []string
+		for _, ep := range r.pool.endpoints {
+			addrs = append(addrs, ep.addr)
+		}
+		assert.Equal(t, tc.addrs, addrs, tc.entries)
+	}
 }
 
 // WithProxies を後から渡すと、WithRoutes を打ち消す (中継 Worker への Transport を
