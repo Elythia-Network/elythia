@@ -99,6 +99,8 @@ export type {
 	GoneInstance,
 	GoneInstanceCleanResult,
 	InboxOutcomeClass,
+	InstanceOutboundAddressFamily,
+	InstanceOutboundRoute,
 	IPAccountsResult,
 	IPLookupKind,
 	IPLookupLogEntry,

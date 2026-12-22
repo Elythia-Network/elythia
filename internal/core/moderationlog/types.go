@@ -142,6 +142,11 @@ const (
 	// (upstream の remove-all-following はログを残さないが、あちらはフォロワーだけで
 	// こちらはローカルの利用者のフォローまで消す)。
 	LogCleanGoneInstance LogType = "cleanGoneInstance"
+	// 連合先ごとの外向きの経路と IPv4/IPv6 の変更 (#4511)。info は
+	// {id, host, before: {route, family}, after: {route, family}}。direct にすると
+	// そのサーバーへはプロキシを通らずにこのサーバーの IP から出るので、誰がいつ
+	// 変えたかを残す。
+	LogUpdateRemoteInstanceOutboundPolicy LogType = "updateRemoteInstanceOutboundPolicy"
 	// 連合のルール (#3090) の作成 / 更新 / 削除。info は
 	// {ruleId, ruleName, rule} (更新は {ruleId, ruleName, before, after})。
 	// ルールは受信を拒否・書き換えるので、ホスト単位の設定 (updateServerSettings に

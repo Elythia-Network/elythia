@@ -63,6 +63,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 		<span v-else-if="(log.type as string) === 'cleanGoneInstance'">: {{ (log.info as { host?: string }).host }}</span>
 		<!-- Elythia 独自: 配送のブレーカーを手で閉じたホストと、審査した登録の申請。 -->
 		<span v-else-if="(log.type as string) === 'closeDeliveryBreaker'">: {{ (log.info as { host?: string }).host }}</span>
+		<!-- Elythia 独自 (#4511)。どのサーバーへの接続の経路を変えたかを見出しに出す。 -->
+		<span v-else-if="(log.type as string) === 'updateRemoteInstanceOutboundPolicy'">: {{ (log.info as { host?: string }).host }}</span>
 		<span v-else-if="(log.type as string) === 'approveSignupApplication' || (log.type as string) === 'rejectSignupApplication'">: <span class="_monospace">{{ (log.info as { applicationId?: string }).applicationId }}</span></span>
 		<span v-else-if="(log.type as string) === 'createFederationRule' || (log.type as string) === 'updateFederationRule' || (log.type as string) === 'deleteFederationRule'">: {{ (log.info as { ruleName?: string }).ruleName || (log.info as { ruleId?: string }).ruleId }}</span>
 		<!-- mk-go: DB のバックアップの管理画面 (#3462)。世代を対象にする操作は世代の ID を出す。 -->
@@ -113,6 +115,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 		<i v-else-if="(log.type as string) === 'resetEmojiApplicationQuota'" class="ti ti-icons"></i>
 		<i v-else-if="(log.type as string) === 'cleanGoneInstance'" class="ti ti-unlink"></i>
 		<i v-else-if="(log.type as string) === 'closeDeliveryBreaker'" class="ti ti-player-play"></i>
+		<i v-else-if="(log.type as string) === 'updateRemoteInstanceOutboundPolicy'" class="ti ti-route"></i>
 		<i v-else-if="(log.type as string) === 'approveSignupApplication'" class="ti ti-user-check"></i>
 		<i v-else-if="(log.type as string) === 'rejectSignupApplication'" class="ti ti-user-x"></i>
 		<!-- Elythia 独自: ドライブのファイルのオブジェクトストレージへの移行の 4 つの処理 (#4184)。 -->
@@ -262,7 +265,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 				<CodeDiff :context="5" :hideHeader="true" :oldString="log.info.before ?? ''" :newString="log.info.after ?? ''" maxHeight="300px"/>
 			</div>
 		</template>
-		<template v-else-if="(log.type as string) === 'updateFederationRule'">
+		<template v-else-if="(log.type as string) === 'updateFederationRule' || (log.type as string) === 'updateRemoteInstanceOutboundPolicy'">
 			<div :class="$style.diff">
 				<CodeDiff :context="5" :hideHeader="true" :oldString="JSON5.stringify((log.info as { before?: unknown }).before, null, '\t')" :newString="JSON5.stringify((log.info as { after?: unknown }).after, null, '\t')" language="javascript" maxHeight="300px"/>
 			</div>

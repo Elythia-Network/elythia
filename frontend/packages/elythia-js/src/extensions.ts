@@ -5,7 +5,7 @@
  */
 
 import type * as Misskey from 'misskey-js';
-import type { FederationInstance, FederationStatus, FollowApprovalAction, Page, PageVisibility, SignupApplicationFormField, SuspendedSoftware } from './entities.js';
+import type { FederationInstance, FederationStatus, FollowApprovalAction, InstanceOutboundAddressFamily, InstanceOutboundRoute, Page, PageVisibility, SignupApplicationFormField, SuspendedSoftware } from './entities.js';
 
 type WithFederationStatus<T> = T extends unknown[]
 	? WithFederationStatus<T[number]>[]
@@ -68,6 +68,12 @@ export type ElythiaRequestExtensions = {
 	'admin/emoji/list': {
 		/** Filters by the exact category (#3857). */
 		category?: string | null;
+	};
+	'admin/federation/update-instance': {
+		/** The outbound route to the server (#4511). Administrators only. */
+		outboundRoute?: InstanceOutboundRoute;
+		/** The IP version used to connect to the server (#4511). Administrators only. */
+		outboundAddressFamily?: InstanceOutboundAddressFamily;
 	};
 	'admin/queue/jobs': {
 		/**
@@ -280,8 +286,9 @@ export type ResponseOverrides = {
 	/** Elythia adds `isInboxSuspended` to each instance (#3362). */
 	'federation/instances': FederationInstance[];
 	/**
-	 * Elythia adds `isInboxSuspended` (#3362). `null` when the host is unknown,
-	 * as upstream.
+	 * Elythia adds `isInboxSuspended` (#3362), and `outboundRoute` and
+	 * `outboundAddressFamily` for moderators (#4511). `null` when the host is
+	 * unknown, as upstream.
 	 */
 	'federation/show-instance': FederationInstance | null;
 	/**

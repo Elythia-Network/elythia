@@ -11856,6 +11856,10 @@ export interface Locale extends ILocale {
          */
         "cleanGoneInstance": string;
         /**
+         * サーバーへの接続の経路とIPv4/IPv6を変更
+         */
+        "updateRemoteInstanceOutboundPolicy": string;
+        /**
          * 配送の停止を解除
          */
         "closeDeliveryBreaker": string;

@@ -473,6 +473,7 @@ _moderationLogTypes:
   listKeptDatabases: "Kept databases listed"
   resetEmojiApplicationQuota: "Emoji request quota reset"
   cleanGoneInstance: "Cleaned up follows with a gone server"
+  updateRemoteInstanceOutboundPolicy: "Changed the connection route and IP version for a server"
   closeDeliveryBreaker: "Resumed delivery to a server"
   approveSignupApplication: "Approved a signup application"
   rejectSignupApplication: "Rejected a signup application"

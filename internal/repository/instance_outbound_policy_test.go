@@ -87,6 +87,43 @@ func TestCachedInstanceOutboundPolicies_SetOutboundPolicy(t *testing.T) {
 	assert.Equal(t, 2, notified, "失敗では知らせない")
 }
 
+// 読んだ値と一致するときだけ書く (#4511)。外れたら書かず、知らせもしない。
+func TestCachedInstanceOutboundPolicies_SetOutboundPolicyIf(t *testing.T) {
+	createOutboundPolicyInstance(t, "i_obp_11", "setif.example", OutboundRouteProxy, OutboundFamilyIPv4)
+	c := NewCachedInstanceOutboundPolicies(testDB)
+	require.NoError(t, c.Refresh())
+	notified := 0
+	c.SetInvalidationHook(func() { notified++ })
+	read := InstanceOutboundPolicy{Route: OutboundRouteProxy, Family: OutboundFamilyIPv4}
+
+	// 読んだ値と違う (片方だけでも) なら書かない
+	for _, stale := range []InstanceOutboundPolicy{
+		{Route: OutboundRouteDefault, Family: OutboundFamilyIPv4},
+		{Route: OutboundRouteProxy, Family: OutboundFamilyDefault},
+	} {
+		ok, err := c.SetOutboundPolicyIf("setif.example", stale, InstanceOutboundPolicy{Route: OutboundRouteDirect, Family: OutboundFamilyIPv4})
+		require.NoError(t, err)
+		assert.False(t, ok, "%+v", stale)
+	}
+	p, found := c.Lookup("setif.example")
+	require.True(t, found)
+	assert.Equal(t, read, p)
+	assert.Equal(t, 0, notified)
+
+	ok, err := c.SetOutboundPolicyIf("setif.example", read, InstanceOutboundPolicy{Route: OutboundRouteDirect, Family: OutboundFamilyIPv4})
+	require.NoError(t, err)
+	require.True(t, ok)
+	p, _ = c.Lookup("setif.example")
+	assert.Equal(t, InstanceOutboundPolicy{Route: OutboundRouteDirect, Family: OutboundFamilyIPv4}, p)
+	assert.Equal(t, 1, notified)
+
+	ok, err = c.SetOutboundPolicyIf("missing.example", read, read)
+	require.NoError(t, err)
+	assert.False(t, ok)
+	_, err = c.SetOutboundPolicyIf("setif.example", read, InstanceOutboundPolicy{Route: "tor", Family: OutboundFamilyDefault})
+	assert.True(t, errors.Is(err, ErrInvalidOutboundPolicy))
+}
+
 // 列の検査 (CHECK) が、列に無い値を DB の側でも断る。
 func TestInstanceOutboundPolicy_ColumnsRejectUnknownValues(t *testing.T) {
 	createOutboundPolicyInstance(t, "i_obp_20", "check.example", "", "")

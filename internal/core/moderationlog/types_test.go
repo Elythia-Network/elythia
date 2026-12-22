@@ -62,6 +62,7 @@ func TestLogTypeValues(t *testing.T) {
 		// 変えると過去のログの見出しが空欄になる。
 		{LogResetEmojiApplicationQuota, "resetEmojiApplicationQuota"},
 		{LogCleanGoneInstance, "cleanGoneInstance"},
+		{LogUpdateRemoteInstanceOutboundPolicy, "updateRemoteInstanceOutboundPolicy"},
 		{LogCreateFederationRule, "createFederationRule"},
 		{LogUpdateFederationRule, "updateFederationRule"},
 		{LogDeleteFederationRule, "deleteFederationRule"},

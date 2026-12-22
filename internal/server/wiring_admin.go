@@ -355,6 +355,13 @@ func (s *Server) wireAdmin(d adminDeps) (*apiadmin.Handler, *emojiapplication.Se
 	// admin/federation/update-instance の suspend / unsuspend を deliver hot path
 	// の suspend 判定 cache へ TTL を待たず即時反映する (#1407 review)。
 	adminHandler.SetInstanceSuspendCacheInvalidator(instanceService)
+	// 連合先ごとの経路と IPv4/IPv6 (#4511) を update-instance から書く口。外向きの
+	// Transport が引くのと同じキャッシュに書くので、書いたプロセスはその場で、他の
+	// プロセスは instanceOutboundPolicyUpdated で読み直す。DB の無い構成では渡さない
+	// (nil のポインタを interface に包まない)。
+	if hostPolicies := s.outboundHostPolicies(); hostPolicies != nil {
+		adminHandler.SetInstanceOutboundPolicies(hostPolicies)
+	}
 	// admin/show-user の signins field を実データで埋める (#1198)。signinRepo
 	// は signin handler と共有する (先頭の repository の節で作る)。
 	adminHandler.SetSigninRepo(signinRepo)
