@@ -165,6 +165,8 @@ const (
 var remoteLookup = fakeLookup(map[string][]string{
 	"remote.example":   {"93.184.215.14"},
 	"internal.example": {"10.0.0.5"},
+	// 連合先ごとの設定 (#4510) を持たせる宛先。
+	"set.example": {"93.184.215.15"},
 })
 
 // 先頭のプロキシが止まっていると、同じ要求を次のプロキシで送る。止まったと
