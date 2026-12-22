@@ -24,7 +24,7 @@
 # **base image も digest で固定する** (CLAUDE.md Section 8、ルートの Dockerfile の
 # backup stage と同じ値)。floating tag だと、同じ Dockerfile から別の中身の image が
 # できる。上げるときは backup stage と一緒に上げる。
-FROM postgres:18-alpine@sha256:160c9d77c84f677c94b26bd4756374f9e5a482a2d225b727776e4d8ad864bf58
+FROM postgres:18-alpine@sha256:8b91ad9fee480dd9c050dd82285299bd6922db2a7cf19afb00fdb936ec561ce5
 
 # 上げるときは、ルートの Dockerfile の backup stage (バックアップを戻す側) も同じ値にする。
 ARG PG_BIGM_COMMIT=735dceba0ecdd8ac1aaaaa207226a7102b6bbd71
