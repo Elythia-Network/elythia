@@ -105,7 +105,7 @@ type CachedInstanceOutboundPolicies struct {
 	// wg は裏の読み直しを数える (テストで終わりを待つ)。
 	wg sync.WaitGroup
 
-	// onChange は SetOutboundPolicy の成功後に呼ばれる。他のプロセスへ知らせる。
+	// onChange は SetOutboundPolicy / SetOutboundPolicyIf の成功後に呼ばれる。他のプロセスへ知らせる。
 	onChange func()
 }
 
@@ -118,7 +118,7 @@ func NewCachedInstanceOutboundPolicies(db *gorm.DB) *CachedInstanceOutboundPolic
 }
 
 // SetInvalidationHook registers a callback fired after a successful
-// SetOutboundPolicy, in addition to the local reload.
+// SetOutboundPolicy or SetOutboundPolicyIf, in addition to the local reload.
 func (c *CachedInstanceOutboundPolicies) SetInvalidationHook(fn func()) {
 	c.onChange = fn
 }
@@ -186,11 +186,28 @@ func (c *CachedInstanceOutboundPolicies) DropLocal() {
 // the policies of this process before it returns. It reports whether the
 // instance exists.
 func (c *CachedInstanceOutboundPolicies) SetOutboundPolicy(host string, p InstanceOutboundPolicy) (bool, error) {
+	return c.setOutboundPolicy(host, nil, p)
+}
+
+// SetOutboundPolicyIf stores p like SetOutboundPolicy, but only while the
+// stored policy of the instance is still expected. It reports false when the
+// instance is gone or its policy has changed since the caller read it (#4511).
+//
+// 管理画面で別々の項目を同時に変えたとき、後から書いた側が、読んだ古い値で
+// もう片方を上書きしないようにする。
+func (c *CachedInstanceOutboundPolicies) SetOutboundPolicyIf(host string, expected, p InstanceOutboundPolicy) (bool, error) {
+	return c.setOutboundPolicy(host, &expected, p)
+}
+
+func (c *CachedInstanceOutboundPolicies) setOutboundPolicy(host string, expected *InstanceOutboundPolicy, p InstanceOutboundPolicy) (bool, error) {
 	if !ValidOutboundRoute(p.Route) || !ValidOutboundFamily(p.Family) {
 		return false, ErrInvalidOutboundPolicy
 	}
-	res := c.db.Model(&model.Instance{}).Where("host = ?", host).
-		Updates(map[string]any{"outboundRoute": p.Route, "outboundAddressFamily": p.Family})
+	q := c.db.Model(&model.Instance{}).Where("host = ?", host)
+	if expected != nil {
+		q = q.Where(`"outboundRoute" = ? AND "outboundAddressFamily" = ?`, expected.Route, expected.Family)
+	}
+	res := q.Updates(map[string]any{"outboundRoute": p.Route, "outboundAddressFamily": p.Family})
 	if res.Error != nil {
 		return false, fmt.Errorf("set outbound policy of %s: %w", host, res.Error)
 	}

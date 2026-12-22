@@ -2,6 +2,7 @@ package admin
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/queue"
 	"github.com/elythia-network/elythia/internal/repository"
+	"github.com/elythia-network/elythia/internal/server/middleware"
 )
 
 // toPunyHost normalizes a host the same way upstream UtilityService.toPuny does
@@ -236,10 +238,39 @@ func (h *Handler) FederationRemoveAllFollowing(c *echo.Context) error {
 // isBlocked / isSilenced は本家の paramDef に無く、本家は知らない項目として
 // 無視する。以前は受けてから捨てていたので、型の違う値 (`"isBlocked":"x"`) を
 // 400 にしていた。本家と同じく読まない (#3369)。
+//
+// outboundRoute / outboundAddressFamily は Elythia 独自の追加 (#4511)。管理者だけが
+// 送れる。
 type federationUpdateInstanceRequest struct {
-	Host           *string `json:"host"`
-	IsSuspended    *bool   `json:"isSuspended"`
-	ModerationNote *string `json:"moderationNote"`
+	Host                  *string `json:"host"`
+	IsSuspended           *bool   `json:"isSuspended"`
+	ModerationNote        *string `json:"moderationNote"`
+	OutboundRoute         *string `json:"outboundRoute"`
+	OutboundAddressFamily *string `json:"outboundAddressFamily"`
+}
+
+// outboundPolicyChange returns the policy of before with the fields of the
+// request applied, and whether the request sends any of them.
+func (req federationUpdateInstanceRequest) outboundPolicyChange(before model.Instance) (repository.InstanceOutboundPolicy, bool) {
+	p := repository.InstanceOutboundPolicy{
+		Route:  orDefaultPolicy(before.OutboundRoute),
+		Family: orDefaultPolicy(before.OutboundAddressFamily),
+	}
+	if req.OutboundRoute != nil {
+		p.Route = *req.OutboundRoute
+	}
+	if req.OutboundAddressFamily != nil {
+		p.Family = *req.OutboundAddressFamily
+	}
+	return p, req.OutboundRoute != nil || req.OutboundAddressFamily != nil
+}
+
+// orDefaultPolicy maps an unset column value to "default".
+func orDefaultPolicy(s string) string {
+	if s == "" {
+		return repository.OutboundRouteDefault
+	}
+	return s
 }
 
 // updates derives the GORM Updates(map) payload from the request. Only
@@ -271,6 +302,45 @@ func (req federationUpdateInstanceRequest) updates() map[string]any {
 	return out
 }
 
+// outboundPolicyAttempts bounds how many times setOutboundPolicy re-reads the
+// instance when its policy changes between the read and the write.
+const outboundPolicyAttempts = 3
+
+// setOutboundPolicy writes the outbound policy fields of req over the policy
+// of inst, and returns the policy written, the policy it replaced and whether
+// it wrote. It returns repository.ErrNotFound when the instance is gone.
+//
+// 読んだ値と一致するときだけ書き、外れたら (別の管理者が同時に変えた) 読み直して
+// 重ね直す。送られなかった項目を、読んだ古い値で上書きしないため。ログの before も
+// 実際に置き換えた値になる。
+func (h *Handler) setOutboundPolicy(req federationUpdateInstanceRequest, inst model.Instance) (next, prev repository.InstanceOutboundPolicy, changed bool, err error) {
+	if req.OutboundRoute == nil && req.OutboundAddressFamily == nil {
+		return next, prev, false, nil
+	}
+	for attempt := 1; ; attempt++ {
+		next, _ = req.outboundPolicyChange(inst)
+		prev, _ = federationUpdateInstanceRequest{}.outboundPolicyChange(inst)
+		if next == prev {
+			return next, prev, false, nil
+		}
+		ok, err := h.outboundPolicies.SetOutboundPolicyIf(inst.Host, prev, next)
+		if err != nil {
+			return next, prev, false, err
+		}
+		if ok {
+			return next, prev, true, nil
+		}
+		if attempt == outboundPolicyAttempts {
+			return next, prev, false, fmt.Errorf("the outbound policy of %s kept changing", inst.Host)
+		}
+		cur, err := h.instanceRepo.FindByHost(inst.Host)
+		if err != nil {
+			return next, prev, false, err
+		}
+		inst = *cur
+	}
+}
+
 // FederationUpdateInstance handles POST /api/admin/federation/update-instance.
 //
 // Misskey TS 互換 (admin/federation/update-instance.ts) で `isSuspended` 変更時に
@@ -295,6 +365,25 @@ func (h *Handler) FederationUpdateInstance(c *echo.Context) error {
 	// 見込み。
 	if *req.Host == "" {
 		return apierr.JSONNotFound(c)
+	}
+	// 経路と IPv4/IPv6 (#4511) は管理者だけが変えられる。direct にするとその
+	// サーバーへはプロキシを通らずにこのサーバーの IP から出るので、本家の
+	// update-instance の権限 (モデレーター) より狭くする。判定できないときの
+	// IsAdministrator は false なので、断る側に倒れる。値の検査も、何かを書く前に
+	// 済ませる。
+	if req.OutboundRoute != nil || req.OutboundAddressFamily != nil {
+		me := middleware.GetUser(c)
+		if me == nil || h.roleService == nil || !h.roleService.IsAdministrator(me.ID) {
+			return apierr.JSONRolePermissionDenied(c)
+		}
+		if (req.OutboundRoute != nil && !repository.ValidOutboundRoute(*req.OutboundRoute)) ||
+			(req.OutboundAddressFamily != nil && !repository.ValidOutboundFamily(*req.OutboundAddressFamily)) {
+			return apierr.JSONInvalidParam(c)
+		}
+		if h.outboundPolicies == nil {
+			slog.Error("admin: federation/update-instance: the outbound policies are not wired")
+			return apierr.JSONInternalError(c)
+		}
 	}
 	// upstream は lookup 前に toPuny(host) で punycode / 小文字化する。IDN / 大文字
 	// host でも instance を引けるよう正規化してから FindByHost / UpdateFields に渡す。
@@ -321,6 +410,17 @@ func (h *Handler) FederationUpdateInstance(c *echo.Context) error {
 	// は scalar なので問題なし。pointer field を log に含める拡張が入った
 	// 時は deep copy への昇格を検討。
 	before := *beforePtr
+	// 経路と IPv4/IPv6 は、本家の項目より先に書く。失敗したら何も書かずに 500 を
+	// 返す (本家の項目の書き込みの失敗は警告だけで 204 だが、経路は効いたと思って
+	// 運用されると困るので黙らない)。
+	outbound, beforeOutbound, outboundChanged, err := h.setOutboundPolicy(req, before)
+	if errors.Is(err, repository.ErrNotFound) {
+		return apierr.JSONNotFound(c)
+	}
+	if err != nil {
+		slog.Error("admin: set the outbound policy failed", "host", host, "err", err)
+		return apierr.JSONInternalError(c)
+	}
 	if updates := req.updates(); len(updates) > 0 {
 		if err := h.instanceRepo.UpdateFields(host, updates); err != nil {
 			// silently 握り潰すと #724 のように DB 列ミスマッチで NO-OP に
@@ -344,6 +444,14 @@ func (h *Handler) FederationUpdateInstance(c *echo.Context) error {
 		h.logModeration(c, t, map[string]any{
 			"id":   before.ID,
 			"host": before.Host,
+		})
+	}
+	if outboundChanged {
+		h.logModeration(c, moderationlog.LogUpdateRemoteInstanceOutboundPolicy, map[string]any{
+			"id":     before.ID,
+			"host":   before.Host,
+			"before": map[string]any{"route": beforeOutbound.Route, "family": beforeOutbound.Family},
+			"after":  map[string]any{"route": outbound.Route, "family": outbound.Family},
 		})
 	}
 	if req.ModerationNote != nil && *req.ModerationNote != before.ModerationNote {

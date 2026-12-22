@@ -525,7 +525,33 @@ export type ElythiaFederationInstanceFields = {
 	 * `suspensionState` keep their upstream meaning (delivery only).
 	 */
 	isInboxSuspended?: boolean;
+	/**
+	 * The outbound route to the instance (#4511). `null` for viewers below
+	 * moderator.
+	 */
+	outboundRoute?: InstanceOutboundRoute | null;
+	/**
+	 * The IP version used to connect to the instance (#4511). `null` for viewers
+	 * below moderator.
+	 */
+	outboundAddressFamily?: InstanceOutboundAddressFamily | null;
 };
+
+/**
+ * The outbound route to a remote server (#4511).
+ *
+ * - `default`: the server-wide settings (`proxies`, `workersRelay`)
+ * - `direct`: neither the proxies nor the relay worker
+ * - `proxy`: the server-wide settings without the relay worker
+ * - `relay`: the relay worker first, for every purpose it serves
+ */
+export type InstanceOutboundRoute = 'default' | 'direct' | 'proxy' | 'relay';
+
+/**
+ * The IP version used to connect to a remote server (#4511). `default` follows
+ * `outgoingAddressFamily`. Not used through the relay worker.
+ */
+export type InstanceOutboundAddressFamily = 'default' | 'ipv4' | 'ipv6' | 'prefer-ipv4' | 'prefer-ipv6';
 
 export type FederationInstance = Misskey.entities.FederationInstance & ElythiaFederationInstanceFields;
 

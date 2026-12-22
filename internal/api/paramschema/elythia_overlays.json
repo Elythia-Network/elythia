@@ -15,6 +15,31 @@
 			}
 		}
 	},
+	"admin/federation/update-instance": {
+		"x-elythia-properties": {
+			"outboundRoute": {
+				"description": "The outbound route to this server (#4511): default (the server-wide settings), direct (neither proxies nor the relay worker), proxy (no relay worker) or relay (the relay worker first). Administrators only.",
+				"type": "string",
+				"enum": [
+					"default",
+					"direct",
+					"proxy",
+					"relay"
+				]
+			},
+			"outboundAddressFamily": {
+				"description": "The IP version used to connect to this server (#4511): default (outgoingAddressFamily), ipv4, ipv6, prefer-ipv4 or prefer-ipv6. Not used through the relay worker. Administrators only.",
+				"type": "string",
+				"enum": [
+					"default",
+					"ipv4",
+					"ipv6",
+					"prefer-ipv4",
+					"prefer-ipv6"
+				]
+			}
+		}
+	},
 	"admin/queue/clear": {
 		"properties": {
 			"queue": {

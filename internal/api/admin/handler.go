@@ -265,6 +265,9 @@ type Handler struct {
 	// するために使う (#1407 review)。未配線時は最大 cacheTTL (5min) 待ちで
 	// stale な配送可否判定が残るが security regression ではないため optional。
 	instanceSuspendInvalidator InstanceSuspendCacheInvalidator
+	// outboundPolicies は連合先ごとの外向きの経路と IPv4/IPv6 を書く口 (#4511)。
+	// 書いたプロセスはその場で、他のプロセスは通知で読み直す。
+	outboundPolicies InstanceOutboundPolicySetter
 	// userModerationFed は suspend / delete-account / unsuspend 時に対象 local
 	// user の AP Delete / Undo(Delete) を remote instances へ配信する (#1759)。
 	// nil なら連合副作用は no-op (security guard / DB 更新には影響しない)。
@@ -347,6 +350,19 @@ type InstanceSuspendCacheInvalidator interface {
 // stale window が残るが、issue #1407 が許容する範囲)。
 func (h *Handler) SetInstanceSuspendCacheInvalidator(inv InstanceSuspendCacheInvalidator) {
 	h.instanceSuspendInvalidator = inv
+}
+
+// InstanceOutboundPolicySetter stores the outbound route and address family of
+// a remote server while its stored policy is still the one the caller read
+// (#4511). Implemented by repository.CachedInstanceOutboundPolicies.
+type InstanceOutboundPolicySetter interface {
+	SetOutboundPolicyIf(host string, expected, p repository.InstanceOutboundPolicy) (bool, error)
+}
+
+// SetInstanceOutboundPolicies wires the writer of the per-server outbound
+// policies used by admin/federation/update-instance.
+func (h *Handler) SetInstanceOutboundPolicies(s InstanceOutboundPolicySetter) {
+	h.outboundPolicies = s
 }
 
 // invalidateInstanceSuspendCache は host の deliver suspend 判定 cache を即時

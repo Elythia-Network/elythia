@@ -559,3 +559,68 @@ func TestInstances_DateCursorAcceptsFractionForms(t *testing.T) {
 	require.NoError(t, h.Instances(c))
 	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 }
+
+// 連合先ごとの経路と IPv4/IPv6 (#4511) は、moderationNote と同じくモデレーター
+// 以上にだけ出す。未設定の列は "default" として返す。
+func TestShowInstance_OutboundPolicyVisibleOnlyToModerators(t *testing.T) {
+	h, repo := newHandler(t)
+	h.SetModeratorChecker(fakeModerator{ids: map[string]bool{"mod1": true}})
+	inst := seedInstance(t, repo, "alpha.example")
+	inst.OutboundRoute = "direct"
+	inst.OutboundAddressFamily = "prefer-ipv6"
+	seedInstance(t, repo, "beta.example")
+
+	show := func(host string, viewer *model.User) map[string]any {
+		t.Helper()
+		c, rec := newReq(t, `{"host":"`+host+`"}`)
+		if viewer != nil {
+			c.Set(string(middleware.UserContextKey), viewer)
+		}
+		require.NoError(t, h.ShowInstance(c))
+		require.Equal(t, http.StatusOK, rec.Code)
+		var resp map[string]any
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		return resp
+	}
+
+	mod := show("alpha.example", &model.User{ID: "mod1"})
+	assert.Equal(t, "direct", mod["outboundRoute"])
+	assert.Equal(t, "prefer-ipv6", mod["outboundAddressFamily"])
+
+	unset := show("beta.example", &model.User{ID: "mod1"})
+	assert.Equal(t, "default", unset["outboundRoute"])
+	assert.Equal(t, "default", unset["outboundAddressFamily"])
+
+	for name, viewer := range map[string]*model.User{"anonymous": nil, "regular": {ID: "regular"}} {
+		resp := show("alpha.example", viewer)
+		assert.Contains(t, resp, "outboundRoute", name)
+		assert.Nil(t, resp["outboundRoute"], name)
+		assert.Nil(t, resp["outboundAddressFamily"], name)
+	}
+}
+
+// federation/instances も同じ出し分け。
+func TestInstances_OutboundPolicyVisibleOnlyToModerators(t *testing.T) {
+	h, repo := newHandler(t)
+	h.SetModeratorChecker(fakeModerator{ids: map[string]bool{"mod1": true}})
+	inst := seedInstance(t, repo, "alpha.example")
+	inst.OutboundRoute = "relay"
+	inst.OutboundAddressFamily = "ipv4"
+
+	list := func(viewer *model.User) map[string]any {
+		t.Helper()
+		c, rec := newReq(t, `{"host":"alpha"}`)
+		c.Set(string(middleware.UserContextKey), viewer)
+		require.NoError(t, h.Instances(c))
+		var resp []map[string]any
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+		require.Len(t, resp, 1)
+		return resp[0]
+	}
+	mod := list(&model.User{ID: "mod1"})
+	assert.Equal(t, "relay", mod["outboundRoute"])
+	assert.Equal(t, "ipv4", mod["outboundAddressFamily"])
+	regular := list(&model.User{ID: "regular"})
+	assert.Nil(t, regular["outboundRoute"])
+	assert.Nil(t, regular["outboundAddressFamily"])
+}

@@ -263,8 +263,13 @@ func instanceToMap(inst *model.Instance, hosts coreinstance.FederationHostSets, 
 	// 非モデレーターには null を返す (upstream InstanceEntityService の
 	// `moderationNote: iAmModerator ? note : null` 互換)。
 	var moderationNote any
+	// 連合先ごとの外向きの経路と IPv4/IPv6 (#4511) も、moderationNote と同じく
+	// モデレーター以上にだけ出す (変えられるのは管理者だけ)。
+	var outboundRoute, outboundAddressFamily any
 	if showModerationNote {
 		moderationNote = inst.ModerationNote
+		outboundRoute = orDefaultOutbound(inst.OutboundRoute)
+		outboundAddressFamily = orDefaultOutbound(inst.OutboundAddressFamily)
 	}
 	// softwareSuspended: meta.deliverSuspendedSoftware に該当する software なら
 	// 配送停止扱い。upstream InstanceEntityService は
@@ -315,7 +320,18 @@ func instanceToMap(inst *model.Instance, hosts coreinstance.FederationHostSets, 
 		// mk-go 独自の additive field (#2393)。upstream の InstanceEntityService には
 		// 無いので misskey-js の型にも載らない。fork frontend はローカル型で受ける。
 		"signatureCapability": signatureCapabilityToMap(sigCap),
+		// Elythia 独自の追加 (#4511)。モデレーター以外には null。
+		"outboundRoute":         outboundRoute,
+		"outboundAddressFamily": outboundAddressFamily,
 	}
+}
+
+// orDefaultOutbound maps an unset outbound column value to "default".
+func orDefaultOutbound(s string) string {
+	if s == "" {
+		return "default"
+	}
+	return s
 }
 
 // lookupCapabilities batch-resolves the signature capability of every host in
