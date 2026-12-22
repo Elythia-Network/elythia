@@ -217,7 +217,7 @@ Elythiaの接続は、既定でPostgreSQLのJITを切って動く(#4327)。
 
 #### 連合先のサーバーごとの経路とIPv4/IPv6 (#4510)
 
-**Elythia独自。** 連合先のサーバー(`instance`の行)ごとに、外向きの接続の経路とaddress familyを持てる。設定はDBの`instance."outboundRoute"`と`instance."outboundAddressFamily"`にある。管理画面とAPIから変えられるようにするのは#4511で、それまではDBの列を直接書き換える(書き換えたら、前の読み込みから1分を過ぎた後の最初の接続で、裏で読み直す)。既定はどちらも`default`で、上の表の設定どおりに動く。
+**Elythia独自。** 連合先のサーバー(`instance`の行)ごとに、外向きの接続の経路とaddress familyを持てる。設定はDBの`instance."outboundRoute"`と`instance."outboundAddressFamily"`にある。管理者は、サーバーの情報のページ(`/instance-info/<host>`)の「このサーバーへの接続」か、`admin/federation/update-instance`の`outboundRoute` / `outboundAddressFamily`で変えられる(#4511。モデレーターはAPIで値を見られるが、変えられない。画面の節は管理者にだけ出る)。DBの列を直接書き換えたときは、前の読み込みから1分を過ぎた後の最初の接続で、裏で読み直す。既定はどちらも`default`で、上の表の設定どおりに動く。
 
 | 列 | 値 | 意味 |
 |---|---|---|
@@ -232,7 +232,8 @@ Elythiaの接続は、既定でPostgreSQLのJITを切って動く(#4327)。
 - 判定はホスト名(小文字、IDNはpunycode、末尾のドットは外す)で行う。`instance.host`がportを含むとき(`host:port`)は、portを外した名前で引く。portだけが違う行が複数あれば、portの無い行の設定を使う(どれもportを含むなら、`host`の文字列の小さい行)。ActivityPub以外の通信(メディアプロキシ、URLプレビューなど)も、同じホストへなら同じ設定に従う
 - address familyは、直接つなぐときと、`http` / `https`のプロキシを通すhttpsの宛先(CONNECTの宛先をIPにする、#4509)に効く。**中継Workerを通すときは効かない**(Workerから先のfamilyはCloudflareが決める)。http://の宛先をプロキシへ渡す形と`socks5`のプロキシでも効かない(プロキシが名前を引く)
 - `proxy` / `relay`は、プロキシの無いサーバーでは`default`と同じ(直接つなぐ)
-- 設定はプロセスの中に持ち、接続のたびにDBを引かない。管理画面とAPIから変えたとき(#4511)は、変えたプロセスがその場で読み直し、他のプロセス(workerなど)は通知を受けて裏で読み直す。通知を取りこぼしても、前の読み込みから1分を過ぎた後の最初の接続で、裏で読み直す(その接続自身は前の設定で出る)。DBが読めない間は前の設定のまま動き、10秒おきに読み直しを試す
+- 設定はプロセスの中に持ち、接続のたびにDBを引かない。管理画面とAPIから変えたときは、変えたプロセスがその場で読み直し、他のプロセス(workerなど)は通知を受けて裏で読み直す。通知を取りこぼしても、前の読み込みから1分を過ぎた後の最初の接続で、裏で読み直す(その接続自身は前の設定で出る)。DBが読めない間は前の設定のまま動き、10秒おきに読み直しを試す
+- 経路は要求ごとに選ぶので、変えた次の要求から効く。address familyは接続を張るときに選ぶので、新しく張る接続から効く。同じ宛先へ張ってある接続(keep-aliveやHTTP/2)は、閉じるまでそのまま使い回す(使われずに90秒たつと閉じる)
 - 設定で経路を変えた要求は、ログに`safehttp: route chosen by the host's setting`(debug)が出る。経路ごとの数(管理画面)は経路の名前で数えるので、設定で選んだかは数には出ない
 
 #### 前段 proxy の信頼 (`trustProxy`)

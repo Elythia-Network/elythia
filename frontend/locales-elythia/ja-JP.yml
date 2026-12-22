@@ -507,6 +507,35 @@ _inboundIpBlock:
   preview: "この一覧から送ってきたサーバーを見る"
   previewNone: "記録されたサーバーはありません。"
   previewFailed: "読み込めませんでした。"
+_federationOutboundPolicy:
+  label: "このサーバーへの接続"
+  description: "このサーバーへ外向きにつなぐときの経路と、IPv4とIPv6のどちらを使うかです。再起動しなくても効きます。経路は次の要求から、IPv4とIPv6は新しく張る接続から効きます(張ってある接続は、閉じるまで使い回します)。変えられるのは管理者だけです。"
+  route: "経路"
+  family: "IPv4とIPv6"
+  _routes:
+    default: "既定"
+    direct: "直接つなぐ"
+    proxy: "プロキシだけ"
+    relay: "中継Workerを先に使う"
+  _routeCaptions:
+    default: "サーバー全体の設定どおりに、プロキシと中継Workerを使います。"
+    direct: "プロキシも中継Workerも使わず、このサーバーのIPアドレスから直接つなぎます。相手にこのサーバーのIPアドレスが見えます。宛先の検査は通常どおり行います。"
+    proxy: "中継Workerを使わず、プロキシだけを使います。プロキシが止まっていても中継Workerへは回しません。プロキシを設定していなければ直接つなぎます。"
+    relay: "用途を問わず、中継Workerをプロキシより先に使います。中継Workerが受け付けない要求はプロキシで送ります。中継Workerを設定していなければ既定と同じです。"
+  _families:
+    default: "既定"
+    ipv4: "IPv4だけ"
+    ipv6: "IPv6だけ"
+    prefer-ipv4: "IPv4を先に試す"
+    prefer-ipv6: "IPv6を先に試す"
+  _familyCaptions:
+    default: "サーバー全体の設定(outgoingAddressFamily)どおりにします。"
+    ipv4: "IPv4のアドレスだけにつなぎます。IPv4のアドレスが無ければ失敗します。"
+    ipv6: "IPv6のアドレスだけにつなぎます。IPv6のアドレスが無ければ失敗します。"
+    prefer-ipv4: "IPv4のアドレスを先に試し、つながらなければIPv6のアドレスを試します。"
+    prefer-ipv6: "IPv6のアドレスを先に試し、つながらなければIPv4のアドレスを試します。"
+  familyNote: "中継Workerを通すときは効きません。http://の宛先をプロキシで送るときと、socks5のプロキシでも効きません(プロキシの側で名前を引くため)。"
+  saveFailed: "保存できませんでした。"
 _federationInboundIp:
   label: "配送元のIP"
   description: "このサーバーが配送してきたときの送り元のIPです。IPアドレスの記録が有効なときに、署名を確かめた配送だけを記録し、最後に見てから{n}日で消えます。見られるのは管理者だけです。"
