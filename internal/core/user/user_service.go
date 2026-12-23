@@ -1037,6 +1037,11 @@ func (s *Service) publishMeUpdated(bundle *UserWithProfile) {
 	if s.mainStreamPublisher == nil || bundle == nil || bundle.User == nil {
 		return
 	}
+	// プロフィールの無い payload を流すと、frontend が `$i` の自己紹介などを消す (#4523)。
+	if bundle.ProfileErr != nil {
+		slog.Warn("user: load profile failed, skipping meUpdated emit", "userID", bundle.User.ID, "err", bundle.ProfileErr)
+		return
+	}
 	// profile update / pin / unpin は頻度が低く hot path ではないため
 	// full pack する (UserLite ではなく UserDetailed)。
 	body := s.entityPacker.PackUserDetailed(bundle.User, bundle.Profile, s.idGen)

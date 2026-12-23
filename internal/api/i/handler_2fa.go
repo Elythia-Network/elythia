@@ -618,6 +618,11 @@ func (h *Handler) publishMeUpdated(userID string) {
 		slog.Warn("2fa: meUpdated: load user failed", "userId", userID, "err", err)
 		return
 	}
+	// プロフィールの無い payload を流すと、frontend が `$i` の自己紹介などを消す (#4523)。
+	if bundle.ProfileErr != nil {
+		slog.Warn("2fa: meUpdated: load profile failed, skipping", "userId", userID, "err", bundle.ProfileErr)
+		return
+	}
 	// 生 PackMeDetailed だと unread 系が default (0/[]/false) で出て、frontend の
 	// updateCurrentAccount が `$i` の実 unread 状態を clobber する。
 	// meDetailedWithUnread で fillUnreadFields を通して実値を送る (#1258 fu)。

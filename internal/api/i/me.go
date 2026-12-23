@@ -9,6 +9,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/elythia-network/elythia/internal/api/apierr"
 	"github.com/elythia-network/elythia/internal/core/notification"
 	"github.com/elythia-network/elythia/internal/core/role"
 	"github.com/elythia-network/elythia/internal/entity"
@@ -68,7 +69,14 @@ func (h *Handler) me(c *echo.Context, allowSecrets bool) error {
 		u = fresh.User
 	}
 
-	profile := h.userService.GetProfile(u.ID)
+	profile, perr := h.userService.GetProfileErr(u.ID)
+	// DB の障害を「プロフィールが無い」として返さない (#4523)。frontend は応答を
+	// そのまま `$i` にするので、自己紹介などの無い `$i` で設定画面から保存すると、
+	// 空で上書きされ、Update(Person) で相手のサーバーにも配られる。
+	if perr != nil && !repository.IsNotFound(perr) {
+		slog.Error("i: load profile failed", "user", u.ID, "err", perr)
+		return apierr.JSONInternalError(c)
+	}
 
 	// upstream i.ts:67-72: /api/i アクセスごとに当日を loggedInDates に追記する
 	// (loggedInDays と login-streak achievement の唯一の source、#1767)。
