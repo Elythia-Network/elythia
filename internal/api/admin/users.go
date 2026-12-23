@@ -263,7 +263,15 @@ func (h *Handler) ShowUser(c *echo.Context) error {
 		}
 	}
 
-	profile, _ := h.userRepo.FindProfileByUserID(user.ID)
+	// **DB の障害でプロフィールを読めなければ、プロフィールの無い応答を返さない** (#4527)。
+	// 管理画面の利用者のページは moderationNote をそのままメモの欄に入れ、編集すると
+	// 全文を admin/update-user-note で保存するので、空で返すとそれまでのノートが消える。
+	// 行が無いときは今までどおり、プロフィールの無い応答にする。
+	profile, perr := h.userRepo.FindProfileByUserID(user.ID)
+	if perr != nil && !repository.IsNotFound(perr) {
+		slog.Error("admin/show-user: cannot load the profile", "userId", user.ID, "err", perr)
+		return apierr.JSONInternalError(c)
+	}
 
 	// **IP を出してよいのは `canSearchIpHistory` を持つ相手だけ** (#3114)。
 	// `HasRolePolicy` は管理者を短絡するので、既定 (policy false) の構成では
