@@ -99,10 +99,12 @@ const {
 	def: antennaSourcesSelectDef,
 } = useMkSelect({
 	items: [
+		// Elythia: 本家が性能のために外した「フォローしているユーザー」と「リスト」を戻す (#4521)。
+		// サーバーはキーワードの判定を先に行うので、キーワードを持つアンテナが DB を読むのは、合ったノートのときだけになる。
 		{ value: 'all', label: i18n.ts._antennaSources.all },
-		//{ value: 'home', label: i18n.ts._antennaSources.homeTimeline },
+		{ value: 'home', label: i18n.ts._antennaSources.homeTimeline },
 		{ value: 'users', label: i18n.ts._antennaSources.users },
-		//{ value: 'list', label: i18n.ts._antennaSources.userList },
+		{ value: 'list', label: i18n.ts._antennaSources.userList },
 		{ value: 'users_blacklist', label: i18n.ts._antennaSources.userBlacklist },
 	],
 	initialValue: initialAntenna.src,
@@ -134,11 +136,13 @@ const withFile = ref<boolean>(initialAntenna.withFile);
 const excludeNotesInSensitiveChannel = ref<boolean>(initialAntenna.excludeNotesInSensitiveChannel);
 const userLists = ref<Misskey.entities.UserList[] | null>(null);
 
+// Elythia: list のアンテナを編集で開いたときもリストを読む (#4521)。本家は受信元を変えたときだけ
+// 読むので、list で開くとリストの欄が空になる (本家では list を選べないので表に出ない)。
 watch(() => src.value, async () => {
 	if (src.value === 'list' && userLists.value === null) {
 		userLists.value = await misskeyApi('users/lists/list');
 	}
-});
+}, { immediate: true });
 
 async function saveAntenna() {
 	const antennaData = {

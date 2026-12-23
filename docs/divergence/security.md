@@ -166,7 +166,7 @@ status で分岐するクライアントが壊れるため、drop-in 互換を�
 | `bubble-game/register` のシードの期限 | 5 時間より古いシードを `INVALID_SEED` で弾く | **7 日** (#3192)。fork frontend でバブルゲームを途中から再開できるようにしたので、再開したゲームは元のシードを使い続ける。5 時間だと夜に中断して翌朝終えたゲームが登録できず、しかも frontend は登録の失敗を表示しない (自己ベストだけ更新される)。frontend は 6 日より古い途中保存を再開させない (1 日の余裕)。スコアは元からクライアントの申告なので、防御としての 5 時間の意味は薄い。ランキングは `seededAt` で直近 7 日を取るので、期限近くに終えたゲームは短い間しか載らない |
 | `users/search-by-username-and-host` | `UserSearchService` が 4 query の UNION。`updatedAt IS NULL` を拾うのは**フォロー済み分岐だけ**なので、未フォローかつ未投稿の user は検索に一切出ない | `usernameLower` 前方一致 + `followersCount DESC` の単純検索。新規 user もフォロー前に見つかる (#2286) |
 | reversi surrender | pending game も終局させられる | NOT_STARTED で弾く (勝ち逃げ防止) |
-| アンテナの `src: 'home'` | e4144a1 以降 `all` と同じ結果になる (upstream の e2e にも「BUG e4144a1 以降 home 指定は壊れている」と明記されている) | フォロー中ユーザーのみに絞る正しい実装を維持 |
+| アンテナの `src: 'home'` | e4144a1 以降 `all` と同じ結果になる (upstream の e2e にも「BUG e4144a1 以降 home 指定は壊れている」と明記されている)。画面からは選べない | フォロー中ユーザーのみに絞る正しい実装を維持。#4521 から画面でも選べる (`docs/divergence/frontend.md` §4-2b) |
 | home / hybrid / local channel の reply gate | `withReplies` 系の条件を満たさない返信は流さない | 加えて **viewer が mentions に含まれる返信は流す** escape hatch を持つ (#1195)。ただし specified note の宛先 (`visibleUserIds`) は本文で mention されたわけではないので除外する |
 | webhook の note embed gate | note/reply/renote で skipHide | 全イベントで gate、viewer/repo nil は fail-closed |
 | streaming / 通知の未知 visibility | — | fail-closed (誤配信しない) |
