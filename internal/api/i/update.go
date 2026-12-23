@@ -849,7 +849,10 @@ func (h *Handler) Update(c *echo.Context) error {
 	// fields の https URL それぞれについて rel=me backlink を非同期に検証して
 	// verifiedLinks に積み直す (#1786)。同期で [] に reset (応答も空で返す)、
 	// goroutine で再検証して書き込む。fire-and-forget は upstream と同様。
-	if h.verifyLinkClient != nil && me.Username != "" && h.serverURL != "" {
+	//
+	// 読み直したプロフィールが無いときは、空にするのも飛ばす (#4523)。空にした後で
+	// 積み直す元の fields が無く、次に保存するまで空のまま残る。
+	if bundle.ProfileErr == nil && h.verifyLinkClient != nil && me.Username != "" && h.serverURL != "" {
 		if err := h.userService.UpdateProfileFields(me.ID, map[string]any{"verifiedLinks": model.StringArray{}}); err == nil && bundle.Profile != nil {
 			bundle.Profile.VerifiedLinks = nil
 		}
@@ -895,6 +898,13 @@ func (h *Handler) Update(c *echo.Context) error {
 	// 側に無いと session の `$i` が更新されず stale なまま残る (#968)。
 	// unread 系は meDetailedWithUnread で実値を埋める。生 PackMeDetailed だと
 	// unreadNotificationsCount:0 等の default が `$i` を clobber する (#1258 fu)。
+	//
+	// 更新は済んでいるが、読み直したプロフィールが無いまま返すと、frontend の `$i` から
+	// 自己紹介などが消え、次の保存で空に上書きされる (#4523)。
+	if bundle.ProfileErr != nil {
+		slog.Error("i/update: reload profile failed", "user", me.ID, "err", bundle.ProfileErr)
+		return apierr.JSONInternalError(c)
+	}
 	resp := h.meDetailedWithUnread(c.Request().Context(), bundle.User, bundle.Profile)
 	// #2106 N1: isAdmin/isModerator は role 依存で PackMeDetailed が埋めない (MeDetailed の
 	// 両 field は omitempty 無し bool なので default false が乗る)。Me handler 同様
