@@ -888,14 +888,15 @@ func (s *Service) zaddNote(ctx context.Context, key, noteID string) error {
 
 // matchNote evaluates whether the note satisfies the antenna's filter set.
 // 評価順 (短絡):
-//  1. visibility が antenna owner から見える (= CanSeeNote 相当) かを check
-//  2. localOnly でリモート著者なら false
-//  3. excludeBots で bot 著者なら false
-//  4. withFile が真でファイル添付がなければ false
-//  5. withReplies が偽で reply なら false
-//  6. source 別に user フィルタを適用
-//  7. keywords (DNF) のいずれかにマッチしなければ false
-//  8. excludeKeywords (DNF) のいずれかにマッチすれば false
+//  1. keywords (DNF) のいずれかにマッチしなければ false
+//  2. excludeKeywords (DNF) のいずれかにマッチすれば false
+//  3. visibility が antenna owner から見える (= CanSeeNote 相当) かを check
+//  4. localOnly でリモート著者なら false
+//  5. excludeBots で bot 著者なら false
+//  6. sensitive な channel のノートを除くなら false
+//  7. withFile が真でファイル添付がなければ false
+//  8. withReplies が偽で reply なら false
+//  9. source 別に user フィルタを適用
 //
 // 旧実装は visibility を一切見ずに matched 判定で antenna stream へ push して
 // いたため、`src=all` / `src=users` 等の broad source antenna が「antenna owner が
@@ -904,6 +905,20 @@ func (s *Service) zaddNote(ctx context.Context, key, noteID string) error {
 // 1 回 gate することで REST `antennas/notes` と WS `antenna` channel の両方で
 // 漏洩を断つ。
 func (s *Service) matchNote(a *model.Antenna, n *model.Note, author *model.User, memo *matchMemo) bool {
+	// キーワードはメモリの上だけで判定できるので、DBを読む判定 (可視性の
+	// follow 判定、`home` / `list` の受信元) より先に見る (#4521)。本家は
+	// `home` と `list` を性能のために画面から外した (9320c1699a)。受信元を
+	// 先に見ると、届いたノートごとにアンテナの数だけ DB を読むことになる。
+	// キーワードを持つアンテナでは、多くのノートがここで落ちる。除外キーワード
+	// だけのアンテナ (キーワードは空で全てに合う) は、除外語を含まない全ての
+	// ノートで DB を読む。どの判定も条件を見るだけなので、順番を変えても結果は同じ。
+	text := noteText(n)
+	if !s.matchKeywords(text, a.Keywords, a.CaseSensitive, true) {
+		return false
+	}
+	if s.matchKeywords(text, a.ExcludeKeywords, a.CaseSensitive, false) {
+		return false
+	}
 	// visibility gate: antenna owner を viewer とみなして CanSeeNote 判定する。
 	// followingRepo 未配線時は CanSeeNote の semantics 通り `followers` を
 	// 投稿者本人以外には見せない fail-closed (= matchSource `home` と同じ方針)。
@@ -939,17 +954,7 @@ func (s *Service) matchNote(a *model.Antenna, n *model.Note, author *model.User,
 	if !a.WithReplies && n.ReplyID != nil {
 		return false
 	}
-	if !s.matchSource(a, author, ownerFollowsAuthor, memo) {
-		return false
-	}
-	text := noteText(n)
-	if !s.matchKeywords(text, a.Keywords, a.CaseSensitive, true) {
-		return false
-	}
-	if s.matchKeywords(text, a.ExcludeKeywords, a.CaseSensitive, false) {
-		return false
-	}
-	return true
+	return s.matchSource(a, author, ownerFollowsAuthor, memo)
 }
 
 // matchMemo caches the per-note lookups shared across antennas.
