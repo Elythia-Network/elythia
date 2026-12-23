@@ -2,6 +2,7 @@ package federation_test
 
 import (
 	"encoding/json"
+	"errors"
 	"testing"
 
 	"github.com/elythia-network/elythia/internal/activitypub"
@@ -264,4 +265,17 @@ func TestOutboundHooks_DeliverErrorIsBestEffort(t *testing.T) {
 	relay := &fakeRelayBroadcaster{err: assert.AnError}
 	phook.SetRelayBroadcaster(relay)
 	assert.NotPanics(t, func() { phook.OnLocalProfileUpdated("alice") })
+}
+
+// A profile that cannot be read is not delivered as a Person without it: the
+// receivers would overwrite the bio and fields with nothing (#4519).
+func TestProfileUpdateHook_NoDeliveryWhenProfileReadFails(t *testing.T) {
+	hook, enq, userRepo, followingRepo, keypairRepo := newProfileUpdateHook(t)
+	userRepo.Users["alice"] = &model.User{ID: "alice", Username: "alice"}
+	keypairRepo.Keypairs["alice"] = &model.UserKeypair{UserID: "alice", PrivateKey: "PEM"}
+	followingRepo.RemoteInboxes["alice"] = []string{"https://remote.example/users/bob/inbox"}
+	userRepo.FindProfileErr = errors.New("connection reset")
+
+	hook.OnLocalProfileUpdated("alice")
+	assert.Empty(t, enq.calls)
 }
