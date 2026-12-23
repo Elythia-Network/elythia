@@ -2,10 +2,12 @@ package admin
 
 import (
 	"encoding/json"
+	"log/slog"
 	"net/http"
 
 	"github.com/elythia-network/elythia/internal/api/apierr"
 	"github.com/elythia-network/elythia/internal/core/moderationlog"
+	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/labstack/echo/v5"
 )
 
@@ -46,9 +48,17 @@ func (h *Handler) UpdateProxyAccount(c *echo.Context) error {
 		// **変更前の値を残す。** upstream update-proxy-account.ts は before を null で
 		// 記録する (TODO のまま) が、それでは何から何へ変えたかが追えない。形
 		// ({before, after}) は同じなので、表示はそのまま使える。
+		//
+		// **変更前を読めないまま書き込まない** (#4527)。障害のときに書くと、変更前が
+		// 空で記録され、何から変えたかが残らない。行が無いときは今までどおり null。
 		var before any
-		if prev, perr := h.userRepo.FindProfileByUserID(proxy.ID); perr == nil && prev != nil {
+		prev, perr := h.userRepo.FindProfileByUserID(proxy.ID)
+		switch {
+		case perr == nil && prev != nil:
 			before = prev.Description
+		case perr != nil && !repository.IsNotFound(perr):
+			slog.Error("admin/update-proxy-account: cannot load the profile before the update", "userId", proxy.ID, "err", perr)
+			return apierr.JSONInternalError(c)
 		}
 		if err := h.userRepo.UpdateProfile(proxy.ID, map[string]any{"description": description}); err != nil {
 			return c.JSON(http.StatusInternalServerError, apierr.InternalError())
@@ -63,7 +73,15 @@ func (h *Handler) UpdateProxyAccount(c *echo.Context) error {
 	// 本家は pack(proxy.id, proxy, {schema: 'MeDetailed'}) で、proxy 自身を閲覧者に
 	// する。ピン留め・移行先も proxy から見た形で埋め、createdAt と policies など
 	// MeDetailed の項目は他の self 経路と同じく meself.Packer.PackMe で揃える (#3330)。
-	profile, _ := h.userRepo.FindProfileByUserID(proxy.ID)
+	//
+	// 読めないときは、プロフィールの無い MeDetailed を返さない (#4527)。description が
+	// 来たときは保存とログが済んでいるが、再試行しても同じ値を書き直し、変更前と変更後が
+	// 同じログが1件増えるだけなので、害は小さい。
+	profile, perr := h.userRepo.FindProfileByUserID(proxy.ID)
+	if perr != nil && !repository.IsNotFound(perr) {
+		slog.Error("admin/update-proxy-account: cannot load the profile", "userId", proxy.ID, "err", perr)
+		return apierr.JSONInternalError(c)
+	}
 	ctx := c.Request().Context()
 	d := h.entityPacker.PackUserDetailed(proxy, profile, h.idGen)
 	if h.detailExtras != nil {
