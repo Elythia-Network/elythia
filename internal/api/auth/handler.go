@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -234,14 +235,41 @@ func (h *Handler) SessionUserkey(c *echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, apierr.Error("INTERNAL_ERROR", "Internal error.", "5d37dbcb-891e-41ca-a3d6-e690c97775ac"))
 	}
 
+	// プロフィールはセッションを消す前に読む (#4525)。読めないまま進めると、自己紹介などの
+	// 無い user をアプリへ渡すことになり、エラーを返すにしてもセッションを消した後では、
+	// クライアントは token を二度と受け取れない。
+	profile, err := h.approverProfile(session.User, *session.UserID)
+	if err != nil {
+		slog.Warn("auth/session/userkey: load profile failed", "user", *session.UserID, "err", err)
+		return c.JSON(http.StatusInternalServerError, apierr.InternalError())
+	}
+
 	// セッション削除（使い捨て）
 	_ = h.repo.DeleteSession(session.ID)
 
 	resp := map[string]any{
 		"accessToken": accessToken.Token,
-		"user":        h.packUserDetailed(session.User, *session.UserID),
+		"user":        h.packUserDetailed(session.User, profile),
 	}
 	return c.JSON(http.StatusOK, resp)
+}
+
+// approverProfile reads the profile of the user u (with ID userID) whose
+// approval hands out a token. It returns nil without an error when u is nil,
+// userRepo is not wired, or the row is missing, and the error for any other
+// read failure.
+func (h *Handler) approverProfile(u *model.User, userID string) (*model.UserProfile, error) {
+	if u == nil || h.userRepo == nil {
+		return nil, nil
+	}
+	profile, err := h.userRepo.FindProfileByUserID(userID)
+	if err != nil {
+		if repository.IsNotFound(err) {
+			return nil, nil
+		}
+		return nil, err
+	}
+	return profile, nil
 }
 
 // packUserDetailed packs the approving user with the UserDetailedNotMe schema,
@@ -249,13 +277,9 @@ func (h *Handler) SessionUserkey(c *echo.Context) error {
 // userEntityService.pack(session.userId, null, {schema:'UserDetailedNotMe'})).
 // userRepo は router で必ず wire されるが、未配線 (unit test 等) のときは
 // プロフィール無しで pack して最低限 UserDetailed shape を維持する。
-func (h *Handler) packUserDetailed(u *model.User, userID string) any {
+func (h *Handler) packUserDetailed(u *model.User, profile *model.UserProfile) any {
 	if u == nil {
 		return map[string]any{}
-	}
-	var profile *model.UserProfile
-	if h.userRepo != nil {
-		profile, _ = h.userRepo.FindProfileByUserID(userID)
 	}
 	return h.packDetailedNotMe(u, profile)
 }
@@ -354,6 +378,17 @@ func (h *Handler) MiAuthCheck(c *echo.Context) error {
 			owner = u
 		}
 	}
+	// プロフィールも取得済みにする前に読む (#4525)。読めない障害のときは持ち主を読めない
+	// ときと同じく払い出さない。プロフィールの無い user をアプリへ渡さないため。
+	var profile *model.UserProfile
+	if owner != nil {
+		p, perr := h.approverProfile(owner, owner.ID)
+		if perr != nil {
+			slog.Warn("miauth check: load profile failed", "user", owner.ID, "err", perr)
+			return c.JSON(http.StatusOK, map[string]any{"ok": false})
+		}
+		profile = p
+	}
 	// one-time 取得: fetched=false→true の遷移をアトミックに行い、勝った
 	// リクエストだけが token を払い出す。並行 polling で同じ token が二重に
 	// 渡ることを防ぐ (上の Fetched チェックは fast path で、ここが真の関門)。
@@ -364,7 +399,6 @@ func (h *Handler) MiAuthCheck(c *echo.Context) error {
 
 	resp := map[string]any{"ok": true, "token": tok.Token}
 	if owner != nil {
-		profile, _ := h.userRepo.FindProfileByUserID(owner.ID)
 		// 本家 ApiServerService の miauth check も pack(token.userId, null,
 		// {schema: 'UserDetailedNotMe'}) (#3330)。
 		resp["user"] = h.packDetailedNotMe(owner, profile)

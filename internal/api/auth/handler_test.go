@@ -487,7 +487,7 @@ func TestPackSession_AppIsAuthorized(t *testing.T) {
 
 func TestPackUserDetailed_NilUser(t *testing.T) {
 	h, _ := newTestHandler()
-	result := h.packUserDetailed(nil, "u1")
+	result := h.packUserDetailed(nil, nil)
 	m, ok := result.(map[string]any)
 	require.True(t, ok)
 	assert.Empty(t, m)
