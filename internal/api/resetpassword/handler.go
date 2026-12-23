@@ -3,6 +3,7 @@ package resetpassword
 import (
 	"context"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -74,8 +75,19 @@ func (h *Handler) RequestReset(c *echo.Context) error {
 	req := struct{ Username, Email string }{*raw.Username, *raw.Email}
 
 	// ユーザー検索 (ローカルのみ)
+	//
+	// **DB の障害を「居ない利用者」と同じ 204 にしない** (#4527、#2792)。204 だとメールが
+	// 届かない理由が利用者にも運営者にも見えない。本家も findOneBy の例外で 500 になる。
+	// この検索の障害は利用者が居るかどうかに関係なく起きるので、ここの 500 から居るかは
+	// 分からない。後ろのプロフィールの読み込みと保存の 500 は、username が実在するとき・
+	// email の組が合うときにしか出ないが、本家も同じで、障害が起きている間だけの話なので
+	// 受け入れる。
 	user, err := h.userRepo.FindByUsernameLower(req.Username, nil)
 	if err != nil {
+		if !repository.IsNotFound(err) {
+			slog.Error("request-reset-password: cannot look up the user", "err", err)
+			return apierr.JSONInternalError(c)
+		}
 		return c.NoContent(http.StatusNoContent)
 	}
 	// **プラグインが管理するアカウント (#3468) には再設定を受け付けない。**
@@ -87,6 +99,10 @@ func (h *Handler) RequestReset(c *echo.Context) error {
 
 	// profile取得 → email照合 + emailVerified確認
 	profile, err := h.userRepo.FindProfileByUserID(user.ID)
+	if err != nil && !repository.IsNotFound(err) {
+		slog.Error("request-reset-password: cannot load the profile", "userId", user.ID, "err", err)
+		return apierr.JSONInternalError(c)
+	}
 	if err != nil || profile.Email == nil || *profile.Email != req.Email || !profile.EmailVerified {
 		return c.NoContent(http.StatusNoContent)
 	}
@@ -100,7 +116,8 @@ func (h *Handler) RequestReset(c *echo.Context) error {
 		UserID: user.ID,
 	}
 	if err := h.resetRepo.Create(resetReq); err != nil {
-		return c.NoContent(http.StatusNoContent)
+		slog.Error("request-reset-password: cannot save the request", "userId", user.ID, "err", err)
+		return apierr.JSONInternalError(c)
 	}
 
 	// リセットメール送信 (text + html multipart)
