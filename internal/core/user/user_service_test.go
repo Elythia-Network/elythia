@@ -1780,3 +1780,32 @@ func TestService_UpdateProfile_EmojisProfileLookupErrorFails(t *testing.T) {
 	require.Error(t, err)
 	assert.Equal(t, []string{"keep"}, []string(repo.Users["u1"].Emojis), "書き換えない")
 }
+
+// A profile read failure is kept in ProfileErr instead of looking like a
+// missing profile; a missing row leaves ProfileErr nil (#4519).
+func TestService_ShowKeepsProfileReadError(t *testing.T) {
+	shows := map[string]func(*user.Service) (*user.UserWithProfile, error){
+		"by id":          func(s *user.Service) (*user.UserWithProfile, error) { return s.ShowByID("u1") },
+		"by username db": func(s *user.Service) (*user.UserWithProfile, error) { return s.ShowByUsernameDB("alice", nil) },
+		"by username":    func(s *user.Service) (*user.UserWithProfile, error) { return s.ShowByUsername("alice", nil) },
+	}
+	for name, show := range shows {
+		t.Run(name+"/read error", func(t *testing.T) {
+			svc, repo, _, _ := newFullSvc(t)
+			repo.Users["u1"] = &model.User{ID: "u1", Username: "alice", UsernameLower: "alice"}
+			repo.FindProfileErr = errors.New("connection reset")
+			got, err := show(svc)
+			require.NoError(t, err)
+			assert.Nil(t, got.Profile)
+			assert.ErrorIs(t, got.ProfileErr, repo.FindProfileErr)
+		})
+		t.Run(name+"/missing row", func(t *testing.T) {
+			svc, repo, _, _ := newFullSvc(t)
+			repo.Users["u1"] = &model.User{ID: "u1", Username: "alice", UsernameLower: "alice"}
+			got, err := show(svc)
+			require.NoError(t, err)
+			assert.Nil(t, got.Profile)
+			assert.NoError(t, got.ProfileErr)
+		})
+	}
+}

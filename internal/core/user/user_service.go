@@ -238,6 +238,26 @@ func (s *Service) SetSelfHostname(hostname string) {
 type UserWithProfile struct {
 	User    *model.User
 	Profile *model.UserProfile
+	// ProfileErr is the error reading the profile failed with, other than the
+	// row being missing. Profile is nil when it is set.
+	//
+	// 多くの呼び出し元は profile が無くても応答を作れるので、エラーにはせずここに
+	// 残す。連合に Person を出す側は、これを見て止める (#4519)。profile の無い
+	// Person を受け取った相手は、自己紹介や fields を空で上書きする。
+	ProfileErr error
+}
+
+// withProfile reads u's profile into a UserWithProfile, keeping a read failure
+// (but not a missing row) in ProfileErr.
+func (s *Service) withProfile(u *model.User) *UserWithProfile {
+	profile, err := s.userRepo.FindProfileByUserID(u.ID)
+	if err != nil {
+		if repository.IsNotFound(err) {
+			err = nil
+		}
+		return &UserWithProfile{User: u, ProfileErr: err}
+	}
+	return &UserWithProfile{User: u, Profile: profile}
 }
 
 // FindManyByIDs returns the bare User rows for the given ID set in a single
@@ -268,9 +288,8 @@ func (s *Service) ShowByID(id string) (*UserWithProfile, error) {
 		}
 		return nil, ErrUserNotFound
 	}
-	// Profileの取得失敗は致命ではないので無視する
-	profile, _ := s.userRepo.FindProfileByUserID(u.ID)
-	return &UserWithProfile{User: u, Profile: profile}, nil
+	// Profileの取得失敗は致命ではないので、エラーにせず ProfileErr に残す
+	return s.withProfile(u), nil
 }
 
 // ShowManyByIDs returns the users (and their profiles) for the given ID set
@@ -362,8 +381,7 @@ func (s *Service) showByUsername(username string, host *string, resync bool) (*U
 				u = synced
 			}
 		}
-		profile, _ := s.userRepo.FindProfileByUserID(u.ID)
-		return &UserWithProfile{User: u, Profile: profile}, nil
+		return s.withProfile(u), nil
 	}
 	// **DB 障害を not-found に丸めない (#2792 / #2799)。** 丸めると接続断のような
 	// 一過性の障害がそのまま下の WebFinger 問い合わせに化ける。`users/show` は
@@ -383,8 +401,7 @@ func (s *Service) showByUsername(username string, host *string, resync bool) (*U
 	if resolveErr != nil || resolved == nil {
 		return nil, ErrFailedToResolveRemoteUser
 	}
-	profile, _ := s.userRepo.FindProfileByUserID(resolved.ID)
-	return &UserWithProfile{User: resolved, Profile: profile}, nil
+	return s.withProfile(resolved), nil
 }
 
 // ShowByUsernameDB looks up a user by username/host from the local DB only,
@@ -404,8 +421,7 @@ func (s *Service) ShowByUsernameDB(username string, host *string) (*UserWithProf
 		}
 		return nil, ErrUserNotFound
 	}
-	profile, _ := s.userRepo.FindProfileByUserID(u.ID)
-	return &UserWithProfile{User: u, Profile: profile}, nil
+	return s.withProfile(u), nil
 }
 
 // GetProfile returns the profile for the given user ID, or nil if not found.

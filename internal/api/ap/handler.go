@@ -607,6 +607,12 @@ func (h *Handler) apUserInfo(c *echo.Context, bundle *coreuser.UserWithProfile) 
 	if !available {
 		return c.NoContent(http.StatusNotFound)
 	}
+	// **profile を読めなかったら Person を返さない** (#4519)。profile の無い Person を
+	// 受け取った相手は、自己紹介や fields を空で上書きする。
+	if bundle.ProfileErr != nil {
+		slog.Error("ap: find profile for actor", "userId", bundle.User.ID, "err", bundle.ProfileErr)
+		return c.NoContent(http.StatusInternalServerError)
+	}
 	keypair, err := h.keypairRepo.FindByUserID(bundle.User.ID)
 	if err != nil {
 		return c.NoContent(http.StatusInternalServerError)
@@ -928,6 +934,12 @@ func (h *Handler) APIShow(c *echo.Context) error {
 			if bundle.User.HiddenFromNonModerators() && !h.viewerIsModerator(viewer) {
 				return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_OBJECT", "No such object.", "dc94d745-1262-4e63-a17d-fecaa57efc82"))
 			}
+			// profile を読めなかったら、自己紹介などの抜けた利用者を返さない (#4519)。
+			// 見せない人の判定の後に置き、障害の間も応答で有無が分からないようにする。
+			if bundle.ProfileErr != nil {
+				slog.Error("ap/show: find local user profile", "userId", userID, "err", bundle.ProfileErr)
+				return apierr.JSONInternalError(c)
+			}
 			return c.JSON(http.StatusOK, map[string]any{
 				"type":   "User",
 				"object": h.packUserForAPI(viewer, bundle.User, bundle.Profile),
@@ -1150,6 +1162,10 @@ func (h *Handler) resolveLocal(uri string) (any, error) {
 		// 既に Host guard 済みだが、この admin ap/get 経路だけ漏れていた)。
 		if !bundle.User.IsLocal() {
 			return nil, http.ErrNotSupported
+		}
+		// profile を読めなかったら Person を作らない (#4519)。呼び出し側は 500 にする。
+		if bundle.ProfileErr != nil {
+			return nil, bundle.ProfileErr
 		}
 		keypair, err := h.keypairRepo.FindByUserID(bundle.User.ID)
 		if err != nil {
@@ -1528,10 +1544,15 @@ func (h *Handler) serveFollowCollection(c *echo.Context, followers bool) error {
 	}
 
 	// privacy gate: public 以外 (followers / private) は unauthenticated には出さない。
-	// profile を引けない (transient DB error 等で ShowByID が Profile=nil を返す) 場合は
-	// fail-closed で 403 にする。public default にすると private 設定の follower list を
-	// 一時的に leak し、しかも max-age=180 で 3 分 cache されてしまう (#1877 review、
-	// upstream は findOneByOrFail で 500 = fail-closed)。
+	// profile を読めなかったときは 500 にする (#4519、upstream も findOneByOrFail で
+	// 500)。403 だと相手には「非公開」と伝わる。
+	if bundle.ProfileErr != nil {
+		slog.Error("ap: find profile for follow collection", "userId", bundle.User.ID, "err", bundle.ProfileErr)
+		return c.NoContent(http.StatusInternalServerError)
+	}
+	// profile の行が無い場合は fail-closed で 403 にする。public default にすると
+	// private 設定の follower list を一時的に leak し、しかも max-age=180 で 3 分
+	// cache されてしまう (#1877 review)。
 	if bundle.Profile == nil {
 		return c.NoContent(http.StatusForbidden)
 	}

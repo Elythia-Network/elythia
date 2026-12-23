@@ -1753,8 +1753,8 @@ func TestFollowers_RepoUnwired_NotFound(t *testing.T) {
 	assert.Equal(t, http.StatusNotFound, rec.Code)
 }
 
-// profile が引けない (transient DB error 等で Profile=nil) 場合は fail-closed で 403
-// にし、private 設定の follower list を public default で leak させない (#1877 review)。
+// profile の行が無い場合は fail-closed で 403 にし、private 設定の follower list を
+// public default で leak させない (#1877 review)。読めなかった場合は 500 (#4519)。
 func TestFollowers_NilProfile_Forbidden(t *testing.T) {
 	h, userRepo, _ := newHandlerWithFollowing(t)
 	userRepo.Users["u1"] = &model.User{ID: "u1", Username: "alice"}

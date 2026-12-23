@@ -90,6 +90,12 @@ func (h *ProfileUpdateDeliveryHook) OnLocalProfileUpdated(userID string) {
 	}
 	profile, err := h.userRepo.FindProfileByUserID(userID)
 	if err != nil {
+		// **読めなかったときは配らない** (#4519)。profile の無い Person を受け取った
+		// 相手は、自己紹介や fields を空で上書きする。次の更新で届く。
+		if !repository.IsNotFound(err) {
+			slog.Warn("profile update delivery: profile lookup failed", "userID", userID, "err", err)
+			return
+		}
 		// profile 行が無くても actor の基本フィールドは出せるので nil で続行。
 		profile = nil
 	}
