@@ -48,8 +48,9 @@ func fields(n int, size int) []uploadPart {
 	return out
 }
 
-// runUpload sends body through RequireMultipartFile and returns the recorder,
-// whether the next handler ran, and the file it read.
+// runUpload sends body through RequireMultipartFile and ParseMultipartUpload,
+// as the server chains them around the route's authentication, and returns
+// the recorder, whether the handler ran, and the file it read.
 func runUpload(t *testing.T, ct string, body io.Reader) (*httptest.ResponseRecorder, bool, []byte) {
 	t.Helper()
 	e := echo.New()
@@ -60,7 +61,7 @@ func runUpload(t *testing.T, ct string, body io.Reader) (*httptest.ResponseRecor
 	c.SetPath(uploadRoute)
 	ran := false
 	var got []byte
-	err := RequireMultipartFile(uploadRoute)(func(c *echo.Context) error {
+	err := RequireMultipartFile(uploadRoute)(ParseMultipartUpload()(func(c *echo.Context) error {
 		ran = true
 		fh, err := c.FormFile("file")
 		require.NoError(t, err)
@@ -70,7 +71,7 @@ func runUpload(t *testing.T, ct string, body io.Reader) (*httptest.ResponseRecor
 		got, err = io.ReadAll(f)
 		require.NoError(t, err)
 		return c.NoContent(http.StatusOK)
-	})(c)
+	}))(c)
 	require.NoError(t, err)
 	return rec, ran, got
 }

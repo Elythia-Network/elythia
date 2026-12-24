@@ -3,6 +3,7 @@ package middleware
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"mime"
 	"net/http"
@@ -13,9 +14,9 @@ import (
 )
 
 // multipartMaxMemory is the in-memory budget for parsing a multipart body,
-// the same value net/http's FormFile / FormValue (and so echo's c.FormFile
-// and auth's PostFormValue) use, so the form parsed here is the one they
-// reuse instead of parsing the body a second time.
+// the same value net/http's FormFile / FormValue (and so echo's c.FormFile)
+// use, so the form parsed here is the one they reuse instead of parsing the
+// body a second time.
 const multipartMaxMemory = 32 << 20
 
 // RequireMultipartFile answers, for a POST to one of routes (route patterns
@@ -23,12 +24,18 @@ const multipartMaxMemory = 32 << 20
 // upstream's bare 400: status 400, no body, no Content-Type.
 //
 // Upstream registers its requireFile endpoints (drive/files/create) on a
-// separate path that starts with `await request.file()`
+// separate path that reads the multipart parts in order
 // (ApiCallService.ts handleMultipartRequest) and replies `reply.code(400);
 // reply.send()` when that throws (not multipart/form-data, an unreadable
-// multipart body) or yields nothing (no file part). That runs before the
-// token is read, so the answer is the same with a missing, invalid or valid
-// token. Install it as a global middleware ahead of the auth middleware.
+// multipart body) or ends before a file part. That runs before the token is
+// checked, so the answer is the same with a missing, invalid or valid token.
+// Install it as a global middleware ahead of the auth middleware.
+//
+// Only the parts before the first file part are read here; the token is the
+// "i" field among them (see scanMultipartPrefix). The file and what follows
+// it are read by ParseMultipartUpload once the request is authenticated.
+// Fields before the file that break the limits are answered with upstream's
+// bare 413.
 //
 // A body Fastify's JSON parser rejects (empty, not valid JSON, prototype
 // poisoning) is passed on so JSONBodyParse answers it with Fastify's
@@ -53,22 +60,20 @@ func RequireMultipartFile(routes ...string) echo.MiddlewareFunc {
 			ct := req.Header.Get(echo.HeaderContentType)
 			switch {
 			case isMultipartFormData(ct):
-				// 欄の数と大きさ、ファイルの数は、読みながら検査する (本家と同じ上限。
-				// 超えたら本家と同じく本文の無い 413)。認証の前に走る経路なので、
-				// 抱える量を手前で縛る。
-				var pc *partChecker
-				if _, params, perr := mime.ParseMediaType(ct); perr == nil && params["boundary"] != "" {
-					pc = checkMultipartParts(req, params["boundary"])
+				_, params, perr := mime.ParseMediaType(ct)
+				if perr != nil || params["boundary"] == "" {
+					break
 				}
-				err := req.ParseMultipartForm(multipartMaxMemory)
-				if pc != nil && pc.finish() {
+				prefix, err := scanMultipartPrefix(req, params["boundary"])
+				if errors.Is(err, errMultipartLimit) {
 					c.Response().Header().Set("Cache-Control", "private, max-age=0, must-revalidate")
 					return c.NoContent(http.StatusRequestEntityTooLarge)
 				}
 				if he := apierr.HTTPStatusError(err); he != nil {
 					return he
 				}
-				if err == nil && hasMultipartFile(req) {
+				if err == nil && prefix.file {
+					c.Set(multipartPrefixKey, prefix)
 					return next(c)
 				}
 			case IsJSONContentType(ct):
@@ -88,6 +93,47 @@ func RequireMultipartFile(routes ...string) echo.MiddlewareFunc {
 			}
 			c.Response().Header().Set("Cache-Control", "private, max-age=0, must-revalidate")
 			return c.NoContent(http.StatusBadRequest)
+		}
+	}
+}
+
+// ParseMultipartUpload reads the whole multipart body of an upload that
+// RequireMultipartFile let through, after the route's authentication, rate
+// limit and scope checks.
+//
+// 認証の前にはファイルより前の欄しか読まないので、ファイルとその後ろはここで
+// 読む。欄の数と大きさ、ファイルの数は読みながら検査し、超えたら本家と同じく
+// 本文の無い 413 を返す (本家もファイルを書き出した後でファイルより後ろの欄を
+// 数える)。Authorization の Bearer が無いときに`i`が複数あれば、本家と同じく
+// 本文の無い 400 にする。
+//
+// A request RequireMultipartFile did not scan (not multipart, or not an
+// upload route) is passed on untouched.
+func ParseMultipartUpload() echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c *echo.Context) error {
+			if _, ok := multipartPrefixToken(c); !ok {
+				return next(c)
+			}
+			req := c.Request()
+			var pc *partChecker
+			if _, params, perr := mime.ParseMediaType(req.Header.Get(echo.HeaderContentType)); perr == nil && params["boundary"] != "" {
+				pc = checkMultipartParts(req, params["boundary"])
+			}
+			err := req.ParseMultipartForm(multipartMaxMemory)
+			if pc != nil && pc.finish() {
+				c.Response().Header().Set("Cache-Control", "private, max-age=0, must-revalidate")
+				return c.NoContent(http.StatusRequestEntityTooLarge)
+			}
+			if he := apierr.HTTPStatusError(err); he != nil {
+				return he
+			}
+			if err != nil || !hasMultipartFile(req) ||
+				(!strings.HasPrefix(req.Header.Get("Authorization"), "Bearer ") && len(req.MultipartForm.Value["i"]) > 1) {
+				c.Response().Header().Set("Cache-Control", "private, max-age=0, must-revalidate")
+				return c.NoContent(http.StatusBadRequest)
+			}
+			return next(c)
 		}
 	}
 }
