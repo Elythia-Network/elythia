@@ -89,6 +89,10 @@ func NewLDSignatureVerifier(pubkeyRepo repository.UserPublickeyRepository) *LDSi
 //     accepted window (read from the signed RDF, not the JSON key)
 //   - public key cannot be resolved
 //   - forbidden directive detected in the activity
+//   - the activity carries content the signature does not cover: a statement
+//     the canonical form leaves out, a type or a predicate its context does
+//     not define, or a keyword key left in the compacted document
+//     (ld.ErrUnsignedStatements)
 //   - the activity cannot be compacted (e.g. non-preloaded context)
 //   - RsaSignature2017 verify fails (signature mismatch / key mismatch /
 //     unsupported algorithm)
@@ -158,8 +162,13 @@ func (v *LDSignatureVerifier) VerifyAndCompact(rawBody []byte) (VerifiedLDActivi
 	// いない Mastodon の文書に足したもの等) は署名に含まれない。生の JSON を
 	// そのまま handler に渡すと、転送者が署名済み activity にそういうキーを足して
 	// 被害者名義のノート本文を差し替えられた。compact 後の文書では、署名された
-	// 述語だけが InboxCompactContext の短い名前で現れ、署名外の述語は `_:<name>`
-	// という handler が読まないキーになる。
+	// 述語が InboxCompactContext の短い名前で現れる。
+	//
+	// **compact だけでは、署名外の内容は落ちない。** 未定義語は `_:<name>` に
+	// なるが、InboxCompactContext に無い名前なら AS2 の `@vocab` で元の短い名前へ
+	// 戻る。相対 IRI の node や、妥当でない言語タグの値のように、RDF にするときに
+	// 落ちる文も compact は残す。そういう文を持つ文書は、下の検証が失敗にする
+	// (ld.ErrUnsignedStatements)。
 	unsigned := make(map[string]any, len(act))
 	for k, val := range act {
 		if k == "signature" {
@@ -167,11 +176,22 @@ func (v *LDSignatureVerifier) VerifyAndCompact(rawBody []byte) (VerifiedLDActivi
 		}
 		unsigned[k] = val
 	}
+	// **compact する前の文書にも、署名が覆わない文が無いことを確かめる。** 覆わない
+	// 述語の名前は compact でそのまま出力のキーになるので、名前の選び方で compact
+	// 後の文書の意味を変えられる (ld.Processor.CheckStatementsCovered)。
+	if err := proc.CheckStatementsCovered(unsigned); err != nil {
+		return VerifiedLDActivity{}, true, fmt.Errorf("ld-sig: document: %w", err)
+	}
 	compacted, err := proc.Compact(unsigned, ld.InboxCompactContext())
 	if err != nil {
 		return VerifiedLDActivity{}, true, fmt.Errorf("ld-sig: %w", err)
 	}
 	if err := proc.CheckForForbiddenDirectives(compacted); err != nil {
+		return VerifiedLDActivity{}, true, err
+	}
+	// 検証は compact 後の文書をもう一度展開する。そのときに意味が変わるキー
+	// (入れ子の @context など) が残っていないことを確かめる。
+	if err := ld.CheckCompactedKeys(compacted); err != nil {
 		return VerifiedLDActivity{}, true, err
 	}
 	compacted["signature"] = sig
@@ -204,8 +224,18 @@ func (v *LDSignatureVerifier) VerifyAndCompact(rawBody []byte) (VerifiedLDActivi
 	}
 	// 検証も compact 後の文書に対して行う (upstream と同じ)。compact は RDF として
 	// 同値な変形なので、正しい署名はそのまま通る。逆に json-gold の compact が
-	// 何かを足したり変えたりしていれば、ここで署名が合わなくなって落ちる —
-	// 返す Body が署名された内容そのものであることを、この verify が保証する。
+	// 何かを足したり変えたりしていれば、ここで署名が合わなくなって落ちる。
+	//
+	// **署名の値が合うだけでは、返す Body に署名されていない内容が残りうる。**
+	// 値が合うことが示すのは、文書の triple が署名されたものと同じことだけ。
+	// あわせて、文書に triple にならない文が無いこと (ld.Processor.NormalizeStrict。
+	// upstream は jsonld.js の safe mode で同じ文書を検証の失敗にする) と、展開で
+	// 意味が変わるキーが無いこと (上の ld.CheckCompactedKeys) を確かめる。
+	//
+	// **triple の集合が同じなら、JSON の木の形は問わない。** 同じ `@id` の node を
+	// 2か所に分けて書く、同じ値を2回書いて配列にするなど、署名された内容の
+	// 置き方を変えることはできる。足すことはできないが、単一の値を handler が
+	// 読めない形にはできる (docs/divergence/federation.md)。
 	if err := proc.VerifyRsaSignature2017(compacted, pubkey.KeyPEM); err != nil {
 		return VerifiedLDActivity{}, true, err
 	}

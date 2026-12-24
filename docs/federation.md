@@ -101,8 +101,15 @@ HTTP Signature からは言えない。これを埋めるのが LD-Signature。
   **生 body を処理してはいけない** — AS2 context の `"@vocab": "_:"` により、context で
   定義されていない語 (`_misskey_content` など) は URDNA2015 で blank node 述語として
   捨てられ署名に含まれないので、転送者が署名済み activity にそういうキーを足すと
-  原著者名義の本文を差し替えられる (以前の Elythia がそうだった)。compact 後の文書では
-  署名外の述語は `_:<name>` のキーで残り、handler からは見えない
+  原著者名義の本文を差し替えられる (以前の Elythia がそうだった)。**compact だけでは
+  署名外の内容は落ちない** (未定義語は、受信用の context に同じ名前の語が無ければ元の
+  短い名前に戻る。相対 IRI の node や妥当でない言語タグの値も残る) ので、検証は
+  triple にならない文を持つ文書を失敗にする (`ld.Processor.NormalizeStrict`。upstream は
+  jsonld.js の safe mode で同じ文書を失敗にする)。context で定義されていない型と述語も
+  断る (名前が署名に入らない)。同じ検査を compact する前の文書にも掛け
+  (`CheckStatementsCovered`)、compact 後の文書に `@value` / `@language` / `@list` 以外の
+  `@` で始まるキーが残っていれば断る (`ld.CheckCompactedKeys`。検証の再展開でだけ
+  解釈される入れ子の `@context` などを残さない)
 - **`signature.created` が過去 7 日 / 未来 1 時間の外なら拒否する。欠落・複数・読めない
   値も拒否する** (upstream には無い。転送経路の replay 対策。divergence 登録済み)。
   **値は JSON の `created` キーではなく、署名された options の正規形 (n-quads) の

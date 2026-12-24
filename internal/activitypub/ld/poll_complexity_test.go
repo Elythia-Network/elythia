@@ -42,6 +42,10 @@ func TestNormalize_PollWithManyChoices(t *testing.T) {
 				require.NoError(t, CheckComplexity(doc), "%d %s votes=%v", choices, key, votes)
 				_, err := NewProcessor().Normalize(doc)
 				require.NoError(t, err, "%d %s votes=%v", choices, key, votes)
+				// 受信した文書の検証で掛かる、厳しい側の検査も通る。
+				require.NoError(t, NewProcessor().CheckStatementsCovered(doc), "%d %s votes=%v", choices, key, votes)
+				_, err = NewProcessor().NormalizeStrict(doc)
+				require.NoError(t, err, "%d %s votes=%v", choices, key, votes)
 			}
 		}
 	}

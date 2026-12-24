@@ -128,18 +128,75 @@ func (p *Processor) Compact(doc any, context any) (map[string]any, error) {
 // 正規化は URDNA2015 のみで、URGNA2012 等の legacy algorithm は提供しない
 // (= 受信できる activity の signature algorithm は normalizationAlgorithm =
 // URDNA2015 のみ accept)。
+//
+// Normalize は、RDF にできない文を json-gold と同じく黙って落とす。受け取った
+// 文書の署名を確かめるときは NormalizeStrict を使う。
 func (p *Processor) Normalize(doc any) (string, error) {
+	return p.normalize(doc, false)
+}
+
+// NormalizeStrict is Normalize for a document whose signature is being
+// verified: it fails with ErrUnsignedStatements when the document carries a
+// statement the canonical form leaves out (see toRDFStrict).
+//
+// **署名するときには使わない。** 自分で組み立てた文書に落ちる文があるのは描画の
+// 不具合で、署名を失敗させると配送そのものが止まる。
+func (p *Processor) NormalizeStrict(doc any) (string, error) {
+	return p.normalize(doc, true)
+}
+
+// CheckStatementsCovered reports ErrUnsignedStatements when doc carries a
+// statement its canonical form leaves out, without canonicalizing it.
+//
+// compact する前の文書に掛ける。署名が覆わない述語 (blank node の述語) の名前は
+// compact でそのまま出力のキーになるので、予約語や別の語に読める名前を選べば、
+// compact 後の文書の意味を変えられる。
+func (p *Processor) CheckStatementsCovered(doc any) error {
+	_, err := p.toDataset(doc, true)
+	return err
+}
+
+func (p *Processor) normalize(doc any, strict bool) (string, error) {
+	dataset, err := p.toDataset(doc, strict)
+	if err != nil {
+		return "", err
+	}
+	// **正規化には作業量の上限を掛ける** (urdna2015.Canonicalize)。toDataset の
+	// 見積もりは JSON の形から作業量を近似するもので、RDF にしたときの形と
+	// 食い違う入力を取りこぼしうる。上限は実際に列挙する置換の数を数えるので、
+	// 近似に依らない。
+	//
+	// json-gold は、リストの中の相対 IRI を目的語が nil の quad として残す。
+	// 厳しい変換 (toRDFStrict) はそれを先に拒否するが、そうでない経路では
+	// 正規化が nil を読んで panic するので、ここでもエラーに変える。
+	var s string
+	err = recoverPanic(func() (err error) {
+		s, err = urdna2015.Canonicalize(dataset, p.budget)
+		return err
+	})
+	if err != nil {
+		if errors.Is(err, urdna2015.ErrBudgetExceeded) {
+			return "", fmt.Errorf("%w: %w", ErrTooComplex, err)
+		}
+		return "", fmt.Errorf("jsonld normalize: %w", err)
+	}
+	return s, nil
+}
+
+// toDataset expands doc and converts it to an RDF dataset, strictly
+// (toRDFStrict) or as json-gold does.
+func (p *Processor) toDataset(doc any, strict bool) (*ld.RDFDataset, error) {
 	// **正規化の前に作業量を見積もる。** URDNA2015 は非一意な blank node の
 	// 全順列を列挙する。正規化そのものにも作業量の上限を掛けているが
 	// (urdna2015.Canonicalize)、見積もりは展開や RDF への変換より前に、安く
 	// 弾くためのふるいとして残す。
 	if err := CheckComplexity(doc); err != nil {
-		return "", err
+		return nil, err
 	}
 	// 署名の options は compact を通らずにここへ来るので、@context の検査も
 	// ここで掛ける (checkInlineContexts)。
 	if err := checkInlineContexts(doc); err != nil {
-		return "", err
+		return nil, err
 	}
 	opts := ld.NewJsonLdOptions("")
 	opts.DocumentLoader = p
@@ -148,30 +205,24 @@ func (p *Processor) Normalize(doc any) (string, error) {
 	// @context で決まる。見積もった展開の形を、そのまま RDF に変えて正規化する。
 	expanded, err := p.jp.Expand(doc, opts)
 	if err != nil {
-		return "", fmt.Errorf("jsonld normalize: expand: %w", err)
+		return nil, fmt.Errorf("jsonld normalize: expand: %w", err)
 	}
 	if err := checkExpandedComplexity(expanded); err != nil {
-		return "", err
+		return nil, err
 	}
 	var dataset *ld.RDFDataset
 	err = recoverPanic(func() (err error) {
+		if strict {
+			dataset, err = toRDFStrict(expanded, opts)
+			return err
+		}
 		dataset, err = ld.NewJsonLdApi().ToRDF(expanded, opts)
 		return err
 	})
 	if err != nil {
-		return "", fmt.Errorf("jsonld normalize: to rdf: %w", err)
+		return nil, fmt.Errorf("jsonld normalize: to rdf: %w", err)
 	}
-	// **正規化には作業量の上限を掛ける** (urdna2015.Canonicalize)。上の見積もりは
-	// JSON の形から作業量を近似するもので、RDF にしたときの形と食い違う入力を
-	// 取りこぼしうる。上限は実際に列挙する置換の数を数えるので、近似に依らない。
-	s, err := urdna2015.Canonicalize(dataset, p.budget)
-	if err != nil {
-		if errors.Is(err, urdna2015.ErrBudgetExceeded) {
-			return "", fmt.Errorf("%w: %w", ErrTooComplex, err)
-		}
-		return "", fmt.Errorf("jsonld normalize: %w", err)
-	}
-	return s, nil
+	return dataset, nil
 }
 
 // canonicalizationBudget bounds the work of one canonicalization (see
@@ -189,8 +240,8 @@ var errJSONLDPanic = errors.New("jsonld: processing failed")
 
 // recoverPanic runs fn and turns a panic in it into errJSONLDPanic.
 //
-// json-gold の ToRDF は入力によって panic しうる。受け取った文書の処理で起きた
-// panic は、検証の失敗として扱う。
+// json-gold の ToRDF と、その結果を読む正規化は、入力によって panic しうる。
+// 受け取った文書の処理で起きた panic は、検証の失敗として扱う。
 func recoverPanic(fn func() error) (err error) {
 	defer func() {
 		if r := recover(); r != nil {

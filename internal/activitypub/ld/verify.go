@@ -60,7 +60,9 @@ func (p *Processor) VerifyRsaSignature2017(activity map[string]any, publicKeyPEM
 		return fmt.Errorf("%w: signatureValue missing", ErrInvalidSignature)
 	}
 
-	verifyData, err := p.createVerifyData(activity, sig)
+	// **署名が覆わない文を持つ文書は、検証の失敗にする** (NormalizeStrict)。
+	// 検証に通った文書は、そのまま handler へ渡る。
+	verifyData, err := p.createVerifyData(activity, sig, true)
 	if err != nil {
 		return err
 	}
@@ -90,8 +92,11 @@ func (p *Processor) VerifyRsaSignature2017(activity map[string]any, publicKeyPEM
 // 出力は 128 文字 hex 文字列で、上位で sha256.Sum256 した bytes を RSA verify
 // に渡す。upstream の `verifier.update(verifyData)` + `verifier.verify(...,
 // 'sha256')` の挙動と等価。
-func (p *Processor) createVerifyData(data, options map[string]any) (string, error) {
-	canonOpts, err := p.Normalize(signedOptions(options))
+//
+// strict は、署名が覆わない文を持つ文書を失敗にするかどうか (NormalizeStrict)。
+// 検証では true、署名では false を渡す。
+func (p *Processor) createVerifyData(data, options map[string]any, strict bool) (string, error) {
+	canonOpts, err := p.normalize(signedOptions(options), strict)
 	if err != nil {
 		return "", fmt.Errorf("normalize options: %w", err)
 	}
@@ -105,7 +110,7 @@ func (p *Processor) createVerifyData(data, options map[string]any) (string, erro
 		}
 		dataCopy[k] = v
 	}
-	canonData, err := p.Normalize(dataCopy)
+	canonData, err := p.normalize(dataCopy, strict)
 	if err != nil {
 		return "", fmt.Errorf("normalize data: %w", err)
 	}
@@ -149,7 +154,7 @@ const DCCreatedIRI = "http://purl.org/dc/terms/created"
 // 通る。キー `created` だけを見る判定はそこで「欠落」と読み違える。ここで
 // 得る値は署名が覆う値そのものなので、別名の書き方に依存しない。
 func (p *Processor) SignedCreated(signature map[string]any) ([]string, error) {
-	canon, err := p.Normalize(signedOptions(signature))
+	canon, err := p.NormalizeStrict(signedOptions(signature))
 	if err != nil {
 		return nil, fmt.Errorf("normalize options: %w", err)
 	}

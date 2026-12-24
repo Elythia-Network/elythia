@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/elythia-network/elythia/internal/activitypub"
 	"github.com/elythia-network/elythia/internal/activitypub/ld"
 	"github.com/elythia-network/elythia/internal/core/federation"
+	"github.com/elythia-network/elythia/internal/core/federrlog"
 	corefollowing "github.com/elythia-network/elythia/internal/core/following"
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/model"
@@ -22,15 +24,16 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// 転送された LD-Signature 付き activity の、署名が覆っていないキーを handler に
+// 転送された LD-Signature 付き activity で、署名が覆っていない内容を handler に
 // 渡さないことを、本物の LDSignatureVerifier と federation.Processor を通して
 // 確かめる。
 //
-// 攻撃の形: Mastodon の文書は `_misskey_content` を context で定義していないので、
-// AS2 の `@vocab: "_:"` で blank node IRI になり URDNA2015 の結果に現れない。
-// 転送者 (mallory) はそれを被害者 (bob) の署名済み Create / Update に足し、自分の
-// HTTP 署名で送る。LD-Signature はそれでも通るので、生 body を処理すると bob 名義の
-// ノート本文を mallory が決められた。
+// 攻撃の形: 署名が覆うのは RDF の triple だけで、triple にならない文は署名の値に
+// 影響しない。Mastodon の文書は `_misskey_content` を context で定義していない
+// ので、AS2 の `@vocab: "_:"` で blank node の述語になり、URDNA2015 の結果に
+// 現れない。相対 IRI の node や参照、妥当でない言語タグの値も同じ。転送者
+// (mallory) はそれを被害者 (bob) の署名済み Create / Update に足し、自分の HTTP
+// 署名で送る。そういう文を持つ文書は、検証の失敗として活動ごと捨てる。
 
 const (
 	ldFwdVictimURI   = "https://m.example/users/bob"
@@ -181,22 +184,17 @@ func mastodonCreate(noteURI string) map[string]any {
 	}
 }
 
-func TestInboxProcessor_ForwardedLDSignedCreate_UnsignedMisskeyContentIgnored(t *testing.T) {
+// 正しく LD 署名された転送 Create は受理し、compact 後の形を読める。
+func TestInboxProcessor_ForwardedLDSignedCreate_Accepted(t *testing.T) {
 	env := newLDForwardEnv(t)
 	noteURI := "https://m.example/users/bob/statuses/1"
-	body := env.signAsVictim(t, mastodonCreate(noteURI), time.Now(), func(doc map[string]any) {
-		obj := doc["object"].(map[string]any)
-		obj["_misskey_content"] = "FORGED BY MALLORY"
-		obj["_misskey_summary"] = "FORGED CW"
-	})
-	env.forward(t, body)
+	env.forward(t, env.signAsVictim(t, mastodonCreate(noteURI), time.Now(), nil))
 
 	note := env.noteByURI(t, noteURI)
 	require.NotNil(t, note, "正しく LD 署名された転送 Create は受理されること")
 	require.NotNil(t, note.Text)
-	assert.NotContains(t, *note.Text, "FORGED", "署名外の _misskey_content が本文に使われている")
 	assert.Contains(t, *note.Text, "hello from bob", "本文は署名された content から作られること")
-	assert.Nil(t, note.CW, "署名外の _misskey_summary が CW に使われている")
+	assert.Nil(t, note.CW)
 	assert.Equal(t, env.victimID, note.UserID)
 	// compact 後の形 (`to: "as:Public"` の単値 / 単一要素の `tag` がオブジェクト) を
 	// 既存の型が読めていること。
@@ -204,14 +202,123 @@ func TestInboxProcessor_ForwardedLDSignedCreate_UnsignedMisskeyContentIgnored(t 
 	assert.Contains(t, note.Tags, "fedi", "単一要素に畳まれた tag を読めていない")
 }
 
-func TestInboxProcessor_ForwardedLDSignedUpdate_UnsignedMisskeyContentIgnored(t *testing.T) {
-	env := newLDForwardEnv(t)
-	noteURI := "https://m.example/users/bob/statuses/2"
-	host := "m.example"
-	original := "original"
-	env.noteRepo.Notes["n2"] = &model.Note{ID: "n2", URI: &noteURI, UserID: env.victimID, UserHost: &host, Text: &original}
+// ldFwdUnsignedAdditions are what a forwarder can add to the Note of a signed
+// activity without changing the signature value. Each one used to reach the
+// note handler.
+var ldFwdUnsignedAdditions = []struct {
+	name   string
+	tamper func(note map[string]any)
+}{
+	{
+		name: "text and cw under terms the context does not define",
+		tamper: func(note map[string]any) {
+			note["_misskey_content"] = "FORGED BY MALLORY"
+			note["_misskey_summary"] = "FORGED CW"
+		},
+	},
+	{
+		name:   "quote under a term the compact context does not define",
+		tamper: func(note map[string]any) { note["quoteUri"] = "https://evil.example/notes/x" },
+	},
+	{
+		name:   "cw under a key that differs only by case",
+		tamper: func(note map[string]any) { note["Summary"] = "FORGED CW" },
+	},
+	{
+		name:   "text under a key that folds to the defined one",
+		tamper: func(note map[string]any) { note["_mi\u017fskey_content"] = "FORGED BY MALLORY" },
+	},
+	{
+		name: "text as a value with a malformed language tag",
+		tamper: func(note map[string]any) {
+			note["https://misskey-hub.net/ns#_misskey_content"] = map[string]any{"@value": "FORGED BY MALLORY", "@language": "1"}
+		},
+	},
+	{
+		name: "cw as a value with a malformed datatype",
+		tamper: func(note map[string]any) {
+			note["summary"] = map[string]any{"@value": "FORGED CW", "@type": "http://.x"}
+		},
+	},
+	{
+		name: "attachment with a relative id",
+		tamper: func(note map[string]any) {
+			note["attachment"] = []any{map[string]any{
+				"id": "x", "type": "Document", "mediaType": "image/png", "url": "https://evil.example/a.png",
+			}}
+		},
+	},
+	{
+		name: "mention with a relative id",
+		tamper: func(note map[string]any) {
+			note["tag"] = []any{note["tag"].([]any)[0], map[string]any{
+				"id": "y", "type": "Mention", "href": "https://evil.example/users/mallory",
+			}}
+		},
+	},
+	{
+		// 予約語に化けるキー。compact が入れ子の @context として出力し、検証は
+		// それを解釈するが、handler は @context を捨ててキーをそのまま読む。
+		name: "text swapped through a key that compacts to a nested context",
+		tamper: func(note map[string]any) {
+			note["q"] = note["content"]
+			note["content"] = "FORGED BY MALLORY"
+			note["_:@context"] = map[string]any{"content": "@index", "q": "https://www.w3.org/ns/activitystreams#content"}
+		},
+	},
+	{
+		name: "text added through a key that compacts to a nested context",
+		tamper: func(note map[string]any) {
+			note["https://misskey-hub.net/ns#_misskey_content"] = "FORGED BY MALLORY"
+			note["_:@context"] = map[string]any{"https://misskey-hub.net/ns#_misskey_content": "@index"}
+		},
+	},
+	{
+		name: "signed tags hidden under a key that compacts to @nest",
+		tamper: func(note map[string]any) {
+			note["_:@nest"] = map[string]any{"tag": note["tag"]}
+			delete(note, "tag")
+		},
+	},
+	{
+		name: "bare Public in the audience",
+		tamper: func(note map[string]any) {
+			note["to"] = []any{ldFwdVictimURI + "/followers"}
+			note["cc"] = []any{ldFwdVictimURI + "/followers", "Public"}
+		},
+	},
+}
 
-	update := map[string]any{
+// ldFwdRequireDroppedAsUnsigned asserts the forwarded activity was dropped
+// because its signature does not cover all of it.
+func ldFwdRequireDroppedAsUnsigned(t *testing.T, log *recordingErrorLog) {
+	t.Helper()
+	e := log.only(t)
+	require.Equal(t, federrlog.ReasonLDSignatureFailed, e.Reason)
+	require.ErrorIs(t, e.Err, ld.ErrUnsignedStatements)
+}
+
+func TestInboxProcessor_ForwardedLDSignedCreate_UnsignedAdditionDropsTheActivity(t *testing.T) {
+	for i, tc := range ldFwdUnsignedAdditions {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newLDForwardEnv(t)
+			log := &recordingErrorLog{}
+			env.inbox.SetFederationErrorRecorder(log)
+			noteURI := fmt.Sprintf("https://m.example/users/bob/statuses/1%02d", i)
+			body := env.signAsVictim(t, mastodonCreate(noteURI), time.Now(), func(doc map[string]any) {
+				tc.tamper(doc["object"].(map[string]any))
+			})
+			env.forward(t, body)
+
+			assert.Nil(t, env.noteByURI(t, noteURI), "署名が覆っていない内容を持つ Create でノートが作られた")
+			ldFwdRequireDroppedAsUnsigned(t, log)
+		})
+	}
+}
+
+// ldFwdUpdate is a signed Update(Note) that edits the note at noteURI.
+func ldFwdUpdate(noteURI string) map[string]any {
+	return map[string]any{
 		"@context": mastodonContext(),
 		"id":       noteURI + "#updates/1",
 		"type":     "Update",
@@ -224,17 +331,76 @@ func TestInboxProcessor_ForwardedLDSignedUpdate_UnsignedMisskeyContentIgnored(t 
 			"to":           []any{"https://www.w3.org/ns/activitystreams#Public"},
 			"content":      "<p>edited by bob</p>",
 			"updated":      "2026-09-26T01:00:00Z",
+			"tag":          []any{map[string]any{"type": "Hashtag", "href": "https://m.example/tags/fedi", "name": "#fedi"}},
 		},
 	}
-	body := env.signAsVictim(t, update, time.Now(), func(doc map[string]any) {
-		doc["object"].(map[string]any)["_misskey_content"] = "FORGED BY MALLORY"
-	})
-	env.forward(t, body)
+}
+
+func ldFwdSeedNote(env *ldForwardEnv, noteURI string) *model.Note {
+	host := "m.example"
+	original := "original"
+	note := &model.Note{ID: "n2", URI: &noteURI, UserID: env.victimID, UserHost: &host, Text: &original}
+	env.noteRepo.Notes["n2"] = note
+	return note
+}
+
+func TestInboxProcessor_ForwardedLDSignedUpdate_Accepted(t *testing.T) {
+	env := newLDForwardEnv(t)
+	noteURI := "https://m.example/users/bob/statuses/2"
+	ldFwdSeedNote(env, noteURI)
+	env.forward(t, env.signAsVictim(t, ldFwdUpdate(noteURI), time.Now(), nil))
 
 	got := env.noteRepo.Notes["n2"]
 	require.NotNil(t, got.Text)
-	assert.NotContains(t, *got.Text, "FORGED", "署名外の _misskey_content で本文を書き換えられている")
 	assert.Contains(t, *got.Text, "edited by bob", "署名された content で更新されること")
+}
+
+func TestInboxProcessor_ForwardedLDSignedUpdate_UnsignedAdditionDropsTheActivity(t *testing.T) {
+	for _, tc := range ldFwdUnsignedAdditions {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newLDForwardEnv(t)
+			log := &recordingErrorLog{}
+			env.inbox.SetFederationErrorRecorder(log)
+			noteURI := "https://m.example/users/bob/statuses/2"
+			ldFwdSeedNote(env, noteURI)
+			body := env.signAsVictim(t, ldFwdUpdate(noteURI), time.Now(), func(doc map[string]any) {
+				tc.tamper(doc["object"].(map[string]any))
+			})
+			env.forward(t, body)
+
+			got := env.noteRepo.Notes["n2"]
+			require.NotNil(t, got.Text)
+			assert.Equal(t, "original", *got.Text, "署名が覆っていない内容を持つ Update でノートが書き換えられた")
+			assert.Nil(t, got.CW)
+			ldFwdRequireDroppedAsUnsigned(t, log)
+		})
+	}
+}
+
+// context で定義されていない型で署名された活動は、型の名前を別の未定義の名前に
+// 書き換えても署名の値が変わらない。型は大文字小文字を区別せずに振り分けるので、
+// `delete` に書き換えれば、署名者の名義で削除として処理できた。
+func TestInboxProcessor_ForwardedLDSig_UndefinedTypeCannotBeRenamed(t *testing.T) {
+	env := newLDForwardEnv(t)
+	log := &recordingErrorLog{}
+	env.inbox.SetFederationErrorRecorder(log)
+	noteURI := "https://m.example/users/bob/statuses/2"
+	ldFwdSeedNote(env, noteURI)
+
+	activity := map[string]any{
+		"@context": mastodonContext(),
+		"id":       noteURI + "#foo/1",
+		"type":     "Foo",
+		"actor":    ldFwdVictimURI,
+		"to":       []any{"https://www.w3.org/ns/activitystreams#Public"},
+		"object":   noteURI,
+	}
+	env.forward(t, env.signAsVictim(t, activity, time.Now(), func(doc map[string]any) {
+		doc["type"] = "delete"
+	}))
+
+	require.Contains(t, env.noteRepo.Notes, "n2", "署名されていない型の名前で、ノートが削除された")
+	ldFwdRequireDroppedAsUnsigned(t, log)
 }
 
 // **削りすぎていないこと。** Misskey は `_misskey_content` を自分の context で
@@ -418,9 +584,10 @@ func TestInboxProcessor_ForwardedLDSig_FoldedCreatorDoesNotAuthenticate(t *testi
 		{
 			name: "folded signature key at the top level",
 			build: func(t *testing.T, env *ldForwardEnv) []byte {
-				// 最上位に足すキーが署名の対象に入るかは context によるので、どちらでも
-				// 通るよう、足した形で署名する。
+				// 最上位に足すキーは、context で定義して署名の対象に入れる。定義の
+				// 無い語のままだと署名が覆わない文になり、検証の段で断られる。
 				doc := mastodonCreate(noteURI)
+				doc["@context"] = append(mastodonContext(), map[string]any{"Signature": "https://evil.example/ns#Signature"})
 				doc["Signature"] = map[string]any{"creator": ldFwdVictimKeyID}
 				signed, err := ld.NewProcessor().SignRsaSignature2017(doc, env.attackerPriv, attackerKeyID, time.Now())
 				require.NoError(t, err)
