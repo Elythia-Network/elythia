@@ -2725,18 +2725,6 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 
 	// --- Phase P3: 補助公開エンドポイント ---
 
-	// email-address/available — メールアドレスの利用可否チェック (public)
-	//
-	// upstream email-address/available.ts は requireCredential:false の public
-	// endpoint で、EmailService.validateEmailForAccount が reason を
-	// null|'used'|'format'|'disposable'|'mx'|'smtp'|'banned'|'network'|'blacklist'
-	// で返す (#1551)。mk-go は外部依存の active validation (mx/smtp/disposable) は
-	// 行わず、format → used (emailVerified=true 一致) → banned の順で判定する
-	// (upstream の enableActiveEmailValidation=false 相当)。banned は禁止ドメインと、
-	// 受け口のサーバーの一覧 (meta.bannedEmailMxHosts、#4448) を見る。後者が空でない
-	// ときは MX を引く。
-	signupHandler.SetEmailAvailabilityDB(s.db)
-
 	// invite/* — 招待コード user-scope 4 endpoint。canInvite role policy gate
 	// (#1020) + inviteLimit / inviteLimitCycle / inviteExpirationTime (#1029
 	// PR-2) は handler 側で enforcement。handler 抽出後の unit test は
@@ -2967,17 +2955,13 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	//   - pluginPeerDeps.selfHost: struct literal 経由の 2 つ目の消費者。
 	//     config.resolve が空 host を弾くので実際には空にならない
 	//     (#2682 review L-5)
-	//   - #2791 で router.go から移設した endpoint の setter 6 本
-	//     (SetUsernameLookups / SetEmailAvailabilityDB / SetMetaRepo /
-	//     SetLocalHost / SetRetentionRepo / SetExportEnqueuer): 移設前は
-	//     closure の字句捕捉だったので落とすとコンパイルエラーだったが、今は
-	//     消してもビルドが通る。**ここに載せないのは、いずれも「認証や一回性の
-	//     保証」ではないため** — 未配線で起きるのは空配列 / 0 / 「使えない」で、
-	//     いちばん重いのが SetEmailAvailabilityDB の「登録済みアドレスを
-	//     available:true と答える」。ただし `user_profile.email` に unique
-	//     制約は無く、重複チェックはこの endpoint だけが持つので、劣化しても
-	//     防げるのは事前の案内だけという点で他の項目と tier が違う。
-	//     移設で新しく生まれた面なので、棚卸し (#2674) の対象には入れる
+	//   - #2791 で router.go から移設した endpoint の setter 5 本
+	//     (SetUsernameLookups / SetMetaRepo / SetLocalHost / SetRetentionRepo /
+	//     SetExportEnqueuer): 移設前は closure の字句捕捉だったので落とすと
+	//     コンパイルエラーだったが、今は消してもビルドが通る。**ここに載せない
+	//     のは、いずれも「認証や一回性の保証」ではないため** — 未配線で起きる
+	//     のは空配列 / 0 / 「使えない」。移設で新しく生まれた面なので、棚卸し
+	//     (#2674) の対象には入れる
 	s.builtCore = coreParts{
 		blockingService:     blockingService,
 		reactionService:     reactionService,

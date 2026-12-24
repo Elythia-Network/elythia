@@ -1249,14 +1249,13 @@ func TestDefaultEndpointLimits_ApplicationEntryPoints(t *testing.T) {
 
 // **存在確認のオラクルに上限を置く (#3037)。**
 //
-// `username/available` / `email-address/available` はどちらも未認証で叩けて、
-// 返るのは「使われているか」という真偽値そのもの。止めたいのは 1 件ずつの
-// 確認ではなく総当たり — 辞書を回して実在する利用者名の一覧を作る、手持ちの
-// メールアドレス一覧からこのサーバーの登録者を割り出す、といった使い方。
+// `username/available` は未認証で叩けて、返るのは「使われているか」という
+// 真偽値そのもの。止めたいのは 1 件ずつの確認ではなく総当たり — 辞書を回して
+// 実在する利用者名の一覧を作る、といった使い方。
 //
 // upstream には上限が無い (`meta` に `limit` が無い) mk-go 独自の追加。
 func TestDefaultEndpointLimits_AvailabilityOracles(t *testing.T) {
-	for _, endpoint := range []string{"username/available", "email-address/available"} {
+	for _, endpoint := range []string{"username/available"} {
 		t.Run(endpoint, func(t *testing.T) {
 			limit, ok := DefaultEndpointLimits[endpoint]
 			require.True(t, ok, "%s に上限が無い", endpoint)

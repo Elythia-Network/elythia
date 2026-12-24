@@ -471,7 +471,7 @@ CherryPick 4.18.0-beta.1のimageで作ったDBを、今のコードで運営者�
 
 - **`make schemathesis-test`で回す。** `tests/schemathesis/run.sh`が、DBとRedis(`compose.yml`)を作り直し、`go build`したElythiaをホストで起動し、最初の利用者として管理者を作って、そのtokenで送る。frontendは要らない。片付けは`make schemathesis-down`
 - **外すエンドポイントは`tests/schemathesis/exclude.tsv`。** 検査に使う管理者やtokenを壊すもの、インスタンスの設定を変えるもの、渡したURLや相手を外へ取りに行くことが目的のもの。理由には叩くと何が起きるかを書く。どのpathにも当たらない行があると`run.sh`が落ちる
-  - IDやhostを引数に持つだけの口は外さない。webhookの作成やメールアドレスの確かめ(`email-address/available`はMXを引く)のように、作られた値で外への通信を試みる口は残っている。作られる値(`"0"`など)では、実際にインターネットへ出ることはまず無い
+  - IDやhostを引数に持つだけの口は外さない。webhookの作成のように、作られた値で外への通信を試みる口は残っている。作られる値(`"0"`など)では、実際にインターネットへ出ることはまず無い
 - **宣言どおりの入力だけを送る(`--mode positive`)。** 壊れたJSONや型の違う入力も送ると、本家と同じFastifyの形の400(`FST_ERR_CTP_INVALID_JSON_BODY`など)が宣言のエラーの形と合わず、ほぼ全部の口で食い違いが出て、ほかの失敗が埋もれる。同じ理由で、文字列はUTF-8で表せるものだけにする(`--generation-codec utf-8`。対になっていないサロゲートはJSONの本文にならない)
 - **IDの書式(`misskey:id`)は`tests/schemathesis/hooks.py`で教える。** schemathesisはこの書式を知らず、教えないと半分以上の入力が引数の検証で弾かれる
 - **Elythia自身は全てのインターフェースで待ち受ける**(設定で待ち受けのアドレスを選べない)。rate limitを切っているので、手元では同じLANから見えないホストで回す。tokenは`docker compose run`の引数に載るので、共有のホストでは`ps`から見える(報告のファイルでは伏せられる)

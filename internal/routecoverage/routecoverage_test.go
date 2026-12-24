@@ -8,6 +8,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/elythia-network/elythia/internal/api/paramschema"
 )
 
 func TestEndpoints(t *testing.T) {
@@ -25,6 +27,9 @@ func TestEndpoints(t *testing.T) {
 		assert.Equal(t, want, eps[name], name)
 	}
 	assert.NotContains(t, eps, "*", "the catch-all is no endpoint")
+	for _, name := range paramschema.RemovedAheadOfUpstream() {
+		assert.NotContains(t, eps, name, "removed ahead of upstream")
+	}
 }
 
 func TestEndpointsFromBadInput(t *testing.T) {

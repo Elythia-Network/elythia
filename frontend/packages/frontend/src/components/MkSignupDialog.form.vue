@@ -38,26 +38,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 					<span v-else-if="usernameState === 'max-range'" style="color: var(--MI_THEME-error)"><i class="ti ti-alert-triangle ti-fw"></i> {{ i18n.ts.tooLong }}</span>
 				</template>
 			</MkInput>
-			<!--
-				**利用者名欄と同じ理由で `:debounce` を使わない。** `email` の値ごと
-				遅れると、打ち直した直後の送信で古いアドレスが飛ぶ。問い合わせの
-				間引きは `onChangeEmail` の中で行う。
-			-->
-			<MkInput v-if="instance.emailRequiredForSignup" v-model="email" type="email" :spellcheck="false" required data-testid="signup-email" @update:modelValue="onChangeEmail">
+			<MkInput v-if="instance.emailRequiredForSignup" v-model="email" type="email" :spellcheck="false" required data-testid="signup-email">
 				<template #label>{{ i18n.ts.emailAddress }} <div v-tooltip:dialog="i18n.ts._signup.emailAddressInfo" class="_button _help"><i class="ti ti-help-circle"></i></div></template>
 				<template #prefix><i class="ti ti-mail"></i></template>
-				<template #caption>
-					<span v-if="emailState === 'wait'" style="color:#999"><MkLoading :em="true"/> {{ i18n.ts.checking }}</span>
-					<span v-else-if="emailState === 'ok'" style="color: var(--MI_THEME-success)"><i class="ti ti-check ti-fw"></i> {{ i18n.ts.available }}</span>
-					<span v-else-if="emailState === 'unavailable:used'" style="color: var(--MI_THEME-error)"><i class="ti ti-alert-triangle ti-fw"></i> {{ i18n.ts._emailUnavailable.used }}</span>
-					<span v-else-if="emailState === 'unavailable:format'" style="color: var(--MI_THEME-error)"><i class="ti ti-alert-triangle ti-fw"></i> {{ i18n.ts._emailUnavailable.format }}</span>
-					<span v-else-if="emailState === 'unavailable:disposable'" style="color: var(--MI_THEME-error)"><i class="ti ti-alert-triangle ti-fw"></i> {{ i18n.ts._emailUnavailable.disposable }}</span>
-					<span v-else-if="emailState === 'unavailable:banned'" style="color: var(--MI_THEME-error)"><i class="ti ti-alert-triangle ti-fw"></i> {{ i18n.ts._emailUnavailable.banned }}</span>
-					<span v-else-if="emailState === 'unavailable:mx'" style="color: var(--MI_THEME-error)"><i class="ti ti-alert-triangle ti-fw"></i> {{ i18n.ts._emailUnavailable.mx }}</span>
-					<span v-else-if="emailState === 'unavailable:smtp'" style="color: var(--MI_THEME-error)"><i class="ti ti-alert-triangle ti-fw"></i> {{ i18n.ts._emailUnavailable.smtp }}</span>
-					<span v-else-if="emailState === 'unavailable'" style="color: var(--MI_THEME-error)"><i class="ti ti-alert-triangle ti-fw"></i> {{ i18n.ts.unavailable }}</span>
-					<span v-else-if="emailState === 'error'" style="color: var(--MI_THEME-error)"><i class="ti ti-alert-triangle ti-fw"></i> {{ i18n.ts.error }}</span>
-				</template>
 			</MkInput>
 			<MkInput v-model="password" type="password" autocomplete="new-password" required data-testid="signup-password" @update:modelValue="onChangePassword">
 				<template #label>{{ i18n.ts.password }}</template>
@@ -135,7 +118,6 @@ const retypedPassword = ref<string>('');
 const invitationCode = ref<string>('');
 const email = ref('');
 const usernameState = ref<null | 'wait' | 'ok' | 'unavailable' | 'error' | 'invalid-format' | 'min-range' | 'max-range'>(null);
-const emailState = ref<null | 'wait' | 'ok' | 'unavailable:used' | 'unavailable:format' | 'unavailable:disposable' | 'unavailable:banned' | 'unavailable:mx' | 'unavailable:smtp' | 'unavailable' | 'error'>(null);
 const passwordStrength = ref<'' | 'low' | 'medium' | 'high'>('');
 const passwordRetypeState = ref<null | 'match' | 'not-match'>(null);
 const submitting = ref<boolean>(false);
@@ -145,7 +127,6 @@ const reCaptchaResponse = ref<string | null>(null);
 const turnstileResponse = ref<string | null>(null);
 const testcaptchaResponse = ref<string | null>(null);
 const usernameAbortController = ref<null | AbortController>(null);
-const emailAbortController = ref<null | AbortController>(null);
 
 // mk-go: ユーザー名の最小文字数はサーバー設定で決まる (#3015)。
 // 丸め方はサーバーと揃える必要があるので utility 側に置いてある。
@@ -158,7 +139,7 @@ const shouldDisableSubmitting = computed((): boolean => {
 		instance.enableRecaptcha && !reCaptchaResponse.value ||
 		instance.enableTurnstile && !turnstileResponse.value ||
 		instance.enableTestcaptcha && !testcaptchaResponse.value ||
-		instance.emailRequiredForSignup && emailState.value !== 'ok' ||
+		instance.emailRequiredForSignup && email.value === '' ||
 		instance.disableRegistration && invitationCode.value === '' ||
 		usernameState.value !== 'ok' ||
 		passwordRetypeState.value !== 'match';
@@ -260,59 +241,11 @@ const checkUsernameAvailable = debounce(1000, (name: string, signal: AbortSignal
 	});
 });
 
-function onChangeEmail(): void {
-	if (email.value === '') {
-		// 利用者名欄と同じ理由で、保留中の問い合わせを取り消す。
-		cancelEmailCheck();
-		emailState.value = null;
-		return;
-	}
-
-	if (emailAbortController.value != null) {
-		emailAbortController.value.abort();
-	}
-	emailState.value = 'wait';
-	emailAbortController.value = new AbortController();
-
-	checkEmailAvailable(email.value, emailAbortController.value.signal);
-}
-
-function cancelEmailCheck(): void {
-	// 利用者名欄と同じ理由で、保留中の呼び出しだけを取り消す (#3912)。
-	checkEmailAvailable.cancel({ upcomingOnly: true });
-	emailAbortController.value?.abort();
-	emailAbortController.value = null;
-}
-
-const checkEmailAvailable = debounce(1000, (address: string, signal: AbortSignal): void => {
-	misskeyApi('email-address/available', {
-		emailAddress: address,
-	}, undefined, signal).then(result => {
-		if (signal.aborted) return;
-		emailState.value = result.available ? 'ok' :
-			result.reason === 'used' ? 'unavailable:used' :
-			result.reason === 'format' ? 'unavailable:format' :
-			result.reason === 'disposable' ? 'unavailable:disposable' :
-			result.reason === 'banned' ? 'unavailable:banned' :
-			result.reason === 'mx' ? 'unavailable:mx' :
-			result.reason === 'smtp' ? 'unavailable:smtp' :
-			'unavailable';
-	}).catch((err) => {
-		// 利用者名欄と同じ理由で、取り消した後の失敗は捨てる。
-		if (signal.aborted) return;
-		if (err.name !== 'AbortError') {
-			emailState.value = 'error';
-		}
-	});
-});
-
 // ダイアログを閉じた後に予約済みの問い合わせが飛ばないようにする。
 // もう使わない関数なので、ここでは以後の呼び出しごと無効にしてよい。
 onBeforeUnmount(() => {
 	checkUsernameAvailable.cancel();
-	checkEmailAvailable.cancel();
 	usernameAbortController.value?.abort();
-	emailAbortController.value?.abort();
 });
 
 function onChangePassword(): void {
@@ -336,7 +269,7 @@ function onChangePasswordRetype(): void {
 
 async function onSubmit(): Promise<void> {
 	if (submitting.value) return;
-	if (instance.emailRequiredForSignup && emailState.value !== 'ok') return;
+	if (instance.emailRequiredForSignup && email.value === '') return;
 	submitting.value = true;
 
 	const signupPayload: Misskey.entities.SignupRequest & { federationStatus: 'pending' } = {

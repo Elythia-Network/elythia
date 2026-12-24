@@ -3,7 +3,8 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-// 登録フォームの利用者名とメールの確認が、入力を一度取り消した後も再び走ることを固定する (#3912)。
+// 登録フォームの利用者名の確認が、入力を一度取り消した後も再び走ることを固定する (#3912)。
+// メールアドレスは問い合わせない (登録の本番だけが判定する)。
 //
 // throttle-debounce 5.x の引数なしの `cancel()` は debounce 関数を以後ずっと無効にする。
 // 無効な名前や空欄を通った後に有効な値へ直しても問い合わせが飛ばず、「確認しています」の
@@ -20,7 +21,6 @@ import XSignupForm from '@/components/MkSignupDialog.form.vue';
 // `vi.mock` の factory は巻き上げられるので、外側の変数は呼び出し時に解決する形で渡す。
 const misskeyApi = vi.fn(async (endpoint: string, _data?: unknown, _token?: unknown, _signal?: AbortSignal): Promise<unknown> => {
 	if (endpoint === 'username/available') return { available: true };
-	if (endpoint === 'email-address/available') return { available: true, reason: null };
 	throw new Error(`unexpected endpoint: ${endpoint}`);
 });
 vi.mock('@/utility/misskey-api.js', () => ({
@@ -197,84 +197,28 @@ describe('MkSignupDialog.form username availability check', () => {
 	});
 });
 
-describe('MkSignupDialog.form email availability check', () => {
-	test('checks again after the field is cleared and retyped', async () => {
+describe('MkSignupDialog.form email address', () => {
+	test('typing an address asks the server nothing', async () => {
 		instance.emailRequiredForSignup = true;
 		const view = renderForm();
-		const input = inputOf(view, 'signup-email');
-
-		await typeAndSettle(input, 'alice@example.com');
-		expect(callsTo('email-address/available')).toBe(1);
-
-		await typeAndSettle(input, '');
-		expect(callsTo('email-address/available')).toBe(1);
-
-		await typeAndSettle(input, 'bob@example.com');
-		expect(callsTo('email-address/available')).toBe(2);
-		expect(misskeyApi.mock.calls.at(-1)?.[1]).toEqual({ emailAddress: 'bob@example.com' });
-		expect(view.getByTestId('signup-email').textContent).toContain(i18n.ts.available);
+		await typeAndSettle(inputOf(view, 'signup-email'), 'alice@example.com');
+		expect(misskeyApi).not.toHaveBeenCalled();
 		expect(view.getByTestId('signup-email').textContent).not.toContain(i18n.ts.checking);
 	});
 });
 
-describe('MkSignupDialog.form email stale results', () => {
-	test('a scheduled lookup is dropped when the field is cleared', async () => {
-		instance.emailRequiredForSignup = true;
-		const view = renderForm();
-		const input = inputOf(view, 'signup-email');
-
-		await fireEvent.update(input, 'alice@example.com');
-		await fireEvent.update(input, '');
-		await vi.advanceTimersByTimeAsync(DEBOUNCE_MS + 10);
-		expect(callsTo('email-address/available')).toBe(0);
-		expect(view.getByTestId('signup-email').textContent).not.toContain(i18n.ts.available);
-	});
-
-	test.each([
-		{ name: 'success', settle: (held: Deferred) => held.resolve({ available: true, reason: null }) },
-		{ name: 'failure', settle: (held: Deferred) => held.reject({ code: 'INVALID_PARAM', id: 'x' }) },
-	])('a stale $name response for an address that was changed while waiting is ignored', async ({ settle }) => {
-		instance.emailRequiredForSignup = true;
-		const view = renderForm();
-		const input = inputOf(view, 'signup-email');
-
-		const stale = holdNextCall();
-		await typeAndSettle(input, 'alice@example.com');
-		expect(callsTo('email-address/available')).toBe(1);
-
-		const fresh = holdNextCall();
-		await fireEvent.update(input, 'bob@example.com');
-		settle(stale);
-		await vi.advanceTimersByTimeAsync(0);
-		const caption = () => view.getByTestId('signup-email').textContent ?? '';
-		expect(caption()).toContain(i18n.ts.checking);
-		expect(caption()).not.toContain(i18n.ts.available);
-		expect(caption()).not.toContain(i18n.ts.error);
-
-		await vi.advanceTimersByTimeAsync(DEBOUNCE_MS + 10);
-		fresh.resolve({ available: true, reason: null });
-		await vi.advanceTimersByTimeAsync(0);
-		expect(caption()).toContain(i18n.ts.available);
-	});
-});
-
 describe('MkSignupDialog.form unmount', () => {
-	test('in-flight lookups are aborted when the form is closed', async () => {
+	test('an in-flight lookup is aborted when the form is closed', async () => {
 		instance.emailRequiredForSignup = true;
 		const view = renderForm();
-		holdNextCall();
 		holdNextCall();
 		await fireEvent.update(inputOf(view, 'signup-username'), 'alice');
-		await fireEvent.update(inputOf(view, 'signup-email'), 'alice@example.com');
 		await vi.advanceTimersByTimeAsync(DEBOUNCE_MS + 10);
 		const usernameSignal = signalOfCall('username/available', { username: 'alice' });
-		const emailSignal = signalOfCall('email-address/available', { emailAddress: 'alice@example.com' });
 		expect(usernameSignal.aborted).toBe(false);
-		expect(emailSignal.aborted).toBe(false);
 
 		view.unmount();
 		expect(usernameSignal.aborted).toBe(true);
-		expect(emailSignal.aborted).toBe(true);
 	});
 
 	test('a scheduled lookup does not fire after the form is closed', async () => {
@@ -288,29 +232,28 @@ describe('MkSignupDialog.form unmount', () => {
 	});
 });
 
-// 送信時のメールの確認のガード (本家 2026.11.1 の #18106 から採った、#4277)。送信ボタンは
-// 確認が済むまで押せないが、Enter での送信は form の submit から onSubmit に届くので、
-// そこでもメールの確認が 'ok' でなければ送らない。
+// 送信時のメールアドレスのガード (本家 2026.11.1 の #18106 から採った、#4277)。送信ボタンは
+// 入力するまで押せないが、Enter での送信は form の submit から onSubmit に届くので、
+// そこでもメールアドレスが空なら送らない。
 describe('MkSignupDialog.form submit guard', () => {
-	test('does not send the signup until the email address is confirmed available', async () => {
+	test('does not send the signup until an email address is entered', async () => {
 		instance.emailRequiredForSignup = true;
 		const fetch = vi.spyOn(window, 'fetch').mockImplementation(() => new Promise(() => {}));
 		try {
 			const view = renderForm();
 			await fillPasswords(view);
 			await typeAndSettle(inputOf(view, 'signup-username'), 'alice');
-			const held = holdNextCall();
-			await typeAndSettle(inputOf(view, 'signup-email'), 'alice@example.com');
 			const form = view.container.querySelector('form');
 			if (form == null) throw new Error('no form');
 
-			// メールの確認がまだ返っていない ('wait')
+			// メールアドレスがまだ空
 			await fireEvent.submit(form);
 			expect(fetch).not.toHaveBeenCalled();
+			expect(submitButton(view).disabled).toBe(true);
 
-			// 確認が済めば送る
-			held.resolve({ available: true, reason: null });
-			await vi.advanceTimersByTimeAsync(0);
+			// 入力すれば送る
+			await typeAndSettle(inputOf(view, 'signup-email'), 'alice@example.com');
+			expect(submitButton(view).disabled).toBe(false);
 			await fireEvent.submit(form);
 			expect(fetch).toHaveBeenCalledTimes(1);
 		} finally {
