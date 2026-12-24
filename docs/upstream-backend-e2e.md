@@ -16,6 +16,7 @@ Elythia 独自の additive API field がある UserLite については、期待
 | `tests/upstream-e2e/harness/test-server-mkgo/entry.ts` | NestJS アプリの代わりに Elythia バイナリを子プロセスとして起動する。`MKGO_BIN` / `MKGO_CONFIG` / `MKGO_CWD` が無ければ落ちる |
 | `tests/upstream-e2e/harness/test/setup.e2e.mkgo.ts` | 各ファイルの前に `/api/reset-db` を叩く。既知乖離の expected-failure もここで立てる (一覧は `MKGO_CWD` から読む) |
 | `tests/upstream-e2e/harness/extend-user-lite-dto.mjs` | コピー済みの本家 `test/e2e/users.ts` を形確認付きで更新し、ローカル UserLite の期待 DTO に Elythia 固有の `federationStatus: 'on'` を、MeDetailed の期待 DTO に `speakAsCat` (#4499) を加える |
+| `tests/upstream-e2e/harness/send-token-before-file.mjs` | コピー済みの本家 `test/utils.ts` を形確認付きで更新し、`uploadFile` が認証のトークン (`i`) をファイルより前に送るようにする。本家の次の版と同じ形で、取り込んだ後は何もしない |
 | `tests/upstream-e2e/compose.yml` | ローカル実行用の PostgreSQL / Redis |
 | `tests/upstream-e2e/mkgo.yml` | 本家 `.github/misskey/test.yml` の Elythia 版 |
 | `tests/upstream-e2e/known-divergences.json` | 『通らないことが正しい』テストの一覧 |
