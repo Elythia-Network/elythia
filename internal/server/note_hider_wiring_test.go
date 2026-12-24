@@ -11,6 +11,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/config"
 	"github.com/elythia-network/elythia/internal/model"
+	"github.com/elythia-network/elythia/internal/repository"
 )
 
 // **組み立てで作った`notehide.Hider`が、匿名の閲覧者へ
@@ -35,6 +36,11 @@ func TestNewServer_NoteHiderAppliesTheVisitorPolicy(t *testing.T) {
 	if db == nil {
 		t.Skip("PostgreSQL unavailable")
 	}
+	// **先に meta の行を作る。** このパッケージで最初に走るテストだと、まだ行が無い。
+	// 行が無いと UPDATE は何も変えず、組み立てたサーバーが既定の行
+	// (ugcVisibilityForVisitor = 'local') を作って、設定を変えたつもりの検査がずれる。
+	_, err := repository.NewMetaRepository(db).Fetch()
+	require.NoError(t, err)
 	var meta struct{ UgcVisibilityForVisitor string }
 	require.NoError(t, db.Raw(`SELECT "ugcVisibilityForVisitor" AS ugc_visibility_for_visitor FROM "meta" LIMIT 1`).Scan(&meta).Error)
 	t.Cleanup(func() {
