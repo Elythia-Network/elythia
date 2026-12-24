@@ -428,17 +428,25 @@ func (h *Handler) buildDocument(version string) map[string]any {
 		metadata["elythiaPlugins"] = h.peeredPlugins
 	}
 	// cheripia の機能の一覧 (#4262)。cheripia は対応する拡張を IRI で並べる。
-	// Elythia が対応するのはアバターデコレーションの collection だけ。
+	// cheripia の IRI のうち、Elythia が対応するのはアバターデコレーションの
+	// collection だけ。
 	// あわせて、実装済みの capability を素の名前でも並べる (#4529)。
 	// software.name の既知リストで判別できない実装 (kmyblue 等) が、
 	// metadata.features の名前で対応を判断するため。宣言は、実装が
 	// あるものだけに限る (読み手がいても、実装が無いものは出さない)。
+	//   - emoji_reaction: EmojiReact / EmojiReaction / Like の受信 (振り分けは
+	//     core/federation/processor.go、処理は processor_like_announce.go) と、
+	//     Like での送信 (core/federation/reaction_delivery_hook.go)
+	//   - quote: _misskey_quote / quoteUrl の送信 (activitypub/renderer.go) と
+	//     受信 (core/federation/resolver_note.go)
+	//   - enable_wide_emoji / enable_wide_emoji_reaction: 横長の絵文字を縦横比を
+	//     保ったまま描く (frontend の MkCustomEmoji.vue)
+	// emoji_keywords / emoji_keyword は出さない。絵文字の別名はサーバーの中の
+	// 検索にだけ使い、連合では送りも受けもしないため。
 	metadata["features"] = []string{
 		CheripiaDecorationsFeature,
 		"emoji_reaction",
 		"quote",
-		"emoji_keywords",
-		"emoji_keyword",
 		"enable_wide_emoji",
 		"enable_wide_emoji_reaction",
 	}

@@ -690,8 +690,6 @@ func TestVersion2_1_Features(t *testing.T) {
 		"https://activitypub.kzkr.xyz/ns#_cheripia_decorations",
 		"emoji_reaction",
 		"quote",
-		"emoji_keywords",
-		"emoji_keyword",
 		"enable_wide_emoji",
 		"enable_wide_emoji_reaction",
 	}, meta["features"])
