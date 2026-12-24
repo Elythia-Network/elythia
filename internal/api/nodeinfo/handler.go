@@ -429,7 +429,19 @@ func (h *Handler) buildDocument(version string) map[string]any {
 	}
 	// cheripia の機能の一覧 (#4262)。cheripia は対応する拡張を IRI で並べる。
 	// Elythia が対応するのはアバターデコレーションの collection だけ。
-	metadata["features"] = []string{CheripiaDecorationsFeature}
+	// あわせて、実装済みの capability を素の名前でも並べる (#4529)。
+	// software.name の既知リストで判別できない実装 (kmyblue 等) が、
+	// metadata.features の名前で対応を判断するため。宣言は、実装が
+	// あるものだけに限る (読み手がいても、実装が無いものは出さない)。
+	metadata["features"] = []string{
+		CheripiaDecorationsFeature,
+		"emoji_reaction",
+		"quote",
+		"emoji_keywords",
+		"emoji_keyword",
+		"enable_wide_emoji",
+		"enable_wide_emoji_reaction",
+	}
 
 	return map[string]any{
 		"version":   version,
