@@ -1754,6 +1754,7 @@ UPSTREAM_E2E_ASSETS_ENV = \
 upstream-e2e-test: build ## 本家 backend e2e を Elythia に対して実行 (VITEST_ARGS で引数追加)
 	cp -R $(UPSTREAM_E2E_HARNESS)/. $(UPSTREAM_E2E_BACKEND)/
 	node $(UPSTREAM_E2E_HARNESS)/extend-user-lite-dto.mjs $(UPSTREAM_E2E_BACKEND)/test/e2e/users.ts
+	node $(UPSTREAM_E2E_HARNESS)/send-token-before-file.mjs $(UPSTREAM_E2E_BACKEND)/test/utils.ts
 	cd $(UPSTREAM_E2E_BACKEND) && \
 		$(UPSTREAM_E2E_ASSETS_ENV) \
 		MKGO_BIN=$(CURDIR)/built/$(BINARY) \
