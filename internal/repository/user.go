@@ -651,7 +651,7 @@ func (r *userRepository) FindProfileByEmail(email string) (*model.UserProfile, e
 
 // EmailVerifiedInUse reports whether a confirmed account already uses email.
 //
-// **書き込み側で使う。** かつて重複判定は `email-address/available` にしか
+// **書き込み側で使う。** かつて重複判定は `email-address/available` (今は無い) にしか
 // 実装がなく、実際に書く 3 経路 (signup / `i/update-email` /
 // `signup-application/register`) はどれも通っていなかった。DB にも UNIQUE が
 // 無いので、1 つのメールボックスから無制限にアカウントを作れたうえ、他人が

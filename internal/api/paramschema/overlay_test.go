@@ -3,6 +3,7 @@ package paramschema
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"strings"
 	"testing"
 
@@ -61,6 +62,9 @@ func TestEffectiveOnlyAdds(t *testing.T) {
 	for _, c := range cases {
 		if eps[c.ep].ParamDef != nil {
 			continue // tools/paramdefspec の合成のschemaは、本家のendpointではない。
+		}
+		if slices.Contains(removedAheadOfUpstream, c.ep) {
+			continue // 本家より先に消したので、Effectiveに無い。
 		}
 		ep, ok := eff[c.ep]
 		require.True(t, ok, c.ep)

@@ -72,7 +72,7 @@ Elythia は Misskey (TypeScript/NestJS) から生まれ、バックエンドを 
 
 ### 3.1 `internal/api/` — HTTP ハンドラ（60 パッケージ / 553 ルート）
 
-upstream `server/api/endpoints/` の endpoint 群を、ディレクトリ単位で実装。**upstream の 446 endpoint をすべて実装済み** (coverage 100.0%)。一次情報は `make apicompat` が生成する [api-compat.md](api-compat.md)。
+upstream `server/api/endpoints/` の endpoint 群を、ディレクトリ単位で実装。**upstream の 446 endpoint のうち、提供しない `email-address/available` を除く 445 を実装済み**。一次情報は `make apicompat` が生成する [api-compat.md](api-compat.md)。
 
 ルート数は `internal/server` が `/api/*` に静的登録する数 (`api.POST` 516 + `api.GET` 14 +
 `api.Match(chartMethods, …)` 12 × 2 methods = 554 と、全メソッドで受ける
@@ -1980,7 +1980,7 @@ setupRoutes()
 | ファイル | 関数 | 1 つ目の区切り (本数) | 登録の文 | 引数 (`api` の後) |
 |---|---|---|---|---|
 | `routes_meta.go` | `registerMetaRoutes` | `server-info` 2・`meta` 1・`ping` 1・`stats` 1・`endpoints` 1・`endpoint` 1・`test` 1 | 8 | `metaHandler`、`statsHandler`、`endpointsHandler`、`echoTestHandler` |
-| `routes_auth.go` | `registerAuthRoutes` | `signup-application` 4・`auth` 4・`invite` 4・`miauth` 2・`app` 2・`signup` 1・`signup-pending` 1・`username` 1・`signin` 1・`signin-flow` 1・`signin-with-passkey` 1・`request-reset-password` 1・`reset-password` 1・`my` 1・`email-address` 1 | 26 | `signupHandler`、`signinHandler`、`resetHandler`、`authHandler`、`appHandler`、`inviteHandler`、`roleService` |
+| `routes_auth.go` | `registerAuthRoutes` | `signup-application` 4・`auth` 4・`invite` 4・`miauth` 2・`app` 2・`signup` 1・`signup-pending` 1・`username` 1・`signin` 1・`signin-flow` 1・`signin-with-passkey` 1・`request-reset-password` 1・`reset-password` 1・`my` 1 | 25 | `signupHandler`、`signinHandler`、`resetHandler`、`authHandler`、`appHandler`、`inviteHandler`、`roleService` |
 | `routes_emojis.go` | `registerEmojisRoutes` | `emoji-application` 3・`emojis` 2・`emoji` 2・`get-avatar-decorations` 1・`export-custom-emojis` 1 | 9 | `emojisHandler`、`emojiApplicationHandler`、`avatarDecorationsHandler`、`roleService` |
 | `routes_notes.go` | `registerNotesRoutes` | `notes` 38・`promo` 1 | 39 | `notesHandler`、`promoHandler` |
 | `routes_users.go` | `registerUsersRoutes` | `users` 33・`get-online-users-count` 2・`pinned-users` 1 | 36 | `usersHandler`、`userListHandler`、`roleService` |

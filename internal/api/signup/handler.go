@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/labstack/echo/v5"
-	"gorm.io/gorm"
 
 	"github.com/elythia-network/elythia/internal/api/apierr"
 	"github.com/elythia-network/elythia/internal/bgwork"
@@ -54,10 +53,7 @@ type SigninRecorder interface {
 type Handler struct {
 	// background は応答の後の処理 (確認メールの送信) を起動する箱 (#3661)。世代の停止で
 	// 待つ。nil なら素の goroutine で起動する (テスト)。
-	background *bgwork.Group
-	// mxHostBanned は、受け口のサーバーで拒否するかの判定 (#4448)。構築子が
-	// coreemail.IsBannedMxHost (DNS を引く) を入れる。テストで差し替える。
-	mxHostBanned  func(ctx context.Context, domain string, hosts []string) bool
+	background    *bgwork.Group
 	signupService *coresignup.Service
 	metaRepo      repository.MetaRepository
 	idGen         id.Generator
@@ -82,9 +78,6 @@ type Handler struct {
 	// userPolicies は作成直後の利用者の**実効** policy を返す (#2673)。
 	// 未配線なら従来どおり素の default にフォールバックする。
 	userPolicies role.PolicyProvider
-	// emailDB は email-address/available の重複判定用 (#2791 で router.go の
-	// inline closure から移設)。
-	emailDB *gorm.DB
 	// userRepo / usedUsernameRepo は username/available 用 (#2791 で router.go の
 	// inline closure から移設)。
 	userRepo         repository.UserRepository
@@ -145,8 +138,7 @@ func NewHandler(signupService *coresignup.Service, metaRepo repository.MetaRepos
 	background *bgwork.Group, entityPacker *entity.Packer, userPolicies role.PolicyProvider,
 ) *Handler {
 	return &Handler{signupService: signupService, metaRepo: metaRepo, idGen: idGen,
-		background: background, entityPacker: entityPacker, userPolicies: userPolicies,
-		mxHostBanned: coreemail.IsBannedMxHost}
+		background: background, entityPacker: entityPacker, userPolicies: userPolicies}
 }
 
 // SetCaptcha attaches a CaptchaService for signup verification.
@@ -289,8 +281,8 @@ func (h *Handler) Signup(c *echo.Context) error {
 		if verr := validateEmailWithMeta(c.Request().Context(), meta, req.EmailAddress, h.emailValidationClient); verr != nil {
 			return c.JSON(http.StatusBadRequest, apierr.Error("UNAVAILABLE", "Email is not available.", "a25440a9-451e-41de-b291-00a8f29fbca6"))
 		}
-		// **確認済みの重複を弾く。** 判定は `email-address/available` にしか
-		// 実装が無く、実際に書くここは通っていなかった。upstream は
+		// **確認済みの重複を弾く。** かつて判定は `email-address/available` (今は
+		// 無い) にしか実装が無く、実際に書くここは通っていなかった。upstream は
 		// `validateEmailForAccount` を全経路が通る。DB にも UNIQUE が無いので、
 		// 1 つのメールボックスから無制限にアカウントを作れた
 		// (`emailRequiredForSignup` が sockpuppet 対策として期待する性質が失われる)。
@@ -547,15 +539,6 @@ func (h *Handler) signupConfirmURL(code string) string {
 		base = "https://localhost"
 	}
 	return base + "/signup-complete/" + code
-}
-
-// SetMxHostBannedFunc replaces the check of meta.bannedEmailMxHosts that
-// email-address/available runs (#4448). nil restores coreemail.IsBannedMxHost.
-func (h *Handler) SetMxHostBannedFunc(fn func(ctx context.Context, domain string, hosts []string) bool) {
-	if fn == nil {
-		fn = coreemail.IsBannedMxHost
-	}
-	h.mxHostBanned = fn
 }
 
 // validateEmailWithMeta runs the same validators i/UpdateEmail uses, so

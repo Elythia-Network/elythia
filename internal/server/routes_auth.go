@@ -47,8 +47,6 @@ func registerAuthRoutes(api apiRoutes, signupHandler *apisignup.Handler, signinH
 	api.POST("/app/show", appHandler.Show)
 	api.POST("/my/apps", appHandler.MyApps, middleware.RequireAuth(), middleware.RequireScope("read:account"))
 
-	api.POST("/email-address/available", signupHandler.EmailAvailable)
-
 	api.POST("/invite/create", inviteHandler.Create,
 		middleware.RequireAuth(),
 		middleware.RequireRolePolicy(roleService, corerole.PolicyCanInvite), middleware.RequireScope("write:invite-codes"))

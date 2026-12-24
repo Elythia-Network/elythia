@@ -92,8 +92,8 @@ func TestEffectiveHasTheElythiaEndpoints(t *testing.T) {
 			t.Errorf("%s is marked Elythia, but elythia_paramdefs.json does not declare it", name)
 		}
 	}
-	if elythia != len(declared) || len(eff) != len(up)+len(declared) {
-		t.Errorf("Effective has %d endpoints (%d Elythia), want %d + %d", len(eff), elythia, len(up), len(declared))
+	if elythia != len(declared) || len(eff) != len(up)-len(removedAheadOfUpstream)+len(declared) {
+		t.Errorf("Effective has %d endpoints (%d Elythia), want %d - %d + %d", len(eff), elythia, len(up), len(removedAheadOfUpstream), len(declared))
 	}
 	for name, ep := range up {
 		if ep.Elythia {

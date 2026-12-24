@@ -64,6 +64,9 @@ func endpointsFrom(upstreamGolden, elythiaParamDefs []byte) (map[string]Origin, 
 	for name := range up.Endpoints {
 		out[name] = Upstream
 	}
+	for _, name := range paramschema.RemovedAheadOfUpstream() {
+		delete(out, name)
+	}
 	for _, name := range up.DirectRoutes {
 		out[name] = Upstream
 	}

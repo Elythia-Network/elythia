@@ -17,10 +17,26 @@ import (
 //go:embed elythia_overlays.json
 var elythiaOverlays []byte
 
+// removedAheadOfUpstream are the endpoints of the upstream golden that
+// Elythia removed before the golden did. Effective and the route coverage
+// leave them out; TestRemovedAheadOfUpstream fails once the golden no longer
+// has them, so the entry is dropped then.
+//
+// goldenにあるendpointを、Elythiaが先に消したときに使う。
+var removedAheadOfUpstream = []string{"email-address/available"}
+
+// RemovedAheadOfUpstream returns a copy of removedAheadOfUpstream.
+func RemovedAheadOfUpstream() []string {
+	return append([]string(nil), removedAheadOfUpstream...)
+}
+
 var effectiveOnce = sync.OnceValues(func() (map[string]Endpoint, error) {
 	eps, err := parseEffective(upstreamGolden, elythiaOverlays)
 	if err != nil {
 		return nil, err
+	}
+	for _, name := range removedAheadOfUpstream {
+		delete(eps, name)
 	}
 	if err := addElythiaEndpoints(eps, elythiaParamDefs); err != nil {
 		return nil, err

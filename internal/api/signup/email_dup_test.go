@@ -10,7 +10,7 @@ import (
 
 // **確認済みのアドレスが重複していることを書き込み側でも見ること。**
 //
-// 判定は `email-address/available` にしか実装が無く、実際に書く 3 経路
+// かつて判定は `email-address/available` (今は無い) にしか実装が無く、実際に書く 3 経路
 // (signup / i/update-email / signup-application/register) はどれも通って
 // いなかった。DB にも UNIQUE が無いので、1 つのメールボックスから無制限に
 // アカウントを作れた。

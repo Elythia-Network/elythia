@@ -5,14 +5,16 @@
 - Misskey (TS) version: `2026.12.0`
 - mk-go version: `2.4.0`
 - TS endpoints (POST `/api/*`): **446**
-- mk-go implemented (TS の subset): **446**
-- mk-go coverage of TS: **100.0%**
-- TS only (mk-go 未実装): **0**
+- mk-go implemented (TS の subset): **445**
+- mk-go coverage of TS: **99.8%**
+- TS only (mk-go 未実装): **1**
 - mk-go only (TS spec 外): **131**
 
-## TS 側に存在するが mk-go で未実装 (0)
+## TS 側に存在するが mk-go で未実装 (1)
 
-(なし)
+| Method | Path |
+|--------|------|
+| POST | `/api/email-address/available` |
 
 ## mk-go 側にしかない endpoint (131)
 
@@ -168,7 +170,7 @@ yojo-art/cherrypick 由来の federated chat 拡張 endpoint。Misskey TS 本家
 | POST | `/api/signup-application/register` |
 | POST | `/api/signup-application/status` |
 
-## 両方に存在する endpoint (446)
+## 両方に存在する endpoint (445)
 
 <details>
 <summary>展開する</summary>
@@ -385,7 +387,6 @@ yojo-art/cherrypick 由来の federated chat 拡張 endpoint。Misskey TS 本家
 | POST | `/api/drive/folders/show` |
 | POST | `/api/drive/folders/update` |
 | POST | `/api/drive/stream` |
-| POST | `/api/email-address/available` |
 | POST | `/api/emoji` |
 | POST | `/api/emojis` |
 | POST | `/api/endpoint` |

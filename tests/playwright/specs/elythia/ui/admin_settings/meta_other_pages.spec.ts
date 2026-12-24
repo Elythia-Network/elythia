@@ -9,8 +9,8 @@
 // 戻す (この spec は admin/update-meta を書くので meta の project で流れる)。
 
 import { expect, type Page, test } from '@playwright/test';
-import { type AdminRowContext, coversMeta, expectApiOk, expectField, expectRadio, fillField, type MetaRow, pickRadio, rangeToMax, runMetaRow, saveFolder, savePage, setSwitch, switchByLabel, switchIn } from '../../../../fixtures/admin_table';
-import { randomUsername, signupUser } from '../../../../fixtures/auth';
+import { type AdminRowContext, coversMeta, expectApiError, expectApiOk, expectField, expectRadio, fillField, type MetaRow, pickRadio, rangeToMax, runMetaRow, saveFolder, savePage, setSwitch, switchByLabel, switchIn } from '../../../../fixtures/admin_table';
+import { DEFAULT_TEST_PASSWORD, randomUsername, signupUser } from '../../../../fixtures/auth';
 import { pageBody } from '../../../../fixtures/ui_timeline';
 import { coversRoutes } from '../../../../fixtures/ui_route';
 
@@ -108,6 +108,8 @@ const ROWS: MetaRow[] = [
   },
   {
     name: 'bannedEmailDomains', keys: ['bannedEmailDomains'], route: SECURITY,
+    // effect で外部の検証を切るので、それも戻す。
+    restore: ['bannedEmailDomains', 'enableActiveEmailValidation', 'enableVerifymailApi', 'enableTruemailApi'],
     set: async ({ page }) => {
       await fillField(page, 'Banned Email Domains List', 'pwbanned.example');
       await saveFolder(page, 'Banned Email Domains');
@@ -115,9 +117,11 @@ const ROWS: MetaRow[] = [
     read: (meta) => meta.bannedEmailDomains,
     expected: ['pwbanned.example'],
     shows: ({ page }) => expectField(page, 'Banned Email Domains List', 'pwbanned.example'),
-    effect: async ({ request }) => {
-      const r = await expectApiOk(request, 'email-address/available', { emailAddress: 'pw@pwbanned.example' });
-      expect(r, '使えないドメインのメールアドレスが使えるとされる').toEqual({ available: false, reason: 'banned' });
+    // 使えないドメインのメールアドレスは、設定できない。外部の検証が有効なままだと、
+    // 一覧に関わらずここで断られて確かめにならないので、先に切る。
+    effect: async ({ request, root, user }) => {
+      await expectApiOk(request, 'admin/update-meta', { i: root.token, enableActiveEmailValidation: false, enableVerifymailApi: false, enableTruemailApi: false });
+      await expectApiError(request, 'i/update-email', { i: user.token, password: DEFAULT_TEST_PASSWORD, email: 'pw@pwbanned.example' }, 'UNAVAILABLE');
     },
   },
   {
