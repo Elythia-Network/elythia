@@ -674,7 +674,8 @@ func TestNodeinfo_DropLocalDropsEveryVersion(t *testing.T) {
 }
 
 // cheripia lists the extensions it supports as IRIs under metadata.features;
-// Elythia lists the avatar decoration collection it serves (#4262).
+// Elythia lists the avatar decoration collection it serves (#4262), plus the
+// plain capability names it implements (#4529).
 func TestVersion2_1_Features(t *testing.T) {
 	h := NewHandler(&config.Config{Host: "example.test", URL: "https://example.test"})
 
@@ -685,5 +686,13 @@ func TestVersion2_1_Features(t *testing.T) {
 	var out map[string]any
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
 	meta, _ := out["metadata"].(map[string]any)
-	assert.Equal(t, []any{"https://activitypub.kzkr.xyz/ns#_cheripia_decorations"}, meta["features"])
+	assert.Equal(t, []any{
+		"https://activitypub.kzkr.xyz/ns#_cheripia_decorations",
+		"emoji_reaction",
+		"quote",
+		"emoji_keywords",
+		"emoji_keyword",
+		"enable_wide_emoji",
+		"enable_wide_emoji_reaction",
+	}, meta["features"])
 }
