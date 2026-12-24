@@ -691,7 +691,47 @@ func TestUpdateFeatured_BoundsScannedItems(t *testing.T) {
 
 	assert.Empty(t, env.pinnedNoteURIs(t, user.ID))
 	assert.False(t, env.fetcher.fetched(buried), "上限より後ろは見ないこと")
-	assert.Less(t, len(env.fetcher.calls), 60, "取得が item 数に比例しないこと")
+	assert.Less(t, len(env.fetcher.calls), 20, "取得が item 数に比例しないこと")
+}
+
+// The scan stops after 10 entries (featuredScanLimit): a Note right at the
+// limit is imported, one just past it is not looked at.
+func TestUpdateFeatured_ScanLimitBoundary(t *testing.T) {
+	const scanLimit = 10
+	for _, tc := range []struct {
+		name    string
+		missing int
+		pinned  bool
+	}{
+		{"note at the limit", scanLimit - 1, true},
+		{"note past the limit", scanLimit, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			const (
+				actorURI = "https://remote.example/users/quinn"
+				featured = "https://remote.example/users/quinn/collections/featured"
+				note     = "https://remote.example/notes/edge"
+			)
+			items := make([]string, 0, tc.missing+1)
+			for i := range tc.missing {
+				items = append(items, fmt.Sprintf("https://remote.example/missing/%d", i))
+			}
+			items = append(items, note)
+			env := newFeaturedEnv(t, map[string]string{
+				actorURI: featuredActor("remote.example", "quinn", featured),
+				featured: featuredCollection(featured, "OrderedCollection", items...),
+				note:     featuredNote(note, actorURI, "edge"),
+			})
+			user, err := env.resolver.ResolveActor(actorURI)
+			require.NoError(t, err)
+			assert.Equal(t, tc.pinned, env.fetcher.fetched(note))
+			if tc.pinned {
+				assert.Equal(t, []string{note}, env.pinnedNoteURIs(t, user.ID))
+			} else {
+				assert.Empty(t, env.pinnedNoteURIs(t, user.ID))
+			}
+		})
+	}
 }
 
 // featured がそもそも JSON オブジェクトでないときは既存を触らないこと。
