@@ -14,7 +14,6 @@ admin/emoji/copy	#4024
 admin/federation/delete-all-files	#4024
 admin/federation/refresh-remote-instance-metadata	#4024
 admin/federation/remove-all-following	#4024
-admin/federation/update-instance	#4024
 admin/forward-abuse-user-report	#4024
 admin/promo/create	#4024
 admin/queue/retry-job	#4024
@@ -60,7 +59,6 @@ notes/polls/recommendation	#4024
 notes/renotes	#4024
 notes/show-partial-bulk	#4024
 notes/unrenote	#4024
-notes/update	#4321
 page-push	#4024
 pages/like	#4024
 pages/unlike	#4024
