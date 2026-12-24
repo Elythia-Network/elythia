@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/elythia-network/elythia/internal/activitypub"
+	corenote "github.com/elythia-network/elythia/internal/core/note"
 	corereaction "github.com/elythia-network/elythia/internal/core/reaction"
 	corereversi "github.com/elythia-network/elythia/internal/core/reversi"
 	"github.com/elythia-network/elythia/internal/model"
@@ -203,6 +204,12 @@ func (p *Processor) handleAnnounce(act genericActivity, signer *model.User) erro
 			return nil
 		}
 		return p.publishRelayDeliveredNote(target, targetURI, act.Actor)
+	}
+	// **純粋なリノートはリノートしない** (本家 ApInboxService.announceNote と同じ)。
+	// 受けると、リノートのリノートが積み重なる。手元からの投稿では作れない形。
+	if corenote.IsPureRenote(target) {
+		slog.Info("federation: skipping Announce of a pure renote", "object", targetURI, "actor", act.Actor)
+		return nil
 	}
 	// upstream announceNote の 2 つの skip guard (#1560、ApInboxService.ts:350-361):
 	//   1. !isVisibleForMe(renote, actor): 見えない note の boost は drop する。

@@ -38,5 +38,5 @@ func registerDriveRoutes(api apiRoutes, driveHandler *drive.Handler, chatHandler
 	api.POST("/drive/files/move-bulk", driveHandler.FilesMoveBulk, middleware.RequireAuth(), middleware.RequireScope("write:drive"))
 	api.POST("/drive/stream", driveHandler.Stream, middleware.RequireAuth(), middleware.RequireScope("read:drive"))
 
-	api.POST("/drive/files/attached-chat-messages", chatHandler.AttachedChatMessages, middleware.RequireAuth(), middleware.RequireScope("read:drive"))
+	api.POST("/drive/files/attached-chat-messages", chatHandler.AttachedChatMessages, middleware.RequireAuth(), middleware.RequireScope("read:chat"))
 }

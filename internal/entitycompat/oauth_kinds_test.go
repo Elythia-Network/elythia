@@ -31,6 +31,20 @@ var noKindAppTokenAllowed = map[string]string{}
 // **現在は空 = 全件 upstream の kind どおりに RequireScope が付いている。**
 var kindMissingScope = map[string]string{}
 
+// kindAheadOfUpstream lists endpoints whose RequireScope already follows the
+// kind of a later upstream release than upstream_paramdefs.json: was is the
+// kind the golden declares, now the one the route requires. Once the golden is
+// regenerated from that release and declares now, the entry must be removed;
+// a golden declaring neither fails too.
+//
+// 本家の未リリースの修正で kind が変わったものを、先に取り込んだときに使う。
+var kindAheadOfUpstream = map[string]struct{ was, now string }{
+	"drive/files/attached-chat-messages": {was: "read:drive", now: "read:chat"},
+	"notes/drafts/create":                {was: "write:account", now: "write:notes"},
+	"notes/drafts/update":                {was: "write:account", now: "write:notes"},
+	"notes/drafts/delete":                {was: "write:account", now: "write:notes"},
+}
+
 // TestOAuthKindDrift checks that mk-go's middleware.RequireScope matches
 // Misskey's meta.kind for every endpoint both sides implement.
 //
@@ -108,6 +122,8 @@ func TestOAuthKindDrift(t *testing.T) {
 	if noKindChecked < 20 || !sawChangePassword {
 		t.Fatalf("checked only %d credential endpoints without meta.kind (expected >=20, including i/change-password)", noKindChecked)
 	}
+	var staleAhead []string
+	seenAhead := map[string]bool{}
 	for ep, want := range golden {
 		if excludedEndpoint(ep) {
 			continue
@@ -125,6 +141,18 @@ func TestOAuthKindDrift(t *testing.T) {
 		}
 		if _, allowed := kindMissingScope[ep]; allowed {
 			staleAllow = append(staleAllow, ep)
+		}
+		if ahead, ok := kindAheadOfUpstream[ep]; ok {
+			seenAhead[ep] = true
+			switch {
+			case want == ahead.now:
+				staleAhead = append(staleAhead, ep+" (upstream now declares "+want+")")
+			case want != ahead.was:
+				mismatched = append(mismatched, ep+": misskey="+want+" (kindAheadOfUpstream expects "+ahead.was+" or "+ahead.now+")")
+			case m[1] != ahead.now:
+				mismatched = append(mismatched, ep+": kindAheadOfUpstream="+ahead.now+" mk="+m[1])
+			}
+			continue
 		}
 		if m[1] != want {
 			mismatched = append(mismatched, ep+": misskey="+want+" mk="+m[1])
@@ -155,6 +183,14 @@ func TestOAuthKindDrift(t *testing.T) {
 	// allowlist が実態より広いと、直したものを検出し続けたうえで新しい欠落を隠す。
 	if len(staleNoKindAllow) > 0 {
 		fail("noKindAppTokenAllowed is stale. Remove these entries.", staleNoKindAllow)
+	}
+	for ep := range kindAheadOfUpstream {
+		if !seenAhead[ep] {
+			staleAhead = append(staleAhead, ep+" (upstream declares no kind, it is excluded or not implemented, or the route has no RequireScope)")
+		}
+	}
+	if len(staleAhead) > 0 {
+		fail("kindAheadOfUpstream is stale. Remove these entries.", staleAhead)
 	}
 	if len(staleAllow) > 0 {
 		fail("kindMissingScope is stale: these endpoints now have RequireScope. Remove them from the allowlist.", staleAllow)

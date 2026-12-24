@@ -20,7 +20,8 @@ const featuredPinLimit = 5
 // upstream は items を**全件**解決してから Note に絞り、先頭 5 件を採る。取得
 // 回数が相手の申告する件数で決まるので、巨大なコレクションを置くだけで取得を
 // 増幅させられる。得られるピン留めは同じなので、走査する件数の方に上限を置く。
-const featuredScanLimit = 50
+// 値は本家の次の版(MAX_FEATURED_ITEMS_TO_RESOLVE)と同じ10。
+const featuredScanLimit = 10
 
 // featuredNoteResolveDepth is the note-resolution depth featured imports start
 // at.
