@@ -221,9 +221,9 @@ var readMultipartFile = func(c *echo.Context, maxBytes int64) ([]byte, string, e
 	// 30MB なのに `config.maxFileSize` が 250MB なので、**30MB しか保存できない
 	// 利用者が 250MB のヒープを確保させられた**。
 	//
-	// **「読む前」ではない (レビュー 2 周目の実測)。** global な
-	// `auth.Authenticate` が `multipart/form-data` のとき `c.FormValue("i")` を
-	// 呼ぶので、handler へ来る時点で `ParseMultipartForm(32MiB)` は済んでいる。
+	// **「読む前」ではない (レビュー 2 周目の実測)。** ルートの
+	// `middleware.ParseMultipartUpload` (認証の後) が本文を読むので、handler へ来る
+	// 時点で `ParseMultipartForm(32MiB)` は済んでいる。
 	// 消えるのは `io.ReadAll` の 2 つ目のコピーだけで、**RAM 32MiB +
 	// 超過分の一時ファイル書き込みは残る** (`ParseMultipartForm` は 32MiB を
 	// 超えた分をディスクへ spill するので、250MB の本体なら約 218MB が

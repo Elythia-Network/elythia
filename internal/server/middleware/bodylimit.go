@@ -35,12 +35,12 @@ import (
 //
 // **無制限 (`next(c)`) にしてはいけない。** かつて「RequireAuth + write:drive で
 // 保護されているので file サイズは drive handler の maxFileSize が bound する」を
-// 根拠に無制限にしていたが、これは成立しない。route の RequireAuth より前に
-// global な auth.Authenticate が動き、multipart のとき token を探して
-// `c.FormValue("i")` を呼ぶ。Go の ParseMultipartForm はメモリ 32MiB を超えた分を
-// **上限なくディスクへ書き出す**ので、未認証のまま巨大な multipart を並列に
-// 送り付けるだけでディスクと file descriptor を食い潰せる。つまり「auth が守る」
-// と言いながら、その auth 自身がパーサの引き金になっていた。
+// 根拠に無制限にしていたが、これは成立しない。handler の maxFileSize は本文を
+// 読み終えた後に見る。本文を読む ParseMultipartUpload (認証の後) が使う Go の
+// ParseMultipartForm はメモリ 32MiB を超えた分を**上限なくディスクへ書き出す**
+// ので、ここで縛らないと、巨大な multipart を並列に送り付けるだけでディスクと
+// file descriptor を食い潰せる。認証の前に読むのは、ファイルより前の欄だけ
+// (RequireMultipartFile)。
 //
 // upstream も同じ形で守っている。requireFile endpoint に raw body の bodyLimit は
 // 無いが、@fastify/multipart を `limits: { fileSize: config.maxFileSize, files: 1 }`

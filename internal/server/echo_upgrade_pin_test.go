@@ -93,12 +93,16 @@ const (
 // 込んでいて、サーバー全体での答えを見ていない。
 func TestEchoPin_BodyLimitAnswers413(t *testing.T) {
 	srv := pinnedServer(t)
+	// アップロードは認証の後で本文を読む (認証の前に読むのはファイルより前の欄だけ)
+	// ので、読み込み中の 413 は認証された要求で見る。
+	cleanupPluginAccountUsers(t, serverIntegrationDB, "pinupload")
+	createLocalUser(t, serverIntegrationDB, "pinupload1", "pinupload", "pinuploadtokenAA", "pw", false)
 	note := `{"text":"` + strings.Repeat("a", 2<<20) + `"}`
 	upload := "--XX\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.bin\"\r\n" +
 		"Content-Type: application/octet-stream\r\n\r\n" + strings.Repeat("b", 5<<20) + "\r\n--XX--\r\n"
 	activity := `{"type":"` + strings.Repeat("a", 100<<10) + `"}`
 	jsonCT := map[string]string{"Content-Type": "application/json"}
-	multipartCT := map[string]string{"Content-Type": "multipart/form-data; boundary=XX"}
+	multipartCT := map[string]string{"Content-Type": "multipart/form-data; boundary=XX", "Authorization": "Bearer pinuploadtokenAA"}
 	want := map[string]string{"Content-Type": pinnedJSON}
 	assertPinned(t, srv, []pinnedExchange{
 		{name: "api json content-length", method: http.MethodPost, path: "/api/notes/create", header: jsonCT, body: note,

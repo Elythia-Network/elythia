@@ -10,7 +10,7 @@ import (
 func registerDriveRoutes(api apiRoutes, driveHandler *drive.Handler, chatHandler *apichat.Handler) {
 	api.POST("/drive", driveHandler.Usage, middleware.RequireAuth(), middleware.RequireScope("read:drive"))
 	api.POST("/drive/files", driveHandler.FilesList, middleware.RequireAuth(), middleware.RequireScope("read:drive"))
-	api.POST("/drive/files/create", driveHandler.FilesCreate, middleware.RequireAuth(), middleware.RequireNotMoved(), middleware.RequireScope("write:drive"))
+	api.POST("/drive/files/create", driveHandler.FilesCreate, middleware.RequireAuth(), middleware.RequireNotMoved(), middleware.RequireScope("write:drive"), middleware.ParseMultipartUpload())
 	// 分割アップロード (#2313)。mk-go 独自拡張。保護は create と同一
 	// (RequireAuth + RequireNotMoved + write:drive) — append は
 	// BodyLimitByPath の 1MiB 制限から外れるため、未認証で到達できる経路を

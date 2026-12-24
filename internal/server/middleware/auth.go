@@ -629,10 +629,17 @@ func extractToken(c *echo.Context) string {
 	ct := req.Header.Get("Content-Type")
 	// 型は大文字小文字を区別しないので、RequireMultipartFile と同じ判定を使う。
 	if isMultipartFormData(ct) {
-		// 本家 handleMultipartRequest は multipart の fields['i'] だけを見る。
-		// c.FormValue は URL の query も引くので、`?i=` だけで認証されてしまう
-		// (#3330)。PostFormValue は ParseMultipartForm 後の body の値だけを返す。
-		return req.PostFormValue("i")
+		// 本家 handleMultipartRequest は multipart の body の`i`だけを見る。URL の
+		// `?i=`では認証しない (#3330)。
+		//
+		// **ファイルより前の`i`だけを読み、本文の全部は読まない。** 全部を読むと、
+		// 認証より前に、未認証の要求でもファイルを一時ファイルへ書き出してしまう。
+		// 本家も受信順でファイルより前の`i`だけを使う。アップロードの経路は
+		// RequireMultipartFile が読んだ結果を使う。
+		if token, ok := multipartPrefixToken(c); ok {
+			return token
+		}
+		return multipartTokenFromPrefix(req)
 	}
 
 	// JSON body の "i" フィールド (Misskey-style)
