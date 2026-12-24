@@ -34,7 +34,10 @@ type mockTicketStore struct {
 	markErr     error
 	// claimLost は「並行した別のリクエストが先に確保した」状態を再現する。
 	claimLost bool
-	released  []string
+	// claimErr / releaseErr は、確保と解放の UPDATE が DB の障害で失敗した状態を再現する。
+	claimErr   error
+	releaseErr error
+	released   []string
 }
 
 func newMockTicketStore() *mockTicketStore {
@@ -63,6 +66,9 @@ func (m *mockTicketStore) MarkUsed(ticketID, userID string) error {
 
 // ClaimForSignup mirrors the repository's conditional UPDATE in memory.
 func (m *mockTicketStore) ClaimForSignup(ticketID string, emailRequired bool) (bool, error) {
+	if m.claimErr != nil {
+		return false, m.claimErr
+	}
 	if m.claimLost {
 		return false, nil
 	}
@@ -82,6 +88,9 @@ func (m *mockTicketStore) ClaimForSignup(ticketID string, emailRequired bool) (b
 
 func (m *mockTicketStore) ReleaseClaim(ticketID string) error {
 	m.released = append(m.released, ticketID)
+	if m.releaseErr != nil {
+		return m.releaseErr
+	}
 	for _, t := range m.tickets {
 		if t.ID == ticketID && t.UsedByID == nil {
 			t.UsedAt = nil
@@ -716,6 +725,37 @@ func TestSignup_RegistrationDisabled_ClaimLostIsRejected(t *testing.T) {
 			assert.Empty(t, store.markPending)
 		})
 	}
+}
+
+// 確保の UPDATE が失敗したら、作成へ進まず 500 を返す。
+func TestSignup_RegistrationDisabled_ClaimErrorIsInternal(t *testing.T) {
+	h, userRepo, metaRepo := newTestHandler(t)
+	metaRepo.Meta.DisableRegistration = true
+	store := newMockTicketStore()
+	store.tickets["c-err"] = &model.RegistrationTicket{ID: "t-err", Code: "c-err"}
+	store.claimErr = errors.New("db down")
+	h.SetTicketStore(store)
+
+	rec := doPost(h.Signup, `{"username":"claimerr","password":"pass1234","invitationCode":"c-err"}`)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Empty(t, store.markUsed)
+	_, err := userRepo.FindByUsernameLower("claimerr", nil)
+	assert.Error(t, err, "確保できなかったら作らない")
+}
+
+// 解放の UPDATE が失敗しても、利用者には作成の失敗をそのまま返す。
+func TestSignup_RegistrationDisabled_ReleaseErrorKeepsTheFailure(t *testing.T) {
+	h, userRepo, metaRepo := newTestHandler(t)
+	metaRepo.Meta.DisableRegistration = true
+	store := newMockTicketStore()
+	store.tickets["c-rel"] = &model.RegistrationTicket{ID: "t-rel", Code: "c-rel"}
+	store.releaseErr = errors.New("db down")
+	h.SetTicketStore(store)
+	_ = userRepo.Create(&model.User{ID: "existing-rel", Username: "takenrel", UsernameLower: "takenrel"})
+
+	rec := doPost(h.Signup, `{"username":"takenrel","password":"pass1234","invitationCode":"c-rel"}`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Equal(t, []string{"t-rel"}, store.released)
 }
 
 // 作成に失敗したら確保を戻す (コードを無駄にしない)。成功したら戻さない。
