@@ -348,6 +348,10 @@ func TestLDSignatureVerifier_CompactDropsUnsignedKeys(t *testing.T) {
 	require.NoError(t, err, "署名外のキーを足しても LD-Signature 自体は通る (だから compact が要る)")
 	require.True(t, present)
 	assert.Equal(t, keyID, verified.Creator)
+	owner, err := repo.FindByKeyID(keyID)
+	require.NoError(t, err)
+	require.NotEmpty(t, owner.UserID)
+	assert.Equal(t, owner.UserID, verified.KeyUserID, "検証に使った鍵の持ち主を返すこと")
 
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(verified.Body, &got))

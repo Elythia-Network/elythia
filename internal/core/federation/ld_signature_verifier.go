@@ -34,6 +34,10 @@ type LDSignatureVerifier struct {
 type VerifiedLDActivity struct {
 	// Creator is the verified `signature.creator` key URI.
 	Creator string
+	// KeyUserID is the owner of the public key the signature was verified
+	// with. Callers that authenticate an actor by the LD-Signature must compare
+	// it with the user they resolved for the creator.
+	KeyUserID string
 	// Body is the activity compacted into ld.InboxCompactContext with the
 	// original `signature` re-attached. Only properties covered by the
 	// signature survive under their short names, so callers that authenticate
@@ -209,7 +213,7 @@ func (v *LDSignatureVerifier) VerifyAndCompact(rawBody []byte) (VerifiedLDActivi
 	if err != nil {
 		return VerifiedLDActivity{}, true, fmt.Errorf("ld-sig: marshal compacted activity: %w", err)
 	}
-	return VerifiedLDActivity{Creator: creator, Body: body}, true, nil
+	return VerifiedLDActivity{Creator: creator, KeyUserID: pubkey.UserID, Body: body}, true, nil
 }
 
 // checkLDSignatureCreated enforces the `signature.created` window on the
