@@ -12,11 +12,14 @@ package ld
 // requests would let one compaction observe another's state.
 func InboxCompactContext() []any {
 	// **upstream の CONTEXT と同じ語彙にしておくことが要点。** compact 後の
-	// 文書に現れるキーは「署名された RDF の述語のうち、この context で短縮
-	// できたもの」だけになる。ここに無い語は完全 IRI (例: `toot:blurhash`) で
-	// 残って handler からは見えなくなり、逆に AS2 の `@vocab: "_:"` で blank
-	// node IRI になった述語 (= 署名対象外) は `_:<name>` のまま残るので、
-	// `_misskey_content` のような生キーとして読まれることはない。
+	// 文書で handler が読めるキーは「署名された RDF の述語のうち、この context
+	// で短縮できたもの」になる。ここに無い語は完全 IRI (例: `toot:blurhash`) で
+	// 残って handler からは見えなくなる。
+	//
+	// **署名対象外の述語を落とす役目は、この context には無い。** AS2 の
+	// `@vocab: "_:"` で blank node IRI になった述語は、ここに同じ名前の語が
+	// あれば `_:<name>` のまま残るが、無ければ `@vocab` で元の短い名前に戻る。
+	// そういう述語を持つ文書は、検証が失敗にする (Processor.NormalizeStrict)。
 	//
 	// mk-go の送信用 context (activitypub.MisskeyContext) とは 2 点違う:
 	// `quoteUrl` を upstream は `as:quoteUrl`、mk-go は `misskey:quoteUrl` に

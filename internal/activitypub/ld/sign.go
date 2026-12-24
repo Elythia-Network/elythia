@@ -44,7 +44,7 @@ func (p *Processor) SignRsaSignature2017(activity map[string]any, privateKeyPEM,
 		"created": created.UTC().Format("2006-01-02T15:04:05.000Z07:00"),
 	}
 
-	verifyData, err := p.createVerifyData(activity, options)
+	verifyData, err := p.createVerifyData(activity, options, false)
 	if err != nil {
 		return nil, err
 	}

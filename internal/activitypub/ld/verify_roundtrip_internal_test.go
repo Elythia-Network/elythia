@@ -24,7 +24,7 @@ import (
 // positive case と「改竄で必ず mismatch する」case を単体で検証できる。
 func signActivity(t *testing.T, p *Processor, priv *rsa.PrivateKey, activity, sigOptions map[string]any) string {
 	t.Helper()
-	verifyData, err := p.createVerifyData(activity, sigOptions)
+	verifyData, err := p.createVerifyData(activity, sigOptions, false)
 	require.NoError(t, err)
 	finalHash := sha256.Sum256([]byte(verifyData))
 	sigBytes, err := rsa.SignPKCS1v15(rand.Reader, priv, crypto.SHA256, finalHash[:])

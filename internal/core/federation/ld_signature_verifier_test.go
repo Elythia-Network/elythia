@@ -317,15 +317,9 @@ func ldTestKey(t *testing.T, repo *testutil.MockUserPublickeyRepository) (keyID,
 	return keyID, privPEM
 }
 
-// **署名が覆っていないキーは compact 後の Body に短い名前で残らない。**
-// Mastodon の context は `_misskey_content` を定義しないので、AS2 の
-// `@vocab: "_:"` で blank node IRI になり署名に含まれない。署名は通るが、
-// Body の object に `_misskey_content` キーがあってはならない。
-func TestLDSignatureVerifier_CompactDropsUnsignedKeys(t *testing.T) {
-	repo := testutil.NewMockUserPublickeyRepository()
-	keyID, privPEM := ldTestKey(t, repo)
-
-	signed, err := ld.NewProcessor().SignRsaSignature2017(map[string]any{
+// ldTestCreate is a Create(Note) whose terms are all defined by its context.
+func ldTestCreate() map[string]any {
+	return map[string]any{
 		"@context": []any{"https://www.w3.org/ns/activitystreams", map[string]any{"sensitive": "as:sensitive"}},
 		"id":       "https://example.com/notes/n1/activity",
 		"type":     "Create",
@@ -337,15 +331,106 @@ func TestLDSignatureVerifier_CompactDropsUnsignedKeys(t *testing.T) {
 			"content":   "<p>signed</p>",
 			"sensitive": false,
 		},
-	}, privPEM, keyID, time.Now())
+	}
+}
+
+// **署名が覆っていない文を持つ文書は、検証の失敗にする。** Mastodon の context は
+// `_misskey_content` を定義しないので、AS2 の `@vocab: "_:"` で blank node の
+// 述語になり、署名には含まれない。相対 IRI の node や参照も、RDF にするときに
+// 落ちる。どれも足しただけでは署名の値は変わらないので、落ちたことそのものを
+// 見て拒否する (upstream は jsonld.js の safe mode で同じ文書を拒否する)。
+func TestLDSignatureVerifier_RejectsStatementsTheSignatureDoesNotCover(t *testing.T) {
+	cases := map[string]func(note map[string]any){
+		"term the context does not define": func(note map[string]any) { note["_misskey_content"] = "forged" },
+		"quoteUrl without a definition":    func(note map[string]any) { note["quoteUrl"] = "https://evil.example/notes/x" },
+		"term that folds to a defined one": func(note map[string]any) { note["Summary"] = "forged" },
+		"node with a relative id": func(note map[string]any) {
+			note["attachment"] = []any{map[string]any{"id": "x", "type": "Document", "url": "https://evil.example/a.png"}}
+		},
+		"relative reference": func(note map[string]any) { note["to"] = []any{"Public"} },
+		"value with a malformed language tag": func(note map[string]any) {
+			note["https://misskey-hub.net/ns#_misskey_content"] = map[string]any{"@value": "forged", "@language": "1"}
+		},
+	}
+	for name, tamper := range cases {
+		t.Run(name, func(t *testing.T) {
+			repo := testutil.NewMockUserPublickeyRepository()
+			keyID, privPEM := ldTestKey(t, repo)
+			signed, err := ld.NewProcessor().SignRsaSignature2017(ldTestCreate(), privPEM, keyID, time.Now())
+			require.NoError(t, err)
+			tamper(signed["object"].(map[string]any))
+			body, err := json.Marshal(signed)
+			require.NoError(t, err)
+
+			verified, present, err := corefederation.NewLDSignatureVerifier(repo).VerifyAndCompact(body)
+			require.ErrorIs(t, err, ld.ErrUnsignedStatements)
+			assert.True(t, present)
+			assert.Empty(t, verified.Body, "検証に通らなかった文書を返さないこと")
+		})
+	}
+}
+
+// 署名が覆わない述語の名前は、compact でそのまま出力のキーになる。予約語に読める
+// 名前を選ぶと、検証のときにだけ解釈されるキーを作れるので、compact する前の
+// 文書で断る。compact 後の文書に残った予約語のキーも断る。
+func TestLDSignatureVerifier_RejectsKeysThatChangeMeaningWhenExpanded(t *testing.T) {
+	cases := map[string]struct {
+		tamper  func(note map[string]any)
+		wantErr string
+	}{
+		"predicate that compacts to a nested context": {
+			tamper: func(note map[string]any) {
+				note["q"] = note["content"]
+				note["content"] = "forged"
+				note["_:@context"] = map[string]any{"content": "@index", "q": "https://www.w3.org/ns/activitystreams#content"}
+			},
+			wantErr: "ld-sig: document:",
+		},
+		"predicate that compacts to @nest": {
+			tamper: func(note map[string]any) {
+				note["_:@nest"] = map[string]any{"sensitive": note["sensitive"]}
+				delete(note, "sensitive")
+			},
+			wantErr: "ld-sig: document:",
+		},
+		// @index は展開した形でも triple にならないので、compact する前の検査は通る。
+		"keyword the canonical form does not cover": {
+			tamper:  func(note map[string]any) { note["@index"] = "forged" },
+			wantErr: `key "@index" in the compacted document`,
+		},
+	}
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			repo := testutil.NewMockUserPublickeyRepository()
+			keyID, privPEM := ldTestKey(t, repo)
+			signed, err := ld.NewProcessor().SignRsaSignature2017(ldTestCreate(), privPEM, keyID, time.Now())
+			require.NoError(t, err)
+			tc.tamper(signed["object"].(map[string]any))
+			body, err := json.Marshal(signed)
+			require.NoError(t, err)
+
+			verified, present, err := corefederation.NewLDSignatureVerifier(repo).VerifyAndCompact(body)
+			require.ErrorIs(t, err, ld.ErrUnsignedStatements)
+			require.ErrorContains(t, err, tc.wantErr)
+			assert.True(t, present)
+			assert.Empty(t, verified.Body)
+		})
+	}
+}
+
+// 検証に通った文書は、upstream と同じ形に compact して返す。検証に使った鍵の
+// 持ち主も返す。
+func TestLDSignatureVerifier_ReturnsCompactedBodyAndKeyOwner(t *testing.T) {
+	repo := testutil.NewMockUserPublickeyRepository()
+	keyID, privPEM := ldTestKey(t, repo)
+
+	signed, err := ld.NewProcessor().SignRsaSignature2017(ldTestCreate(), privPEM, keyID, time.Now())
 	require.NoError(t, err)
-	signed["object"].(map[string]any)["_misskey_content"] = "forged"
-	signed["object"].(map[string]any)["quoteUrl"] = "https://evil.example/notes/x"
 	body, err := json.Marshal(signed)
 	require.NoError(t, err)
 
 	verified, present, err := corefederation.NewLDSignatureVerifier(repo).VerifyAndCompact(body)
-	require.NoError(t, err, "署名外のキーを足しても LD-Signature 自体は通る (だから compact が要る)")
+	require.NoError(t, err)
 	require.True(t, present)
 	assert.Equal(t, keyID, verified.Creator)
 	owner, err := repo.FindByKeyID(keyID)
@@ -357,8 +442,6 @@ func TestLDSignatureVerifier_CompactDropsUnsignedKeys(t *testing.T) {
 	require.NoError(t, json.Unmarshal(verified.Body, &got))
 	obj, ok := got["object"].(map[string]any)
 	require.True(t, ok, "object が残っていない: %s", verified.Body)
-	assert.NotContains(t, obj, "_misskey_content", "署名外の _misskey_content が残っている")
-	assert.NotContains(t, obj, "quoteUrl", "署名外の quoteUrl が残っている")
 	assert.Equal(t, "<p>signed</p>", obj["content"])
 	assert.Equal(t, false, obj["sensitive"])
 	assert.Equal(t, "as:Public", got["to"], "upstream と同じ compact 形になること")
@@ -366,6 +449,55 @@ func TestLDSignatureVerifier_CompactDropsUnsignedKeys(t *testing.T) {
 	sig, ok := got["signature"].(map[string]any)
 	require.True(t, ok, "signature が付け直されていない")
 	assert.Equal(t, keyID, sig["creator"])
+}
+
+// 入れ子の `@context` を持つ正当な文書は受理する。compact がそれを解釈して
+// 受信用の語に揃えるので、Body には残らない。
+func TestLDSignatureVerifier_NestedContextIsResolvedByCompaction(t *testing.T) {
+	repo := testutil.NewMockUserPublickeyRepository()
+	keyID, privPEM := ldTestKey(t, repo)
+
+	doc := ldTestCreate()
+	doc["object"].(map[string]any)["attachment"] = []any{map[string]any{
+		"@context":  map[string]any{"caption": "https://www.w3.org/ns/activitystreams#name"},
+		"type":      "Document",
+		"mediaType": "image/png",
+		"caption":   "signed caption",
+	}}
+	signed, err := ld.NewProcessor().SignRsaSignature2017(doc, privPEM, keyID, time.Now())
+	require.NoError(t, err)
+	body, err := json.Marshal(signed)
+	require.NoError(t, err)
+
+	verified, _, err := corefederation.NewLDSignatureVerifier(repo).VerifyAndCompact(body)
+	require.NoError(t, err)
+	var got map[string]any
+	require.NoError(t, json.Unmarshal(verified.Body, &got))
+	attachment, ok := got["object"].(map[string]any)["attachment"].(map[string]any)
+	require.True(t, ok, "attachment: %s", verified.Body)
+	assert.Equal(t, "signed caption", attachment["name"])
+	assert.NotContains(t, attachment, "@context")
+	assert.NotContains(t, attachment, "caption")
+}
+
+// context で定義されていない型は、名前が署名に入らない。別の未定義の名前に
+// 書き換えても署名の値は変わらないので、そういう型を持つ文書は断る。
+func TestLDSignatureVerifier_RejectsTypeTheContextDoesNotDefine(t *testing.T) {
+	repo := testutil.NewMockUserPublickeyRepository()
+	keyID, privPEM := ldTestKey(t, repo)
+
+	doc := ldTestCreate()
+	doc["type"] = "Foo"
+	signed, err := ld.NewProcessor().SignRsaSignature2017(doc, privPEM, keyID, time.Now())
+	require.NoError(t, err)
+	for _, typ := range []string{"Foo", "delete"} {
+		signed["type"] = typ
+		body, err := json.Marshal(signed)
+		require.NoError(t, err)
+		_, present, err := corefederation.NewLDSignatureVerifier(repo).VerifyAndCompact(body)
+		require.ErrorIs(t, err, ld.ErrUnsignedStatements, typ)
+		assert.True(t, present)
+	}
 }
 
 // 署名した語彙 (context で定義された `_misskey_content`) は compact 後も残る。
