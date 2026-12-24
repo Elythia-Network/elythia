@@ -497,7 +497,9 @@ func TestInboxProcessor_LegacyPayloadSkipsVerify(t *testing.T) {
 type stubLDVerifier struct {
 	err error
 	// VerifyAndCompact outcome (forwarded-activity and legacy paths).
-	creator      string
+	creator string
+	// keyUserID is the owner of the key the stub claims to have verified with.
+	keyUserID    string
 	present      bool
 	creatorCount int
 	// compactedBody overrides the Body VerifyAndCompact returns.
@@ -526,7 +528,7 @@ func (s *stubLDVerifier) VerifyAndCompact(body []byte) (federation.VerifiedLDAct
 	if s.compactedBody != nil {
 		out = s.compactedBody
 	}
-	return federation.VerifiedLDActivity{Creator: s.creator, Body: out}, s.present, nil
+	return federation.VerifiedLDActivity{Creator: s.creator, KeyUserID: s.keyUserID, Body: out}, s.present, nil
 }
 
 // multiActorVerifier resolves different actors keyed by the (fragment-less)
@@ -617,7 +619,7 @@ func TestInboxProcessor_ForwardedWithValidLDSig(t *testing.T) {
 	stub := &stubFedProcessor{}
 	p := processors.NewInboxProcessor(stub, verifier, nil, nil, nil, nil)
 	// LD-Signature が origin/alice の鍵で署名済 (creator が alice を指す)。
-	p.SetLDSignatureVerifier(&stubLDVerifier{present: true, creator: "https://origin.example/users/alice#main-key"})
+	p.SetLDSignatureVerifier(&stubLDVerifier{present: true, creator: "https://origin.example/users/alice#main-key", keyUserID: "alice"})
 
 	body := []byte(`{"id":"https://origin.example/creates/1","type":"Create","actor":"https://origin.example/users/alice","signature":{"type":"RsaSignature2017","creator":"https://origin.example/users/alice#main-key"}}`)
 	payload := signedInboxPayload(t, key, body)
@@ -703,7 +705,7 @@ func TestInboxProcessor_ForwardedLDCreatorUnresolvableDropped(t *testing.T) {
 	p := processors.NewInboxProcessor(stub, verifier, nil, nil, nil, nil)
 	p.SetLDSignatureVerifier(&stubLDVerifier{present: true})
 
-	body := []byte(`{"type":"Create","actor":"https://origin.example/users/alice","signature":{"type":"RsaSignature2017","creator":"https://unknown.example/users/x#main-key"}}`)
+	body := []byte(`{"id":"https://origin.example/creates/1","type":"Create","actor":"https://origin.example/users/alice","signature":{"type":"RsaSignature2017","creator":"https://unknown.example/users/x#main-key"}}`)
 	payload := signedInboxPayload(t, key, body)
 	require.NoError(t, p.Handle(context.Background(), driver.RawTask{
 		TypeName: queue.TaskTypeInbox,
@@ -732,9 +734,9 @@ func TestInboxProcessor_ForwardedLDSigWrongActorDropped(t *testing.T) {
 	stub := &stubFedProcessor{}
 	p := processors.NewInboxProcessor(stub, verifier, nil, nil, nil, nil)
 	// LD creator = mal だが body actor は alice を詐称。
-	p.SetLDSignatureVerifier(&stubLDVerifier{present: true})
+	p.SetLDSignatureVerifier(&stubLDVerifier{present: true, creator: "https://evil.example/users/mal#main-key", keyUserID: "mal"})
 
-	body := []byte(`{"type":"Create","actor":"https://origin.example/users/alice","signature":{"type":"RsaSignature2017","creator":"https://evil.example/users/mal#main-key"}}`)
+	body := []byte(`{"id":"https://origin.example/creates/1","type":"Create","actor":"https://origin.example/users/alice","signature":{"type":"RsaSignature2017","creator":"https://evil.example/users/mal#main-key"}}`)
 	payload := signedInboxPayload(t, key, body)
 	require.NoError(t, p.Handle(context.Background(), driver.RawTask{
 		TypeName: queue.TaskTypeInbox,
@@ -1319,7 +1321,7 @@ func TestInboxProcessor_AuthorizeActorLookupUnavailableIsRetried(t *testing.T) {
 	}
 	stub := &stubFedProcessor{}
 	p := processors.NewInboxProcessor(stub, verifier, nil, nil, nil, nil)
-	p.SetLDSignatureVerifier(&stubLDVerifier{present: true, creator: "https://origin.example/users/alice#main-key"})
+	p.SetLDSignatureVerifier(&stubLDVerifier{present: true, creator: "https://origin.example/users/alice#main-key", keyUserID: "alice"})
 	tel := &recordingTelemetry{}
 	p.SetDeliveryTelemetry(tel)
 
@@ -1392,7 +1394,7 @@ func TestInboxProcessor_ForwardedActorFromBlockedHostDropped(t *testing.T) {
 	// **ブロックしているのは転送元 (actor) のホストだけ。** 署名者は通る。
 	p := processors.NewInboxProcessor(stub, verifier,
 		&stubBlocker{blocked: func(h string) bool { return h == blockedHost }}, nil, nil, nil)
-	p.SetLDSignatureVerifier(&stubLDVerifier{present: true, creator: "https://blocked.example/users/alice#main-key"})
+	p.SetLDSignatureVerifier(&stubLDVerifier{present: true, creator: "https://blocked.example/users/alice#main-key", keyUserID: "alice"})
 
 	body := []byte(`{"id":"https://blocked.example/creates/1","type":"Create","actor":"https://blocked.example/users/alice","signature":{"type":"RsaSignature2017","creator":"https://blocked.example/users/alice#main-key"}}`)
 	payload := signedInboxPayload(t, key, body)
@@ -1466,7 +1468,7 @@ func TestInboxProcessor_ForwardedActorFromSoftwareSuspendedHostDropped(t *testin
 	}
 	stub := &stubFedProcessor{}
 	p := processors.NewInboxProcessor(stub, verifier, &stubBlocker{blocked: func(string) bool { return false }}, stubSoftwareBlocker{suspended: map[string]bool{suspendedHost: true}}, nil, nil)
-	p.SetLDSignatureVerifier(&stubLDVerifier{present: true, creator: "https://suspended.example/users/alice#main-key"})
+	p.SetLDSignatureVerifier(&stubLDVerifier{present: true, creator: "https://suspended.example/users/alice#main-key", keyUserID: "alice"})
 
 	body := []byte(`{"id":"https://suspended.example/creates/1","type":"Create","actor":"https://suspended.example/users/alice","signature":{"type":"RsaSignature2017","creator":"https://suspended.example/users/alice#main-key"}}`)
 	payload := signedInboxPayload(t, key, body)

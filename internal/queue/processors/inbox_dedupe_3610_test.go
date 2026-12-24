@@ -115,7 +115,7 @@ func TestInboxProcessor_ForwardedActivityIsDispatchedFromCompactedBody(t *testin
 	rec := &normalizedRecorder{}
 	guard := newMemReplayGuard()
 	p := processors.NewInboxProcessor(rec, verifier, nil, nil, nil, guard)
-	p.SetLDSignatureVerifier(&stubLDVerifier{present: true, creator: "https://origin.example/users/alice#main-key", compactedBody: compacted})
+	p.SetLDSignatureVerifier(&stubLDVerifier{present: true, creator: "https://origin.example/users/alice#main-key", keyUserID: "alice", compactedBody: compacted})
 
 	body := []byte(`{"id":"https://origin.example/creates/1","type":"Create","actor":"https://origin.example/users/alice","_misskey_content":"unsigned","signature":{"type":"RsaSignature2017","creator":"https://origin.example/users/alice#main-key"}}`)
 	payload := signedInboxPayload(t, key, body)

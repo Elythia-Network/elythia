@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -50,6 +51,13 @@ type ldForwardEnv struct {
 	victimID    string
 	victimPriv  string
 	attackerKey *activitypub.PrivateKey
+	// attackerPriv / attackerPub / attackerID let a test LD-sign as the
+	// forwarder itself and register its key for the LD verifier.
+	attackerPriv string
+	attackerPub  string
+	attackerID   string
+	// pubkeys is the key store the LD verifier reads.
+	pubkeys *testutil.MockUserPublickeyRepository
 }
 
 func newLDForwardEnv(t *testing.T) *ldForwardEnv {
@@ -88,7 +96,10 @@ func newLDForwardEnv(t *testing.T) *ldForwardEnv {
 		},
 	}, nil, nil, nil, nil)
 	inbox.SetLDSignatureVerifier(federation.NewLDSignatureVerifier(pubkeys))
-	return &ldForwardEnv{inbox: inbox, noteRepo: noteRepo, victimID: victim.ID, victimPriv: victimPriv, attackerKey: attackerKey}
+	return &ldForwardEnv{
+		inbox: inbox, noteRepo: noteRepo, victimID: victim.ID, victimPriv: victimPriv, attackerKey: attackerKey,
+		attackerPriv: attackerPriv, attackerPub: attackerPub, attackerID: attacker.ID, pubkeys: pubkeys,
+	}
 }
 
 // mastodonContext is the @context Mastodon puts on a Create: AS2 + security
@@ -365,6 +376,7 @@ func TestInboxProcessor_ForwardedLDSig_RechecksCompactedFields(t *testing.T) {
 			p.SetLDSignatureVerifier(&stubLDVerifier{
 				present:       true,
 				creator:       "https://origin.example/users/alice#main-key",
+				keyUserID:     "alice",
 				compactedBody: []byte(tc.compacted),
 			})
 			require.NoError(t, p.Handle(context.Background(), driver.RawTask{
@@ -375,6 +387,67 @@ func TestInboxProcessor_ForwardedLDSig_RechecksCompactedFields(t *testing.T) {
 			if tc.wantCalls > 0 {
 				assert.JSONEq(t, tc.compacted, string(stub.calls[0]), "生 body ではなく compact 後の文書を渡すこと")
 			}
+		})
+	}
+}
+
+// 転送者が自分の鍵で LD 署名し、大文字小文字だけが違うキーで別の利用者の鍵を
+// 指しても、その利用者の活動として受理しない。本物の LDSignatureVerifier を通す。
+//
+// **本文はバイト列で組む。** 畳んだキーは完全一致のキーより後ろに置く必要があり、
+// json.Marshal はキーを並べ替えるので、map のままでは形を作れない。
+func TestInboxProcessor_ForwardedLDSig_FoldedCreatorDoesNotAuthenticate(t *testing.T) {
+	const attackerKeyID = ldFwdAttackerURI + "#main-key"
+	noteURI := "https://m.example/users/bob/statuses/9"
+	tests := []struct {
+		name  string
+		build func(t *testing.T, env *ldForwardEnv) []byte
+	}{
+		{
+			name: "folded key inside signature",
+			build: func(t *testing.T, env *ldForwardEnv) []byte {
+				signed, err := ld.NewProcessor().SignRsaSignature2017(mastodonCreate(noteURI), env.attackerPriv, attackerKeyID, time.Now())
+				require.NoError(t, err)
+				body, err := json.Marshal(signed)
+				require.NoError(t, err)
+				exact := `"creator":"` + attackerKeyID + `"`
+				require.Equal(t, 1, strings.Count(string(body), exact))
+				return []byte(strings.Replace(string(body), exact, exact+`,"Creator":"`+ldFwdVictimKeyID+`"`, 1))
+			},
+		},
+		{
+			name: "folded signature key at the top level",
+			build: func(t *testing.T, env *ldForwardEnv) []byte {
+				// 最上位に足すキーが署名の対象に入るかは context によるので、どちらでも
+				// 通るよう、足した形で署名する。
+				doc := mastodonCreate(noteURI)
+				doc["Signature"] = map[string]any{"creator": ldFwdVictimKeyID}
+				signed, err := ld.NewProcessor().SignRsaSignature2017(doc, env.attackerPriv, attackerKeyID, time.Now())
+				require.NoError(t, err)
+				delete(signed, "Signature")
+				body, err := json.Marshal(signed)
+				require.NoError(t, err)
+				require.True(t, strings.HasSuffix(string(body), "}"))
+				return []byte(strings.TrimSuffix(string(body), "}") + `,"Signature":{"creator":"` + ldFwdVictimKeyID + `"}}`)
+			},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newLDForwardEnv(t)
+			env.pubkeys.Keys[env.attackerID] = &model.UserPublickey{UserID: env.attackerID, KeyID: attackerKeyID, KeyPEM: env.attackerPub}
+
+			body := tc.build(t, env)
+			// 署名の検証そのものは通る形であること。検証の段で断られる形なら、
+			// このテストは照合を守っていない。
+			verified, present, err := federation.NewLDSignatureVerifier(env.pubkeys).VerifyAndCompact(body)
+			require.NoError(t, err)
+			require.True(t, present)
+			require.Equal(t, attackerKeyID, verified.Creator)
+
+			env.forward(t, body)
+			assert.Nil(t, env.noteByURI(t, noteURI), "別の利用者の名義でノートが作られている")
+			assert.Empty(t, env.noteRepo.Notes)
 		})
 	}
 }

@@ -872,11 +872,18 @@ func (p *InboxProcessor) authorizeActor(body []byte, signer *model.User) (federa
 	} else if !present {
 		return raw, withReason(federrlog.ReasonActorMismatch, fmt.Errorf("actor mismatch and no LD-signature: signer=%q actor=%q", signerURI, bodyActor))
 	}
+	// **照合する利用者は、検証に実際に使われた鍵の持ち主でなければならない。**
+	// creator を読むのはここ (生 body) と verifier の2か所で、読み方が食い違うと
+	// 「検証に使った鍵の持ち主」と「actor と照合する利用者」を別人にできる。
+	// 読み方を揃えるだけに頼らず、verifier が引いた鍵の行の持ち主で確かめる。
+	if ldUser == nil || verified.Creator != creatorKeyID || verified.KeyUserID == "" || verified.KeyUserID != ldUser.ID {
+		return raw, withReason(federrlog.ReasonActorMismatch, fmt.Errorf("ld-signature key owner does not match the resolved creator: creator=%q verified=%q", creatorKeyID, verified.Creator))
+	}
 	// LD-Signature の creator (鍵) の owner URI が activity.actor と一致するか
 	// 確認する。一致しなければ「自分の鍵で署名したが他人を actor に詐称」した
 	// 活動なので drop する。
 	ldURI := ""
-	if ldUser != nil && ldUser.URI != nil {
+	if ldUser.URI != nil {
 		ldURI = *ldUser.URI
 	}
 	if ldURI == "" || ldURI != bodyActor {
@@ -952,15 +959,21 @@ func hasLDSignature(body []byte) bool {
 // extractLDCreator reads `signature.creator` (the LD-Signature key URI) from a
 // raw activity body. Returns "" when there is no LD-Signature or no creator.
 func extractLDCreator(body []byte) string {
-	var probe struct {
-		Signature struct {
-			Creator string `json:"creator"`
-		} `json:"signature"`
-	}
-	if err := json.Unmarshal(body, &probe); err != nil {
+	// **verifier (VerifyAndCompact) と同じ読み方にする。** 構造体への decode は
+	// キーの大文字小文字を区別せずに当てるので、map で完全一致のキーだけを読む。
+	var act map[string]json.RawMessage
+	if err := json.Unmarshal(body, &act); err != nil {
 		return ""
 	}
-	return probe.Signature.Creator
+	var sig map[string]json.RawMessage
+	if err := json.Unmarshal(act["signature"], &sig); err != nil {
+		return ""
+	}
+	var creator string
+	if err := json.Unmarshal(sig["creator"], &creator); err != nil {
+		return ""
+	}
+	return creator
 }
 
 // buildSignedRequest reconstructs an *http.Request that activitypub.
