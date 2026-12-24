@@ -753,10 +753,11 @@ function getGameImageDriveFile() {
 				if (!blob) return res(null);
 				if ($i == null) return res(null);
 				const formData = new FormData();
+				// 認証に使う i は、ファイルより前に送る (サーバーはファイルより後ろの i を読まない)。
+				formData.append('i', $i.token);
 				formData.append('file', blob);
 				formData.append('name', `bubble-game-${Date.now()}.png`);
 				formData.append('isSensitive', 'false');
-				formData.append('i', $i.token);
 				if (prefer.s.uploadFolder) {
 					formData.append('folderId', prefer.s.uploadFolder);
 				}
