@@ -609,12 +609,23 @@ func TestMetaRuntime_HTMLAdsAreCachedAndFollowChanges(t *testing.T) {
 	}
 	assert.Equal(t, before, adQueries.Load(), "the HTML must not query the ads each time")
 
+	// 他のプロセスの書き込み: 行を書き、internal:adsUpdated を送る。
+	// **管理画面での作成より前に見る。** 作成したプロセスは、自分が送った
+	// internal:adsUpdated も非同期に受けてキャッシュを捨てる。それが後ろの書き込み
+	// より遅れると、通知の前に行が見えて検査が揺れる。ここではまだ誰も送っていない。
+	now := time.Now()
+	require.NoError(t, db.Create(&model.Ad{ID: prefix + "else", URL: "https://ad.example/else", ImageURL: "https://ad.example/else.png",
+		Place: "square", Priority: "middle", Ratio: 1, StartsAt: now.Add(-time.Hour), ExpiresAt: now.Add(time.Hour)}).Error)
+	require.NotContains(t, html(), prefix+"else", "the ad written behind the cache must not show up before the notification")
+	require.NoError(t, h.rdb.Publish(context.Background(), "internal:adsUpdated", "{}").Err())
+	require.Eventually(t, func() bool { return strings.Contains(html(), prefix+"else") }, 10*time.Second, 10*time.Millisecond,
+		"an ad changed by another process must be in the HTML after internal:adsUpdated")
+
 	// 書いたプロセスは他のプロセスへ internal:adsUpdated を送る。
 	sub := h.rdb.Subscribe(context.Background(), "internal:adsUpdated")
 	t.Cleanup(func() { _ = sub.Close() })
 	_, err := sub.Receive(context.Background())
 	require.NoError(t, err)
-	now := time.Now()
 	rec := h.post("/api/admin/ad/create", h.rootToken, map[string]any{
 		"url": "https://ad.example/here", "imageUrl": "https://ad.example/here.png", "place": "square",
 		"memo": "", "priority": "middle", "ratio": 1, "dayOfWeek": 0,
@@ -632,14 +643,6 @@ func TestMetaRuntime_HTMLAdsAreCachedAndFollowChanges(t *testing.T) {
 	case <-time.After(10 * time.Second):
 		t.Fatal("creating an ad must publish internal:adsUpdated to the other processes")
 	}
-
-	// 他のプロセスの書き込み: 行を書き、internal:adsUpdated を送る。
-	require.NoError(t, db.Create(&model.Ad{ID: prefix + "else", URL: "https://ad.example/else", ImageURL: "https://ad.example/else.png",
-		Place: "square", Priority: "middle", Ratio: 1, StartsAt: now.Add(-time.Hour), ExpiresAt: now.Add(time.Hour)}).Error)
-	require.NotContains(t, html(), prefix+"else", "the ad written behind the cache must not show up before the notification")
-	require.NoError(t, h.rdb.Publish(context.Background(), "internal:adsUpdated", "{}").Err())
-	require.Eventually(t, func() bool { return strings.Contains(html(), prefix+"else") }, 10*time.Second, 10*time.Millisecond,
-		"an ad changed by another process must be in the HTML after internal:adsUpdated")
 }
 
 // LibreTranslate (#4505) へは、設定ファイルの libreTranslate.allowedPrivateNetworks の
