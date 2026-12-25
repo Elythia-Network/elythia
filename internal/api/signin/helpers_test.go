@@ -7,11 +7,14 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/elythia-network/elythia/internal/core/twofactor"
+	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/misc/password"
+	miscsmtp "github.com/elythia-network/elythia/internal/misc/smtp"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/testutil"
 	"github.com/go-webauthn/webauthn/webauthn"
@@ -336,9 +339,9 @@ func TestFinishPasskeySignin_PasswordlessNotEnabled(t *testing.T) {
 // パスキーの失敗経路が IP を記録しないことを固定する (#3135)。
 //
 // **静的ゲートだけでは塞がらない。** `internal/entitycompat` の allowlist は
-// `<file>#<func>` の粒度なので、**allowlist 済みの `finishPasskeySignin` の中に
-// `Record` を足す**変異も、そこから allowlist 済みの `RecordSuccessfulSignin` を
-// 呼ぶ変異も、call site の一覧としては何も変わらない (実測でどちらも素通りした)。
+// `<file>#<func>` の粒度なので、allowlist 済みの `finishPasskeySignin` の中で
+// `RecordSuccessfulSignin` の呼び出しを増やす変異は、call site の一覧としては何も
+// 変わらない。
 // しかも `signin-with-passkey` は振る舞いテストを 1 つも持っていなかったので、
 // 両側とも空白だった。
 //
@@ -558,4 +561,27 @@ func TestFinishPasskeySignin_HooksFire(t *testing.T) {
 	case <-time.After(200 * time.Millisecond):
 		t.Fatal("ipLogger was not invoked")
 	}
+}
+
+// A passkey signin has the same side effects as a password signin: the history,
+// the login notification and the mail.
+func TestFinishPasskeySignin_NotifiesTheLogin(t *testing.T) {
+	repo := testutil.NewMockUserRepository()
+	tok, email := "Tk-1", "u1@example.test"
+	repo.Users["u1"] = &model.User{ID: "u1", Token: &tok}
+	repo.Profiles["u1"] = &model.UserProfile{UserID: "u1", Email: &email, EmailVerified: true, UsePasswordLessLogin: true}
+	h := NewHandler(repo, nil, nil, nil)
+	signins := testutil.NewMockSigninRepository()
+	idGen, err := id.NewGenerator("aidx")
+	require.NoError(t, err)
+	h.SetSigninRepo(signins, idGen)
+	notifier := &countingLoginNotifier{}
+	h.SetLoginNotifier(notifier)
+	var mails atomic.Int32
+	h.SetEmailSender("https://example.test", func(string, miscsmtp.Message) { mails.Add(1) })
+
+	require.NoError(t, h.finishPasskeySignin(newCtx(), repo.Users["u1"], nil))
+	require.Eventually(t, func() bool {
+		return signins.Len() == 1 && notifier.n.Load() == 1 && mails.Load() == 1
+	}, 5*time.Second, 10*time.Millisecond)
 }

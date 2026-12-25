@@ -2,7 +2,6 @@ package signin
 
 import (
 	"bytes"
-	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
@@ -272,14 +271,8 @@ func (h *Handler) finishPasskeySignin(c *echo.Context, user *model.User, cred *w
 
 	// upstream は `{ signinResponse: { finished: true, id, i } }` を返す。
 	signinResp := h.okBody(user)
-	if h.ipRecorder != nil {
-		h.ipRecorder.Record(user.ID, c.RealIP())
-	}
-	if h.signinRepo != nil && h.idGen != nil {
-		hdrs := c.Request().Header.Clone()
-		uid, ip := user.ID, c.RealIP()
-		h.background.Go(func(context.Context) { h.recordSignin(uid, ip, hdrs, true) })
-	}
+	// 記録だけでなく、login の通知とメールもほかの経路と同じに出す。
+	h.RecordSuccessfulSignin(user.ID, c.RealIP(), c.Request().Header.Clone())
 	return c.JSON(http.StatusOK, map[string]any{
 		"signinResponse": signinResp,
 	})
