@@ -15228,6 +15228,12 @@ export interface Locale extends ILocale {
          */
         "invalidNameBulk": string;
     };
+    "_elythiaUpload": {
+        /**
+         * 画像の縦横のサイズが大きすぎるため、アップロードできません。縮小してからもう一度お試しください。
+         */
+        "imageTooLargeToProcess": string;
+    };
     "_chunkedUpload": {
         /**
          * 分割アップロードの利用が許可されていません。

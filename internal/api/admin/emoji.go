@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"errors"
 	"log/slog"
 	"net/http"
 	"time"
@@ -9,6 +10,7 @@ import (
 	"github.com/elythia-network/elythia/internal/api/apierr"
 	"github.com/elythia-network/elythia/internal/api/jsnum"
 	"github.com/elythia-network/elythia/internal/api/pagination"
+	coredrive "github.com/elythia-network/elythia/internal/core/drive"
 	"github.com/elythia-network/elythia/internal/core/moderationlog"
 	"github.com/elythia-network/elythia/internal/entity"
 	"github.com/elythia-network/elythia/internal/misc/colfit"
@@ -386,6 +388,13 @@ func (h *Handler) EmojiCopy(c *echo.Context) error {
 		if err != nil {
 			slog.WarnContext(c.Request().Context(), "emoji copy: drive fetch failed",
 				"srcId", src.ID, "url", src.OriginalURL, "err", err)
+			if errors.Is(err, coredrive.ErrImageExceedsDecodeBudget) {
+				// 相手の画像の寸法が大きすぎて drive が受け取らない (#4551)。
+				// 待っても直らないので、障害 (5xx) にしない。
+				return c.JSON(http.StatusBadRequest, apierr.Error(
+					"EMOJI_IMAGE_TOO_LARGE", "The image is too large to register as an emoji.",
+					"6b1d5f0a-3c9e-4f27-9a4d-7e2b8c1f0d64"))
+			}
 			return c.JSON(http.StatusInternalServerError, apierr.Error("INTERNAL_ERROR", "Failed to fetch emoji image.", "0a4e0b9e-2d7c-4d6f-8f6b-1f9c2e9b4d83"))
 		}
 		systemFileID = df.ID

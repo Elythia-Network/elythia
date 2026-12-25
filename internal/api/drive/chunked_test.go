@@ -522,6 +522,8 @@ func TestChunkedError_Mapping(t *testing.T) {
 		// なるのに、テストが無いので外から見える挙動の変化を検出できなかった。
 		{coredrive.ErrUndecodableImage, http.StatusRequestEntityTooLarge, "MAX_FILE_SIZE_EXCEEDED"},
 		{coredrive.ErrNoFreeSpace, http.StatusBadRequest, "NO_FREE_SPACE"},
+		// 独自のエラー (#4551)。413 にすると frontend が容量の超過として表示する。
+		{coredrive.ErrImageExceedsDecodeBudget, http.StatusBadRequest, "IMAGE_TOO_LARGE_TO_PROCESS"},
 		{coredrive.ErrAccessDenied, http.StatusBadRequest, "ACCESS_DENIED"},
 		{errStub, http.StatusInternalServerError, "INTERNAL_ERROR"},
 	}

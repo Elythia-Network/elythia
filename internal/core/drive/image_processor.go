@@ -122,13 +122,6 @@ func NewDefaultImageProcessor() *DefaultImageProcessor {
 	return &DefaultImageProcessor{}
 }
 
-// decodeUpload is the decoder of uploaded images.
-//
-// **imagedecode.DecodeWithPixelCap に替えない。** あちらはプログレッシブ JPEG の
-// 係数も予算に数えるので、大きなプログレッシブ JPEG の写真がデコードできなくなり、
-// webpublic が作られず、EXIF の付いた原本が公開側へ出る (DecodeUpload の doc)。
-var decodeUpload = imagedecode.DecodeUpload
-
 // decodeImage decodes image bytes into an image.Image. Auto-orients JPEG
 // images using EXIF orientation data. golang.org/x/image の webp/bmp/tiff
 // デコーダは import _ で init 登録済み。
@@ -140,15 +133,13 @@ func decodeImage(body []byte, mimeType string) (image.Image, error) {
 	// 真っ黒なサムネイルを storage に焼く形になる。
 	// **cap は upstream の sharp に揃える。** media proxy の 64MP をそのまま
 	// 当てると、develop では通っていた 64MP 超の実写真 (102MP の中判、パノラマ
-	// 合成、高解像度スキャン) がサムネイル・blurhash・寸法・**webpublic** を
-	// 全部失う。webpublic が作られないと `GetPublicURL` が原本を指すので、
-	// EXIF の GPS が公開側へ出る側に倒れる — 同じ PR の別コミットが塞いだ
-	// ばかりの穴を、この cap で開け直すことになる。
+	// 合成、高解像度スキャン) をアップロードできなくなる。`Upload` は、この cap
+	// での予算を超える画像を受け取らない (#4551)。
 	//
 	// upstream は `limitInputPixels` を上書きしないので、アップロードで通る
 	// 上限は sharp の既定 (0x3FFF^2) になる。ここを揃えても宣言寸法での爆弾
 	// (46341^2 = 21 億画素) は引き続き弾ける。
-	img, err := decodeUpload(body, imagedecode.UpstreamMaxPixels)
+	img, err := imagedecode.DecodeWithPixelCap(body, imagedecode.UpstreamMaxPixels)
 	if err != nil {
 		return nil, fmt.Errorf("unsupported image format: %s: %w", mimeType, err)
 	}

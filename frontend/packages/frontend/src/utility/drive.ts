@@ -122,6 +122,13 @@ function showUploadError(status: number, rawResponse: string | null): void {
 			title: i18n.ts.failedToUpload,
 			text: i18n.ts.cannotUploadBecauseNoSuchFolder,
 		});
+	// デコードに必要なメモリが上限を超える画像 (#4551)。純正 Misskey では発生しない。
+	} else if (res.error?.id === 'ec0ee40a-bbe8-4343-9ce5-d9afdcc24e78') {
+		os.alert({
+			type: 'error',
+			title: i18n.ts.failedToUpload,
+			text: i18n.ts._elythiaUpload.imageTooLargeToProcess,
+		});
 	// 以下は mk-go の分割アップロード固有 (#2313)。純正 Misskey では発生しない。
 	} else if (res.error?.code === 'CHUNKED_UPLOAD_NOT_ALLOWED') {
 		os.alert({

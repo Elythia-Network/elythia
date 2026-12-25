@@ -85,7 +85,7 @@ var (
 	// 通すと `Create` が SQLSTATE 22001 で落ち、承認が 5xx になる。
 	ErrImageURLTooLong = errors.New("emoji image URL is too long to store")
 	// ErrImageTooLarge is returned when the approved image exceeds the copy
-	// limit (#2966).
+	// limit (#2966), or its dimensions are more than drive accepts (#4551).
 	//
 	// **利用者に伝わる形にする。** drive が受け取れる大きさと複製の上限が
 	// 食い違うと、承認だけが恒久的に失敗する。原因が分かる文面を返す。

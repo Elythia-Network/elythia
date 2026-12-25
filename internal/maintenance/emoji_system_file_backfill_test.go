@@ -605,6 +605,21 @@ func (c *hookedCopier) DeleteSystemFile(fileID string) error {
 	return c.inner.DeleteSystemFile(fileID)
 }
 
+// **寸法が大きすぎて drive が受け取らない画像も `failed` にしない (#4551)。**
+// それより前に保存されたファイルは、複製の段で断られる。待っても直らない。
+func TestBackfillEmojiSystemFilesReportsImageOverTheDecodeBudget(t *testing.T) {
+	fx := localFixture(t)
+	app, _, _ := seedApprovedOwn(t, fx, "toowide")
+	c := &hookedCopier{inner: fx.svc, copyErr: fmt.Errorf("upload copy to drive: %w", drive.ErrImageExceedsDecodeBudget)}
+
+	res := run(t, c, EmojiSystemFileBackfillOptions{Apply: true})
+	entry := entryFor(t, res, app.ID)
+	require.Equal(t, EmojiSystemFileUnrepairable, entry.Outcome, entry.Reason)
+	require.Contains(t, entry.Reason, "寸法")
+	require.Equal(t, 0, res.Failed, "再実行で直らないものを failed にしている")
+	require.True(t, res.NeedsAttention())
+}
+
 // 複製そのものが障害で失敗したら `failed`。not-found に丸めない (#2792)。
 func TestBackfillEmojiSystemFilesCopyFailure(t *testing.T) {
 	fx := localFixture(t)

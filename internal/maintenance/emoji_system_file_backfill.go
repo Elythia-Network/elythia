@@ -297,6 +297,11 @@ func processEmojiSystemFile(
 			// しかない (#3014 から差し替え先も system 所有へ複製する)。
 			return classify(entry, EmojiSystemFileUnrepairable,
 				fmt.Sprintf("申請ファイルが複製の上限 (%d bytes) を超えている: %v", maxBytes, err))
+		case errors.Is(err, drive.ErrImageExceedsDecodeBudget):
+			// 寸法が大きすぎて drive が受け取らない画像 (#4551 より前に保存された
+			// もの)。再実行では直らないので、別の画像へ差し替える。
+			return classify(entry, EmojiSystemFileUnrepairable,
+				fmt.Sprintf("申請ファイルの寸法が大きすぎて複製できない: %v", err))
 		}
 		// ストレージや DB の障害。原因を取り除いて再実行する。
 		return classify(entry, EmojiSystemFileFailed, fmt.Sprintf("複製に失敗: %v", err))

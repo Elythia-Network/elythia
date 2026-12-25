@@ -276,8 +276,8 @@ func TestDecodeWithPixelCap_CountsBytesNotOnlyPixels(t *testing.T) {
 }
 
 // **8bit の画像にとっては従来と同じ判定。** 通る集合が変わると、cap を
-// 通っていた実写真がサムネイル・webpublic を失い、EXIF が公開側へ出る
-// (#3037 で塞いだばかりの経路)。
+// 通っていた実写真をアップロードできなくなる (drive は、予算を超える画像を
+// 受け取らない。#4551)。
 func TestDecodeWithPixelCap_EightBitBoundaryUnchanged(t *testing.T) {
 	data := encode8BitPNG(t, 4, 4) // 16 画素
 

@@ -462,6 +462,15 @@ func (h *Handler) FilesCreate(c *echo.Context) error {
 			return c.JSON(http.StatusRequestEntityTooLarge, apierr.Error("MAX_FILE_SIZE_EXCEEDED", "Max file size exceeded.", "b9d8c348-33f0-4673-b9a9-5d4da058977a"))
 		case errors.Is(err, coredrive.ErrNoFreeSpace):
 			return c.JSON(http.StatusBadRequest, apierr.Error("NO_FREE_SPACE", "No free space.", "d08dbc37-a6a9-463a-8c47-96c32ab5f064"))
+		case errors.Is(err, coredrive.ErrImageExceedsDecodeBudget):
+			return c.JSON(http.StatusBadRequest, imageTooLargeToProcessError())
+		}
+		// 要求が中断された (AVIF がメディア処理の枠を待つ間に接続が切れた、など)。
+		// こちらの障害ではないので、エラー級のログにしない。応答は届かない。
+		if c.Request().Context().Err() != nil {
+			slog.WarnContext(c.Request().Context(), "drive: upload abandoned by the client",
+				"userId", userIDForLog(user), "name", in.Name, "size", len(body), "err", err)
+			return apierr.JSONInternalError(c)
 		}
 		// ここに来るのはストレージ書き込み失敗などの想定外エラー。ログに残さないと
 		// クライアントには汎用 INTERNAL_ERROR しか出ないため、オブジェクトストレージ
@@ -1452,4 +1461,17 @@ func userIDForLog(u *model.User) string {
 		return ""
 	}
 	return u.ID
+}
+
+// imageTooLargeToProcessError is the response for an image whose header
+// declares more memory to decode than the budget allows (#4551).
+//
+// **Elythia 独自のエラー。** 本家はこの画像を受け取る (代替画像なしで保存する)
+// ので、対応するコードが無い。413 にはしない — frontend は 413 を、本文を見ずに
+// 「ファイルサイズの制限を超えている」と表示する。断る理由は容量ではなく寸法
+// なので、利用者が直せる向き (縮めて上げ直す) を文言で伝える。
+func imageTooLargeToProcessError() map[string]any {
+	return apierr.Error("IMAGE_TOO_LARGE_TO_PROCESS",
+		"Cannot upload the image because its dimensions are too large to process.",
+		"ec0ee40a-bbe8-4343-9ce5-d9afdcc24e78")
 }
