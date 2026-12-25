@@ -15,12 +15,13 @@ import (
 
 const (
 	// time2000 is the epoch used by AID/AIDX (2000-01-01T00:00:00Z in milliseconds).
-	// AID/AIDXはbase36 8桁、ObjectIDはunsigned 32-bit秒、ULIDは48-bit
+	// AID/AIDXはbase36 8桁、MEIDGは44-bit millisecond、ObjectIDはunsigned 32-bit秒、ULIDは48-bit
 	// millisecondのtimestamp fieldを持つため、各定数をwire上限として使う。
 	time2000              int64 = 946684800000
 	aidMaxTimeMillis      int64 = time2000 + 36*36*36*36*36*36*36*36 - 1
 	meidMinTimeMillis     int64 = -(1 << 47)
 	meidMaxTimeMillis     int64 = (1 << 47) - 1
+	meidgMaxTimeMillis    int64 = (1 << 44) - 1
 	objectIDMaxTimeSecond int64 = (1 << 32) - 1
 	ulidMaxTimeMillis     int64 = (1 << 48) - 1
 )
@@ -48,8 +49,12 @@ type Generator interface {
 	ParseTime(id string) (time.Time, error)
 }
 
-// NewGenerator creates a Generator based on the method name.
-// Supported: "aid", "aidx", "meid", "meidg", "ulid", "objectid".
+// methods lists the supported method names, for the error of NewGenerator.
+const methods = "aid, aidx, meid, meidg, ulid, objectid"
+
+// NewGenerator creates a Generator based on the method name. The case of the
+// name does not matter. The methods are those of upstream IdService: aid,
+// aidx, meid, meidg, ulid and objectid.
 func NewGenerator(method string) (Generator, error) {
 	switch strings.ToLower(method) {
 	case "aid":
@@ -58,12 +63,14 @@ func NewGenerator(method string) (Generator, error) {
 		return newAIDX(), nil
 	case "meid":
 		return newMEID(), nil
+	case "meidg":
+		return newMEIDG(), nil
 	case "objectid":
 		return newObjectID(), nil
 	case "ulid":
 		return newULID(), nil
 	default:
-		return nil, fmt.Errorf("unknown id method: %s", method)
+		return nil, fmt.Errorf("unknown id method %q (expected one of %s)", method, methods)
 	}
 }
 
@@ -172,6 +179,32 @@ func (g *meidGen) ParseTime(id string) (time.Time, error) {
 		return time.Time{}, err
 	}
 	return time.UnixMilli(ms - meidOffset), nil
+}
+
+// --- MEIDG ---
+
+type meidgGen struct{}
+
+func newMEIDG() *meidgGen { return &meidgGen{} }
+
+// MEIDGは、固定の文字'g' + Unix millisecondの11桁hex + 乱数12桁hex。
+// 先頭の'g'はhexに無い文字で、MEID・ObjectIDと混ざらない。upstreamは時刻0の
+// ときだけ時刻を1桁で書いて長さが変わるが、桁を揃えないと並び順で比べられない
+// ので、Elythiaは11桁のままにする (時刻0のIDは実際には作られない)。
+func (g *meidgGen) Generate(t time.Time) string {
+	ms := clampUnixMillis(t, 0, meidgMaxTimeMillis)
+	return "g" + padLeft(strconv.FormatInt(ms, 16), 11, '0') + randomHex(12)
+}
+
+func (g *meidgGen) ParseTime(id string) (time.Time, error) {
+	if len(id) < 12 || id[0] != 'g' {
+		return time.Time{}, fmt.Errorf("invalid meidg: %s", id)
+	}
+	ms, err := strconv.ParseInt(id[1:12], 16, 64)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.UnixMilli(ms), nil
 }
 
 // --- ObjectID ---

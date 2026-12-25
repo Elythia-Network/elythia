@@ -1336,6 +1336,37 @@ func TestResolveJobQueueDriver(t *testing.T) {
 	})
 }
 
+// TestLoad_IDMethod pins that Load normalizes the id method and refuses an
+// unknown one instead of running as aidx.
+func TestLoad_IDMethod(t *testing.T) {
+	load := func(t *testing.T, value string) (*Config, error) {
+		t.Helper()
+		// 環境変数でも同じ検査を通ることを、この経路で確かめる。
+		t.Setenv("MK_ID", value)
+		return Load(writeTestConfig(t, testYAML))
+	}
+	for value, want := range map[string]string{
+		"aid": "aid", "aidx": "aidx", "meid": "meid", "meidg": "meidg", "ulid": "ulid",
+		"objectid": "objectid", "ObjectID": "objectid", " aidx ": "aidx",
+	} {
+		t.Run(value, func(t *testing.T) {
+			cfg, err := load(t, value)
+			require.NoError(t, err)
+			assert.Equal(t, want, cfg.ID)
+		})
+	}
+	t.Run("unknown", func(t *testing.T) {
+		_, err := load(t, "aidxx")
+		require.ErrorContains(t, err, `unknown id method "aidxx"`)
+		assert.ErrorContains(t, err, "docs/deployment.md")
+	})
+	t.Run("empty", func(t *testing.T) {
+		got, err := resolveIDMethod("")
+		require.NoError(t, err)
+		assert.Equal(t, "aidx", got)
+	})
+}
+
 // TestLoad_JobQueueDriver_AsynqRejected pins the removal at the Load
 // boundary: an existing deployment that still pins the legacy driver must
 // fail to start rather than boot on a different queue implementation.

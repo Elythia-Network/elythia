@@ -198,7 +198,7 @@ fulltextSearch:
 #   ┌───────────────┐
 #───┘ ID generation └───────────────────────────────────────────
 
-# Available methods: aid, aidx, meid, ulid, objectid
+# Available methods: aid, aidx, meid, meidg, ulid, objectid
 # ONCE YOU HAVE STARTED THE INSTANCE, DO NOT CHANGE.
 
 id: 'aidx'

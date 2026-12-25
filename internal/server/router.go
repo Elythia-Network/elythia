@@ -78,7 +78,6 @@ import (
 	corewebpush "github.com/elythia-network/elythia/internal/core/webpush"
 	"github.com/elythia-network/elythia/internal/entity"
 	"github.com/elythia-network/elythia/internal/maintmode"
-	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/misc/idnhost"
 	miscsmtp "github.com/elythia-network/elythia/internal/misc/smtp"
 	"github.com/elythia-network/elythia/internal/model"
@@ -92,10 +91,7 @@ import (
 )
 
 func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage pluginStorageOpener) {
-	idGen, err := id.NewGenerator(s.config.ID)
-	if err != nil {
-		idGen, _ = id.NewGenerator("aidx")
-	}
+	idGen := newIDGenerator(s.config.ID)
 
 	// Streaming の Redis pubsub と publisher (#3676)。どれも Redis の pubsub にしか
 	// 依存せず、作っても接続も購読も始めない (Redis に繋ぐのは最初の Subscribe)。
@@ -2129,7 +2125,11 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// route override 経由で active 実装を蹴る悪影響があった。#1031 で削除済。
 
 	// Hashtags endpoints (Phase 6)
-	hashtagsHandler.SetIDGen(idGen)                     // #2106 L25: 設定済 ID generator を共有 (毎回 aidx 生成を廃止)
+	hashtagsHandler.SetIDGen(idGen) // #2106 L25: 設定済 ID generator を共有 (毎回 aidx 生成を廃止)
+	hashtagsHandler.SetTrendCutoffID(func(t time.Time) string {
+		// 並行に呼ばれうるので、generator は呼ぶたびに作る (cutoffIDFuncFor を参照)。
+		return cutoffIDFuncFor(s.config.ID)(t)
+	})
 	hashtagsHandler.SetRelationRepos(listRelationRepos) // #1957-a: hashtags/users の embed user に relation
 
 	// Gallery endpoints (Phase 6)

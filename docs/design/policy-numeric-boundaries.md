@@ -74,6 +74,7 @@ invite cycleを現在時刻から引く処理は、すべて`NegateInt64`を経�
 |---|---:|---:|
 | AID / AIDX | 2000-01-01 epoch | base36 8桁の最大millisecond |
 | MEID | `-(1 << 47)` ms | `(1 << 47) - 1` ms |
+| MEIDG | Unix 0 ms | `(1 << 44) - 1` ms |
 | ObjectID | Unix 0秒 | `(1 << 32) - 1`秒 |
 | ULID | Unix 0 ms | `(1 << 48) - 1` ms |
 

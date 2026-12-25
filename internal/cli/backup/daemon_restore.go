@@ -108,10 +108,11 @@ func (w restoreWiring) open(cfg *config.Config, d *daemon.Daemon, storage backup
 		_ = clients.Close()
 		return nil, err
 	}
-	// 本体と同じく、設定の id が読めなければ既定の aidx で作る (router.go と同じ)。
+	// 未知の方式は config.Load が断るので、ここで失敗するのは組み立ての誤りだけ。
 	idGen, err := id.NewGenerator(cfg.ID)
 	if err != nil {
-		idGen, _ = id.NewGenerator("aidx")
+		_ = clients.Close()
+		return nil, err
 	}
 	// 世代と同じ鍵で、リストアの記録の名前にも署名する。
 	store := restoreop.NewStore(clients.Default, prefix, r.IntegrityKey)

@@ -393,6 +393,7 @@ fulltextSearch:
 # aid     ... Short, Millisecond accuracy
 # aidx    ... Millisecond accuracy
 # meid    ... Similar to ObjectID, Millisecond accuracy
+# meidg   ... meid with a leading "g", Millisecond accuracy
 # ulid    ... Millisecond accuracy
 # objectid ... Backward compatibility
 

@@ -828,3 +828,38 @@ func TestUsers_EmptyTagReturnsEmpty(t *testing.T) {
 	assert.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, []string{}, decodeUserIDs(t, rec))
 }
+
+// The start of the trend window is compared in the configured id method. With
+// an aidx cutoff, the ids of meid and ulid always sort before it and the trend
+// is empty, while those of meidg always sort after it.
+func TestTrend_WindowFollowsTheIDMethod(t *testing.T) {
+	for _, method := range []string{"aid", "aidx", "meid", "meidg", "ulid", "objectid"} {
+		t.Run(method, func(t *testing.T) {
+			cleanupNotes()
+			defer cleanupNotes()
+			gen, err := id.NewGenerator(method)
+			require.NoError(t, err)
+			insertNote(t, gen, "tu_1", model.StringArray{"old_tag"}, time.Now().Add(-48*time.Hour))
+			insertNote(t, gen, "tu_1", model.StringArray{"new_tag"}, time.Now().Add(-time.Minute))
+
+			h := newHandler()
+			h.SetIDGen(gen)
+			var cutoffID string
+			h.SetTrendCutoffID(func(at time.Time) string {
+				g, err := id.NewGenerator(method)
+				require.NoError(t, err)
+				cutoffID = g.Generate(at)
+				return cutoffID
+			})
+			rec := doPost(h.Trend, `{}`)
+			require.Equal(t, http.StatusOK, rec.Code)
+			assert.Contains(t, rec.Body.String(), `"new_tag"`)
+			assert.NotContains(t, rec.Body.String(), `"old_tag"`)
+
+			// 結果は時刻でも絞られるので、読む行も期限で減ることを別に見る。
+			var read int64
+			require.NoError(t, testDB.Raw(`SELECT count(*) FROM "note" WHERE "id" > ? AND "tags" <> ARRAY[]::varchar[]`, cutoffID).Scan(&read).Error)
+			assert.EqualValues(t, 1, read)
+		})
+	}
+}

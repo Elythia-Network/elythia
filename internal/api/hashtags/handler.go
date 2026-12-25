@@ -39,6 +39,9 @@ type Handler struct {
 	relation userrelation.Repos
 	// idGen は note ID parse / createdAt 抽出に使う (#2106 L25)。未配線時は aidx に fallback。
 	idGen id.Generator
+	// trendCutoffID は、トレンドの期間の始まりを、設定された ID の方式の ID に直す。
+	// 未配線時は aidx の形で作る。
+	trendCutoffID func(time.Time) string
 	// extras は hashtags/users の利用者のピン留め・移行先をまとめて埋める (#3330)。
 	extras userpack.DetailExtrasMany
 	// moderators は閲覧者がモデレーターかを判定する。本家 packMany はモデレーターに
@@ -78,6 +81,13 @@ func NewHandler(db *gorm.DB, entityPacker *entity.Packer, extras userpack.Detail
 func (h *Handler) SetIDGen(g id.Generator) {
 	h.idGen = g
 }
+
+// SetTrendCutoffID wires the function that turns the start of the trend window
+// into an ID of the configured method. Unset = aidx.
+//
+// 方式が違うと、期間で絞れずに全ノートを読むか、常に空を返す。採番と共有する
+// SetIDGen の generator は使わない (過去の時刻で呼ぶと ulid の単調性が崩れる)。
+func (h *Handler) SetTrendCutoffID(f func(time.Time) string) { h.trendCutoffID = f }
 
 // generator returns the wired ID generator, falling back to aidx when unset
 // (preserves test compat for handlers constructed without SetIDGen)。
@@ -360,6 +370,11 @@ func (h *Handler) computeTrend(filter *corehashtag.RankingFilter) ([]map[string]
 
 	cutoff := time.Now().Add(-time.Duration(trendBucketSeconds*trendBucketCount) * time.Second)
 	cutoffID := id.AidxCutoffPrefix(cutoff)
+	if h.trendCutoffID != nil {
+		// ID の下位の桁は乱数や連番なので、1 ミリ秒手前から読み、境目のノートを
+		// 落とさない。余分に読んだ行は aggregateTrend が時刻で除く。
+		cutoffID = h.trendCutoffID(cutoff.Add(-time.Millisecond))
+	}
 
 	// model.StringArray を含む struct を Scan(&rows) に渡すと GORM の
 	// schema reflection が `unsupported data type: &[]` を warn-log する

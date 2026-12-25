@@ -316,13 +316,25 @@ func (s *Server) registerQueueHandlers(hs []queueHandler) {
 // generator は**呼ぶたびに専用に作る**。`ulid` の monotonic reader は並行に
 // 使えないので、processor の間でも共有しない。また過去時刻で呼ぶと
 // 内部の基準時刻を巻き戻すので、採番と共有すると直後の単調性が 1 回崩れる。
-// 未知の方式なら主 idGen (setupRoutes の先頭) と同じく aidx へ倒す —
-// **採番と cutoff で別の方式に分かれるほうが危険**で、その場合は「常に対象外」か
-// 「年齢を無視して対象」のどちらかに倒れる。
+// 方式の決め方は主 idGen (setupRoutes の先頭) と同じ newIDGenerator に任せる —
+// **採番と cutoff で別の方式に分かれると**、「常に対象外」か「年齢を無視して対象」の
+// どちらかに倒れる。
 func cutoffIDFuncFor(method string) processors.CutoffIDFunc {
+	return newIDGenerator(method).Generate
+}
+
+// newIDGenerator returns a generator of the configured id method, aidx when
+// it is empty. It panics on an unknown method.
+//
+// 設定の読み込み (config.Load) が未知の方式を断るので、panic は組み立ての誤りで
+// しか起きない。aidx で代えると、設定と違う方式の ID を作り続ける。
+func newIDGenerator(method string) id.Generator {
+	if method == "" {
+		method = "aidx"
+	}
 	gen, err := id.NewGenerator(method)
 	if err != nil {
-		gen, _ = id.NewGenerator("aidx")
+		panic("server: " + err.Error())
 	}
-	return gen.Generate
+	return gen
 }
