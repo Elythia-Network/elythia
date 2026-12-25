@@ -154,12 +154,19 @@ func (r *userRepository) Create(u *model.User) error {
 	return r.db.Create(u).Error
 }
 
+// **キャッシュに積む読み込みは、レプリカから読まない (dbresolver.Write)。** FindByID・
+// FindByURI・FindProfileByUserID は CachedUserRepository の、FindByToken は認証の
+// キャッシュの miss のときに通る。書き込みで捨てた直後に、まだ複製されていない
+// レプリカを読むと、更新の前の行を TTL の間持ち続ける (metaRepository.Fetch と同じ)。
+// サーバーではほぼ全部がキャッシュ越しなので、primary に増えるのは miss の分だけ。
+// 毎回 DB を引く FindManyByIDs / FindProfilesByUserIDs はレプリカのままにして、積む側
+// (CachedUserRepository) で守る。
 func (r *userRepository) FindByID(id string) (*model.User, error) {
 	if !storable(id) {
 		return nil, ErrNotFound
 	}
 	var user model.User
-	if err := r.db.First(&user, "id = ?", id).Error; err != nil {
+	if err := r.db.Clauses(dbresolver.Write).First(&user, "id = ?", id).Error; err != nil {
 		return nil, err
 	}
 	return &user, nil
@@ -170,7 +177,7 @@ func (r *userRepository) FindByURI(uri string) (*model.User, error) {
 		return nil, ErrNotFound
 	}
 	var user model.User
-	if err := r.db.Where("uri = ?", uri).First(&user).Error; err != nil {
+	if err := r.db.Clauses(dbresolver.Write).Where("uri = ?", uri).First(&user).Error; err != nil {
 		return nil, err
 	}
 	return &user, nil
@@ -181,7 +188,7 @@ func (r *userRepository) FindByToken(token string) (*model.User, error) {
 		return nil, ErrNotFound
 	}
 	var user model.User
-	if err := r.db.Where("token = ?", token).First(&user).Error; err != nil {
+	if err := r.db.Clauses(dbresolver.Write).Where("token = ?", token).First(&user).Error; err != nil {
 		return nil, err
 	}
 	return &user, nil
@@ -273,7 +280,7 @@ func (r *userRepository) FindProfileByUserID(userID string) (*model.UserProfile,
 		return nil, ErrNotFound
 	}
 	var profile model.UserProfile
-	if err := r.db.First(&profile, "\"userId\" = ?", userID).Error; err != nil {
+	if err := r.db.Clauses(dbresolver.Write).First(&profile, "\"userId\" = ?", userID).Error; err != nil {
 		return nil, err
 	}
 	return &profile, nil

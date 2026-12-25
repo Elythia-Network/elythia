@@ -5,6 +5,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/model"
 	"gorm.io/gorm"
+	"gorm.io/plugin/dbresolver"
 )
 
 // InstanceRepository provides data access for the `instance` table.
@@ -70,7 +71,8 @@ func (r *instanceRepository) FindByHost(host string) (*model.Instance, error) {
 		return nil, ErrNotFound
 	}
 	var inst model.Instance
-	if err := r.db.Where("host = ?", host).First(&inst).Error; err != nil {
+	// レプリカから読まない。instance.Service が、配送停止の判定などを TTL の間持つ (userRepository.FindByID と同じ)。
+	if err := r.db.Clauses(dbresolver.Write).Where("host = ?", host).First(&inst).Error; err != nil {
 		return nil, err
 	}
 	return &inst, nil

@@ -9,6 +9,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/model"
 	"gorm.io/gorm"
+	"gorm.io/plugin/dbresolver"
 )
 
 // ValidEmojiUpdatedAtFilter reports whether v can be used as
@@ -132,7 +133,8 @@ func NewEmojiRepository(db *gorm.DB) EmojiRepository {
 
 func (r *emojiRepository) ListLocal() ([]*model.Emoji, error) {
 	var emojis []*model.Emoji
-	if err := r.db.Where("host IS NULL").Order("category ASC, name ASC").Find(&emojis).Error; err != nil {
+	// レプリカから読まない。CachedEmojiRepository が、変更の後の読み直しを TTL の間持つ (userRepository.FindByID と同じ)。
+	if err := r.db.Clauses(dbresolver.Write).Where("host IS NULL").Order("category ASC, name ASC").Find(&emojis).Error; err != nil {
 		return nil, err
 	}
 	return emojis, nil
@@ -255,7 +257,9 @@ func (r *emojiRepository) FindManyByKeys(keys []model.EmojiKey) ([]*model.Emoji,
 				remote = append(remote, []any{k.Name, k.Host})
 			}
 		}
-		q := r.db.Model(&model.Emoji{})
+		// レプリカから読まない。絵文字の URL のキャッシュが、変更の後の読み直しを TTL の
+		// 間持つ (userRepository.FindByID と同じ)。
+		q := r.db.Clauses(dbresolver.Write).Model(&model.Emoji{})
 		switch {
 		case len(remote) > 0 && len(local) > 0:
 			q = q.Where("(name, host) IN ?", remote).Or("host IS NULL AND name IN ?", local)

@@ -5,6 +5,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/model"
 	"gorm.io/gorm"
+	"gorm.io/plugin/dbresolver"
 )
 
 // RoleRepository provides data access for the `role` table.
@@ -46,7 +47,8 @@ func (r *roleRepository) FindByID(id string) (*model.Role, error) {
 
 func (r *roleRepository) List() ([]*model.Role, error) {
 	var roles []*model.Role
-	if err := r.db.Order("\"displayOrder\" DESC, id ASC").Find(&roles).Error; err != nil {
+	// レプリカから読まない。role.Service が無効化の後の読み直しを TTL の間持つ (userRepository.FindByID と同じ)。
+	if err := r.db.Clauses(dbresolver.Write).Order("\"displayOrder\" DESC, id ASC").Find(&roles).Error; err != nil {
 		return nil, err
 	}
 	return roles, nil
@@ -144,8 +146,9 @@ func (r *roleAssignmentRepository) FindActive(userID, roleID string, at time.Tim
 
 func (r *roleAssignmentRepository) ListByUser(userID string) ([]*model.RoleAssignment, error) {
 	var assignments []*model.RoleAssignment
+	// レプリカから読まない。role.Service が、割り当てを変えた後の読み直しを TTL の間持つ (userRepository.FindByID と同じ)。
 	now := time.Now()
-	if err := r.db.Preload("Role").
+	if err := r.db.Clauses(dbresolver.Write).Preload("Role").
 		Where("\"userId\" = ? AND (\"expiresAt\" IS NULL OR \"expiresAt\" > ?)", userID, now).
 		Find(&assignments).Error; err != nil {
 		return nil, err

@@ -4,6 +4,7 @@ import (
 	"github.com/elythia-network/elythia/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/plugin/dbresolver"
 )
 
 // UserPublickeyRepository provides data access for remote user public keys.
@@ -40,7 +41,9 @@ func (r *userPublickeyRepository) FindByUserID(userID string) (*model.UserPublic
 		return nil, ErrNotFound
 	}
 	var pk model.UserPublickey
-	if err := r.db.Where(`"userId" = ?`, userID).First(&pk).Error; err != nil {
+	// レプリカから読まない。federation.Resolver が、読んだ鍵を actor の期限の間持つ
+	// (userRepository.FindByID と同じ)。
+	if err := r.db.Clauses(dbresolver.Write).Where(`"userId" = ?`, userID).First(&pk).Error; err != nil {
 		return nil, err
 	}
 	return &pk, nil
@@ -58,7 +61,8 @@ func (r *userPublickeyRepository) FindByKeyID(keyID string) (*model.UserPublicke
 		return nil, ErrNotFound
 	}
 	var pk model.UserPublickey
-	if err := r.db.Where(`"keyId" = ?`, keyID).First(&pk).Error; err != nil {
+	// 署名者を保存した直後に引くので、レプリカから読まない。
+	if err := r.db.Clauses(dbresolver.Write).Where(`"keyId" = ?`, keyID).First(&pk).Error; err != nil {
 		return nil, err
 	}
 	return &pk, nil

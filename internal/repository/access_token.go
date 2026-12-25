@@ -9,6 +9,7 @@ import (
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/pgarray"
 	"gorm.io/gorm"
+	"gorm.io/plugin/dbresolver"
 )
 
 // AccessTokenRepository provides data access for access tokens.
@@ -95,7 +96,8 @@ func (r *accessTokenRepository) FindByHashOrToken(hash, rawToken string) (*model
 		return nil, ErrNotFound
 	}
 	var token model.AccessToken
-	if err := r.db.
+	// レプリカから読まない。認証のキャッシュが、失効の後の読み直しを TTL の間持つ (userRepository.FindByID と同じ)。
+	if err := r.db.Clauses(dbresolver.Write).
 		Where(`"hash" = ? OR "token" = ? OR "hash" = ?`, hash, rawToken, strings.ToLower(rawToken)).
 		Preload("User").
 		First(&token).Error; err != nil {
