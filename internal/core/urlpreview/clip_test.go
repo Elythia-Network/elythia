@@ -69,7 +69,7 @@ func TestParseHTML_KeepsShortText(t *testing.T) {
 
 // **URL も取得元が決める文字列。**
 //
-// title / description を切っている理由 (**24 時間 Redis に載り、クエリ文字列を
+// title / description を切っている理由 (**キャッシュに載り、クエリ文字列を
 // 変えれば URL は無限に作れる**) は同じ entry に載る URL 側にもそのまま当たる。
 // 上限が無いと 1 本あたり `urlPreviewMaximumContentLength` (既定 10MiB) まで
 // リニアに伸びた。
