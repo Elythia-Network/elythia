@@ -1,0 +1,14 @@
+-- user_profileの"emailVerifyCode"に、値のある行だけの部分索引を張る。
+--
+-- メールアドレスの確認(POST /api/verify-email、internal/repository/user.goの
+-- FindProfileByVerifyCode)は、認証の無いままコードだけでuser_profileを引く。
+--
+-- コードは確認が済むとNULLに戻るので、索引に入るのは確認待ちの行だけになる。
+-- "emailVerifyCode" = $1からNOT NULLが導けるので、この問い合わせで使える。
+-- 列はvarchar(128)なので、btreeの1行の上限には届かない。
+--
+-- 本家にはこの索引は無い。TS版から移したDBでも二重にならない。
+-- CONCURRENTLYで書き込みを止めずに作る(トランザクションの外でしか流せないので、
+-- 1ファイル1文にする)。失敗したときの回復はdocs/deployment.mdの
+-- 「大きな表にindexを足すmigration」にある。
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_user_profile_emailVerifyCode" ON "user_profile" ("emailVerifyCode") WHERE "emailVerifyCode" IS NOT NULL;

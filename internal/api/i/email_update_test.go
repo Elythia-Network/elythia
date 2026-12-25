@@ -200,8 +200,7 @@ func TestUpdate_PinnedPage_DBFailureIsNot4xx(t *testing.T) {
 		postExtra(h.Update, `{"pinnedPageId":"p1"}`, stubUser).Code)
 }
 
-// 確認コードは 128 bit (hex 32 文字) にすること。verify-email は認証も回数の
-// 上限も無く、コードだけで照合する。
+// 確認コードは 128 bit (hex 32 文字) にすること。verify-email は認証が無く、コードだけで照合する。
 func TestGenerateVerifyCode_Strength(t *testing.T) {
 	seen := map[string]bool{}
 	for i := 0; i < 50; i++ {

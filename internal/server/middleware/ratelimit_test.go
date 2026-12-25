@@ -719,6 +719,7 @@ func TestDefaultEndpointLimits_KnownEndpoints(t *testing.T) {
 		{"signin-with-passkey", 200},
 		{"request-reset-password", 3},
 		{"reset-password", 30},
+		{"verify-email", 30},
 	}
 	for _, tc := range cases {
 		t.Run(tc.endpoint, func(t *testing.T) {
