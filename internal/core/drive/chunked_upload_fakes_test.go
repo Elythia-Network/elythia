@@ -45,6 +45,9 @@ type mockMultipartStorage struct {
 	CompleteErr error
 	AbortErr    error
 	GetErr      error
+
+	// OnComplete runs at the start of CompleteMultipartUpload with its context.
+	OnComplete func(ctx context.Context)
 }
 
 type mockMultipartUpload struct {
@@ -120,7 +123,10 @@ func (f *mockMultipartStorage) UploadPart(_ context.Context, accessKey, uploadID
 	return etagOf(stored), nil
 }
 
-func (f *mockMultipartStorage) CompleteMultipartUpload(_ context.Context, accessKey, uploadID string, parts []drive.UploadedPart) (string, error) {
+func (f *mockMultipartStorage) CompleteMultipartUpload(ctx context.Context, accessKey, uploadID string, parts []drive.UploadedPart) (string, error) {
+	if f.OnComplete != nil {
+		f.OnComplete(ctx)
+	}
 	if f.CompleteErr != nil {
 		return "", f.CompleteErr
 	}

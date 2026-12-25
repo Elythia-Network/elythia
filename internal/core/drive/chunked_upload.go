@@ -46,6 +46,13 @@ const (
 	// a finish is still claimed on it. finish は期限内に始まれば期限後も走り
 	// 続けるので、猶予なしだと正常な完了を GC が横から壊しうる。
 	finishGracePeriod = 10 * time.Minute
+
+	// completeMultipartTimeout bounds the request that assembles the parts.
+	//
+	// finish は要求の中断から切り離してある (#4553) ので、応答を返さない
+	// ストレージに当たると、これが無ければ claim を握ったまま戻らない。
+	// finishGracePeriod より短くして、GC が片付ける前に claim を戻す。
+	completeMultipartTimeout = 5 * time.Minute
 )
 
 // Chunked upload errors (#2313).
@@ -612,6 +619,15 @@ func (s *Service) FinishChunkedUpload(ctx context.Context, user *model.User, ses
 		return nil, err
 	}
 
+	// **ここから先は、要求が中断されても最後まで進める (#4553)。** 結合の要求の途中で
+	// 打ち切ると、ストレージ側では結合が済んでいてもう一度は通らないことがあり、結合の
+	// 後で打ち切ると、送り終えた本体を消すことになる。まだ何もしていない今だけ諦める
+	// (セッションは残るので、もう一度 finish できる)。
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("finish chunked upload not started: %w", context.Cause(ctx))
+	}
+	ctx = context.WithoutCancel(ctx)
+
 	// finish の同時実行で DriveFile が二重作成されないよう、1 本だけ通す。
 	claimed, err := s.chunkedRepo.ClaimFinish(sess.ID, now)
 	if err != nil {
@@ -621,7 +637,9 @@ func (s *Service) FinishChunkedUpload(ctx context.Context, user *model.User, ses
 		return nil, ErrUploadSessionBusy
 	}
 
-	url, err := ms.CompleteMultipartUpload(ctx, sess.AccessKey, *sess.UploadID, uploaded)
+	completeCtx, cancelComplete := context.WithTimeout(ctx, completeMultipartTimeout)
+	url, err := ms.CompleteMultipartUpload(completeCtx, sess.AccessKey, *sess.UploadID, uploaded)
+	cancelComplete()
 	if err != nil {
 		// まだ object は出来ていない。claim を戻してリトライ可能にする
 		// (セッション行を消すと未完了マルチパートアップロードが追跡不能になる)。

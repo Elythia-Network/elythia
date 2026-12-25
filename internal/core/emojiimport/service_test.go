@@ -11,6 +11,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"io"
 	"testing"
 	"time"
 
@@ -700,4 +701,34 @@ func TestRun_EmojiOriginalURL_MatchesDriveFileURL(t *testing.T) {
 	assert.Equal(t, df.URL, smile.PublicURL)
 	require.NotNil(t, smile.Type)
 	assert.Equal(t, df.Type, *smile.Type)
+}
+
+// cancellingStorage fails every write and ends the job's context first.
+type cancellingStorage struct {
+	drive.Storage
+	cancel context.CancelFunc
+}
+
+func (s *cancellingStorage) Put(string, io.Reader) (string, error) {
+	s.cancel()
+	return "", errors.New("stopping")
+}
+
+// A job stopped while it works on the last record ends as stopped, not as a
+// success with one record skipped.
+func TestRun_ContextCancelledDuringTheLastRecord(t *testing.T) {
+	meta := metaJSON(t, []map[string]any{
+		{"fileName": "smile.png", "downloaded": true, "emoji": map[string]any{"name": "smile"}},
+	})
+	deps, _, _, _ := newDeps(t, buildZip(t, []zipEntry{{"meta.json", meta}, {"smile.png", pngBytes(t)}}))
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	idGen, err := id.NewGenerator("aidx")
+	require.NoError(t, err)
+	deps.Uploader = drive.NewService(testutil.NewMockDriveFileRepository(), testutil.NewMockDriveFolderRepository(),
+		&cancellingStorage{Storage: drive.NewLocalStorage(t.TempDir(), ""), cancel: cancel}, idGen, nil, nil, nil, nil)
+
+	res, err := emojiimport.NewImporter(deps).Run(ctx, "admin", "f1")
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Zero(t, res.Skipped)
 }

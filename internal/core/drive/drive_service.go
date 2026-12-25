@@ -80,6 +80,9 @@ var (
 	// 出る。予算を超えると宣言から分かるものは、受け取らない。本家は受け取る
 	// (docs/divergence/security.md の「画像デコードの上限」)。
 	ErrImageExceedsDecodeBudget = errors.New("image needs more memory to decode than the budget allows")
+	// ErrUploadNotStarted is returned by Upload when its context had already
+	// ended. It wraps the cause. Nothing was written.
+	ErrUploadNotStarted = errors.New("upload not started")
 	// ErrNoFreeSpace is returned when the user's current drive usage plus the
 	// new file size exceeds `driveCapacityMb` (#1029 PR-2). Handler maps this
 	// to upstream's `NO_FREE_SPACE` 400 response. remote user の場合 upstream
@@ -943,10 +946,20 @@ type PreStoredObject struct {
 // local コピー (#670) など、誰のものでもないがインスタンスが管理する
 // アセット用。
 //
-// ctx は upload リクエストの context (#749)。sensitive media detection の
-// 外部 detector 呼び出しでこの ctx を伝播するため、caller は client が
-// 切断したら detector もキャンセルされることを期待できる。
+// ctx only decides whether the upload starts. Once started, it runs to the end
+// even if ctx is cancelled (#4553).
+//
+// **途中で打ち切らないのは、打ち切ると劣化したファイルが確定するため。** 代替画像の
+// 生成とセンシティブの判定は best-effort で、ctx が切れると黙って飛ぶ。webpublic の
+// 無いファイルは EXIF の付いた原本が公開側へ出る。外へ出る処理 (detector・ffmpeg) は
+// それぞれ期限を持つので、切り離しても居座らない。ストレージの書き込みは、もとから
+// ctx を見ない。
 func (s *Service) Upload(ctx context.Context, in UploadInput) (*model.DriveFile, error) {
+	if ctx.Err() != nil {
+		return nil, fmt.Errorf("%w: %w", ErrUploadNotStarted, context.Cause(ctx))
+	}
+	ctx = context.WithoutCancel(ctx)
+
 	// in.Body は []byte なので bytes.Reader 経由のAnalyseFileは失敗しない。
 	// AnalyseFile自体は io.Reader を取るがエラー経路はここでは到達しない。
 	info, _ := AnalyseFile(bytes.NewReader(in.Body))
@@ -1113,8 +1126,8 @@ func (s *Service) Upload(ctx context.Context, in UploadInput) (*model.DriveFile,
 	// 落ちている間にデコードや ffmpeg を空回りさせない。止まるのは、メディア
 	// 処理の枠の待ち (Acquire は ctx が切れていれば枠が空いていても失敗する) と
 	// ffmpeg (CommandContext)。デコードは ctx を見ないが、枠を取る時点で原本が
-	// 失敗していれば始まらない。取り消しの理由が原本の失敗なら、返すのは
-	// 原本のエラー (waitStoredObjects) で、要求の取り消しとは混ざらない。
+	// 失敗していれば始まらない。返すのは原本のエラー (waitStoredObjects)。要求の
+	// 中断では止まらない (ctx は入口で切り離してある。#4553)。
 	var originalPut *pendingPut
 	altCtx, cancelAlts := context.WithCancel(ctx)
 	defer cancelAlts()
@@ -1345,8 +1358,8 @@ func (s *Service) sensitiveRouteFor(user *model.User, mime string, settings Sens
 // **プロフィールの autoSensitive は見ない** (常に false を渡す)。アップロードの経路は
 // `Upload` が `sensitiveRouteFor` へプロフィールの値を渡すので、ここを通さない (#4057)。
 //
-// ctx は upload リクエストの context を伝播する (#749)。client が早期に
-// 切断したら detector 呼び出しもキャンセルされる。
+// ctx が切れたら detector 呼び出しもキャンセルされる (#749)。`Upload` は要求の
+// 中断から切り離した ctx を渡すので、アップロードの判定は途中で止まらない (#4553)。
 func (s *Service) detectSensitive(ctx context.Context, user *model.User, body []byte, mime string) bool {
 	settings := s.currentSensitiveSettings()
 	return s.judgeSensitive(ctx, s.sensitiveRouteFor(user, mime, settings, false), body, mime, settings, nil)
@@ -1428,17 +1441,21 @@ func (s *Service) detectSensitiveOfficialImage(ctx context.Context, body []byte,
 		//
 		// アップロードの経路では、ふつうは `ProcessAll` が同じ枠の中で作った
 		// 縮小が渡ってくるのでここへは来ない (#3995)。来るのは、デコードに
-		// 失敗した画像 (ここでも失敗する)、枠を待つ間に中断された場合、
-		// `ProcessAllWithDetection` を持たない processor の場合。
+		// 失敗した画像 (ここでも失敗する)、`ProcessAllWithDetection` を持たない
+		// processor の場合。
+		//
+		// 枠は縮小が済んだら返す。下の detector は外への HTTP なので、持ったまま
+		// 待つとほかのアップロードの代替画像が止まる。
 		release, slotOK := s.acquireMediaSlot(ctx)
 		if !slotOK {
 			slog.Warn("drive: センシティブ判定の枠を待っている間に中断されました", "mime", mime)
 			return false
 		}
-		defer release()
-
 		var err error
-		normalized, err = NormalizeImageForDetection(body, mime)
+		func() {
+			defer release()
+			normalized, err = NormalizeImageForDetection(body, mime)
+		}()
 		if err != nil {
 			slog.Warn("drive: image normalization for detection failed", "mime", mime, "err", err)
 			return false
@@ -1500,10 +1517,9 @@ func (s *Service) generateAlts(ctx context.Context, body []byte, mimeType string
 
 	release, ok := s.acquireMediaSlot(ctx)
 	if !ok {
-		// **ctx が切れたときだけここへ来る。** 呼び出し元が諦めた (要求の取り消し) か、
-		// Upload で原本の書き込みが失敗して代替画像の生成を止めた (#3996) 状態なので、
-		// 代替画像を作っても捨てられる。best-effort の契約どおり nil を返す。後者の
-		// ときは、同じ要求で原本の失敗がエラーとして返る。
+		// **ctx が切れたときだけここへ来る。** Upload で原本の書き込みが失敗して代替画像の
+		// 生成を止めた (#3996) 状態なので、作っても捨てられる。nil を返し、原本の失敗は
+		// 同じ要求でエラーとして返る。要求の中断ではここへ来ない (#4553)。
 		slog.Warn("drive: メディア処理の枠を待っている間に中断されました", "mimeType", mimeType)
 		return nil
 	}
@@ -1513,8 +1529,9 @@ func (s *Service) generateAlts(ctx context.Context, body []byte, mimeType string
 
 // exceedsDecodeBudget reports whether the header of an uploaded image declares
 // more than the decode budget of drive (imagedecode.ExceedsDecodeBudget with
-// the cap that decodeImage uses). The error is the context's: the request went
-// away while an AVIF waited for a media processing slot.
+// the cap that decodeImage uses). The error is the context's: it ended while an
+// AVIF waited for a media processing slot. Upload passes a context that is not
+// cancelled, so it does not get this error.
 //
 // **ふつうはメディア処理の枠を取らない。** 取ると、原本の書き込みが枠の空きを
 // 待つことになり、書き込みと代替画像の生成を並行に進める形 (#3996) が崩れる。
@@ -1543,11 +1560,11 @@ func (s *Service) exceedsDecodeBudget(ctx context.Context, body []byte) (bool, e
 
 // acquireMediaSlot takes one processing slot, returning the release func.
 //
-// ok=false は ctx が切れた場合だけ。**待ちに固有の上限は置かない** — 待って
-// いるのはアップロード中のリクエストで、その ctx は利用者が接続を切れば切れる
-// ので、待ち時間はそこで頭打ちになる。media proxy と違って途中で 503 に倒さ
-// ないのは、代替画像を作れなかったアップロードは**やり直しが効かない**ため
-// (ファイル自体は保存済みで、サムネイルだけが恒久的に欠ける)。
+// ok=false は ctx が切れた場合だけ。**待ちに固有の上限は置かない** — media proxy
+// と違って途中で 503 に倒さないのは、代替画像を作れなかったアップロードは**やり直しが
+// 効かない**ため (ファイル自体は保存済みで、サムネイルだけが恒久的に欠ける)。利用者が
+// 接続を切っても待ち続ける (#4553)。枠の中はデコードと縮小だけで、外を待つ処理は
+// 無いので、待ちはいずれ終わる。
 //
 // **取った semaphore をクロージャに捕まえる。** `SetMediaProcessingConcurrency`
 // は `s.mediaSlots` を差し替えるので、解放時にフィールドを読み直すと acquire

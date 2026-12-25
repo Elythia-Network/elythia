@@ -471,25 +471,21 @@ func TestUpload_AlternateFailureKeepsUploading(t *testing.T) {
 	}
 }
 
-// A cancelled request still waits for every write before returning, so no
-// goroutine is left inside Storage.Put. The outcome is the same as before:
-// the original is stored and alternates are skipped while waiting for a slot.
-func TestUpload_CancelledContextWaitsForWrites(t *testing.T) {
+// A request that is already gone does not start an upload: nothing is written
+// and no row is made (#4553).
+func TestUpload_CancelledContextStartsNothing(t *testing.T) {
 	body := parallelTestPNG(t)
 	st := newProbeStorage(body)
-	st.delay = 50 * time.Millisecond
 	svc, files := newParallelSvc(t, st, &altProcessor{})
-	svc.SetMediaProcessingConcurrency(1)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	f, err := svc.Upload(ctx, drive.UploadInput{User: &model.User{ID: "u1"}, Body: body, Name: "a.png"})
-	require.NoError(t, err)
-	_, puts, inFlight, _ := st.snapshot()
-	assert.Zero(t, inFlight, "Upload returned while a write was still running")
-	assert.Equal(t, []string{"original"}, puts)
-	assert.Nil(t, f.ThumbnailURL)
-	assert.Len(t, files, 1)
+	_, err := svc.Upload(ctx, drive.UploadInput{User: &model.User{ID: "u1"}, Body: body, Name: "a.png"})
+	require.ErrorIs(t, err, drive.ErrUploadNotStarted)
+	require.ErrorIs(t, err, context.Canceled)
+	_, puts, _, _ := st.snapshot()
+	assert.Empty(t, puts)
+	assert.Empty(t, files)
 }
 
 // A panic inside Storage.Put surfaces on the caller's goroutine (as it did

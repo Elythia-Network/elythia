@@ -194,6 +194,10 @@ func (e *Exporter) Export(ctx context.Context, userID, exportType string, opts .
 		return nil, fmt.Errorf("export %s: %w", exportType, err)
 	}
 
+	// 集め終えたら、worker の停止と重なっても保存と通知まで進める (#4553)。
+	// Upload は切れた ctx では始めないので、渡したままだと集めた結果を捨てて
+	// 失敗になる。export のジョブは再試行せず、利用者は 1 日やり直せない。
+	ctx = context.WithoutCancel(ctx)
 	file, err := e.deps.Drive.Upload(ctx, drive.UploadInput{
 		User:  user,
 		Body:  body,
