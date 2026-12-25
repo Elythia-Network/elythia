@@ -8,7 +8,7 @@
  */
 
 import { spawn, type ChildProcess } from 'node:child_process';
-import { openSync } from 'node:fs';
+import { openSync, readFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import Fastify from 'fastify';
 import { loadConfig } from '@/config.js';
@@ -149,7 +149,36 @@ async function startControllerEndpoints(port = config.port + 1000): Promise<void
 	await fastify.listen({ port, host: 'localhost' });
 }
 
+/**
+ * テストがサーバーに取り込ませる画像を配る (#4565)。
+ *
+ * 本家のテストの URL は serve-images-locally.mjs がここへ向け直す。アドレスとポートは
+ * そちらと揃える。サーバーが loopback へ取りに行けるのは、mkgo.yml の
+ * allowedPrivateNetworks のため。
+ */
+async function startImageServer(port = config.port + 2000): Promise<() => Promise<void>> {
+	const images: Record<string, { file: string, type: string }> = {
+		'/192.jpg': { file: '192.jpg', type: 'image/jpeg' },
+		'/192.png': { file: '192.png', type: 'image/png' },
+		// 本家の別リポジトリにある画像。テストは中身を見ないので、手元の PNG で代える。
+		'/icon.png': { file: '192.png', type: 'image/png' },
+	};
+
+	const fastify = Fastify();
+	for (const [path, { file, type }] of Object.entries(images)) {
+		const body = readFileSync(new URL(`../test/resources/${file}`, import.meta.url));
+		fastify.get(path, (req, res) => {
+			res.type(type).send(body);
+		});
+	}
+	await fastify.listen({ port, host: '127.0.0.3' });
+	return () => fastify.close();
+}
+
+let stopImageServer: (() => Promise<void>) | null = null;
+
 export async function setup(): Promise<void> {
+	stopImageServer = await startImageServer();
 	console.log(`starting mk-go (${MKGO_BIN})...`);
 	await startMkGo();
 	await startControllerEndpoints();
@@ -158,4 +187,5 @@ export async function setup(): Promise<void> {
 
 export async function teardown(): Promise<void> {
 	await stopMkGo();
+	await stopImageServer?.();
 }

@@ -16,5 +16,11 @@ id: aidx
 
 proxyRemoteFiles: true
 
+# テストの画像を手元 (test-server-mkgo/entry.ts) から取り込めるようにする (#4565)。
+# 127.0.0.1 は足さない。oauth.ts の「Disallow loopback」は、そこへの取得が断られることを
+# 確かめるので、許すと防御が効いているかを見られなくなる。
+allowedPrivateNetworks:
+  - '127.0.0.3/32'
+
 # /api/reset-db を有効にする。setup で毎ファイル前に叩く。
 testMode: true
