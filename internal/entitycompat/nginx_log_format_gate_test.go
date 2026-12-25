@@ -247,3 +247,43 @@ func TestNginxLocationBody(t *testing.T) {
 	_, ok = nginxLocationBody(src, "/missing")
 	require.False(t, ok, "無い location は見つからないと返すこと")
 }
+
+// 同梱の nginx 設定が、大きな本文を受けるパスを絞っていること。
+//
+// nginx は本文を受け終えるまで一時ファイルに貯めるので、mk-go の上限より先に
+// nginx の上限が効く。全体の上限を大きくするか、広げた location に同時数の上限が
+// 無いと、貯まる量に限りが無くなる。
+func TestBundledNginxBoundsRequestBodies(t *testing.T) {
+	t.Parallel()
+
+	// 行頭だけでなく `{` と `;` の直後も見る (1 行に書いた location を拾う)。
+	sizeRe := regexp.MustCompile(`(?:^|[{;\s])client_max_body_size\s+(\S+?)\s*;`)
+	wide := []struct{ loc, size, limit string }{
+		{"= /api/drive/files/create", "512m", "drive_upload 20"},
+		{"= /api/drive/files/create-chunked/append", "34m", "drive_chunk 40"},
+	}
+
+	require.NotEmpty(t, bundledNginxConfigs)
+	for _, path := range bundledNginxConfigs {
+		raw, err := os.ReadFile(path)
+		require.NoError(t, err)
+		body := stripNginxComments(string(raw))
+		for _, w := range wide {
+			inner, ok := nginxLocationBody(body, w.loc)
+			require.True(t, ok, "%s: location %s が無い", path, w.loc)
+			m := sizeRe.FindStringSubmatch(inner)
+			require.NotNil(t, m, "%s: location %s に client_max_body_size が無い", path, w.loc)
+			require.Equal(t, w.size, m[1], "%s: location %s", path, w.loc)
+			require.Contains(t, inner, "limit_conn "+w.limit+";", "%s: location %s", path, w.loc)
+			require.NotContains(t, inner, "proxy_request_buffering", "%s: location %s", path, w.loc)
+			// キーが空になりうる変数だと、その要求は数えられない。
+			zone, _, _ := strings.Cut(w.limit, " ")
+			require.Contains(t, body, "limit_conn_zone $server_name zone="+zone+":", path)
+			body = strings.Replace(body, inner, "", 1)
+		}
+		// 残りは全体の 1 つだけ。ほかの場所で広げたら、上の表に足して同時数も絞る。
+		rest := sizeRe.FindAllStringSubmatch(body, -1)
+		require.Len(t, rest, 1, "%s: client_max_body_size の数", path)
+		require.Equal(t, "2m", rest[0][1], "%s: 全体の client_max_body_size", path)
+	}
+}

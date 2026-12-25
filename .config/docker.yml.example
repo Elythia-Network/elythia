@@ -285,6 +285,7 @@ proxyBypassHosts:
 #allowedPrivateNetworks:
 #  - '127.0.0.1/32'
 
+# Raise client_max_body_size of /api/drive/files/create in nginx as well.
 #maxFileSize: 262144000
 
 #logging:

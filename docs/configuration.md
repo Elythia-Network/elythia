@@ -191,7 +191,7 @@ Elythiaの接続は、既定でPostgreSQLのJITを切って動く(#4327)。
 
 | キー | 型 | デフォルト | 説明 |
 |---|---|---|---|
-| `maxFileSize` | int | `262144000` (250MB) | アップロードファイルの最大サイズ (バイト) |
+| `maxFileSize` | int | `262144000` (250MB) | アップロードファイルの最大サイズ (バイト)。上げるときは、手前のnginxの`/api/drive/files/create`の`client_max_body_size`も、それより大きくする (同梱の設定と例は512MB。[deployment.md](deployment.md#tcp構成)) |
 | `mediaProxy` | string | - | メディアプロキシURL |
 | `mediaProxySecret` | string | - | メディアプロキシの署名シークレット |
 | `videoThumbnailGenerator` | string | - | 動画サムネイル生成サービスURL |
