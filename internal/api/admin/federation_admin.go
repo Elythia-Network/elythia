@@ -116,23 +116,6 @@ func (h *Handler) FederationRefreshRemoteInstanceMetadata(c *echo.Context) error
 	return c.NoContent(http.StatusNoContent)
 }
 
-// FederationRemoveAllFollowing handles POST /api/admin/federation/remove-all-following.
-//
-// 指定ホストの Follower (= 当インスタンスのローカル user を follow している
-// リモート user) を全員 unfollow させる。followerHost = req.Host の Following
-// 行を列挙し、各 (followerID, followeeID) ペアごとに per-pair Unfollow ジョブを
-// キューに enqueue する。実際の row 削除と Reject(Follow) 配送は worker
-// (processors.UnfollowProcessor) が core/following.Service.Unfollow を呼んで
-// 行うので、HTTP request はブロックされない。
-//
-// 旧実装は no-op だったが #587 で本実装化。Misskey TS 本家
-// (packages/backend/src/server/api/endpoints/admin/federation/remove-all-following.ts
-// が queueService.createUnfollowJob 経由で per-pair queueing する) と挙動を
-// 揃える。host 未指定 / 依存未配線の場合は no-op で 204 を返す。
-//
-// Worker 側で処理されるため、enumeration 中に row 削除は発生しない。よって
-// offset ベースの pagination で安全に列挙できる (sync 版で必要だった seen-set
-// は不要)。
 // cleanupSuspendedUserRelations performs the local relationship side-effects of
 // suspending a user, mirroring upstream UserSuspendService.postSuspend +
 // unFollowAll (#1759): delete the user's pending follow requests (both
@@ -149,11 +132,14 @@ func (h *Handler) cleanupSuspendedUserRelations(userID string) {
 	}
 	const pageSize = 100
 	const maxBatches = 1000 // safety cap
+	untilID := ""
 	for batch := 0; batch < maxBatches; batch++ {
+		// 積んだジョブが並行して行を消すので、offset ではなく id で送る
+		// (FederationRemoveAllFollowing と同じ)。
 		// upstream unFollowAll は followerId = user の outgoing follow のみを
 		// silent に unfollow する (incoming follower は触らない)。EnqueueUnfollow が
 		// 行削除 + Undo(Follow) 連合を worker 側で行う。
-		rows, err := h.followingRepo.ListFollowing(userID, pageSize, batch*pageSize)
+		rows, err := h.followingRepo.ListFollowingWithCursor(userID, "", untilID, pageSize, 0)
 		if err != nil {
 			slog.Warn("admin suspend: list following failed", "userId", userID, "err", err)
 			return
@@ -161,6 +147,7 @@ func (h *Handler) cleanupSuspendedUserRelations(userID string) {
 		if len(rows) == 0 {
 			break
 		}
+		untilID = rows[len(rows)-1].ID
 		for _, f := range rows {
 			// 本家 unFollowAll は silent: true で積む (利用者の main stream と
 			// Webhook に unfollow を 1 件ずつ出さない)。
@@ -179,6 +166,22 @@ func (h *Handler) cleanupSuspendedUserRelations(userID string) {
 	}
 }
 
+// FederationRemoveAllFollowing handles POST /api/admin/federation/remove-all-following.
+//
+// 指定ホストの Follower (= 当インスタンスのローカル user を follow している
+// リモート user) を全員 unfollow させる。followerHost = req.Host の Following
+// 行を列挙し、各 (followerID, followeeID) ペアごとに per-pair Unfollow ジョブを
+// キューに enqueue する。実際の row 削除と Reject(Follow) 配送は worker
+// (processors.UnfollowProcessor) が core/following.Service.Unfollow を呼んで
+// 行うので、HTTP request はブロックされない。
+//
+// 旧実装は no-op だったが #587 で本実装化。Misskey TS 本家
+// (packages/backend/src/server/api/endpoints/admin/federation/remove-all-following.ts
+// が queueService.createUnfollowJob 経由で per-pair queueing する) と挙動を
+// 揃える。host 未指定 / 依存未配線の場合は no-op で 204 を返す。
+//
+// 積んだジョブは worker が並行して行を消すので、読みながら行が減る。offset で送ると
+// 減った件数だけ後ろの行を読み飛ばすので、最後に読んだ id より古い行を読む。
 func (h *Handler) FederationRemoveAllFollowing(c *echo.Context) error {
 	var req struct {
 		Host string `json:"host"`
@@ -191,19 +194,21 @@ func (h *Handler) FederationRemoveAllFollowing(c *echo.Context) error {
 	}
 	const pageSize = 100
 	const maxBatches = 1000 // safety cap: 100k pairs / request
+	untilID := ""
 	for batch := 0; batch < maxBatches; batch++ {
 		// 本家 admin/federation/remove-all-following.ts は followingsRepository.
 		// findBy({ followerHost: host }) で「follower が指定ホストの行」を引く。
 		// followerHost で絞るのは ListFollowingByHost なのでこちらを使う
 		// (#1544 で federation/{followers,following} の host 列を本家準拠に
 		// 訂正した結果、ListFollowersByHost は followeeHost 絞りになった)。
-		rows, err := h.followingRepo.ListFollowingByHost(req.Host, pageSize, batch*pageSize)
+		rows, err := h.followingRepo.ListFollowingByHost(req.Host, untilID, pageSize)
 		if err != nil {
 			return apierr.JSONInternalError(c)
 		}
 		if len(rows) == 0 {
 			break
 		}
+		untilID = rows[len(rows)-1].ID
 		for _, f := range rows {
 			// 本家 remove-all-following は silent: true で積む。
 			if err := h.unfollowEnqueuer.EnqueueUnfollow(queue.UnfollowPayload{
