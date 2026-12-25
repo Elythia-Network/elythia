@@ -243,6 +243,7 @@ func (h *Handler) ShowUser(c *echo.Context) error {
 	// 履歴が見える** (#2792)。実行者側は false = 「管理者ではない」に倒れる
 	// ので、そちらは元から安全側。
 	me := middleware.GetUser(c)
+	withholdIPs := false
 	if h.roleService != nil {
 		if me != nil && !h.roleService.IsAdministrator(me.ID) {
 			// **root も同じ理由で `targetIsRoot` を通す (レビュー 3 周目)。**
@@ -252,7 +253,7 @@ func (h *Handler) ShowUser(c *echo.Context) error {
 			case isRoot:
 				return c.JSON(http.StatusBadRequest, apierr.Error("ACCESS_DENIED", "Cannot show info of admin.", "0d4e3a3e-2c1f-4d8b-9d2a-7a0c1c1b2f3a"))
 			}
-			targetAdmin, _, err := h.roleService.RolePrivileges(user.ID)
+			targetAdmin, targetMod, err := h.roleService.RolePrivileges(user.ID)
 			if err != nil {
 				slog.Error("admin/show-user: cannot determine the target's privileges", "userId", user.ID, "err", err)
 				return apierr.JSONInternalError(c)
@@ -260,6 +261,7 @@ func (h *Handler) ShowUser(c *echo.Context) error {
 			if targetAdmin {
 				return c.JSON(http.StatusBadRequest, apierr.Error("ACCESS_DENIED", "Cannot show info of admin.", "0d4e3a3e-2c1f-4d8b-9d2a-7a0c1c1b2f3a"))
 			}
+			withholdIPs = isSystemAccountUser(user) || (targetMod && user.ID != me.ID)
 		}
 	}
 
@@ -279,8 +281,11 @@ func (h *Handler) ShowUser(c *echo.Context) error {
 	//
 	// **roleService 未配線なら伏せる側へ倒す** (fail-closed。この packer の
 	// 他の field と同じ方針)。
-	showIPs := h.roleService != nil && me != nil &&
+	//
+	// ほかのモデレーターとシステムアカウントの接続元は、`admin/ip/*` と同じく管理者にだけ出す。
+	hasIPPolicy := h.roleService != nil && me != nil &&
 		h.roleService.HasRolePolicy(me.ID, role.PolicyCanSearchIPHistory)
+	showIPs := hasIPPolicy && !withholdIPs
 	if h.roleService == nil {
 		// **黙って伏せない。** 配線が落ちると IP が永久に空になるだけで
 		// 誰も気付けない (`middleware/role_policy.go` も同じ状況で鳴らす)。
@@ -313,8 +318,8 @@ func (h *Handler) ShowUser(c *echo.Context) error {
 	}
 	// admin/show-user also contains other private moderation fields. Preserve
 	// the existing cache protection for authorized viewers even when this
-	// request intentionally omitted sign-in rows.
-	if showIPs {
+	// request omitted or withheld sign-in rows.
+	if hasIPPolicy {
 		noStoreIPLookup(c)
 	}
 	return c.JSON(http.StatusOK, resp)

@@ -63,6 +63,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 		<span v-else-if="(log.type as string) === 'cleanGoneInstance'">: {{ (log.info as { host?: string }).host }}</span>
 		<!-- Elythia 独自: 配送のブレーカーを手で閉じたホストと、審査した登録の申請。 -->
 		<span v-else-if="(log.type as string) === 'closeDeliveryBreaker'">: {{ (log.info as { host?: string }).host }}</span>
+		<!-- Elythia 独自: 1 件だけ再試行・削除したジョブ。 -->
+		<span v-else-if="(log.type as string) === 'retryQueueJob' || (log.type as string) === 'removeQueueJob'">: {{ (log.info as { queue?: string }).queue }} / <span class="_monospace">{{ (log.info as { jobId?: string }).jobId }}</span></span>
 		<!-- Elythia 独自 (#4511)。どのサーバーへの接続の経路を変えたかを見出しに出す。 -->
 		<span v-else-if="(log.type as string) === 'updateRemoteInstanceOutboundPolicy'">: {{ (log.info as { host?: string }).host }}</span>
 		<span v-else-if="(log.type as string) === 'approveSignupApplication' || (log.type as string) === 'rejectSignupApplication'">: <span class="_monospace">{{ (log.info as { applicationId?: string }).applicationId }}</span></span>
@@ -114,6 +116,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 		<i v-else-if="log.type === 'resetPassword'" class="ti ti-key"></i>
 		<i v-else-if="(log.type as string) === 'resetEmojiApplicationQuota'" class="ti ti-icons"></i>
 		<i v-else-if="(log.type as string) === 'cleanGoneInstance'" class="ti ti-unlink"></i>
+		<i v-else-if="(log.type as string) === 'retryQueueJob'" class="ti ti-player-track-next"></i>
+		<i v-else-if="(log.type as string) === 'removeQueueJob'" class="ti ti-trash"></i>
 		<i v-else-if="(log.type as string) === 'closeDeliveryBreaker'" class="ti ti-player-play"></i>
 		<i v-else-if="(log.type as string) === 'updateRemoteInstanceOutboundPolicy'" class="ti ti-route"></i>
 		<i v-else-if="(log.type as string) === 'approveSignupApplication'" class="ti ti-user-check"></i>

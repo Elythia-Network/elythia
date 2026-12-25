@@ -91,7 +91,8 @@ export function ipSearchOutcome(snapshot: IPSearchSnapshot, totals: IPSearchTota
 	// いないのに「記録されていません」と断定する** (#3105)。
 	if (snapshot.targetIPCount === 0) return 'noTargetRecords';
 	// **落としたものがあれば「記録されていない」とは言えない。** `user_ip` に
-	// FK が無いので、アカウントを完全削除しても観測は残る。ここを `hasMore` で
+	// FK が無いので、アカウントを完全削除しても観測は残る。見せる権限が無い相手も
+	// ここに入る。ここを `hasMore` で
 	// 分けると、行数が limit 以下の最後のページで同じ嘘が残る。
 	if (totals.droppedCount > 0) {
 		// **続きのページがあるなら、まずそれを案内する。** 「このページには」と

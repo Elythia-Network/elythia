@@ -4826,7 +4826,8 @@
 						"ip",
 						"relatedAccounts",
 						"signins",
-						"userIps"
+						"userIps",
+						"driveFile"
 					]
 				},
 				"ip": {

@@ -1070,13 +1070,13 @@ export type IPAccountsResult = {
 	 * this is `true`; then read on with `offset + limit`.
 	 */
 	hasMore: boolean;
-	/** Rows on this page dropped because the account could not be resolved. */
+	/** Rows on this page dropped because the account could not be resolved or is not visible to the caller. */
 	droppedCount: number;
 	accounts: IPSearchAccount[];
 };
 
 /** What an IP lookup recorded in `admin/ip/lookup-log` started from. */
-export type IPLookupKind = 'ip' | 'relatedAccounts' | 'signins' | 'userIps';
+export type IPLookupKind = 'ip' | 'relatedAccounts' | 'signins' | 'userIps' | 'driveFile';
 
 /** One recorded IP lookup. */
 export type IPLookupLogEntry = {
@@ -1154,7 +1154,7 @@ export type IPRelatedAccountsResult = {
 	limit: number;
 	offset: number;
 	hasMore: boolean;
-	/** Candidates on this page dropped because the account could not be resolved. */
+	/** Candidates on this page dropped because the account could not be resolved or is not visible to the caller. */
 	droppedCount: number;
 	candidates: IPRelatedCandidate[];
 };

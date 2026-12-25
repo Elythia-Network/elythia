@@ -49,6 +49,20 @@ func isOperatorProtectedTask(t *QueueTaskSummary) bool {
 	return protected
 }
 
+// isPendingProtectedTask reports whether t is a protected job that has not
+// finished yet.
+//
+// 終わった記録 (completed / failed) は一括の clear と同じく触れる。失敗した
+// 後片付けのやり直しと、記録の掃除を塞がないため。
+func isPendingProtectedTask(t *QueueTaskSummary) bool {
+	return isOperatorProtectedTask(t) && t.State != "completed" && t.State != "failed"
+}
+
+func protectedJobError(c *echo.Context) error {
+	return c.JSON(http.StatusBadRequest, apierr.Error("PROTECTED_JOB",
+		"Scheduled notes and account deletions cannot be promoted or removed.", "567a71e9-c331-4943-8c33-7b6cad35ea0d"))
+}
+
 // QueueClear handles POST /api/admin/queue/clear.
 func (h *Handler) QueueClear(c *echo.Context) error {
 	// upstream Misskey TS は paramDef で queue + state を required にしている (#929)。
@@ -881,12 +895,21 @@ func (h *Handler) QueueRemoveJob(c *echo.Context) error {
 	if id == "" {
 		return c.JSON(http.StatusNotFound, apierr.NotFound())
 	}
-	if _, err := h.queueInspector.GetTaskInfo(queue, id); err != nil {
+	task, err := h.queueInspector.GetTaskInfo(queue, id)
+	if err != nil || task == nil {
 		return c.JSON(http.StatusNotFound, apierr.NotFound())
+	}
+	if isPendingProtectedTask(task) {
+		return protectedJobError(c)
 	}
 	if err := h.queueInspector.DeleteTask(queue, id); err != nil {
 		return c.JSON(http.StatusNotFound, apierr.NotFound())
 	}
+	h.logModeration(c, moderationlog.LogRemoveQueueJob, map[string]any{
+		"queue": queue,
+		"jobId": id,
+		"type":  task.Type,
+	})
 	return c.NoContent(http.StatusNoContent)
 }
 
@@ -921,12 +944,21 @@ func (h *Handler) QueueRetryJob(c *echo.Context) error {
 	if id == "" {
 		return c.JSON(http.StatusNotFound, apierr.NotFound())
 	}
-	if _, err := h.queueInspector.GetTaskInfo(queue, id); err != nil {
+	task, err := h.queueInspector.GetTaskInfo(queue, id)
+	if err != nil || task == nil {
 		return c.JSON(http.StatusNotFound, apierr.NotFound())
+	}
+	if isPendingProtectedTask(task) {
+		return protectedJobError(c)
 	}
 	if err := h.queueInspector.RunTask(queue, id); err != nil {
 		return c.JSON(http.StatusNotFound, apierr.NotFound())
 	}
+	h.logModeration(c, moderationlog.LogRetryQueueJob, map[string]any{
+		"queue": queue,
+		"jobId": id,
+		"type":  task.Type,
+	})
 	return c.NoContent(http.StatusNoContent)
 }
 
