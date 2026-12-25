@@ -571,7 +571,7 @@ func (h *Handler) Notes(c *echo.Context) error {
 	// 空白だけの search は検索語が無いのと同じ (全件が返る) なので、除かない。
 	searching := strings.TrimSpace(search) != ""
 	ascending := sinceID != "" && untilID == ""
-	out := make([]any, 0, limit)
+	out := []any{}
 	pageLimit := limit
 	for refill := 0; ; refill++ {
 		// 絞り込みは notes を詰め直しうるので、続きの起点は先に覚えておく。
