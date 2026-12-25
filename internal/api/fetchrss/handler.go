@@ -55,9 +55,24 @@ const MaxConcurrentRequests = 32
 // soft cap。攻撃者が大量の異なる URL を送り込むケースで無制限に成長しない
 // よう、超過時は最古 expiresAt のエントリを 1 件 evict する。
 //
-// 1024 は「現実的な widget 設置数 × 同時 actor 数」を超えるが OOM を起こさない
-// 値の経験則。TTL=180s なら 1 URL あたり数 KB 想定で max ~数 MB。
+// 1024 は「現実的な widget 設置数 × 同時 actor 数」を超える値の経験則。
+// **件数だけではメモリの量は決まらない**ので、バイト数の上限も別に持つ
+// (MaxCachedBodyBytes / DefaultCacheMaxBytes)。
 const DefaultCacheMaxEntries = 1024
+
+// MaxCachedBodyBytes is the largest entry (key and response body) the
+// in-memory cache keeps. A larger one is served but not cached.
+//
+// 入力は MaxBodyBytes で止まるが、積むのは整形後の JSON で、入力より大きく
+// なりうる (本文を content と contentSnippet の 2 か所に出し、JSON の
+// エスケープでも膨らむ)。メモリを縛るのは合計の上限 (DefaultCacheMaxBytes) で、
+// この値の役目は、少数の大きい応答がほかを全部追い出さないようにすること。
+// 全文を載せるフィードの応答が収まるよう、広めに取ってある (分布は未計測)。
+const MaxCachedBodyBytes = 1 << 20
+
+// DefaultCacheMaxBytes is the total size of the entries (keys and bodies) the
+// in-memory cache keeps. 超える分は、期限の早いものから追い出す。
+const DefaultCacheMaxBytes = 32 << 20
 
 // Handler serves /api/fetch-rss. The HTTP client must be wired with an
 // SSRF-safe transport (see internal/server/outbound_http.go); the handler
@@ -82,6 +97,10 @@ type Handler struct {
 	// hit path で json.Marshal を回避するため pre-serialized で保持する。
 	cacheMu sync.Mutex
 	cache   map[string]cacheEntry
+	// cacheBytes は cache が持つキーと body の合計。cacheMu の下で読み書きする。
+	// キー (正規化した URL) も数える。数えないと、長い URL の分が上限の外に積める。
+	cacheBytes    int
+	cacheMaxBytes int
 	// cacheGen は DropLocal で進める世代の番号 (#3776)。取得は cacheMu の外で
 	// 走るので、捨てる前に始めた取得の結果を、捨てた後に積まないために使う。
 	cacheGen uint64
@@ -121,6 +140,7 @@ func New(httpClient *http.Client, userAgent string) *Handler {
 		userAgent:     userAgent,
 		cacheTTL:      time.Duration(CacheSeconds) * time.Second,
 		cacheMaxLen:   DefaultCacheMaxEntries,
+		cacheMaxBytes: DefaultCacheMaxBytes,
 		cache:         make(map[string]cacheEntry),
 		inflight:      make(map[string]int),
 		maxConcurrent: MaxConcurrentRequests,
@@ -150,6 +170,14 @@ func (h *Handler) SetCacheTTL(d time.Duration) {
 func (h *Handler) SetCacheMaxEntries(n int) {
 	if n > 0 {
 		h.cacheMaxLen = n
+	}
+}
+
+// SetCacheMaxBytes overrides the total size of the cached bodies. Intended
+// for tests; 0 以下は無視。
+func (h *Handler) SetCacheMaxBytes(n int) {
+	if n > 0 {
+		h.cacheMaxBytes = n
 	}
 }
 
@@ -411,9 +439,7 @@ func writeCachedJSON(c *echo.Context, body []byte) error {
 
 // cacheGet returns a cached body and true if a fresh entry exists for the
 // key, else nil/false, together with the drop generation to pass to cachePut.
-// Lazy expiration: 期限切れ entry は読んだタイミングで
-// map から落とす (定期 sweeper を持たないので、再度同 URL が来た時に自然
-// 整理される)。
+// 期限切れの entry は、読んだときと、cachePut が別の entry を積むときに落とす。
 func (h *Handler) cacheGet(key string) ([]byte, uint64, bool) {
 	h.cacheMu.Lock()
 	defer h.cacheMu.Unlock()
@@ -422,10 +448,24 @@ func (h *Handler) cacheGet(key string) ([]byte, uint64, bool) {
 		return nil, h.cacheGen, false
 	}
 	if h.now().After(e.expiresAt) {
-		delete(h.cache, key)
+		h.deleteLocked(key)
 		return nil, h.cacheGen, false
 	}
 	return e.body, h.cacheGen, true
+}
+
+// cacheEntrySize is what an entry counts for against the byte limits.
+func cacheEntrySize(key string, body []byte) int {
+	return len(key) + len(body)
+}
+
+// deleteLocked removes the entry of key and takes its size off the total.
+// Caller must hold cacheMu.
+func (h *Handler) deleteLocked(key string) {
+	if e, ok := h.cache[key]; ok {
+		h.cacheBytes -= cacheEntrySize(key, e.body)
+		delete(h.cache, key)
+	}
 }
 
 // DropLocal drops the feeds held by this process (#3776). The concurrency cap
@@ -435,25 +475,45 @@ func (h *Handler) DropLocal() {
 	defer h.cacheMu.Unlock()
 	h.cacheGen++
 	clear(h.cache)
+	h.cacheBytes = 0
 }
 
 // cachePut stores the body keyed by url with TTL = h.cacheTTL, unless the
-// cache was dropped since gen was read。容量超過時は
-// 最古 expiresAt の entry を 1 件 evict する (LRU ではなく LFRU 近似で十分)。
-// O(N) sweep だが N <= cacheMaxLen で実用上問題なし。
+// cache was dropped since gen was read. A body larger than
+// MaxCachedBodyBytes is not stored.
+//
+// **件数とバイト数の両方で縛る。** 件数だけだと、1 件を大きくするだけで
+// メモリを積める。期限切れは積むたびに掃く — 読んだときにしか消さないと、
+// 二度と引かれない URL の分が、別の URL に押し出されるまで残り続ける。
+// 上限を超える分は、期限の早いものから追い出す。追い出しは 1 件ごとに全件を
+// 走査するので、1 回の最悪は O(N^2) (N <= cacheMaxLen)、積んだ回数でならすと
+// 1 回あたり O(N)。
 func (h *Handler) cachePut(key string, body []byte, gen uint64) {
 	h.cacheMu.Lock()
 	defer h.cacheMu.Unlock()
 	if h.cacheGen != gen {
 		return
 	}
-	if _, exists := h.cache[key]; !exists && len(h.cache) >= h.cacheMaxLen {
+	now := h.now()
+	for k, e := range h.cache {
+		if now.After(e.expiresAt) {
+			h.deleteLocked(k)
+		}
+	}
+	// 同じキーの古い値は、積めない場合でも残さない (古い内容を返し続けない)。
+	h.deleteLocked(key)
+	size := cacheEntrySize(key, body)
+	if size > MaxCachedBodyBytes || size > h.cacheMaxBytes {
+		return
+	}
+	for len(h.cache) > 0 && (len(h.cache) >= h.cacheMaxLen || h.cacheBytes+size > h.cacheMaxBytes) {
 		h.evictOldestLocked()
 	}
 	h.cache[key] = cacheEntry{
 		body:      body,
-		expiresAt: h.now().Add(h.cacheTTL),
+		expiresAt: now.Add(h.cacheTTL),
 	}
+	h.cacheBytes += size
 }
 
 // evictOldestLocked removes the cache entry with the earliest expiresAt.
@@ -469,7 +529,7 @@ func (h *Handler) evictOldestLocked() {
 		}
 	}
 	if oldestKey != "" {
-		delete(h.cache, oldestKey)
+		h.deleteLocked(oldestKey)
 	}
 }
 
