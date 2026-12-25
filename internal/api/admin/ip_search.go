@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -164,7 +166,7 @@ func (h *Handler) IPAccounts(c *echo.Context) error {
 		rows = rows[:limit]
 	}
 
-	accounts, err := h.packIPAccounts(rows)
+	accounts, err := h.packIPAccounts(c, rows)
 	if err != nil {
 		slog.Error("admin/ip/accounts: user lookup failed", "error", err)
 		return apierr.JSONInternalError(c)
@@ -218,10 +220,10 @@ type ipAccountsResponse struct {
 	// (`hasMore` は true のまま)。読む側は `accounts` が空でも `hasMore` が立って
 	// いれば `offset += limit` で次を引くこと。
 	HasMore bool `json:"hasMore"`
-	// DroppedCount はこのページで引けたが**利用者の行を解決できずに落とした**
-	// 観測の数。**「一致なし」と「候補が全員消えている」を言い分けるために要る** —
+	// DroppedCount はこのページで引けたが**利用者の行を解決できないか、見せる権限が
+	// 無くて落とした**観測の数。**「一致なし」と「出せる候補が無い」を言い分けるために要る** —
 	// `accounts` が空でも `droppedCount > 0` なら、その IP からの接続は記録されて
-	// いる (アカウントが完全削除されているだけ)。これが無いと画面は最後のページで
+	// いる (アカウントが完全削除されているか、見せる権限が無い)。これが無いと画面は最後のページで
 	// 「接続は記録されていません」と、記録が残っているのに断定することになる。
 	DroppedCount int               `json:"droppedCount"`
 	Accounts     []ipAccountEntity `json:"accounts"`
@@ -243,7 +245,7 @@ type ipAccountEntity struct {
 }
 
 // packIPAccounts resolves the user rows and keeps the repository's order.
-func (h *Handler) packIPAccounts(rows []repository.UserIPAccountRow) ([]ipAccountEntity, error) {
+func (h *Handler) packIPAccounts(c *echo.Context, rows []repository.UserIPAccountRow) ([]ipAccountEntity, error) {
 	out := make([]ipAccountEntity, 0, len(rows))
 	if len(rows) == 0 {
 		return out, nil
@@ -254,6 +256,9 @@ func (h *Handler) packIPAccounts(rows []repository.UserIPAccountRow) ([]ipAccoun
 	}
 	users, err := h.userRepo.FindManyByIDs(ids)
 	if err != nil {
+		return nil, err
+	}
+	if users, err = h.dropPrivilegedAccounts(c, users); err != nil {
 		return nil, err
 	}
 	byID := make(map[string]*model.User, len(users))
@@ -279,6 +284,40 @@ func (h *Handler) packIPAccounts(rows []repository.UserIPAccountRow) ([]ipAccoun
 			LastSeenAt:       entity.ISOMillis(r.LastSeen),
 			ObservationCount: r.ObservationCount,
 		})
+	}
+	return out, nil
+}
+
+// errPrivilegesUndetermined reports that the privileges of a found account could
+// not be read.
+var errPrivilegesUndetermined = errors.New("cannot determine the privileges of a found account")
+
+// dropPrivilegedAccounts removes the accounts an IP lookup refuses as a target
+// (administrators, root, system accounts and other moderators) from the found
+// accounts, unless the caller is an administrator.
+//
+// 対象として渡すと断る相手を、候補として接続元の IP 付きで返すと、断った意味が
+// 無くなる。落とした数は droppedCount に含め、理由は分けて返さない (「特権を持つ
+// 誰かがこの IP を使っている」と伝えることになる)。判定できないときはエラーにする。
+func (h *Handler) dropPrivilegedAccounts(c *echo.Context, users []*model.User) ([]*model.User, error) {
+	if me := middleware.GetUser(c); me != nil && h.roleService != nil {
+		admin, _, err := h.roleService.RolePrivileges(me.ID)
+		if err != nil {
+			return nil, fmt.Errorf("actor privileges: %w", err)
+		}
+		if admin {
+			return users, nil
+		}
+	}
+	out := make([]*model.User, 0, len(users))
+	for _, u := range users {
+		denied, undetermined := h.credentialTakeoverDenied(c, u)
+		if undetermined {
+			return nil, errPrivilegesUndetermined
+		}
+		if !denied {
+			out = append(out, u)
+		}
 	}
 	return out, nil
 }

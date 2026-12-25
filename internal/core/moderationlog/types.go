@@ -114,6 +114,10 @@ const (
 	// upstream も両方 `moderationLogService.log` を呼ぶ。
 	LogClearQueue   LogType = "clearQueue"
 	LogPromoteQueue LogType = "promoteQueue"
+	// Elythia 独自。ジョブ 1 件の再試行 (前倒し) と削除。本家は記録しない。
+	// info は {queue, jobId, type}。
+	LogRetryQueueJob  LogType = "retryQueueJob"
+	LogRemoveQueueJob LogType = "removeQueueJob"
 
 	// Misc
 	LogUpdateProxyAccountDescription LogType = "updateProxyAccountDescription"

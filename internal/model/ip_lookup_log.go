@@ -11,7 +11,7 @@ type IPLookupLog struct {
 	ID     string `gorm:"column:id;primaryKey;type:varchar(32)" json:"id"`
 	UserID string `gorm:"column:userId;type:varchar(32);not null" json:"userId"`
 	// Kind は `IPLookupKindIP` / `IPLookupKindRelated` / `IPLookupKindUserIPs` /
-	// `IPLookupKindSignins`。
+	// `IPLookupKindSignins` / `IPLookupKindDriveFile`。
 	Kind string `gorm:"column:kind;type:varchar(32);not null" json:"kind"`
 	// IP は照会に使った正規形。利用者起点の照会では空。
 	IP string `gorm:"column:ip;type:varchar(128);not null" json:"ip"`
@@ -44,4 +44,7 @@ const (
 	// ここを記録しないと**監査を迂回して IP を引ける経路**が 1 本残る (#3106)。
 	// あちらは窓を取らず最新 30 件を返すので `SinceDays` は 0 になる。
 	IPLookupKindUserIPs = "userIps"
+	// IPLookupKindDriveFile is `admin/drive/show-file` returning the IP a file
+	// was uploaded from.
+	IPLookupKindDriveFile = "driveFile"
 )

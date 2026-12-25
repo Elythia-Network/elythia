@@ -2551,10 +2551,21 @@ backfill chat_room.host (cursor=""): ERROR: column "host" does not exist (SQLSTA
 IP とアカウントの対応を引く機能は、**照会そのものを別のテーブルに記録する**。
 運用で問い合わせを受けたときに、どこまで答えられるかを先に把握しておくこと。
 
-記録の対象は 4 本。Elythia 独自の `admin/ip/accounts` (#3104) と
+記録の対象は 5 本。Elythia 独自の `admin/ip/accounts` (#3104) と
 `admin/ip/related-accounts` (#3105) に加えて、**upstream から引き継いだ
 `admin/get-user-ips` と `admin/show-user` の `signins` も記録する** — どちらも
 返すのは同じ「利用者 ↔ IP の対応」なので、外すと監査を迂回して同じものを引ける。
+5 本目は `admin/drive/show-file` で、アップロード元の IP かヘッダーを返したときだけ
+`kind: driveFile` で残す (`canSearchIpHistory` が無い相手には伏せるので残らない)。
+こちらの scope は `read:admin:drive` で、レート制限は無い。同梱 frontend のファイルの詳細
+(`/admin/file/:fileId`) は開いた時点でこの口を呼ぶので、欄を見なくても 1 行残る。ID か
+URL で照会してから開くと 2 行になる。
+
+`admin/ip/accounts` と `admin/ip/related-accounts` は、管理者でないモデレーターが引いた
+ときは、管理者・root・システムアカウント・ほかのモデレーターを候補から外す (対象として
+指定できない相手と同じ)。外した数は、削除済みで落とした数と合わせて `droppedCount` に入る。
+同じ相手の IP は、`admin/show-user` の `signins` と `admin/drive/show-file` の `requestIp`
+でも伏せる (自分のものは出る)。
 
 `admin/show-user` は additive な `withSignins` を受け付ける。明示的に `false` を渡すと
 signin repository を読まず `signins: []` を返し、照会していないため監査も残さない。
@@ -2587,14 +2598,15 @@ signin repository を読まず `signins: []` を返し、照会していない�
 **`admin/show-user` が返す `signins` にはログインのたびの IP が入る。** これは
 `user_ip` とは別の `signin` テーブルで、**upstream は policy を見ずに全件返す**
 (`admin/show-user.ts` は `requireModerator`、`signin` の json-schema に `ip` がある)。
-Elythia は `canSearchIpHistory` を持つ相手にだけ返し、**返したときだけ記録する**
+Elythia は `canSearchIpHistory` を持つ相手にだけ返し (ほかのモデレーターと
+システムアカウントの分は管理者にだけ)、**返したときだけ記録する**
 (伏せた応答も、DB 障害で引けなかった応答も、開示が起きていないので記録しない)。
 upstream からの意図的な逸脱。**ただし揃っているのは policy 段だけで、scope も
 レート制限も件数の上限も `admin/ip/*` とは違う** (後述)。
 
 | | `admin/ip/*` | `admin/get-user-ips` | `admin/show-user` の `signins` |
 |---|---|---|---|
-| 権限 | モデレーター + `canSearchIpHistory` (既定 false) + scope `read:admin:user-ips` | **管理者** + scope | **モデレーター + `canSearchIpHistory`** + scope `read:admin:show-user` (policy が無ければ `ip` と `headers` は空) |
+| 権限 | モデレーター + `canSearchIpHistory` (既定 false) + scope `read:admin:user-ips` | **管理者** + scope | **モデレーター + `canSearchIpHistory`** + scope `read:admin:show-user` (policy が無いか、ほかのモデレーターの分なら `ip` と `headers` は空) |
 | 監査 | 残る | 残る | **返したときだけ残る** |
 | レート制限 | 1 時間 120 回 | 1 時間 120 回 | **無し** |
 | `Cache-Control` | `no-store` | `no-store` | policy がある応答は `withSignins: false` でも `no-store` (既存の管理情報の保護を維持) |
@@ -2639,7 +2651,7 @@ policy さえあればログイン IP が読める。**
   記録していない。記録すると、この表が第 2 の「IP とアカウントの対応」になる。
   「あのとき誰が候補に出たか」は後から再現するしかなく、`user_ip` の保持期間
   (90 日) を過ぎていれば再現もできない。**件数は「返した数」**で、利用者の行を
-  引けずに落とした観測は含まない
+  引けないか、見せる権限が無くて落とした観測は含まない
 - **弾かれた照会は残らない。** パラメータ不正の 400、権限不足の 403、レート制限の
   429 は**結果を返していない = 開示が起きていない**ので記録しない。DB 障害で 500 に
   なった照会も同じ (`admin/ip/related-accounts` はリモート利用者を弾く前に対象の
@@ -2691,7 +2703,7 @@ policy さえあればログイン IP が読める。**
 
 | 上限 | 値 | 当たると |
 |---|---|---|
-| レート制限 | 1 時間 120 回 (endpoint ごと。上記 4 本すべて。**利用者単位で数える**) | 429 |
+| レート制限 | 1 時間 120 回 (endpoint ごと。`admin/ip/*` の 3 本と `admin/get-user-ips`。**利用者単位で数える**) | 429 |
 | 起点の IP | 50 本 (最終観測の新しい順) | `targetIpsTruncated` が立つ |
 | 1 つの IP から取る候補 | 200 件 | `candidatesTruncated` が立つ |
 | DB の `statement_timeout` | 10 秒 (`user_ip` / `ip_lookup_log` を引くクエリ) | 500 (途中までの結果は返さない) |
@@ -2703,7 +2715,7 @@ policy さえあればログイン IP が読める。**
 **上限が掛かるのは `user_ip` / `ip_lookup_log` を引くクエリだけ。** 同じ handler が
 呼ぶ利用者の解決 (`user` の取得) や meta の読み出しは対象外で、`admin/get-user-ips`
 はそもそも通らない (1 利用者の最新 30 件を index で引くだけなので上限が要る形では
-ない)。レート制限は 4 本とも揃えてある。
+ない)。
 
 **レート制限は利用者単位だけで数える (IP では数えない)。** レート制限は route の
 権限検査より**前**に走るので、IP でも数えると **403 になるリクエストでも枠を消費

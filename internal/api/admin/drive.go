@@ -9,6 +9,7 @@ import (
 	"github.com/elythia-network/elythia/internal/api/jsnum"
 	"github.com/elythia-network/elythia/internal/api/pagination"
 	coredrive "github.com/elythia-network/elythia/internal/core/drive"
+	"github.com/elythia-network/elythia/internal/core/iplookuplog"
 	"github.com/elythia-network/elythia/internal/entity"
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/model"
@@ -344,7 +345,7 @@ func (h *Handler) DriveShowFile(c *echo.Context) error {
 		if err != nil {
 			return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_FILE", "No such file.", "caf3ca38-c6e5-472e-a30c-b05377dcc240"))
 		}
-		return c.JSON(http.StatusOK, h.packAdminDriveShowFile(file, viewer))
+		return h.respondDriveShowFile(c, file, viewer)
 	}
 	// url 指定時は adminDB を使って url / thumbnailUrl / webpublicUrl いずれか
 	// に一致する 1 件を引く。 driveFileRepo には該当 API が無いため raw query で。
@@ -364,7 +365,52 @@ func (h *Handler) DriveShowFile(c *echo.Context) error {
 	).First(&file).Error; err != nil {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_FILE", "No such file.", "caf3ca38-c6e5-472e-a30c-b05377dcc240"))
 	}
-	return c.JSON(http.StatusOK, h.packAdminDriveShowFile(&file, viewer))
+	return h.respondDriveShowFile(c, &file, viewer)
+}
+
+// canSeeUploaderIP reports whether viewer may see the IP the owner of f uploaded
+// it from.
+//
+// 管理者・root・システムアカウント・ほかのモデレーターの接続元は、`admin/ip/*` と同じく管理者にだけ出す。
+// 判定できないときは伏せる。
+func (h *Handler) canSeeUploaderIP(viewer *model.User, f *model.DriveFile) bool {
+	ownerID := strDeref(f.UserID)
+	if ownerID == "" || ownerID == viewer.ID || h.roleService.IsAdministrator(viewer.ID) {
+		return true
+	}
+	owner, err := h.userRepo.FindByID(ownerID)
+	if repository.IsNotFound(err) {
+		owner, err = &model.User{ID: ownerID}, nil
+	}
+	if err != nil || isSystemAccountUser(owner) {
+		return false
+	}
+	if isRoot, undetermined := h.targetIsRoot(owner); isRoot || undetermined {
+		return false
+	}
+	admin, mod, err := h.roleService.RolePrivileges(ownerID)
+	return err == nil && !admin && !mod
+}
+
+// respondDriveShowFile writes the admin/drive/show-file response, and records
+// the lookup when the response discloses the uploader's IP.
+//
+// アップロード元の IP も「利用者と IP の対応」なので、ほかの照会と同じく記録する。
+// 伏せた応答は開示が起きていないので残さない (admin/show-user と同じ)。
+func (h *Handler) respondDriveShowFile(c *echo.Context, f *model.DriveFile, viewer *model.User) error {
+	resp := h.packAdminDriveShowFile(f, viewer)
+	ip, _ := resp["requestIp"].(*string)
+	headers, _ := resp["requestHeaders"].(map[string]any)
+	if (ip != nil && *ip != "") || len(headers) > 0 {
+		if viewer != nil && h.ipLookupAudit != nil {
+			h.ipLookupAudit.Record(iplookuplog.Entry{
+				UserID: viewer.ID, Kind: model.IPLookupKindDriveFile,
+				TargetUserID: strDeref(f.UserID), ResultCount: 1,
+			})
+		}
+		noStoreIPLookup(c)
+	}
+	return c.JSON(http.StatusOK, resp)
 }
 
 // rawJSONString decodes raw as a JSON string. ok is false when raw is absent,
@@ -390,8 +436,8 @@ func nullableJSONString(raw json.RawMessage) (v *string, ok bool) {
 // packAdminDriveShowFile builds the upstream-compatible admin/drive/show-file
 // response shape.
 //
-// `requestIp` は viewer が moderator **かつ `canSearchIpHistory` を持つ**
-// ときだけ含める。**upstream より厳しい** (あちらは moderator であれば返す) —
+// `requestIp` は viewer が moderator **かつ `canSearchIpHistory` を持ち**、
+// canSeeUploaderIP が所有者について許すときだけ含める。**upstream より厳しい** (あちらは moderator であれば返す) —
 // mk-go は IP の閲覧を role policy で絞る仕組みを持っており、`admin/ip/*` が
 // それを要求するのにここだけ素通しだと迂回路になる (`docs/divergence.md`)。
 // `requestHeaders` は上記に加えて owner が moderator でない場合のみ含める
@@ -456,7 +502,8 @@ func (h *Handler) packAdminDriveShowFile(f *model.DriveFile, viewer *model.User)
 	// 管理者だけが通る = `admin/ip/*` と同じ条件になる。
 	// **roleService 未配線なら伏せる側へ倒す** (fail-closed)。
 	showIPs := viewerIsModerator && h.roleService != nil && viewer != nil &&
-		h.roleService.HasRolePolicy(viewer.ID, role.PolicyCanSearchIPHistory)
+		h.roleService.HasRolePolicy(viewer.ID, role.PolicyCanSearchIPHistory) &&
+		h.canSeeUploaderIP(viewer, f)
 	if showIPs {
 		resp["requestIp"] = f.RequestIP
 		// owner が moderator のときは headers を隠す (upstream 仕様、

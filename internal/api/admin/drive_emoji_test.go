@@ -253,7 +253,7 @@ func TestDriveShowFile_IncludesRequestIPAndHeaders(t *testing.T) {
 
 // TestDriveShowFile_HidesRequestHeadersFromModeratorOwner: file owner も
 // moderator のときは requestHeaders を hide (upstream 仕様、モデレーター
-// 同士の互いの個人情報保護)。requestIp は引き続き public。
+// 同士の互いの個人情報保護)。requestIp も、管理者でない viewer には出さない。
 func TestDriveShowFile_HidesRequestHeadersFromModeratorOwner(t *testing.T) {
 	h, _, _, roleRepo, assignRepo := newTestHandlerWithAssign(t)
 	// admin1 viewer + admin2 owner、両方 moderator role を持つ。
@@ -285,8 +285,19 @@ func TestDriveShowFile_HidesRequestHeadersFromModeratorOwner(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	var resp map[string]any
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
-	assert.Equal(t, "203.0.113.99", resp["requestIp"], "policy を持つ viewer には requestIp を出す")
+	assert.Nil(t, resp["requestIp"], "ほかのモデレーターの requestIp は管理者にだけ出す")
 	assert.Nil(t, resp["requestHeaders"], "owner が moderator のときは requestHeaders を null で hide")
+
+	// 管理者には requestIp を出すが、requestHeaders は同じく伏せる。
+	roleRepo.Roles["r_admin"] = &model.Role{ID: "r_admin", IsAdministrator: true}
+	assignRepo.Assignments["boss:r_admin"] = &model.RoleAssignment{ID: "ra3", UserID: "boss", RoleID: "r_admin"}
+	rec = doPost(h.DriveShowFile, `{"fileId":"d_mod_owner"}`, &model.User{ID: "boss"})
+	require.Equal(t, http.StatusOK, rec.Code)
+	resp = map[string]any{}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	assert.Equal(t, ip, resp["requestIp"])
+	require.Contains(t, resp, "requestHeaders")
+	assert.Nil(t, resp["requestHeaders"])
 }
 
 // **ロールを引けない窓では隠す側に倒す (#3037 レビュー 3 周目)。**

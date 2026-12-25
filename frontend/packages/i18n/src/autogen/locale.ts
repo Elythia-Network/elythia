@@ -11852,6 +11852,14 @@ export interface Locale extends ILocale {
          */
         "resetEmojiApplicationQuota": string;
         /**
+         * キューのジョブを1件再試行
+         */
+        "retryQueueJob": string;
+        /**
+         * キューのジョブを1件削除
+         */
+        "removeQueueJob": string;
+        /**
          * 消えたサーバーとのフォロー関係を片付け
          */
         "cleanGoneInstance": string;
@@ -16038,15 +16046,15 @@ export interface Locale extends ILocale {
          */
         "noMatchInPeriod": string;
         /**
-         * このページに表示できる候補はありません。記録は残っていますが、該当するアカウントがすべて削除済みです。「さらに表示」で続きを確認できます。
+         * このページに表示できる候補はありません。記録は残っていますが、該当するアカウントはすべて、削除済みか表示する権限がないものです。「さらに表示」で続きを確認できます。
          */
         "noneOnThisPage": string;
         /**
-         * このIPアドレスからの接続は記録されていますが、該当するアカウントはすべて削除済みで表示できません。
+         * このIPアドレスからの接続は記録されていますが、該当するアカウントはすべて、削除済みか権限がないため表示できません。
          */
         "noneResolvable": string;
         /**
-         * このほかに{n}件の観測がありますが、該当するアカウントが削除済みのため表示していません。
+         * このほかに{n}件の観測がありますが、該当するアカウントが削除済みか、表示する権限がないため表示していません。
          */
         "droppedNote": ParameterizedString<"n">;
         /**
@@ -16172,6 +16180,10 @@ export interface Locale extends ILocale {
          */
         "kindSignins": string;
         /**
+         * ファイルのアップロード元を見る
+         */
+        "kindDriveFile": string;
+        /**
          * 照会した対象
          */
         "subject": string;
@@ -16290,11 +16302,11 @@ export interface Locale extends ILocale {
          */
         "noMatchInPeriod": string;
         /**
-         * 同じIPアドレスを使ったアカウントは記録されていますが、すべて削除済みで表示できません。
+         * 同じIPアドレスを使ったアカウントは記録されていますが、すべて、削除済みか権限がないため表示できません。
          */
         "noneResolvable": string;
         /**
-         * 集めた範囲の候補はすべて削除済みで表示できませんでした。ただし上の打ち切りにより全部は調べていないため、他に候補が残っている可能性があります。
+         * 集めた範囲の候補はすべて、削除済みか権限がないため表示できませんでした。ただし上の打ち切りにより全部は調べていないため、他に候補が残っている可能性があります。
          */
         "noneResolvablePartial": string;
         /**
@@ -16306,7 +16318,7 @@ export interface Locale extends ILocale {
          */
         "noneInSearchedRange": string;
         /**
-         * このほかに{n}件の候補がありますが、該当するアカウントが削除済みのため表示していません。
+         * このほかに{n}件の候補がありますが、該当するアカウントが削除済みか、表示する権限がないため表示していません。
          */
         "droppedNote": ParameterizedString<"n">;
         /**

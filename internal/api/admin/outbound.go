@@ -10,6 +10,7 @@ import (
 	"github.com/labstack/echo/v5"
 
 	"github.com/elythia-network/elythia/internal/api/apierr"
+	"github.com/elythia-network/elythia/internal/core/moderationlog"
 	"github.com/elythia-network/elythia/internal/misc/jsdate"
 )
 
@@ -207,9 +208,19 @@ func (h *Handler) UpdateOutboundRelay(c *echo.Context) error {
 	}
 	// metaRepo はキャッシュ付きで、更新すると metaUpdated を流して全部の
 	// プロセスのキャッシュを捨てる。中継はキャッシュの値を要求ごとに読む。
+	//
+	// 変更前の値は記録のためだけに読むので、読めなくても更新は進める。
+	var before any
+	if m, err := h.metaRepo.Fetch(); err == nil && m != nil {
+		before = m.WorkersRelayDisabled
+	}
 	if err := h.metaRepo.Update(map[string]any{"workersRelayDisabled": *req.Disabled}); err != nil {
 		slog.Error("admin/outbound/relay/update: meta update failed", "error", err)
 		return apierr.JSONInternalError(c)
 	}
+	h.logModeration(c, moderationlog.LogUpdateServerSettings, map[string]any{
+		"before": map[string]any{"workersRelayDisabled": before},
+		"after":  map[string]any{"workersRelayDisabled": *req.Disabled},
+	})
 	return c.NoContent(http.StatusNoContent)
 }

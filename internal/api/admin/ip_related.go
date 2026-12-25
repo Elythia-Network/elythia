@@ -168,12 +168,12 @@ func (h *Handler) IPRelatedAccounts(c *echo.Context) error {
 	if hasMore {
 		page = page[:limit]
 	}
-	candidates, err := h.packRelatedCandidates(page)
+	candidates, err := h.packRelatedCandidates(c, page)
 	if err != nil {
 		slog.Error("admin/ip/related-accounts: candidate lookup failed", "error", err)
 		return apierr.JSONInternalError(c)
 	}
-	// 落とした件数の意味は `IPAccounts` と同じ (利用者の行を解決できなかった観測)。
+	// 落とした件数の意味は `IPAccounts` と同じ (利用者の行を解決できないか、見せる権限が無い観測)。
 	droppedCount := len(page) - len(candidates)
 
 	// 照会そのものを監査に残す (#3106)。結果は残さない (理由は `IPAccounts` と同じ)。
@@ -303,7 +303,8 @@ type ipRelatedResponse struct {
 	Limit               int  `json:"limit"`
 	Offset              int  `json:"offset"`
 	HasMore             bool `json:"hasMore"`
-	// DroppedCount はこのページで**利用者の行を解決できずに落とした**候補の数
+	// DroppedCount はこのページで**利用者の行を解決できないか、見せる権限が無くて
+	// 落とした**候補の数
 	// (`user_ip.userId` に FK が無いので、完全削除しても行は残る)。
 	DroppedCount int                  `json:"droppedCount"`
 	Candidates   []ipRelatedCandidate `json:"candidates"`
@@ -354,32 +355,35 @@ type ipRelatedSharedIP struct {
 }
 
 // packRelatedCandidates resolves the user rows and keeps the ranking order.
-func (h *Handler) packRelatedCandidates(ranked []iprelation.Candidate) ([]ipRelatedCandidate, error) {
+func (h *Handler) packRelatedCandidates(c *echo.Context, ranked []iprelation.Candidate) ([]ipRelatedCandidate, error) {
 	out := make([]ipRelatedCandidate, 0, len(ranked))
 	if len(ranked) == 0 {
 		return out, nil
 	}
 	ids := make([]string, 0, len(ranked))
-	for _, c := range ranked {
-		ids = append(ids, c.UserID)
+	for _, cand := range ranked {
+		ids = append(ids, cand.UserID)
 	}
 	users, err := h.userRepo.FindManyByIDs(ids)
 	if err != nil {
+		return nil, err
+	}
+	if users, err = h.dropPrivilegedAccounts(c, users); err != nil {
 		return nil, err
 	}
 	byID := make(map[string]*model.User, len(users))
 	for _, u := range users {
 		byID[u.ID] = u
 	}
-	for _, c := range ranked {
-		u := byID[c.UserID]
+	for _, cand := range ranked {
+		u := byID[cand.UserID]
 		if u == nil {
 			// **利用者の行が引けなければ候補として出さない。** `user_ip.userId` には
 			// FK が無いので、アカウントを完全削除しても行は 90 日の掃除まで残る。
 			continue
 		}
-		shared := make([]ipRelatedSharedIP, 0, len(c.SharedIPs))
-		for _, p := range c.SharedIPs {
+		shared := make([]ipRelatedSharedIP, 0, len(cand.SharedIPs))
+		for _, p := range cand.SharedIPs {
 			shared = append(shared, ipRelatedSharedIP{
 				IP:                         p.IP,
 				TargetLastSeenAt:           entity.ISOMillis(p.TargetLastSeen),
@@ -394,8 +398,8 @@ func (h *Handler) packRelatedCandidates(ranked []iprelation.Candidate) ([]ipRela
 			IsSuspended:    u.IsSuspended,
 			IsDeleted:      u.IsDeleted,
 			LastActiveDate: formatIPTimePtr(u.LastActiveDate),
-			SharedIPCount:  len(c.SharedIPs),
-			Score:          c.Score,
+			SharedIPCount:  len(cand.SharedIPs),
+			Score:          cand.Score,
 			SharedIPs:      shared,
 		})
 	}
