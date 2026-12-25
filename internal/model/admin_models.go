@@ -60,8 +60,10 @@ func (AvatarDecoration) TableName() string { return "avatar_decoration" }
 
 // SystemWebhook represents the `system_webhook` table.
 type SystemWebhook struct {
-	ID           string      `gorm:"column:id;type:varchar(32);primaryKey" json:"id"`
-	IsActive     bool        `gorm:"column:isActive;default:true" json:"isActive"`
+	ID string `gorm:"column:id;type:varchar(32);primaryKey" json:"id"`
+	// default を GORM のタグに書かない。書くと、GORM が false を未設定とみなし、
+	// タグの値の true に置き換えて保存する。
+	IsActive     bool        `gorm:"column:isActive" json:"isActive"`
 	UpdatedAt    time.Time   `gorm:"column:updatedAt;type:timestamp with time zone;default:now()" json:"updatedAt"`
 	LatestSentAt *time.Time  `gorm:"column:latestSentAt;type:timestamp with time zone" json:"latestSentAt"`
 	LatestStatus *int        `gorm:"column:latestStatus;type:integer" json:"latestStatus"`
@@ -75,8 +77,10 @@ func (SystemWebhook) TableName() string { return "system_webhook" }
 
 // AbuseReportNotificationRecipient represents a notification recipient for abuse reports.
 type AbuseReportNotificationRecipient struct {
-	ID        string    `gorm:"column:id;type:varchar(32);primaryKey" json:"id"`
-	IsActive  bool      `gorm:"column:isActive;default:true" json:"isActive"`
+	ID string `gorm:"column:id;type:varchar(32);primaryKey" json:"id"`
+	// default を GORM のタグに書かない。書くと、GORM が false を未設定とみなし、
+	// タグの値の true に置き換えて保存する。
+	IsActive  bool      `gorm:"column:isActive" json:"isActive"`
 	UpdatedAt time.Time `gorm:"column:updatedAt;type:timestamp with time zone;default:now()" json:"updatedAt"`
 	Name      string    `gorm:"column:name;type:varchar(255);not null" json:"name"`
 	Method    string    `gorm:"column:method;type:varchar(64);not null;default:'email'" json:"method"`
