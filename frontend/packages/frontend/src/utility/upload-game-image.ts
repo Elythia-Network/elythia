@@ -4,14 +4,14 @@
  */
 
 import { apiUrl } from '@@/js/config.js';
-import type * as Misskey from 'misskey-js';
+import type * as Elythia from 'elythia-js';
 import { i18n } from '@/i18n.js';
 
 /**
  * Uploads the picture of a finished game to the drive. Rejects with a message
  * to show when it could not be stored.
  */
-export async function uploadGameImage(blob: Blob, token: string, folderId: string | null): Promise<Misskey.entities.DriveFile> {
+export async function uploadGameImage(blob: Blob, token: string, folderId: string | null): Promise<Elythia.entities.DriveFile> {
 	const formData = new FormData();
 	// 認証に使う i は、ファイルより前に送る (サーバーはファイルより後ろの i を読まない)。
 	formData.append('i', token);
