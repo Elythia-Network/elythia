@@ -3,6 +3,7 @@ package admin_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -173,6 +174,70 @@ func TestFederationRemoveAllFollowing_EnqueuesAllPairs(t *testing.T) {
 	assert.True(t, pairsSet[[2]string{"rB", "localB"}])
 	// 本家 remove-all-following は silent: true で積む。
 	assert.Equal(t, []bool{true, true}, enq.silent)
+}
+
+// removingUnfollowEnqueuer deletes the row as soon as its job is queued, like
+// a worker that keeps up with the enumeration. keep leaves the rows in place,
+// like a worker that has not started yet.
+type removingUnfollowEnqueuer struct {
+	stubUnfollowEnqueuer
+	repo *testutil.MockFollowingRepository
+	keep bool
+}
+
+func (s *removingUnfollowEnqueuer) EnqueueUnfollow(p queue.UnfollowPayload) error {
+	for id, f := range s.repo.Followings {
+		if !s.keep && f.FollowerID == p.FollowerID && f.FolloweeID == p.FolloweeID {
+			delete(s.repo.Followings, id)
+		}
+	}
+	return s.stubUnfollowEnqueuer.EnqueueUnfollow(p)
+}
+
+// 積んだジョブが並行して行を消しても読み飛ばさず、消していなくても重ねて
+// 積まない。1ページ (100件) を超える件数で確かめる。
+func TestUnfollowAll_QueuesEveryRowOnce(t *testing.T) {
+	const total = 250
+	host := "remote.example"
+	for _, tc := range []struct {
+		name string
+		row  func(id string) *model.Following
+		call func(h *apiadmin.Handler) int
+	}{
+		{"remove-all-following", func(id string) *model.Following {
+			return &model.Following{ID: id, FollowerID: "r" + id, FolloweeID: "l" + id, FollowerHost: &host}
+		}, func(h *apiadmin.Handler) int {
+			return doPost(h.FederationRemoveAllFollowing, `{"host":"remote.example"}`, adminUser).Code
+		}},
+		{"suspend-user", func(id string) *model.Following {
+			return &model.Following{ID: id, FollowerID: "u1", FolloweeID: "f" + id}
+		}, func(h *apiadmin.Handler) int {
+			return doPost(h.SuspendUser, `{"userId":"u1"}`, nil).Code
+		}},
+	} {
+		for _, keep := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s/rows kept=%v", tc.name, keep), func(t *testing.T) {
+				h, userRepo, _, _ := newTestHandler(t)
+				userRepo.Users["u1"] = &model.User{ID: "u1", Username: "target"}
+				repo := testutil.NewMockFollowingRepository()
+				for i := range total {
+					id := fmt.Sprintf("f%03d", i)
+					repo.Followings[id] = tc.row(id)
+				}
+				h.SetFollowingRepo(repo)
+				enq := &removingUnfollowEnqueuer{repo: repo, keep: keep}
+				h.SetUnfollowEnqueuer(enq)
+
+				require.Equal(t, http.StatusNoContent, tc.call(h))
+				queued := map[[2]string]bool{}
+				for _, p := range enq.pairs {
+					queued[p] = true
+				}
+				assert.Len(t, enq.pairs, total)
+				assert.Len(t, queued, total)
+			})
+		}
+	}
 }
 
 // 依存未配線 / host 未指定では no-op で 204

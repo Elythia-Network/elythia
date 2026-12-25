@@ -962,14 +962,22 @@ func TestFollowingRepository_ListFollowingByHost(t *testing.T) {
 	require.NoError(t, repo.Create(miss))
 	defer testDB.Exec(`DELETE FROM "following" WHERE id = ?`, miss.ID)
 
-	rows, err := repo.ListFollowingByHost(host, 10, 0)
+	rows, err := repo.ListFollowingByHost(host, "", 10)
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, match.ID, rows[0].ID)
 
-	_, err = repo.ListFollowingByHost(host, 0, 0)
+	// untilID より古い行だけを返す (その行自身は含めない)。
+	rows, err = repo.ListFollowingByHost(host, match.ID, 10)
 	require.NoError(t, err)
-	_, err = repo.ListFollowingByHost(host, 999, 0)
+	assert.Empty(t, rows)
+	rows, err = repo.ListFollowingByHost(host, match.ID+"0", 10)
+	require.NoError(t, err)
+	assert.Len(t, rows, 1)
+
+	_, err = repo.ListFollowingByHost(host, "", 0)
+	require.NoError(t, err)
+	_, err = repo.ListFollowingByHost(host, "", 999)
 	require.NoError(t, err)
 }
 

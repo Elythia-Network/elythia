@@ -327,7 +327,7 @@ func TestReachableListPathsRejectUnstorableValues(t *testing.T) {
 		require.NoError(t, repo.DeleteMany([]string{bad}), "id を DELETE に載せている")
 	})
 	t.Run("admin/federation の host", func(t *testing.T) {
-		rows, err := NewFollowingRepository(db).ListFollowingByHost(bad, 10, 0)
+		rows, err := NewFollowingRepository(db).ListFollowingByHost(bad, "", 10)
 		require.NoError(t, err, "host を SELECT に載せている")
 		assert.Empty(t, rows)
 	})

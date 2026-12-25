@@ -91,11 +91,12 @@ type FollowingRepository interface {
 	// followeeHost。
 	ListFollowersByHost(host string, limit, offset int) ([]*model.Following, error)
 	// ListFollowingByHost returns Following rows whose followerHost matches
-	// host. Used by federation/following. 本家 following.ts は
-	// `following.followerHost = :host` で絞る (= 指定リモートホストの
-	// ユーザーがフォローしている = follower 側がそのホスト) ので、列は
-	// followerHost。
-	ListFollowingByHost(host string, limit, offset int) ([]*model.Following, error)
+	// host, newest first and older than untilID (empty for the first page).
+	// Used by admin/federation/remove-all-following. 本家
+	// remove-all-following.ts は `followerHost: host` で絞る (= 指定リモート
+	// ホストのユーザーがフォローしている = follower 側がそのホスト) ので、列は
+	// followerHost。読みながら行が消えるので、offset は受けない。
+	ListFollowingByHost(host, untilID string, limit int) ([]*model.Following, error)
 	// ListFollowersByHostCursor is ListFollowersByHost with id cursor pagination
 	// (sinceID/untilID) instead of offset. Used by federation/followers to match
 	// upstream makePaginationQuery (#1732)。sinceID のみ指定時は id ASC、
@@ -562,8 +563,8 @@ func (r *followingRepository) ListFollowersByHost(host string, limit, offset int
 }
 
 // ListFollowingByHost returns Following rows whose followerHost matches the
-// given remote host. 本家 federation/following.ts と同じく followerHost で絞る。
-func (r *followingRepository) ListFollowingByHost(host string, limit, offset int) ([]*model.Following, error) {
+// given remote host, newest first and older than untilID.
+func (r *followingRepository) ListFollowingByHost(host, untilID string, limit int) ([]*model.Following, error) {
 	// 列に入らない値はどの行とも一致しえない (#3025)。**引く前に弾く** —
 	// 比較の右辺に載せるとクエリごと落ちて 500 になる。
 	if !storable(host) {
@@ -576,8 +577,11 @@ func (r *followingRepository) ListFollowingByHost(host string, limit, offset int
 		limit = 100
 	}
 	var rows []*model.Following
-	if err := r.db.Where(`"followerHost" = ?`, host).
-		Order("id DESC").Limit(limit).Offset(offset).Find(&rows).Error; err != nil {
+	q := r.db.Where(`"followerHost" = ?`, host)
+	if untilID != "" {
+		q = q.Where("id < ?", untilID)
+	}
+	if err := q.Order("id DESC").Limit(limit).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	return rows, nil

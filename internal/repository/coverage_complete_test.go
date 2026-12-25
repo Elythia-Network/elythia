@@ -218,7 +218,7 @@ func TestErrorPaths_CancelledContext(t *testing.T) {
 	// following
 	_, err = NewFollowingRepository(db).ListFollowersByHost("x", 10, 0)
 	assert.Error(t, err)
-	_, err = NewFollowingRepository(db).ListFollowingByHost("x", 10, 0)
+	_, err = NewFollowingRepository(db).ListFollowingByHost("x", "", 10)
 	assert.Error(t, err)
 
 	// gallery

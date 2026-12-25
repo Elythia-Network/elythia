@@ -344,16 +344,12 @@ func (m *MockFollowingRepository) ListFollowersByHost(host string, limit, offset
 	return paginate(rows, limit, offset), nil
 }
 
-// ListFollowingByHost mirrors production: federation/following filters by
-// followerHost (本家 following.ts と同じ列)。
-func (m *MockFollowingRepository) ListFollowingByHost(host string, limit, offset int) ([]*model.Following, error) {
-	var rows []*model.Following
-	for _, f := range m.Followings {
-		if f.FollowerHost != nil && *f.FollowerHost == host {
-			rows = append(rows, f)
-		}
-	}
-	return paginate(rows, limit, offset), nil
+// ListFollowingByHost mirrors production: rows whose followerHost is host,
+// newest first and older than untilID.
+func (m *MockFollowingRepository) ListFollowingByHost(host, untilID string, limit int) ([]*model.Following, error) {
+	return m.hostCursorPage(func(f *model.Following) bool {
+		return f.FollowerHost != nil && *f.FollowerHost == host
+	}, "", untilID, limit), nil
 }
 
 // hostCursorPage filters followings by a host-column selector with id cursor

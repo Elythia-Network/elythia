@@ -201,8 +201,8 @@ func TestFollowingByHost_UsesHostIndexes(t *testing.T) {
 			_, err := r.ListFollowingByHostCursor("remote.example", "", "aaaaaaaaaaaaaaaa", 10, signedIn)
 			return err
 		}},
-		{"following-offset", followerHostIndex, func(r FollowingRepository) error {
-			_, err := r.ListFollowingByHost("remote.example", 10, 0)
+		{"following-all", followerHostIndex, func(r FollowingRepository) error {
+			_, err := r.ListFollowingByHost("remote.example", "aaaaaaaaaaaaaaaa", 10)
 			return err
 		}},
 	} {
