@@ -154,7 +154,10 @@ var DefaultEndpointLimits = map[string]*EndpointLimit{
 	"notes/favorites/create":     {Duration: time.Hour, Max: 20},
 	"notes/reactions/delete":     {Duration: time.Hour, Max: 60, MinInterval: 3 * time.Second},
 	"notes/thread-muting/create": {Duration: time.Hour, Max: 10},
-	"notes/unrenote":             {Duration: time.Hour, Max: 300, MinInterval: time.Second},
+	// ノートの編集 (Elythia 独自)。1 回ごとに notes/create と同じ範囲へ配送する
+	// ので、同じ上限にする。
+	"notes/update":   {Duration: time.Hour, Max: 300},
+	"notes/unrenote": {Duration: time.Hour, Max: 300, MinInterval: time.Second},
 
 	// ── Notifications ──────────────────────────────────
 	"notifications/create":            {Duration: time.Minute, Max: 10},

@@ -693,6 +693,7 @@ func TestDefaultEndpointLimits_KnownEndpoints(t *testing.T) {
 		max      int
 	}{
 		{"notes/create", 300},
+		{"notes/update", 300},
 		{"following/create", 100},
 		{"blocking/create", 20},
 		{"drive/files/create", 120},
