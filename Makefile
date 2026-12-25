@@ -1756,6 +1756,7 @@ upstream-e2e-test: build ## 本家 backend e2e を Elythia に対して実行 (V
 	node $(UPSTREAM_E2E_HARNESS)/extend-user-lite-dto.mjs $(UPSTREAM_E2E_BACKEND)/test/e2e/users.ts
 	node $(UPSTREAM_E2E_HARNESS)/send-token-before-file.mjs $(UPSTREAM_E2E_BACKEND)/test/utils.ts
 	node $(UPSTREAM_E2E_HARNESS)/serve-images-locally.mjs $(UPSTREAM_E2E_BACKEND)/test/e2e
+	node $(UPSTREAM_E2E_HARNESS)/wait-for-stream.mjs $(UPSTREAM_E2E_BACKEND)/test
 	cd $(UPSTREAM_E2E_BACKEND) && \
 		$(UPSTREAM_E2E_ASSETS_ENV) \
 		MKGO_BIN=$(CURDIR)/built/$(BINARY) \
