@@ -66,6 +66,10 @@ type CleanRemoteNotesProcessor struct {
 	// 停止手段が効かない。姉妹ジョブ (`orphan_user_cleanup.go`) は同じ理由で
 	// 既にこの形になっている。upstream もループの各反復で再評価する。
 	cfg func() CleanRemoteNotesConfig
+	// cutoffID は、期限の時刻の ID を設定の ID の方式で作る。**aidx に固定しない** —
+	// ほかの方式のサーバーでは、どの ID も aidx の形の期限より前に並び、保持日数に
+	// 関係なく全部が期限切れに見える。upstream も採番と同じ生成器で作る。
+	cutoffID CutoffIDFunc
 	// now is the clock. テストで時間切れを起こすために差し替える。
 	now func() time.Time
 	// cursor はジョブをまたいで走査位置を持つ (#17957)。nil なら 1 回の実行の
@@ -83,12 +87,14 @@ func (p *CleanRemoteNotesProcessor) SetCursorStore(s CursorStore) {
 	p.cursor = s
 }
 
-// NewCleanRemoteNotesProcessor creates the processor.
-func NewCleanRemoteNotesProcessor(noteRepo repository.NoteRepository, cfg func() CleanRemoteNotesConfig) *CleanRemoteNotesProcessor {
+// NewCleanRemoteNotesProcessor creates the processor. cutoffID makes the id
+// notes expire at, under the configured id method (see CutoffIDFunc); with a
+// nil cutoffID the job deletes nothing.
+func NewCleanRemoteNotesProcessor(noteRepo repository.NoteRepository, cutoffID CutoffIDFunc, cfg func() CleanRemoteNotesConfig) *CleanRemoteNotesProcessor {
 	if cfg == nil {
 		cfg = func() CleanRemoteNotesConfig { return CleanRemoteNotesConfig{} }
 	}
-	return &CleanRemoteNotesProcessor{noteRepo: noteRepo, cfg: cfg}
+	return &CleanRemoteNotesProcessor{noteRepo: noteRepo, cutoffID: cutoffID, cfg: cfg}
 }
 
 // Handle implements driver.HandlerFunc. バッチ削除を maxProcessingMinutes の
@@ -97,6 +103,13 @@ func (p *CleanRemoteNotesProcessor) Handle(ctx context.Context, _ driver.Task) e
 	cfg := p.cfg()
 	if !cfg.Enabled {
 		slog.Debug("clean-remote-notes: disabled, skipping")
+		return nil
+	}
+
+	if p.cutoffID == nil {
+		// 期限の ID を作れないまま回すと、消してよい範囲が決まらない。不可逆な
+		// 削除なので、何もしない側へ倒す。
+		slog.Error("clean-remote-notes: no cutoff id function, skipping")
 		return nil
 	}
 
@@ -133,7 +146,7 @@ func (p *CleanRemoteNotesProcessor) Handle(ctx context.Context, _ driver.Task) e
 	// 一時的な削除の失敗の集計) と、時間切れの行の末尾の進捗 (%) は書かない。
 	// 期限より新しいカーソルは、repository が捨てて先頭から読み直すので、
 	// そのときは「再開した」と書かない (upstream も同じ条件で書く)。
-	if repository.ExpiredRemoteNotesCursorInRange(expiryDays, cursor) {
+	if first, ok := p.cutoffAt(now(), expiryDays); ok && cursor != "" && cursor < first {
 		driver.JobLog(ctx, fmt.Sprintf("Resuming from the cursor left by a previous run: %s", cursor))
 	}
 	// 止まった理由を持つ。ループを抜けた後に時計を読み直して判定すると、
@@ -157,7 +170,13 @@ func (p *CleanRemoteNotesProcessor) Handle(ctx context.Context, _ driver.Task) e
 			break
 		}
 		batchBeginAt := now()
-		deleted, scanned, lastRootID, err := p.noteRepo.DeleteExpiredRemoteNotesAfter(expiryDays, batchSize, cursor)
+		// 期限はバッチごとに作り直す (長く回る間に期限を迎えたノートも拾う)。
+		cutoff, ok := p.cutoffAt(batchBeginAt, expiryDays)
+		if !ok {
+			slog.Error("clean-remote-notes: cannot make a cutoff id in the past, stopping", "expiryDays", expiryDays)
+			break
+		}
+		deleted, scanned, lastRootID, err := p.noteRepo.DeleteExpiredRemoteNotesAfter(cutoff, batchSize, cursor)
 		if err != nil {
 			slog.Error("clean-remote-notes: batch delete failed", "error", err)
 			return err
@@ -193,6 +212,24 @@ func (p *CleanRemoteNotesProcessor) Handle(ctx context.Context, _ driver.Task) e
 		slog.Info("clean-remote-notes: completed", "deleted", totalDeleted)
 	}
 	return nil
+}
+
+// cutoffAt returns the id notes expire at when the clock reads at, or false
+// when no cutoff in the past can be made.
+//
+// **期限は日付の計算で作る (time.Duration を経由しない)。** Duration は int64 の
+// ナノ秒で、約 292 年 (106751 日) を超えるとあふれて負になり、期限が未来を指す。
+// 未来の期限の ID はどのノートよりも後ろに並ぶので、「事実上消さない」つもりの
+// 大きな保持日数で、保護されていないリモートノートが全部消えた。
+// 期限が今より前にならないときは、原因が何であれ何も消さない
+// (upstream の IdService は、未来の時刻を今へ丸める)。
+func (p *CleanRemoteNotesProcessor) cutoffAt(at time.Time, expiryDays int) (string, bool) {
+	expireAt := at.UTC().AddDate(0, 0, -expiryDays)
+	if !expireAt.Before(at) {
+		return "", false
+	}
+	cutoff := p.cutoffID(expireAt)
+	return cutoff, cutoff != ""
 }
 
 // storeCursor saves (or with "" clears) the cursor. 失敗しても次回が先頭から

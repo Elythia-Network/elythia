@@ -1005,8 +1005,7 @@ func (f *failingNoteRepo) ListGlobalTimeline(_ int, _, _ string, _ model.Timelin
 func (f *failingNoteRepo) ListPublicNotes(_ model.PublicNotesFilter, _ int, _, _ string) ([]*model.Note, error) {
 	return nil, errors.New("boom")
 }
-func (f *failingNoteRepo) DeleteExpiredRemoteNotes(_, _ int) (int64, error) { return 0, nil }
-func (f *failingNoteRepo) DeleteExpiredRemoteNotesAfter(_, _ int, _ string) (int64, int, string, error) {
+func (f *failingNoteRepo) DeleteExpiredRemoteNotesAfter(_ string, _ int, _ string) (int64, int, string, error) {
 	return 0, 0, "", nil
 }
 func (f *failingNoteRepo) DeleteByUserBatch(_ string, _ int) (int64, error) { return 0, nil }

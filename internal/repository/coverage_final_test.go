@@ -341,7 +341,7 @@ func TestNoteRepository_DeleteExpiredRemoteNotes(t *testing.T) {
 	defer cleanupNote(t, localNote.ID)
 
 	// expiryDays=1 (1日以前) を設定すると古いnoteは消える
-	n, err := nr.DeleteExpiredRemoteNotes(1, 10)
+	n, err := deleteExpiredRemoteNotes(nr, 1, 10)
 	require.NoError(t, err)
 	assert.GreaterOrEqual(t, n, int64(1))
 
@@ -354,26 +354,6 @@ func TestNoteRepository_DeleteExpiredRemoteNotes(t *testing.T) {
 	// 古いリモートnoteは消えた
 	_, err = nr.FindByID(oldNote.ID)
 	assert.Error(t, err)
-}
-
-// aidxCutoffID: 境界条件のunit test (時刻境界 / 長さ調整)。
-func TestAidxCutoffID(t *testing.T) {
-	// 2000-01-01 直後 (ms=0) → "0000000000000000"
-	zero := aidxCutoffID(time.UnixMilli(aidxTime2000Ms))
-	assert.Equal(t, "0000000000000000", zero)
-
-	// 2000年以前 (ms<0) は 0 に clamp
-	negative := aidxCutoffID(time.UnixMilli(aidxTime2000Ms - 1000))
-	assert.Equal(t, "0000000000000000", negative)
-
-	// 現在時刻は16文字, 先頭は0以外 (大半のケース)
-	now := aidxCutoffID(time.Now())
-	assert.Len(t, now, 16)
-	assert.Equal(t, "00000000", now[8:])
-
-	// 遠い未来 (>2089年): truncate 経路を踏む
-	far := aidxCutoffID(time.UnixMilli(aidxTime2000Ms + 36_000_000_000_000_000))
-	assert.Len(t, far, 16)
 }
 
 // note.DeleteByUserBatch: empty userID / batchSize=0 分岐
@@ -518,12 +498,12 @@ func TestEmojiRepository_ListRemoteWithFilter_Offset(t *testing.T) {
 func TestNoteRepository_DeleteExpiredRemoteNotes_Edges(t *testing.T) {
 	nr := NewNoteRepository(testDB)
 	// batchSize=0 → default 100適用
-	_, err := nr.DeleteExpiredRemoteNotes(365*100, 0) // 100年以上前は何も削除しない
+	_, err := deleteExpiredRemoteNotes(nr, 365*100, 0) // 100年以上前は何も削除しない
 	require.NoError(t, err)
 
 	// cancelled contextでerror path
 	cn := NewNoteRepository(cancelledDB(t))
-	_, err = cn.DeleteExpiredRemoteNotes(1, 10)
+	_, err = deleteExpiredRemoteNotes(cn, 1, 10)
 	assert.Error(t, err)
 }
 

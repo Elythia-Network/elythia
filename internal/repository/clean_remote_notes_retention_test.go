@@ -134,7 +134,7 @@ func TestNoteRepository_DeleteExpiredRemoteNotes_Retention(t *testing.T) {
 				tc.protect(t, note.ID)
 			}
 
-			_, err := nr.DeleteExpiredRemoteNotes(1, 100)
+			_, err := deleteExpiredRemoteNotes(nr, 1, 100)
 			require.NoError(t, err)
 
 			_, ferr := nr.FindByID(note.ID)
@@ -177,7 +177,7 @@ func TestNoteRepository_DeleteExpiredRemoteNotes_CountersBlockDeletion(t *testin
 			defer cleanupNote(t, n.ID)
 			require.NoError(t, testDB.Exec(`UPDATE "note" SET "`+tc.column+`" = 1 WHERE id = ?`, n.ID).Error)
 
-			_, err := nr.DeleteExpiredRemoteNotes(1, 100)
+			_, err := deleteExpiredRemoteNotes(nr, 1, 100)
 			require.NoError(t, err)
 
 			_, ferr := nr.FindByID(n.ID)
@@ -227,7 +227,7 @@ func TestNoteRepository_DeleteExpiredRemoteNotes_KeepsTreeWithProtectedDescendan
 	require.NoError(t, nr.Create(reply))
 	defer cleanupNote(t, reply.ID)
 
-	_, err := nr.DeleteExpiredRemoteNotes(1, 100)
+	_, err := deleteExpiredRemoteNotes(nr, 1, 100)
 	require.NoError(t, err)
 
 	var count int64
@@ -262,7 +262,7 @@ func TestNoteRepository_DeleteExpiredRemoteNotes_RemovesFullyRemoteTree(t *testi
 	require.NoError(t, nr.Create(child))
 	defer cleanupNote(t, child.ID)
 
-	_, err := nr.DeleteExpiredRemoteNotes(1, 100)
+	_, err := deleteExpiredRemoteNotes(nr, 1, 100)
 	require.NoError(t, err)
 
 	var count int64
@@ -313,7 +313,7 @@ func TestNoteRepository_DeleteExpiredRemoteNotes_QuoteReplyChainDoesNotExplode(t
 	// **時間で見る。** 行数は実装の内側なので、外から観測できる「終わるか」で
 	// 判定する。`UNION ALL` 版は同じ長さで 1.27 秒かかった (develop は 4.6ms)。
 	start := time.Now()
-	_, err := nr.DeleteExpiredRemoteNotes(1, 100)
+	_, err := deleteExpiredRemoteNotes(nr, 1, 100)
 	elapsed := time.Since(start)
 	require.NoError(t, err)
 	assert.Less(t, elapsed, 500*time.Millisecond,
@@ -354,7 +354,7 @@ func TestNoteRepository_DeleteExpiredRemoteNotes_KeepsRecentDescendant(t *testin
 	require.NoError(t, nr.Create(fresh))
 	defer cleanupNote(t, fresh.ID)
 
-	_, err = nr.DeleteExpiredRemoteNotes(1, 100)
+	_, err = deleteExpiredRemoteNotes(nr, 1, 100)
 	require.NoError(t, err)
 
 	var count int64
@@ -406,7 +406,7 @@ func TestNoteRepository_DeleteExpiredRemoteNotes_ProtectedRootDoesNotBlockBatch(
 	defer cleanupNote(t, deletable.ID)
 
 	// batchSize=1。保護されたルートが枠を食うと 0 件になり、掃除が止まる。
-	n, err := nr.DeleteExpiredRemoteNotes(1, 1)
+	n, err := deleteExpiredRemoteNotes(nr, 1, 1)
 	require.NoError(t, err)
 	assert.EqualValues(t, 1, n, "削除不可のルートが LIMIT の枠を食っている")
 
@@ -464,7 +464,7 @@ func TestNoteRepository_DeleteExpiredRemoteNotesAfter_Cursor(t *testing.T) {
 
 	// カーソル無しで何度回しても先頭の 100 個しか見ないので届かない。
 	for range 3 {
-		_, err := nr.DeleteExpiredRemoteNotes(1, 100)
+		_, err := deleteExpiredRemoteNotes(nr, 1, 100)
 		require.NoError(t, err)
 	}
 	require.Equal(t, 5, remaining(), "前提: カーソル無しでは後ろの根に届かない")
@@ -472,7 +472,7 @@ func TestNoteRepository_DeleteExpiredRemoteNotesAfter_Cursor(t *testing.T) {
 	// カーソルで進めると末尾まで届く。
 	cursor := ""
 	for range 10 {
-		_, scanned, last, err := nr.DeleteExpiredRemoteNotesAfter(1, 100, cursor)
+		_, scanned, last, err := nr.DeleteExpiredRemoteNotesAfter(remoteNotesCutoffDaysAgo(1), 100, cursor)
 		require.NoError(t, err)
 		if scanned < 100 {
 			break
@@ -486,7 +486,7 @@ func TestNoteRepository_DeleteExpiredRemoteNotesAfter_Cursor(t *testing.T) {
 	assert.EqualValues(t, 150, kept, "消せないツリーは残る")
 
 	// 期限より新しいカーソル (期限を延ばした後など) は先頭からにする。
-	_, scanned, _, err := nr.DeleteExpiredRemoteNotesAfter(1, 100, "zzzzzzzzzz")
+	_, scanned, _, err := nr.DeleteExpiredRemoteNotesAfter(remoteNotesCutoffDaysAgo(1), 100, "zzzzzzzzzz")
 	require.NoError(t, err)
 	assert.Equal(t, 100, scanned, "cutoff 以上のカーソルは無視して先頭から")
 }
@@ -527,7 +527,7 @@ func TestNoteRepository_DeleteExpiredRemoteNotesAfter_Ordered(t *testing.T) {
 	}
 	newNote("00000000_ord_a000", remoteUser, &host, nil)
 
-	_, _, _, err := nr.DeleteExpiredRemoteNotesAfter(1, 100, "")
+	_, _, _, err := nr.DeleteExpiredRemoteNotesAfter(remoteNotesCutoffDaysAgo(1), 100, "")
 	require.NoError(t, err)
 	_, ferr := nr.FindByID("00000000_ord_a000")
 	assert.Error(t, ferr, "最初のページで最も若い id の根を見ている")

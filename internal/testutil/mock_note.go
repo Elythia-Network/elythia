@@ -888,11 +888,7 @@ func (m *MockNoteRepository) ListPublicNotes(filter model.PublicNotesFilter, lim
 	}, untilID, sinceID, limit), nil
 }
 
-func (m *MockNoteRepository) DeleteExpiredRemoteNotes(_, _ int) (int64, error) {
-	return 0, nil
-}
-
-func (m *MockNoteRepository) DeleteExpiredRemoteNotesAfter(_, _ int, _ string) (int64, int, string, error) {
+func (m *MockNoteRepository) DeleteExpiredRemoteNotesAfter(_ string, _ int, _ string) (int64, int, string, error) {
 	return 0, 0, "", nil
 }
 
