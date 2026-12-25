@@ -8,12 +8,16 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	webpushlib "github.com/SherClockHolmes/webpush-go"
 	"github.com/elythia-network/elythia/internal/core/webpush"
@@ -485,4 +489,79 @@ func TestLibraryWebPushSender_UsesInjectedClient(t *testing.T) {
 	require.NoError(t, err)
 	_ = resp.Body.Close()
 	assert.Equal(t, int32(1), client.n.Load())
+}
+
+// hangingSender never gets an answer from the endpoints under dead.example.
+type hangingSender struct{ stubWebPushSender }
+
+func (s *hangingSender) Send(ctx context.Context, sub *webpushlib.Subscription, message []byte, opts *webpushlib.Options) (*http.Response, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if strings.HasPrefix(sub.Endpoint, "https://dead.example/") {
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	return s.stubWebPushSender.Send(ctx, sub, message, opts)
+}
+
+// Endpoints that do not answer hold neither the other subscriptions of the
+// user nor the worker (#4557).
+func TestWebPushProcessor_DeadEndpointsDoNotHoldTheJob(t *testing.T) {
+	for name, tc := range map[string]struct {
+		dead int
+		// alive は、応答する endpoint に届くか。
+		alive bool
+		want  time.Duration
+	}{
+		"fewer than the concurrency": {dead: 7, alive: true, want: 10 * time.Second},
+		"two rounds":                 {dead: 8, alive: true, want: 10 * time.Second},
+		"more than the job allows":   {dead: 200, alive: false, want: 60 * time.Second},
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				sender := &hangingSender{stubWebPushSender{status: http.StatusGone}}
+				var subs []*model.SwSubscription
+				for i := range tc.dead {
+					subs = append(subs, &model.SwSubscription{UserID: "u1", Endpoint: fmt.Sprintf("https://dead.example/%d", i)})
+				}
+				subs = append(subs, &model.SwSubscription{UserID: "u1", Endpoint: "https://push.example/1"})
+				p, repo := newProcessor(t, sender, metaWithVAPID(), map[string][]*model.SwSubscription{"u1": subs})
+
+				start := time.Now()
+				require.NoError(t, p.Handle(context.Background(), taskFromPayload(t, queue.WebPushPayload{
+					UserID: "u1", Type: webpush.TypeNotification, Body: json.RawMessage(`{"type":"mention"}`),
+				})))
+				assert.Equal(t, tc.want, time.Since(start))
+				// 時間切れは購読を消す理由にしない。
+				if tc.alive {
+					assert.Equal(t, []string{"u1:https://push.example/1"}, repo.deleteCalled)
+				} else {
+					assert.Empty(t, repo.deleteCalled)
+				}
+			})
+		})
+	}
+}
+
+// panickingSender panics on the endpoints under broken.example.
+type panickingSender struct{ stubWebPushSender }
+
+func (s *panickingSender) Send(ctx context.Context, sub *webpushlib.Subscription, message []byte, opts *webpushlib.Options) (*http.Response, error) {
+	if strings.HasPrefix(sub.Endpoint, "https://broken.example/") {
+		panic("boom")
+	}
+	return s.stubWebPushSender.Send(ctx, sub, message, opts)
+}
+
+// A panic while sending to one subscription stays with that subscription.
+func TestWebPushProcessor_PanicIsContained(t *testing.T) {
+	sender := &panickingSender{}
+	p, _ := newProcessor(t, sender, metaWithVAPID(), map[string][]*model.SwSubscription{"u1": {
+		{UserID: "u1", Endpoint: "https://broken.example/1"}, {UserID: "u1", Endpoint: "https://push.example/1"},
+	}})
+	require.NoError(t, p.Handle(context.Background(), taskFromPayload(t, queue.WebPushPayload{
+		UserID: "u1", Type: webpush.TypeNotification, Body: json.RawMessage(`{"type":"mention"}`),
+	})))
+	assert.Len(t, sender.calls, 1)
 }

@@ -11,12 +11,26 @@ import (
 	"time"
 
 	webpushlib "github.com/SherClockHolmes/webpush-go"
+	"golang.org/x/sync/errgroup"
+
 	"github.com/elythia-network/elythia/internal/core/webpush"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/queue"
 	"github.com/elythia-network/elythia/internal/queue/driver"
 	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/elythia-network/elythia/internal/safehttp"
+)
+
+const (
+	// webPushConcurrency is how many subscriptions of one job are sent at once.
+	webPushConcurrency = 8
+	// webPushSendTimeout bounds one push. プッシュサービスは受け取るだけで、端末への
+	// 配信を待たずに応答するので、ふだんは 1 秒もかからない。
+	webPushSendTimeout = 10 * time.Second
+	// webPushJobTimeout bounds the sends of one job, however many subscriptions
+	// the user has. 過ぎたら残りの endpoint には送らない。応答しない endpoint だけでも
+	// 48 件までは全部を試せる長さ。
+	webPushJobTimeout = 60 * time.Second
 )
 
 // Sender abstracts the webpush delivery call so the processor can be unit
@@ -148,8 +162,14 @@ func (p *WebPushProcessor) Handle(ctx context.Context, t driver.Task) error {
 		return fmt.Errorf("marshal push envelope: %w: %w", err, driver.ErrSkipRetry)
 	}
 
-	invalidate := false
-	for _, sub := range subs {
+	// 応答しない endpoint が、同じ利用者の他の端末と、push キューの worker を待たせない
+	// よう、並行に送って待つ時間を絞る (#4557)。結果は送り終えてから順に見る。
+	sendCtx, cancel := context.WithTimeout(ctx, webPushJobTimeout)
+	defer cancel()
+	errs := make([]error, len(subs))
+	var sends errgroup.Group
+	sends.SetLimit(webPushConcurrency)
+	for i, sub := range subs {
 		if sub == nil {
 			continue
 		}
@@ -163,7 +183,24 @@ func (p *WebPushProcessor) Handle(ctx context.Context, t driver.Task) error {
 		if !webpush.IsValidEndpoint(sub.Endpoint) {
 			continue
 		}
-		if err := p.deliverOne(ctx, sub, message, vapidPublic, vapidPrivate); err != nil {
+		sends.Go(func() error {
+			// driver の recover は別の goroutine の panic を拾えない。
+			defer func() {
+				if r := recover(); r != nil {
+					errs[i] = fmt.Errorf("panic: %v", r)
+				}
+			}()
+			ctx, cancel := context.WithTimeout(sendCtx, webPushSendTimeout)
+			defer cancel()
+			errs[i] = p.deliverOne(ctx, sub, message, vapidPublic, vapidPrivate)
+			return nil
+		})
+	}
+	_ = sends.Wait()
+
+	invalidate := false
+	for i, sub := range subs {
+		if err := errs[i]; err != nil {
 			if errors.Is(err, errGone) {
 				invalidate = true
 				if derr := p.swRepo.DeleteByUserAndEndpoint(sub.UserID, sub.Endpoint); derr != nil {
