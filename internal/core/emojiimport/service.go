@@ -322,6 +322,11 @@ func (i *Importer) Run(ctx context.Context, userID, fileID string) (*Result, err
 		}
 
 		if err := i.replaceEmoji(ctx, record, imgBody, aliases); err != nil {
+			// 中断は、この 1 件の失敗として数えない。最後の 1 件で起きると、
+			// 取り込めていないのに成功として終わる。
+			if ctxErr := ctx.Err(); ctxErr != nil {
+				return result, ctxErr
+			}
 			slog.Warn("emoji import: replace failed", "name", truncateForLog(record.Emoji.Name), "err", err)
 			result.Skipped++
 			continue

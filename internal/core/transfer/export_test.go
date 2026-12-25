@@ -24,9 +24,11 @@ import (
 type fakeDriveSaver struct {
 	uploads []drive.UploadInput
 	err     error
+	ctxErr  error // the state of the context passed to the last Upload
 }
 
-func (f *fakeDriveSaver) Upload(_ context.Context, in drive.UploadInput) (*model.DriveFile, error) {
+func (f *fakeDriveSaver) Upload(ctx context.Context, in drive.UploadInput) (*model.DriveFile, error) {
+	f.ctxErr = ctx.Err()
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -35,10 +37,12 @@ func (f *fakeDriveSaver) Upload(_ context.Context, in drive.UploadInput) (*model
 }
 
 type fakeNotifier struct {
-	calls []notification.CreateInput
+	calls  []notification.CreateInput
+	ctxErr error // the state of the context passed to the last Create
 }
 
-func (f *fakeNotifier) Create(_ context.Context, in notification.CreateInput) (*notification.Notification, error) {
+func (f *fakeNotifier) Create(ctx context.Context, in notification.CreateInput) (*notification.Notification, error) {
+	f.ctxErr = ctx.Err()
 	f.calls = append(f.calls, in)
 	return &notification.Notification{ID: "n1"}, nil
 }
@@ -297,4 +301,21 @@ func TestExport_DriveUploadError(t *testing.T) {
 	exporter := transfer.NewExporter(deps)
 	_, err := exporter.Export(context.Background(), user.ID, transfer.ExportNotes)
 	assert.Error(t, err)
+}
+
+// An export whose worker is stopping still saves what it collected and tells
+// the user: the job is not retried, and the user may not ask again for a day
+// (#4553).
+func TestExport_SavesAndNotifiesWhenTheWorkerIsStopping(t *testing.T) {
+	saver, notifier, deps, user := newExportDeps(t)
+	exporter := transfer.NewExporter(deps)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	_, err := exporter.Export(ctx, user.ID, transfer.ExportNotes)
+	require.NoError(t, err)
+	require.Len(t, saver.uploads, 1)
+	assert.NoError(t, saver.ctxErr)
+	require.Len(t, notifier.calls, 1)
+	assert.NoError(t, notifier.ctxErr)
 }

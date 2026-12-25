@@ -160,3 +160,29 @@ func TestUpload_ProfileNotReadForDuplicate(t *testing.T) {
 	assert.Equal(t, first.ID, second.ID)
 	assert.Equal(t, 1, profiles.calls)
 }
+
+// cancellingDetector ends the client's request while it is asked, and fails if
+// that reached it.
+type cancellingDetector struct{ cancel context.CancelFunc }
+
+func (d *cancellingDetector) Detect(ctx context.Context, _ []byte, _ string) (float64, error) {
+	d.cancel()
+	if err := ctx.Err(); err != nil {
+		return 0, err
+	}
+	return 0.99, nil
+}
+
+// A client that goes away during the detection does not make the file pass as
+// not sensitive: a failed detection is treated that way (#4553).
+func TestUpload_CancelledDuringDetectionStillJudges(t *testing.T) {
+	svc, _, _ := newSvc(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	svc.SetSensitiveDetection(&cancellingDetector{cancel: cancel}, drive.SensitiveConfig{
+		Detection: "all", Sensitivity: "medium", SetFlagAutomatically: true,
+	})
+	f, err := svc.Upload(ctx, drive.UploadInput{User: &model.User{ID: "u1"}, Body: testPNGBytes(4, 4), Name: "x.png"})
+	require.NoError(t, err)
+	assert.True(t, f.IsSensitive)
+}

@@ -200,25 +200,63 @@ func TestUpload_AVIFHeaderIsReadInsideAMediaSlot(t *testing.T) {
 	assert.True(t, waitOrTimeout(originalWritten), "the upload never went on after the slot was freed")
 }
 
-// A request that goes away while its AVIF waits for a slot stores nothing.
-// Going on without the check would keep an over-budget AVIF with no
-// alternates: nothing after it looks at the context.
-func TestUpload_AVIFCancelledWhileWaitingForASlotStoresNothing(t *testing.T) {
-	avif := fakeAVIF()
-	proc := &slotHolderProcessor{holder: []byte("slot-holder"), held: make(chan struct{}), release: make(chan struct{})}
-	st := newProbeStorage(avif)
-	svc, files := newParallelSvc(t, st, proc)
-	release := holdTheOnlyMediaSlot(t, svc, proc)
-	defer release()
+// watchedContext tells when its Err was first read. Err reports the state
+// before the signal, so a cancel made after the signal cannot change it.
+type watchedContext struct {
+	context.Context
+	once    sync.Once
+	checked chan struct{}
+}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	_, err := svc.Upload(ctx, drive.UploadInput{User: &model.User{ID: "u1"}, Body: avif, Name: "a.avif"})
+func (c *watchedContext) Err() error {
+	err := c.Context.Err()
+	c.once.Do(func() { close(c.checked) })
+	return err
+}
 
-	require.ErrorIs(t, err, context.DeadlineExceeded)
-	assert.NotErrorIs(t, err, drive.ErrImageExceedsDecodeBudget, "a cancelled wait is not a refusal")
-	assert.Empty(t, files, "a row was created for an upload that was never checked")
-	st.mu.Lock()
-	defer st.mu.Unlock()
-	assert.Empty(t, st.puts, "an object was written for an upload that was never checked")
+// A request that goes away while its image waits for a slot still ends with a
+// complete file: the alternates are made once the slot is free (#4553). A file
+// kept without its webpublic would serve the original, metadata included.
+func TestUpload_CancelledWhileWaitingForASlotKeepsTheAlternates(t *testing.T) {
+	for name, body := range map[string][]byte{"a.png": parallelTestPNG(t), "a.avif": fakeAVIF()} {
+		t.Run(name, func(t *testing.T) {
+			proc := &slotHolderProcessor{holder: []byte("slot-holder"), held: make(chan struct{}), release: make(chan struct{})}
+			svc, files := newParallelSvc(t, newProbeStorage(body), proc)
+			release := holdTheOnlyMediaSlot(t, svc, proc)
+			defer release()
+
+			parent, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			ctx := &watchedContext{Context: parent, checked: make(chan struct{})}
+			type result struct {
+				file *model.DriveFile
+				err  error
+			}
+			done := make(chan result, 1)
+			go func() {
+				f, err := svc.Upload(ctx, drive.UploadInput{User: &model.User{ID: "u1"}, Body: body, Name: name})
+				done <- result{f, err}
+			}()
+
+			// Upload が入口の判定を越えてから切る。先に切ると「始めない」側になる。
+			require.True(t, waitOrTimeout(ctx.checked), "Upload never looked at its context")
+			cancel()
+			select {
+			case r := <-done:
+				t.Fatalf("Upload returned while the slot was taken: file=%v err=%v", r.file, r.err)
+			case <-time.After(100 * time.Millisecond):
+			}
+			release()
+
+			select {
+			case r := <-done:
+				require.NoError(t, r.err)
+				assert.NotNil(t, r.file.ThumbnailURL)
+				assert.NotNil(t, r.file.WebpublicURL)
+				assert.Len(t, files, 1)
+			case <-time.After(30 * time.Second):
+				t.Fatal("Upload never finished after the slot was freed")
+			}
+		})
+	}
 }

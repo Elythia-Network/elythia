@@ -465,9 +465,11 @@ func (h *Handler) FilesCreate(c *echo.Context) error {
 		case errors.Is(err, coredrive.ErrImageExceedsDecodeBudget):
 			return c.JSON(http.StatusBadRequest, imageTooLargeToProcessError())
 		}
-		// 要求が中断された (AVIF がメディア処理の枠を待つ間に接続が切れた、など)。
-		// こちらの障害ではないので、エラー級のログにしない。応答は届かない。
-		if c.Request().Context().Err() != nil {
+		// 本文を受け取った時点で、要求がもう中断されていた (Upload は始めずに戻る。
+		// #4553)。こちらの障害ではないので、エラー級のログにしない。応答は届かない。
+		// **ctx の状態では分けない。** 保存の途中で接続が切れ、その後にストレージが
+		// 失敗した場合は、こちらの障害として下のエラー級で残す。
+		if errors.Is(err, coredrive.ErrUploadNotStarted) {
 			slog.WarnContext(c.Request().Context(), "drive: upload abandoned by the client",
 				"userId", userIDForLog(user), "name", in.Name, "size", len(body), "err", err)
 			return apierr.JSONInternalError(c)

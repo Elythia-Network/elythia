@@ -803,6 +803,58 @@ func TestFinishChunkedUpload_UploadRejectionCleansUp(t *testing.T) {
 	assert.False(t, ok, "rejected upload must not leave an object behind")
 }
 
+// A finish whose client goes away while the object is being assembled still
+// makes the file. Giving up there would delete a body that was sent in full
+// (#4553).
+func TestFinishChunkedUpload_CancelledAfterAssemblyKeepsTheFile(t *testing.T) {
+	f := newChunkedFixture(t)
+	sess := f.start(t, 10)
+	_, err := f.svc.AppendChunk(context.Background(), f.user, sess.ID, 0, chunkBytes(10))
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var completeCtxErr error
+	var untilDeadline time.Duration
+	f.storage.OnComplete = func(completeCtx context.Context) {
+		cancel()
+		completeCtxErr = completeCtx.Err()
+		if deadline, ok := completeCtx.Deadline(); ok {
+			untilDeadline = time.Until(deadline)
+		}
+	}
+
+	file, err := f.svc.FinishChunkedUpload(ctx, f.user, sess.ID)
+	require.NoError(t, err)
+	assert.NoError(t, completeCtxErr, "the assembly request was cancelled with the client's request")
+	// 切り離したぶん、応答しないストレージを待ち続けないための期限が要る。GC が
+	// 処理中とみなす 10 分より短いこと。
+	assert.Positive(t, untilDeadline, "the assembly request has no deadline")
+	assert.Less(t, untilDeadline, 10*time.Minute)
+	assert.Equal(t, sess.AccessKey, *file.AccessKey)
+	_, ok := f.storage.Object(sess.AccessKey)
+	assert.True(t, ok, "the assembled object was deleted")
+	assert.Equal(t, 0, f.sessions.Count())
+}
+
+// A finish that is already gone when it starts leaves the session as it was,
+// so the client can finish again.
+func TestFinishChunkedUpload_CancelledBeforeStartKeepsTheSession(t *testing.T) {
+	f := newChunkedFixture(t)
+	sess := f.start(t, 10)
+	_, err := f.svc.AppendChunk(context.Background(), f.user, sess.ID, 0, chunkBytes(10))
+	require.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = f.svc.FinishChunkedUpload(ctx, f.user, sess.ID)
+	require.ErrorIs(t, err, context.Canceled)
+
+	file, err := f.svc.FinishChunkedUpload(context.Background(), f.user, sess.ID)
+	require.NoError(t, err)
+	assert.Equal(t, sess.AccessKey, *file.AccessKey)
+}
+
 // ---------------------------------------------------------------------------
 // Abort
 // ---------------------------------------------------------------------------

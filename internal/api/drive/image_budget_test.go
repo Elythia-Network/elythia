@@ -4,15 +4,21 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"errors"
 	"hash/crc32"
 	"image"
 	"image/png"
+	"io"
 	"log/slog"
 	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	coredrive "github.com/elythia-network/elythia/internal/core/drive"
+	"github.com/elythia-network/elythia/internal/misc/id"
+	"github.com/elythia-network/elythia/internal/testutil"
 )
 
 // An image over the decode budget is answered with Elythia's own error, as a
@@ -38,17 +44,56 @@ func TestFilesCreate_ImageOverTheDecodeBudget(t *testing.T) {
 	assert.Empty(t, fileRepo.Files)
 }
 
-// A request that went away during the upload is not logged as a failure of
-// ours: the default branch logs at error level, which is for storage faults.
-func TestFilesCreate_AbandonedUploadIsNotLoggedAsAnError(t *testing.T) {
-	h, fileRepo := newHandlerWithPolicy(t, map[string]any{"maxFileSizeMb": 100})
+// disconnectingStorage fails every write, after the client went away.
+type disconnectingStorage struct {
+	coredrive.Storage
+	disconnect context.CancelFunc
+}
+
+func (s *disconnectingStorage) Put(string, io.Reader) (string, error) {
+	s.disconnect()
+	return "", errors.New("storage down")
+}
+
+// A storage fault stays an error in the log even if the client gave up waiting
+// first: a slow storage makes both happen together.
+func TestFilesCreate_StorageFaultAfterDisconnectIsLoggedAsAnError(t *testing.T) {
+	logs := captureLogs(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	idGen, err := id.NewGenerator("aidx")
+	require.NoError(t, err)
+	svc := coredrive.NewService(testutil.NewMockDriveFileRepository(), testutil.NewMockDriveFolderRepository(),
+		&disconnectingStorage{Storage: coredrive.NewLocalStorage(t.TempDir(), ""), disconnect: cancel}, idGen, nil, nil, nil, nil)
+	h := NewHandler(svc, idGen, nil, nil, nil)
+
+	c, rec := newMultipartReq(t, "a.txt", "hello", nil)
+	setUser(c, "u1")
+	c.SetRequest(c.Request().WithContext(ctx))
+	require.NoError(t, h.FilesCreate(c))
+
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Contains(t, logs.String(), "level=ERROR")
+	assert.NotContains(t, logs.String(), "abandoned")
+}
+
+// captureLogs sends the default logger to a buffer until the test ends.
+func captureLogs(t *testing.T) *bytes.Buffer {
+	t.Helper()
 	var logs bytes.Buffer
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(prev) })
+	return &logs
+}
 
-	// ftyp だけの AVIF。AVIF はヘッダを読む前にメディア処理の枠を取るので、
-	// 切れた ctx では枠を取れず、Upload が ctx のエラーで戻る。
+// A request that went away during the upload is not logged as a failure of
+// ours: the default branch logs at error level, which is for storage faults.
+func TestFilesCreate_AbandonedUploadIsNotLoggedAsAnError(t *testing.T) {
+	h, fileRepo := newHandlerWithPolicy(t, map[string]any{"maxFileSizeMb": 100})
+	logs := captureLogs(t)
+
+	// 切れた ctx では、Upload は始めずに ctx のエラーで戻る (#4553)。
 	avif := append([]byte{0, 0, 0, 0x1c, 'f', 't', 'y', 'p', 'a', 'v', 'i', 'f', 0, 0, 0, 0, 'a', 'v', 'i', 'f', 'm', 'i', 'f', '1', 'm', 'i', 'a', 'f'}, make([]byte, 64)...)
 	c, rec := newMultipartReq(t, "a.avif", string(avif), nil)
 	setUser(c, "u1")
