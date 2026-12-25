@@ -1571,7 +1571,7 @@ func (h *Handler) BulkShow(c *echo.Context) error {
 //
 // 空のページを返すと、クライアントは一覧の終わりと受け取って遡るのをやめるため。
 func (h *Handler) listPublicNotes(filter model.PublicNotesFilter, blocked []string, limit int, sinceID, untilID string) ([]*model.Note, error) {
-	out := make([]*model.Note, 0, limit)
+	out := []*model.Note{}
 	page := searchPage{sinceID: sinceID, untilID: untilID}
 	for attempt := 0; attempt <= maxSearchRefills; attempt++ {
 		raw, err := h.noteRepo.ListPublicNotes(filter, limit, page.sinceID, page.untilID)
