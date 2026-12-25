@@ -389,6 +389,8 @@ var cacheEntries = map[string]cacheEntry{
 		[]string{"ctx", "filter", "memberships", "mu", "owners", "streamTopic", "topic", "withRepliesByUser"}, nil},
 	"internal/stream/channels.payloadDecodeHook": {kindNotCache, "テストだけが入れる、配信1回あたりのpayloadの解析の回数を数える関数(#3986)。本番はnilのままで、DB・設定・外部から読んだ値を持たない",
 		[]string{}, nil},
+	"internal/stream/channels.recentIDs": {kindPerConnection, "1つの購読のチャンネルで送ったノートの重複の印(ハイブリッドタイムライン)。DBから読んだ値は持たない",
+		[]string{"mu", "next", "ring", "seen"}, nil},
 	"plugin.registryMu": {kindProcessGlobal, "プラグインの登録(initで積む)を守るlock。値の写しではない",
 		[]string{"var:registry"}, nil},
 }
