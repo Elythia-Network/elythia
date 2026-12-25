@@ -5,6 +5,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/elythia-network/elythia/internal/misc/colfit"
 	"github.com/elythia-network/elythia/internal/model"
 	"gorm.io/gorm"
 )
@@ -30,9 +31,10 @@ import (
 type CachedUserRepository struct {
 	UserRepository
 	ttl time.Duration
-	// maxEntries は users / profiles map それぞれの soft cap。size がこれを
-	// 超えたタイミングの insert で expired entry を一括削除する。0 なら
-	// userCacheMaxEntries が使われる。
+	// maxEntries は users / profiles / byURI map それぞれの上限。size がこれに
+	// 届いたタイミングの insert で expired entry を一括削除し、それでも届いて
+	// いれば期限の残っているものからも捨てる。0 なら userCacheMaxEntries が
+	// 使われる。
 	maxEntries int
 
 	mu       sync.RWMutex
@@ -119,9 +121,25 @@ const userCacheTTL = 5 * time.Minute
 // 連合インスタンスでは reachable な remote user 数だけ unique ID lookup が
 // 走り得るので、エントリは monotonically に増え続ける。しきい値超過時に
 // 期限切れエントリの一括 sweep を走らせて O(1) amortized で抑える。
-// しきい値 50000 は per-entry ~256B 想定で ~12MB を上限に取る (Devin
-// review #552: unbounded growth 対策)。
+// それでも上限以上なら、期限の残っているものからも捨てる。キーは列の幅
+// (userCacheIDMaxLen / userCacheURIMaxLen) を超えないので、件数の上限が
+// そのままメモリの上限になる。幅は文字数で数えるので、URI のキーは最大
+// 2048 バイト (4 バイトの文字 512 個)。byURI は、最悪で 50000 件 x 約 2KB の
+// 約 100MB、ASCII だけなら約 30MB。
 const userCacheMaxEntries = 50000
+
+// userCacheIDMaxLen and userCacheURIMaxLen are the widths of user.id and
+// user.uri (varchar(32) / varchar(512)).
+//
+// **列の幅を超える値は、どの行とも一致しない。** DB を引かずに「見つからない」と
+// 答え、キャッシュにも積まない。積むと、呼び出し元が渡した文字列がそのまま
+// map のキーになり、1 件の大きさに上限が無くなる (未認証で届く経路がある)。
+// 引く前に分かっている「一致しえない」なので、storable と同じく DB の障害を
+// 隠さない。
+const (
+	userCacheIDMaxLen  = 32
+	userCacheURIMaxLen = 512
+)
 
 // NewCachedUserRepository wraps inner with the default TTL.
 func NewCachedUserRepository(inner UserRepository) *CachedUserRepository {
@@ -153,7 +171,7 @@ func newCachedUserRepository(inner UserRepository, ttl time.Duration, maxEntries
 	}
 }
 
-// SetMaxEntriesForTest overrides the soft cap. Tests only.
+// SetMaxEntriesForTest overrides the entry limit of each map. Tests only.
 func (c *CachedUserRepository) SetMaxEntriesForTest(n int) {
 	c.mu.Lock()
 	if n <= 0 {
@@ -314,7 +332,7 @@ func (c *CachedUserRepository) Invalidate(userID string) {
 // on miss / expiry. Errors other than not-found are returned unchanged and
 // **never cached** so transient DB errors recover on the next call.
 func (c *CachedUserRepository) FindByID(id string) (*model.User, error) {
-	if !storable(id) {
+	if !storable(id) || !colfit.Fits(id, userCacheIDMaxLen) {
 		return nil, ErrNotFound
 	}
 	if id == "" {
@@ -349,7 +367,7 @@ func (c *CachedUserRepository) FindByID(id string) (*model.User, error) {
 // FindProfileByUserID returns the cached profile for userID with the same
 // negative-cache semantics as FindByID.
 func (c *CachedUserRepository) FindProfileByUserID(userID string) (*model.UserProfile, error) {
-	if !storable(userID) {
+	if !storable(userID) || !colfit.Fits(userID, userCacheIDMaxLen) {
 		return nil, ErrNotFound
 	}
 	if userID == "" {
@@ -426,7 +444,7 @@ func (c *CachedUserRepository) storeProfileMissing(userID string, readStart time
 // 別経路で user row が更新された場合に refresh されるよう同期 store する
 // FindByID 経路と TTL を揃える。
 func (c *CachedUserRepository) FindByURI(uri string) (*model.User, error) {
-	if !storable(uri) {
+	if !storable(uri) || !colfit.Fits(uri, userCacheURIMaxLen) {
 		return nil, ErrNotFound
 	}
 	if uri == "" {
@@ -505,10 +523,15 @@ func (c *CachedUserRepository) storeURIMissing(uri string, readStart time.Time) 
 	c.mu.Unlock()
 }
 
-// evictExpiredUsersLocked は users map のサイズが userCacheMaxEntries を
-// 超えていたら、期限切れエントリを一括削除して memory growth を抑える。
-// 呼び出し側で c.mu.Lock 済みである必要がある。Devin #552: unbounded
-// growth 対策。
+// evictExpiredUsersLocked は users map のサイズが maxEntries に届いていたら、
+// 期限切れエントリを一括削除して memory growth を抑える。呼び出し側で
+// c.mu.Lock 済みである必要がある。
+//
+// **期限切れを消しても上限以上なら、残りからも捨てる。** 期限切れだけを消す形
+// だと、TTL の間に上限を超える数のキーを送り続けるだけで、件数が上限を超えて
+// 増え続け、積むたびに全件を走査して 1 件も消せなくなる。捨てる相手は map の
+// 走査順 (不定) で選ぶ。キャッシュなので、捨てても次に引くときに DB から戻る。
+// 毎回の走査を避けるため、上限より userCacheEvictSlack だけ下まで減らす。
 func (c *CachedUserRepository) evictExpiredUsersLocked() {
 	if len(c.users) < c.maxEntries {
 		return
@@ -518,6 +541,13 @@ func (c *CachedUserRepository) evictExpiredUsersLocked() {
 		if now.After(e.expiresAt) {
 			delete(c.users, k)
 		}
+	}
+	target := c.evictTarget()
+	for k := range c.users {
+		if len(c.users) <= target {
+			break
+		}
+		delete(c.users, k)
 	}
 }
 
@@ -530,6 +560,13 @@ func (c *CachedUserRepository) evictExpiredProfilesLocked() {
 		if now.After(e.expiresAt) {
 			delete(c.profiles, k)
 		}
+	}
+	target := c.evictTarget()
+	for k := range c.profiles {
+		if len(c.profiles) <= target {
+			break
+		}
+		delete(c.profiles, k)
 	}
 }
 
@@ -544,6 +581,27 @@ func (c *CachedUserRepository) evictExpiredURIsLocked() {
 			delete(c.byURI, k)
 		}
 	}
+	target := c.evictTarget()
+	for k := range c.byURI {
+		if len(c.byURI) <= target {
+			break
+		}
+		c.unindexURILocked(k)
+		delete(c.byURI, k)
+	}
+}
+
+// userCacheEvictSlack is the share of maxEntries (1/8) freed when live
+// entries have to be dropped.
+const userCacheEvictSlack = 8
+
+// evictTarget returns the size a full map is brought down to. It is below
+// maxEntries, so a single store that follows the eviction always fits.
+// 一括の取得 (FindManyByIDs / FindProfilesByUserIDs) は、掃除 1 回のあとに
+// 見つかった行をまとめて積むので、その件数の分だけ一時的に上限を超える
+// (積むのは DB にある行だけで、次の格納で戻る)。
+func (c *CachedUserRepository) evictTarget() int {
+	return c.maxEntries - 1 - c.maxEntries/userCacheEvictSlack
 }
 
 // --- mutating methods: delegate then invalidate -----------------------------
