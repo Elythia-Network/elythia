@@ -60,8 +60,12 @@ func (m *MockEmojiRepository) UpdateFields(id string, fields map[string]any) err
 						e.Name = s
 					}
 				case "category":
-					if s, ok := v.(string); ok {
+					// license と同じく、nil pointer は明示の NULL 化。
+					switch s := v.(type) {
+					case string:
 						e.Category = &s
+					case *string:
+						e.Category = s
 					}
 				case "license":
 					// resolver の license diff path (#731) は *string を直接

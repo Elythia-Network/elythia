@@ -19,6 +19,7 @@ import (
 	"github.com/elythia-network/elythia/internal/entitycompat/shapetest"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/queue"
+	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/elythia-network/elythia/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1592,6 +1593,67 @@ func TestEmojiUpdate_NameOnly(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, got.Category)
 	assert.Equal(t, "faces", *got.Category, "name で解決した emoji の category が更新される")
+}
+
+// 本家と同じく、category / license の null は値を消し、鍵が無ければ触らない。
+// 管理画面の編集は、欄を空にすると null を送る。
+func TestEmojiUpdate_NullClearsCategoryAndLicense(t *testing.T) {
+	for _, tc := range []struct {
+		name, body                string
+		wantCategory, wantLicense *string
+	}{
+		{"both null", `{"id":"e1","name":"smile","category":null,"license":null}`, nil, nil},
+		{"category null only", `{"id":"e1","category":null}`, nil, new("CC0")},
+		{"license null only", `{"id":"e1","license":null}`, new("faces"), nil},
+		{"both absent", `{"id":"e1","isSensitive":true}`, new("faces"), new("CC0")},
+		{"values", `{"id":"e1","category":"food","license":"MIT"}`, new("food"), new("MIT")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, emojiRepo := setupEmojiHandler(t, &model.Emoji{ID: "e1", Name: "smile", Category: new("faces"), License: new("CC0")})
+			rec := doPost(h.EmojiUpdate, tc.body, adminUser)
+			require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+			got, err := emojiRepo.FindByID("e1")
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantCategory, got.Category)
+			assert.Equal(t, tc.wantLicense, got.License)
+		})
+	}
+}
+
+// 文字列でも null でもない値は、これまでどおり 400 にして何も書かない。
+func TestEmojiUpdate_NonStringCategoryOrLicense(t *testing.T) {
+	for _, body := range []string{
+		`{"id":"e1","category":1,"license":"MIT"}`,
+		`{"id":"e1","category":"food","license":["MIT"]}`,
+	} {
+		h, emojiRepo := setupEmojiHandler(t, &model.Emoji{ID: "e1", Name: "smile", Category: new("faces"), License: new("CC0")})
+		rec := doPost(h.EmojiUpdate, body, adminUser)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, body)
+		assert.Contains(t, rec.Body.String(), "INVALID_PARAM")
+		got, err := emojiRepo.FindByID("e1")
+		require.NoError(t, err)
+		assert.Equal(t, "faces", *got.Category)
+		assert.Equal(t, "CC0", *got.License)
+	}
+}
+
+// The null really becomes SQL NULL through the repository.
+func TestEmojiUpdate_NullClearsCategoryAndLicense_DB(t *testing.T) {
+	if integrationDB == nil {
+		t.Skip("integrationDB unavailable")
+	}
+	h, _ := setupEmojiHandler(t)
+	repo := repository.NewEmojiRepository(integrationDB)
+	h.SetEmojiRepo(repo)
+	require.NoError(t, repo.Create(&model.Emoji{ID: "emj_nullclr", Name: "nullclr", Category: new("faces"), License: new("CC0")}))
+	t.Cleanup(func() { integrationDB.Exec(`DELETE FROM "emoji" WHERE id = ?`, "emj_nullclr") })
+
+	rec := doPost(h.EmojiUpdate, `{"id":"emj_nullclr","category":null,"license":null}`, adminUser)
+	require.Equal(t, http.StatusNoContent, rec.Code, rec.Body.String())
+	var n int64
+	require.NoError(t, integrationDB.Model(&model.Emoji{}).
+		Where(`id = ? AND "category" IS NULL AND "license" IS NULL`, "emj_nullclr").Count(&n).Error)
+	assert.EqualValues(t, 1, n)
 }
 
 // name のみ指定で該当 local emoji が無ければ NO_SUCH_EMOJI (#1543)。

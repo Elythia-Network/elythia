@@ -413,12 +413,14 @@ func (h *Handler) EmojiUpdate(c *echo.Context) error {
 		// ならnameで引き、文字列でない真の値({"id":123,"name":"hello"}など)は当たる
 		// 絵文字が無いのでNO_SUCH_EMOJIになる。以前はstringで受けていたので、文字列で
 		// ないidをBindのエラーで400にしていた。
-		ID          json.RawMessage `json:"id"`
-		Name        *string         `json:"name"`
-		FileID      *string         `json:"fileId"`
-		Category    *string         `json:"category"`
+		ID     json.RawMessage `json:"id"`
+		Name   *string         `json:"name"`
+		FileID *string         `json:"fileId"`
+		// null と「鍵が無い」を分けるので生の値で受ける。本家と同じく、null は値を
+		// 消し、鍵が無ければ触らない。管理画面は欄を空にすると null を送る。
+		Category    json.RawMessage `json:"category"`
 		Aliases     []string        `json:"aliases"`
-		License     *string         `json:"license"`
+		License     json.RawMessage `json:"license"`
 		IsSensitive *bool           `json:"isSensitive"`
 		LocalOnly   *bool           `json:"localOnly"`
 		RoleIDs     []string        `json:"roleIdsThatCanBeUsedThisEmojiAsReaction"`
@@ -427,6 +429,11 @@ func (h *Handler) EmojiUpdate(c *echo.Context) error {
 	// どちらか必須。id 無し name 指定時は local emoji を name で解決する (#1543)。
 	if err := c.Bind(&req); err != nil {
 		return c.JSON(http.StatusBadRequest, apierr.Error("INVALID_PARAM", "id or name is required.", "3d81ceae-475f-4600-b2a8-2bc116157532"))
+	}
+	category, categoryOK := nullableJSONString(req.Category)
+	license, licenseOK := nullableJSONString(req.License)
+	if !categoryOK || !licenseOK {
+		return c.JSON(http.StatusBadRequest, apierr.Error("INVALID_PARAM", "Invalid parameters.", "3d81ceae-475f-4600-b2a8-2bc116157532"))
 	}
 	reqID, idIsString := rawJSONString(req.ID)
 	idNotString := !idIsString && jsTruthy(req.ID)
@@ -541,10 +548,10 @@ func (h *Handler) EmojiUpdate(c *echo.Context) error {
 	// 参照されない system 所有の複製が残る (#2999 / #3014 と同じ理由)。
 	// upstream の error 順序 (NO_SUCH_FILE → NO_SUCH_EMOJI) は変えないので、
 	// 絵文字の解決より後に置いてある。
-	if !emojiBodyFits(req.Category, emojiCategoryMaxRunes) {
+	if !emojiBodyFits(category, emojiCategoryMaxRunes) {
 		return emojiValueTooLong(c, "category")
 	}
-	if !emojiBodyFits(req.License, emojiLicenseMaxRunes) {
+	if !emojiBodyFits(license, emojiLicenseMaxRunes) {
 		return emojiValueTooLong(c, "license")
 	}
 	// 配列も**複製より前**に確定させる。全部落ちたら弾く (#3018) — 空配列を書くのは
@@ -658,8 +665,9 @@ func (h *Handler) EmojiUpdate(c *echo.Context) error {
 			fields["type"] = *t
 		}
 	}
-	if req.Category != nil {
-		fields["category"] = *req.Category
+	if len(req.Category) > 0 {
+		// nil のポインタは NULL になる (null を送ると値を消す)。
+		fields["category"] = category
 	}
 	if req.Aliases != nil {
 		// `[]string` を直接 GORM に渡すと PostgreSQL の varchar[] 列に対して
@@ -671,8 +679,9 @@ func (h *Handler) EmojiUpdate(c *echo.Context) error {
 		// 「明示送信した」の判定なので、nil に戻すと「省略」に化ける。
 		fields["aliases"] = model.StringArray(aliases)
 	}
-	if req.License != nil {
-		fields["license"] = *req.License
+	if len(req.License) > 0 {
+		// nil のポインタは NULL になる (null を送ると値を消す)。
+		fields["license"] = license
 	}
 	if req.IsSensitive != nil {
 		fields["isSensitive"] = *req.IsSensitive
