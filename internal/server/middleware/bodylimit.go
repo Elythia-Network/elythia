@@ -1,6 +1,7 @@
 package middleware
 
 import (
+	"net/http"
 	"strings"
 
 	"github.com/labstack/echo/v5"
@@ -12,8 +13,8 @@ import (
 //
 //   - /api/*  → 1MiB (upstream ApiServerService の bodyLimit: 1024*1024)
 //   - /inbox, /users/:id/inbox → 64KiB (upstream ActivityPubServerService の bodyLimit: 1024*64)
-//   - /api/drive/files/create → maxFileSize + multipart framing の余白
-//   - /api/drive/files/create-chunked/append → 33MiB
+//   - /api/drive/files/create の multipart の POST → maxFileSize + multipart framing の余白
+//   - /api/drive/files/create-chunked/append の multipart の POST → 33MiB
 //   - /api/plugin/<name>/_peer → pluginPeerLimits が持つプラグインごとの値
 //   - その他 → 1MiB (upstream の fastify 既定と同値)
 //
@@ -41,6 +42,13 @@ import (
 // ので、ここで縛らないと、巨大な multipart を並列に送り付けるだけでディスクと
 // file descriptor を食い潰せる。認証の前に読むのは、ファイルより前の欄だけ
 // (RequireMultipartFile)。
+//
+// **大きい上限は、パスだけでは選ばない。multipart/form-data の POST に限る。**
+// 認証の前に本文を読む側 (RequireMultipartFile、auth.Authenticate の token の
+// 抽出、/api の JSONBodyParse) が「ファイルより前の欄だけ」で止まるのは multipart の
+// ときだけで、JSON を名乗る本文は全量をメモリへ読む。upload のパスでも、multipart 以外と POST 以外は
+// /api の 1MiB に落とす。upstream も大きい上限を本文の種類に結び付けている
+// (@fastify/multipart の limits)。JSON の本文は fastify の bodyLimit で止まる。
 //
 // upstream も同じ形で守っている。requireFile endpoint に raw body の bodyLimit は
 // 無いが、@fastify/multipart を `limits: { fileSize: config.maxFileSize, files: 1 }`
@@ -101,14 +109,13 @@ func BodyLimitByPath(maxFileSize int64, pluginPeerLimits map[string]int64) echo.
 				return h(c)
 			}
 			switch {
-			case p == driveUploadPath:
-				// 唯一の multipart upload endpoint。auth より前に上限を掛ける
+			case p == driveUploadPath && isMultipartUpload(c.Request()):
+				// upstream の唯一の requireFile endpoint。auth より前に上限を掛ける
 				// (関数 doc 参照)。
 				return uploadNext(c)
-			case p == chunkAppendPath:
+			case p == chunkAppendPath && isMultipartUpload(c.Request()):
 				// create と同じく RequireAuth + RequireNotMoved +
-				// write:drive で保護された route。未認証で到達できる経路は
-				// 増えていない。
+				// write:drive で保護された route。
 				return chunkNext(c)
 			case p == "/api" || strings.HasPrefix(p, "/api/"):
 				return apiNext(c)
@@ -118,6 +125,13 @@ func BodyLimitByPath(maxFileSize int64, pluginPeerLimits map[string]int64) echo.
 			return defaultNext(c)
 		}
 	}
+}
+
+// isMultipartUpload reports whether req is the only kind of request the
+// upload routes read a large body from: a POST whose content type is
+// multipart/form-data.
+func isMultipartUpload(req *http.Request) bool {
+	return req.Method == http.MethodPost && isMultipartFormData(req.Header.Get(echo.HeaderContentType))
 }
 
 // multipartFramingMargin is the slack added on top of maxFileSize so a file of

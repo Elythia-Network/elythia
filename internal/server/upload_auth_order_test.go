@@ -70,6 +70,31 @@ func TestRouter_UploadAuthenticatesBeforeReadingTheFile(t *testing.T) {
 	}
 }
 
+// A body sent to an upload route as JSON without a token is cut off at the
+// 1MiB of /api by the real middleware chain: nothing ahead of the
+// authentication reads more of it.
+func TestRouter_UploadRouteReadsNoMoreThanAPILimitOfJSON(t *testing.T) {
+	srv := newServerWithTrustProxy(t, nil)
+	const size = 8 << 20
+	for _, path := range []string{"/api/drive/files/create", "/api/drive/files/create-chunked/append"} {
+		for _, chunked := range []bool{false, true} {
+			body := &uploadCountingBody{r: strings.NewReader(strings.Repeat("a", size))}
+			req := httptest.NewRequest(http.MethodPost, path, body)
+			req.ContentLength = size
+			if chunked {
+				req.ContentLength = -1
+			}
+			req.Header.Set(echo.HeaderContentType, "application/json")
+			rec := httptest.NewRecorder()
+			srv.echo.ServeHTTP(rec, req)
+
+			assert.Equal(t, http.StatusRequestEntityTooLarge, rec.Code, "%s chunked=%v: %s", path, chunked, rec.Body.String())
+			// 上限を超えたかを見るための 1 バイトだけ、上限より多く読む。
+			assert.LessOrEqual(t, body.n, (1<<20)+1, "%s chunked=%v", path, chunked)
+		}
+	}
+}
+
 // Once authenticated, the rest of the upload is checked on the route: more
 // fields after the file than upstream's limit is upstream's bare 413.
 func TestRouter_UploadChecksTheRestAfterAuthentication(t *testing.T) {
