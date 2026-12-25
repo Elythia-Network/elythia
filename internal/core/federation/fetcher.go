@@ -1,9 +1,12 @@
 package federation
 
 import (
+	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/elythia-network/elythia/internal/activitypub"
 )
@@ -35,11 +38,23 @@ type SignerProvider interface {
 type APFetcher struct {
 	client *activitypub.Client
 	signer SignerProvider
+	// budget は FetchObjectWithFinalURL の 1 回に許す合計時間。
+	budget time.Duration
 }
+
+// apFetchBudget bounds one FetchObjectWithFinalURL, the unsigned retry
+// included.
+//
+// 取得は inbox の worker の上で走るので、応答を返さない相手を待つ時間がそのまま
+// worker を塞ぐ時間になる。本家は 1 回の取得を 5 秒で打ち切る
+// (HttpRequestService.send)。こちらは 15 秒にする。アドレスが複数ある相手は、
+// つながらない 1 つを 10 秒待ってから次へ移る (safehttp の connectAttemptTimeout) ので、
+// それより短くすると今は届いている相手を失う。
+const apFetchBudget = 15 * time.Second
 
 // NewAPFetcher constructs an APFetcher.
 func NewAPFetcher(client *activitypub.Client) *APFetcher {
-	return &APFetcher{client: client}
+	return &APFetcher{client: client, budget: apFetchBudget}
 }
 
 // SetSigner attaches a SignerProvider used for default signed AP fetches.
@@ -58,7 +73,11 @@ func (f *APFetcher) SignerProvider() SignerProvider {
 // FetchObjectWithFinalURL is FetchObject but also returns the final response URL
 // (after redirects) so the resolver can bind a fetched object's id host to the
 // host that served it (object-spoofing 防止、#1820)。
+//
+// It takes at most apFetchBudget in total.
 func (f *APFetcher) FetchObjectWithFinalURL(uri string) ([]byte, string, error) {
+	deadline := time.Now().Add(f.budget)
+	var signedErr error
 	if f.signer != nil {
 		key, err := f.signer.Signer()
 		switch {
@@ -70,7 +89,7 @@ func (f *APFetcher) FetchObjectWithFinalURL(uri string) ([]byte, string, error) 
 			slog.Debug("ap fetcher: signer unavailable, falling back to unsigned",
 				"uri", uri, "err", err)
 		case key != nil:
-			body, finalURL, ferr := f.client.FetchJSONWithURL(uri, key)
+			body, finalURL, ferr := f.client.WithTimeout(f.budget).FetchJSONWithURL(uri, key)
 			if ferr == nil {
 				return body, finalURL, nil
 			}
@@ -80,11 +99,19 @@ func (f *APFetcher) FetchObjectWithFinalURL(uri string) ([]byte, string, error) 
 			if !shouldFallbackToUnsigned(ferr) {
 				return nil, "", ferr
 			}
+			signedErr = ferr
 			slog.Debug("ap fetcher: signed fetch unauthorized, falling back to unsigned",
 				"uri", uri, "err", ferr)
 		}
 	}
-	return f.client.FetchUnsignedWithURL(uri)
+	rest := time.Until(deadline)
+	if rest <= 0 {
+		if signedErr != nil {
+			return nil, "", signedErr
+		}
+		return nil, "", fmt.Errorf("federation: no time left to fetch %s: %w", uri, context.DeadlineExceeded)
+	}
+	return f.client.WithTimeout(rest).FetchUnsignedWithURL(uri)
 }
 
 // FetchObject performs a default-signed GET against uri, falling back to

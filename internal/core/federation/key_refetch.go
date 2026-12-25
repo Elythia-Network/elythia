@@ -25,6 +25,8 @@ type keyRefetchGuard struct {
 type keyRefetch struct {
 	at time.Time
 	ok bool // the actor document was fetched and its keys stored
+	// fetching は取得の途中の印。
+	fetching bool
 }
 
 // RefetchPublicKey fetches the actor document at actorURI again and stores its
@@ -40,11 +42,25 @@ type keyRefetch struct {
 // まとめる。間隔の中では取得しないが、直前の取り直しが成功していれば true を返す。
 // 同じ相手の活動が同時に届いたとき、取り直しの前に古い鍵で失敗した側も、新しい鍵で
 // 確かめ直せるようにするため (確かめ直すのは DB とメモリの鍵だけで、外へは出ない)。
-func (r *Resolver) RefetchPublicKey(actorID, actorURI string) bool {
+//
+// 取得と、実行中の取得への相乗りは、ResolveSigner と同じ枠の中で行う。枠が空かなければ
+// ErrSignerFetchBusy を返す (鍵が変わったかは分からないので、署名の失敗と決めない)。
+func (r *Resolver) RefetchPublicKey(actorID, actorURI string) (bool, error) {
 	if actorID == "" || actorURI == "" {
-		return false
+		return false, nil
 	}
 	g := &r.keyRefetch
+	g.mu.Lock()
+	prev, seen := g.last[actorID]
+	g.mu.Unlock()
+	if seen && !prev.fetching && r.clock().Sub(prev.at) < keyRefetchInterval {
+		return prev.ok, nil
+	}
+	release, free := r.signerFetches.acquire(signerFetchDomain(actorURI))
+	if !free {
+		return false, ErrSignerFetchBusy
+	}
+	defer release()
 	v, _, _ := g.group.Do(actorID, func() (any, error) {
 		now := r.clock()
 		g.mu.Lock()
@@ -58,7 +74,7 @@ func (r *Resolver) RefetchPublicKey(actorID, actorURI string) bool {
 		g.pruneLocked(now)
 		// 取得の前に記録する。取得の途中に来た呼び出しは group で待つが、取得の後に
 		// 来た呼び出しがもう一度取りに行かないように。
-		g.last[actorID] = keyRefetch{at: now}
+		g.last[actorID] = keyRefetch{at: now, fetching: true}
 		g.mu.Unlock()
 
 		ok := r.refreshPublicKey(actorID, actorURI)
@@ -75,7 +91,7 @@ func (r *Resolver) RefetchPublicKey(actorID, actorURI string) bool {
 		return ok, nil
 	})
 	ok, _ := v.(bool)
-	return ok
+	return ok, nil
 }
 
 // remember records that the keys of actorID were fetched at at, so that a

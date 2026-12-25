@@ -103,11 +103,15 @@ func (p *InboxProcessor) SetRelayActorChecker(c RelayActorChecker) {
 // RefetchPublicKey fetches the actor document again after its signature
 // failed to verify with the stored key, and reports whether verifying again
 // is worth it (#4437). 取得は actor ごとに間引かれる。
+//
+// ResolveSigner resolves the actor that a signature names, before the
+// signature is checked. ResolveSigner と RefetchPublicKey は、相手のドメインの取得が
+// 混んでいて確かめられなかったとき federation.ErrLookupUnavailable を返す。
 type SignatureVerifier interface {
-	ResolveActor(actorURI string) (*model.User, error)
+	ResolveSigner(actorURI string) (*model.User, error)
 	PublicKeyForActor(actorID string) (string, error)
 	PublicKeyForKeyID(actorID, keyID string) (string, error)
-	RefetchPublicKey(actorID, actorURI string) bool
+	RefetchPublicKey(actorID, actorURI string) (bool, error)
 }
 
 // HostBlockChecker reports whether a host is on the blocked list and whether
@@ -430,7 +434,7 @@ func (p *InboxProcessor) Handle(ctx context.Context, t driver.Task) error {
 			// retry しても結果は変わらないので既定は ack だが、検証は DB も読むので
 			// **DB 障害のあいだに届いた activity まで同じ ack に落ちる**。相手の
 			// 再送は当てにできない (inbox は enqueue した時点で 202 を返す)。
-			slog.Error("inbox: cannot verify signature (verification unavailable)",
+			slog.Log(context.Background(), lookupUnavailableLevel(err), "inbox: cannot verify signature (verification unavailable)",
 				"host", host, "err", err)
 			p.recordInboxTelemetry(host, deliveryhealth.ClassProcessingError, started, err.Error())
 			return err
@@ -484,7 +488,7 @@ func (p *InboxProcessor) Handle(ctx context.Context, t driver.Task) error {
 				// DB から引くので、**署名検証と同じだけ DB を読む**。理由を
 				// 見ずに drop すると、DB 障害のあいだリレー経由の配送が
 				// まるごと消える。
-				slog.Error("inbox: cannot authorize actor (lookup unavailable)",
+				slog.Log(context.Background(), lookupUnavailableLevel(err), "inbox: cannot authorize actor (lookup unavailable)",
 					"host", host, "signer", signerURIOf(actor), "err", err)
 				p.recordInboxTelemetry(host, deliveryhealth.ClassProcessingError, started, err.Error())
 				return err
@@ -703,7 +707,7 @@ func (p *InboxProcessor) verifyPayload(payload queue.InboxPayload) (actor *model
 		return nil, 0, false, withReason(federrlog.ReasonSignatureMalformed, err)
 	}
 	actorURI := activitypub.ResolveKeyURL(parsed.KeyID)
-	actor, err = p.verifier.ResolveActor(actorURI)
+	actor, err = p.verifier.ResolveSigner(actorURI)
 	if err != nil {
 		// 連合しないホスト (ブロック・許可リストの外) と自ホストの keyId は、取りに行って
 		// いない。失敗ではなくこちらの決めたことなので、理由を付けない (記録しない)。
@@ -733,13 +737,31 @@ func (p *InboxProcessor) verifyPayload(payload queue.InboxPayload) (actor *model
 		actorURL = *actor.URI
 	}
 	kt, err = p.verifyWithStoredKey(req, actor, parsed.KeyID)
-	if err != nil && !errors.Is(err, federation.ErrLookupUnavailable) && p.verifier.RefetchPublicKey(actor.ID, actorURL) {
-		kt, err = p.verifyWithStoredKey(req, actor, parsed.KeyID)
+	if err != nil && !errors.Is(err, federation.ErrLookupUnavailable) {
+		again, rerr := p.verifier.RefetchPublicKey(actor.ID, actorURL)
+		if rerr != nil {
+			return actor, 0, false, rerr
+		}
+		if again {
+			kt, err = p.verifyWithStoredKey(req, actor, parsed.KeyID)
+		}
 	}
 	if err != nil {
 		return actor, 0, false, err
 	}
 	return actor, kt, activitypub.IsSignedSHA256Digest(parsed, payload.Headers["Digest"]), nil
+}
+
+// lookupUnavailableLevel is the level at which an ErrLookupUnavailable is
+// logged.
+//
+// 相手のドメインの取得が混んでいるだけなら、こちらの障害ではなく、再試行で済む。
+// 件数も相手しだいなので、DB の障害と同じ ERROR にしない。
+func lookupUnavailableLevel(err error) slog.Level {
+	if errors.Is(err, federation.ErrSignerFetchBusy) {
+		return slog.LevelInfo
+	}
+	return slog.LevelError
 }
 
 // verifyWithStoredKey verifies req with the stored key of actor named by keyID.
@@ -1124,7 +1146,7 @@ func (p *InboxProcessor) resolveLDCreator(uri string, signer *model.User) (*mode
 			return rv.ResolveActorViaRelay(uri)
 		}
 	}
-	return p.verifier.ResolveActor(uri)
+	return p.verifier.ResolveSigner(uri)
 }
 
 // recordRelayReceipt counts the delivery as a receipt of the subscribed relay

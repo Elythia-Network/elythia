@@ -5794,6 +5794,10 @@ func (s *stubPublickeyRepo) FindByUserID(userID string) (*model.UserPublickey, e
 	return nil, gorm.ErrRecordNotFound
 }
 
+func (s *stubPublickeyRepo) FindByKeyID(string) (*model.UserPublickey, error) {
+	return nil, gorm.ErrRecordNotFound
+}
+
 func (s *stubPublickeyRepo) Upsert(pk *model.UserPublickey) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()

@@ -24,6 +24,10 @@ func (s *countingPublickeyStore) Upsert(pk *model.UserPublickey) error {
 	return nil
 }
 
+func (s *countingPublickeyStore) FindByKeyID(string) (*model.UserPublickey, error) {
+	return nil, repository.ErrNotFound
+}
+
 func (s *countingPublickeyStore) FindByUserID(userID string) (*model.UserPublickey, error) {
 	s.reads.Add(1)
 	pem, ok := s.keys[userID]

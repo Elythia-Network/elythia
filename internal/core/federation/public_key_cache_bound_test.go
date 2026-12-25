@@ -31,6 +31,10 @@ func (s memPublickeyStore) FindByUserID(userID string) (*model.UserPublickey, er
 	return &model.UserPublickey{UserID: userID, KeyPEM: pem}, nil
 }
 
+func (s memPublickeyStore) FindByKeyID(string) (*model.UserPublickey, error) {
+	return nil, repository.ErrNotFound
+}
+
 // TestPublicKeyCache_CountIsBounded pins that neither way into the in-memory
 // key cache grows it past publicKeyCacheMax, and that a dropped key is still
 // served from the database.
