@@ -43,6 +43,27 @@ func TestChannelRepository_CreateAndFindByID(t *testing.T) {
 	assert.Equal(t, user.ID, *got.UserID)
 }
 
+// The value the creator chose is stored as is, both ways. 列の既定値は true なので、
+// false は GORM が INSERT から外すと true に化ける。
+func TestChannelRepository_Create_AllowRenoteToExternal(t *testing.T) {
+	repo := NewChannelRepository(testDB)
+	user := insertTestUser(t, "u_chr_arte", "channelarte")
+	defer cleanupUser(t, user.ID)
+	uid := user.ID
+
+	for id, allow := range map[string]bool{"ch_arte_no": false, "ch_arte_yes": true} {
+		c := newTestChannel(id, id, &uid)
+		c.AllowRenoteToExternal = allow
+		require.NoError(t, repo.Create(c))
+		defer cleanupChannel(t, id)
+		assert.Equal(t, allow, c.AllowRenoteToExternal, "作成の応答に使う構造体")
+
+		got, err := repo.FindByID(id)
+		require.NoError(t, err)
+		assert.Equal(t, allow, got.AllowRenoteToExternal, "保存された値")
+	}
+}
+
 func TestChannelRepository_FindByID_NotFound(t *testing.T) {
 	repo := NewChannelRepository(testDB)
 	_, err := repo.FindByID("missing")
