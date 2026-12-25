@@ -220,7 +220,7 @@ func (h *Handler) DraftsCreate(c *echo.Context) error {
 	// 500 を返し、frontend に再試行を促す (draft 残しは upstream と同じく
 	// 削除しない方が観測可能で安全)。
 	if req.IsActuallyScheduled && h.scheduledNoteEnqueuer != nil {
-		delay := scheduledAt.Sub(now)
+		delay := max(time.Until(*scheduledAt), 0)
 		if err := h.scheduledNoteEnqueuer.EnqueuePostScheduledNote(
 			queue.PostScheduledNotePayload{NoteDraftID: draft.ID},
 			driver.WithProcessIn(delay),
@@ -341,6 +341,7 @@ func (h *Handler) DraftsUpdate(c *echo.Context) error {
 	// scheduledAt / isActuallyScheduled が含まれている場合のみ削除 + 再
 	// enqueue する。それ以外は既存 draft 状態を維持。
 	scheduleChanged := false
+	wasScheduled := draft.IsActuallyScheduled
 	now := time.Now()
 	if req.Poll != nil {
 		if pollAlreadyExpired(req.Poll, now) {
@@ -382,22 +383,37 @@ func (h *Handler) DraftsUpdate(c *echo.Context) error {
 			return c.JSON(http.StatusBadRequest, apierr.Error("SCHEDULED_AT_MUST_BE_IN_FUTURE", "scheduledAt must be in the future.", "ed1a6673-d0d1-4364-aaae-9bf3f139cbc5"))
 		}
 	}
-	_ = h.draftRepo.Update(draft)
+	// ClearScheduledNote に渡す。行を書き換える前に読む (後に読むと、その間に予約し
+	// 直した別の要求の job を消しうる)。
+	clearBefore := time.Now()
+	// 保存できていないのに先へ進むと、行は元のままで job だけが変わり、予約が公開
+	// されないか、取り消したはずの予約が公開される。
+	if err := h.draftRepo.Update(draft); repository.IsNotFound(err) {
+		// 読んでから書くまでに、削除されたか公開された。
+		return c.JSON(http.StatusBadRequest, apierr.NoSuchNoteDraft())
+	} else if err != nil {
+		return apierr.JSONInternalError(c)
+	}
 	// schedule 変更時は旧 delayed task を clear して、新 scheduledAt が
 	// 立っていれば新 task を enqueue する。clear は best-effort で fail
 	// しても draft 更新自体は成功で返す (= log のみ、frontend は draft
 	// 更新の永続化を確認できる)。
 	if scheduleChanged && h.scheduledNoteEnqueuer != nil {
-		// **捨てずに log へ残す。** 500 にはしない (draft の更新は成功して
-		// いるので、そこを失敗にすると「保存できたのに失敗と表示される」)。
-		// ただし黙って捨てると、古い job が残って**取り消したはずの時刻で
-		// 公開される**事故の手掛かりが 1 つも残らない。
-		if err := h.scheduledNoteEnqueuer.ClearScheduledNote(draft.ID); err != nil {
-			slog.Warn("notes/drafts/update: 旧 delayed task を消せなかった",
-				"draftId", draft.ID, "err", err)
+		// **予約していた下書きのときだけ探す。** 探すには配送のキューの滞留を本文ごと
+		// 全件読むので、消す job が無いと分かっている更新では読まない。前に消し損ねた
+		// job が残っていても、発火した側が下書きの行を見て、予約が無ければ何もせず、
+		// 時刻がまだなら待つ (PostScheduledNoteProcessor)。
+		if wasScheduled {
+			// **捨てずに log へ残す。** 500 にはしない (draft の更新は成功して
+			// いるので、そこを失敗にすると「保存できたのに失敗と表示される」)。
+			if err := h.scheduledNoteEnqueuer.ClearScheduledNote(c.Request().Context(), draft.ID, clearBefore); err != nil {
+				slog.Warn("notes/drafts/update: 旧 delayed task を消せなかった",
+					"draftId", draft.ID, "err", err)
+			}
 		}
 		if draft.IsActuallyScheduled && draft.ScheduledAt != nil {
-			delay := draft.ScheduledAt.Sub(now)
+			// 上の走査に時間がかかるので、now ではなく積む直前の時刻から数える。
+			delay := max(time.Until(*draft.ScheduledAt), 0)
 			if err := h.scheduledNoteEnqueuer.EnqueuePostScheduledNote(
 				queue.PostScheduledNotePayload{NoteDraftID: draft.ID},
 				driver.WithProcessIn(delay),
@@ -662,22 +678,24 @@ func (h *Handler) DraftsDelete(c *echo.Context) error {
 	// で「該当 draft が無い」フィードバックを出せないので、本家挙動に合わせて
 	// エラーを返すよう修正 (#688 review follow-up)。upstream の noSuchNoteDraft は
 	// httpStatusCode を持たないので、kind client の既定どおり400で返す (#4122)。
-	// Delete は RowsAffected を返すので、Find → Delete の 2 query 化を避け
+	// 消した行があったかを同じ文で受け取るので、Find → Delete の 2 query 化を避け
 	// つつ TOCTOU race も発生しない (DB 1 文で atomic に「あれば削除」)。
-	rowsAffected, err := h.draftRepo.Delete(req.DraftID, user.ID)
+	clearBefore := time.Now()
+	deleted, wasScheduled, err := h.draftRepo.DeleteReportingScheduled(req.DraftID, user.ID)
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, apierr.InternalError())
 	}
-	if rowsAffected == 0 {
+	if !deleted {
 		return c.JSON(http.StatusBadRequest, apierr.NoSuchNoteDraft())
 	}
 	// delete に成功したら旧 delayed task も best-effort で clear する
 	// (#1045 Phase 2-C)。upstream は `clearSchedule(draftId)` を fire
 	// and forget で呼ぶ。clear 失敗は 204 を阻害しない (= 残った task が
-	// fire しても processor 側で draft 不在 silent skip で済む)。
-	if h.scheduledNoteEnqueuer != nil {
+	// fire しても processor 側で draft 不在 silent skip で済む)。予約して
+	// いなかった下書きに消す job は無いので、キューを読まない (drafts/update と同じ)。
+	if wasScheduled && h.scheduledNoteEnqueuer != nil {
 		// 上と同じ。消せなくても 204 は返すが、手掛かりは残す。
-		if err := h.scheduledNoteEnqueuer.ClearScheduledNote(req.DraftID); err != nil {
+		if err := h.scheduledNoteEnqueuer.ClearScheduledNote(c.Request().Context(), req.DraftID, clearBefore); err != nil {
 			slog.Warn("notes/drafts/delete: 旧 delayed task を消せなかった",
 				"draftId", req.DraftID, "err", err)
 		}

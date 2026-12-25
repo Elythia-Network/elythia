@@ -236,6 +236,25 @@ func TestPostScheduledNote_Unscheduled(t *testing.T) {
 	assert.Contains(t, draftRepo.drafts, "d1", "unscheduled draft は残す")
 }
 
+// TestPostScheduledNote_FiredEarlyIsDelayed pins that a job that fires before
+// the draft's scheduledAt waits for it instead of publishing or giving up.
+func TestPostScheduledNote_FiredEarlyIsDelayed(t *testing.T) {
+	early, almost := time.Now().Add(time.Hour), time.Now().Add(scheduledNoteEarlySlack/2)
+	p, draftRepo, pub := newProcessor(map[string]*model.NoteDraft{
+		"early":  {ID: "early", UserID: "u1", IsActuallyScheduled: true, ScheduledAt: &early},
+		"almost": {ID: "almost", UserID: "u1", IsActuallyScheduled: true, ScheduledAt: &almost},
+	}, map[string]*model.User{"u1": {ID: "u1"}})
+
+	var delay *driver.DelayError
+	require.ErrorAs(t, p.Handle(context.Background(), taskFor("early")), &delay)
+	assert.InDelta(t, time.Hour, delay.Delay, float64(time.Minute))
+	assert.Empty(t, pub.calls)
+	assert.Contains(t, draftRepo.drafts, "early")
+
+	require.NoError(t, p.Handle(context.Background(), taskFor("almost")))
+	assert.Len(t, pub.calls, 1)
+}
+
 // #2106 L61: publish 失敗時も upstream 同様 error を返さず job を完了扱いにする
 // (retry しない)。draft は残る。
 func TestPostScheduledNote_PublishErrorNoRetry(t *testing.T) {

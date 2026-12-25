@@ -1,14 +1,17 @@
 package notes
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/elythia-network/elythia/internal/queue"
@@ -110,6 +113,14 @@ func (m *mockDraftRepo) Delete(id, _ string) (int64, error) {
 	}
 	delete(m.drafts, id)
 	return 1, nil
+}
+func (m *mockDraftRepo) DeleteReportingScheduled(id, userID string) (bool, bool, error) {
+	d, ok := m.drafts[id]
+	if !ok || d.UserID != userID {
+		return false, false, nil
+	}
+	delete(m.drafts, id)
+	return true, d.IsActuallyScheduled, nil
 }
 func (m *mockDraftRepo) CountByUser(userID string) (int64, error) {
 	var count int64
@@ -926,7 +937,7 @@ func (s *scheduledEnqueueStub) EnqueuePostScheduledNote(p queue.PostScheduledNot
 	return nil
 }
 
-func (s *scheduledEnqueueStub) ClearScheduledNote(draftID string) error {
+func (s *scheduledEnqueueStub) ClearScheduledNote(_ context.Context, draftID string, _ time.Time) error {
 	s.cleared = append(s.cleared, draftID)
 	return nil
 }
@@ -1082,10 +1093,123 @@ func TestDraftsDelete_ClearsScheduledNote(t *testing.T) {
 	h, repo := newDraftHandlerWithRepo()
 	enq := &scheduledEnqueueStub{}
 	h.SetScheduledNoteEnqueuer(enq)
-	repo.drafts["d1"] = &model.NoteDraft{ID: "d1", UserID: "u1"}
+	repo.drafts["d1"] = &model.NoteDraft{ID: "d1", UserID: "u1", IsActuallyScheduled: true}
 	rec := postDraft(h.DraftsDelete, `{"draftId":"d1"}`, &model.User{ID: "u1"})
 	require.Equal(t, http.StatusNoContent, rec.Code)
 	assert.Equal(t, []string{"d1"}, enq.cleared)
+}
+
+// TestDrafts_NotScheduledDoesNotScanQueue pins that a draft that was not
+// scheduled is updated, scheduled and deleted without searching the queue.
+func TestDrafts_NotScheduledDoesNotScanQueue(t *testing.T) {
+	h, repo := newDraftHandlerWithRepo()
+	enq := &scheduledEnqueueStub{}
+	h.SetScheduledNoteEnqueuer(enq)
+	user := &model.User{ID: "u1"}
+	repo.drafts["d1"] = &model.NoteDraft{ID: "d1", UserID: "u1"}
+	repo.drafts["d2"] = &model.NoteDraft{ID: "d2", UserID: "u1"}
+	for _, body := range []string{
+		fmt.Sprintf(`{"draftId":"d1","scheduledAt":%d}`, futureMs(time.Hour)),
+		`{"draftId":"d1","isActuallyScheduled":false}`,
+		fmt.Sprintf(`{"draftId":"d1","scheduledAt":%d,"isActuallyScheduled":true}`, futureMs(time.Hour)),
+	} {
+		require.Equal(t, http.StatusOK, postDraft(h.DraftsUpdate, body, user).Code)
+	}
+	require.Equal(t, http.StatusNoContent, postDraft(h.DraftsDelete, `{"draftId":"d2"}`, user).Code)
+	assert.Empty(t, enq.cleared)
+	assert.Len(t, enq.calls, 1, "the draft is still scheduled")
+}
+
+// draftRowRepo returns a copy of the row on every read, like the database, and
+// runs afterUpdate once after a write.
+type draftRowRepo struct {
+	*mockDraftRepo
+	afterUpdate func()
+}
+
+func (r *draftRowRepo) FindByIDAndUser(id, userID string) (*model.NoteDraft, error) {
+	d, err := r.mockDraftRepo.FindByIDAndUser(id, userID)
+	if err != nil {
+		return nil, err
+	}
+	row := *d
+	return &row, nil
+}
+
+func (r *draftRowRepo) Update(d *model.NoteDraft) error {
+	row := *d
+	r.drafts[d.ID] = &row
+	if hook := r.afterUpdate; hook != nil {
+		r.afterUpdate = nil
+		hook()
+	}
+	return nil
+}
+
+// draftJobQueue keeps the enqueued jobs with their times, and walks for walk.
+type draftJobQueue struct {
+	walk time.Duration
+	jobs []draftJob
+}
+
+type draftJob struct{ enqueued, runAt time.Time }
+
+func (q *draftJobQueue) EnqueuePostScheduledNote(_ queue.PostScheduledNotePayload, opts ...driver.EnqueueOption) error {
+	now := time.Now()
+	q.jobs = append(q.jobs, draftJob{now, now.Add(driver.ApplyEnqueueOptions(opts).ProcessIn)})
+	return nil
+}
+
+func (q *draftJobQueue) ClearScheduledNote(_ context.Context, _ string, before time.Time) error {
+	time.Sleep(q.walk)
+	q.jobs = slices.DeleteFunc(q.jobs, func(j draftJob) bool { return j.enqueued.Before(before) })
+	return nil
+}
+
+// TestDraftsUpdate_ConcurrentReschedule pins that a request that schedules the
+// draft again right after another one unscheduled or moved it keeps its job.
+func TestDraftsUpdate_ConcurrentReschedule(t *testing.T) {
+	for _, tc := range []struct{ name, first string }{
+		{"after unscheduling", `{"draftId":"d1","isActuallyScheduled":false}`},
+		{"after moving", `{"draftId":"d1","scheduledAt":%d}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				h, mock := newDraftHandlerWithRepo()
+				repo := &draftRowRepo{mockDraftRepo: mock}
+				h.draftRepo = repo
+				jobs := &draftJobQueue{walk: time.Second}
+				h.SetScheduledNoteEnqueuer(jobs)
+				user := &model.User{ID: "u1"}
+				old := time.Now().Add(time.Hour)
+				mock.drafts["d1"] = &model.NoteDraft{ID: "d1", UserID: "u1", ScheduledAt: &old, IsActuallyScheduled: true}
+				jobs.jobs = []draftJob{{time.Now(), old}}
+				time.Sleep(time.Second)
+
+				last := time.Now().Add(3 * time.Hour)
+				repo.afterUpdate = func() {
+					time.Sleep(time.Millisecond)
+					body := fmt.Sprintf(`{"draftId":"d1","scheduledAt":%d,"isActuallyScheduled":true}`, last.UnixMilli())
+					assert.Equal(t, http.StatusOK, postDraft(h.DraftsUpdate, body, user).Code)
+					time.Sleep(time.Millisecond)
+				}
+				first := tc.first
+				if strings.Contains(first, "%d") {
+					first = fmt.Sprintf(first, futureMs(2*time.Hour))
+				}
+				require.Equal(t, http.StatusOK, postDraft(h.DraftsUpdate, first, user).Code)
+
+				require.True(t, mock.drafts["d1"].IsActuallyScheduled)
+				require.Equal(t, last.UnixMilli(), mock.drafts["d1"].ScheduledAt.UnixMilli())
+				var runAt []time.Duration
+				for _, j := range jobs.jobs {
+					runAt = append(runAt, last.Sub(j.runAt))
+				}
+				assert.Contains(t, runAt, time.Duration(0), "no job is left for the time the draft is scheduled at")
+				assert.NotContains(t, runAt, last.Sub(old), "the job of the old time was not removed")
+			})
+		})
+	}
 }
 
 // --- #1538: polls/recommendation ---
@@ -1436,5 +1560,32 @@ func TestDrafts_RefusePluginOptions(t *testing.T) {
 				assert.Contains(t, rec.Body.String(), "pluginOptions cannot be used with drafts.")
 			}
 		})
+	}
+}
+
+// failingUpdateDraftRepo refuses every update.
+type failingUpdateDraftRepo struct {
+	*mockDraftRepo
+	err error
+}
+
+func (r failingUpdateDraftRepo) Update(*model.NoteDraft) error { return r.err }
+
+// A draft that could not be saved keeps its scheduled job: dropping it would
+// leave a row that says it is scheduled and is never published.
+func TestDraftsUpdate_FailedSaveKeepsTheJob(t *testing.T) {
+	for _, tc := range []struct {
+		err  error
+		want int
+	}{{assert.AnError, http.StatusInternalServerError}, {repository.ErrNotFound, http.StatusBadRequest}} {
+		h, mock := newDraftHandlerWithRepo()
+		h.draftRepo = failingUpdateDraftRepo{mock, tc.err}
+		at := time.Now().Add(time.Hour)
+		mock.drafts["d1"] = &model.NoteDraft{ID: "d1", UserID: "u1", ScheduledAt: &at, IsActuallyScheduled: true}
+		jobs := &draftJobQueue{jobs: []draftJob{{time.Now().Add(-time.Minute), at}}}
+		h.SetScheduledNoteEnqueuer(jobs)
+		rec := postDraft(h.DraftsUpdate, `{"draftId":"d1","isActuallyScheduled":false}`, &model.User{ID: "u1"})
+		assert.Equal(t, tc.want, rec.Code)
+		assert.Len(t, jobs.jobs, 1)
 	}
 }

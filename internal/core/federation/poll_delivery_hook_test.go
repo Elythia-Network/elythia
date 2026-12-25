@@ -4,6 +4,7 @@ import (
 	"context"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/elythia-network/elythia/internal/activitypub"
 	"github.com/elythia-network/elythia/internal/core/notedelivery"
@@ -46,8 +47,8 @@ func (r *recordingEnqueuer) EnqueueInbox(context.Context, queue.InboxPayload) er
 func (r *recordingEnqueuer) EnqueuePostScheduledNote(queue.PostScheduledNotePayload, ...driver.EnqueueOption) error {
 	return nil
 }
-func (r *recordingEnqueuer) ClearScheduledNote(string) error { return nil }
-func (r *recordingEnqueuer) Close() error                    { return nil }
+func (r *recordingEnqueuer) ClearScheduledNote(context.Context, string, time.Time) error { return nil }
+func (r *recordingEnqueuer) Close() error                                                { return nil }
 
 func newHookSetup(t *testing.T) (*PollDeliveryHook, *recordingEnqueuer, *testutil.MockUserRepository, *testutil.MockUserKeypairRepository, id.Generator) {
 	t.Helper()

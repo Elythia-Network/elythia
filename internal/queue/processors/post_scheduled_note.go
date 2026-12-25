@@ -129,6 +129,10 @@ func logNotificationErr(action string, draftID string, err error) {
 		"action", action, "noteDraftId", draftID, "err", err)
 }
 
+// scheduledNoteEarlySlack is how much earlier than scheduledAt a job may fire
+// and still publish. delay はミリ秒に丸めて積むので、わずかに早いことがある。
+const scheduledNoteEarlySlack = time.Second
+
 // Handle implements the driver task handler signature. It decodes the payload,
 // guards against drafts that no longer exist or were unscheduled before the
 // trigger fired, materialises the note via the publisher, and finally deletes
@@ -173,6 +177,15 @@ func (p *PostScheduledNoteProcessor) Handle(ctx context.Context, task driver.Tas
 		// Draft が unschedule された経路 (= 将来 DraftsUpdate で scheduledAt
 		// クリア相当を許容する場合)。何もせず draft を残す。
 		return nil
+	}
+	// **予約の時刻より前には公開しない。** 時刻を変えたときに消し損ねた古い job
+	// (実行中だった、キューを読めなかった) が、前の時刻で発火することがある。捨てずに
+	// 予約の時刻まで待たせるのは、時計のずれで早く発火しただけの正しい job を失わない
+	// ため。同じ下書きの job が 2 つ残っても、公開は lock と下書きの削除で 1 回になる。
+	if wait := time.Until(*draft.ScheduledAt); wait > scheduledNoteEarlySlack {
+		slog.Info("scheduled note fired before its time, delaying",
+			"noteDraftId", payload.NoteDraftID, "wait", wait)
+		return driver.Delay(wait)
 	}
 	user, err := p.users.FindByID(draft.UserID)
 	if err != nil {

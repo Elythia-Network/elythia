@@ -5,6 +5,7 @@ import (
 	"errors"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/elythia-network/elythia/internal/activitypub"
 	corefederation "github.com/elythia-network/elythia/internal/core/federation"
@@ -47,8 +48,8 @@ func (*relayDeliveryQueue) EnqueueInbox(context.Context, queue.InboxPayload) err
 func (*relayDeliveryQueue) EnqueuePostScheduledNote(queue.PostScheduledNotePayload, ...driver.EnqueueOption) error {
 	return nil
 }
-func (*relayDeliveryQueue) ClearScheduledNote(string) error { return nil }
-func (*relayDeliveryQueue) Close() error                    { return nil }
+func (*relayDeliveryQueue) ClearScheduledNote(context.Context, string, time.Time) error { return nil }
+func (*relayDeliveryQueue) Close() error                                                { return nil }
 
 type relayFederationObserver struct {
 	recorded []string
