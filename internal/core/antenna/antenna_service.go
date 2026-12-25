@@ -597,12 +597,11 @@ func (s *Service) confirmMissingOnPrimary(ctx context.Context, candidates []stri
 // timeline との本当の非対称は押し出しではなく **DB fallback の有無**。
 // timeline は件数不足時に hybridDBFallback で DB から拾い直せるが (ただし
 // `meta.enableFanoutTimelineDbFallback` を off にすると止まる、#2762)、antenna は
-// 読み取りが Redis の ID だけで完結する。しかも読み取りは overFetch = limit*2
-// の範囲しか見ないので、その窓が全部宙吊りだとページが空で返り、クライアントは
-// 次の untilId を得られず**行き止まり**になる。
+// 読み取りが Redis の ID だけで完結する。読み取りは limit 件集まるまで続きの窓
+// (limit*2 件ずつ) を読むので、宙吊り ID が残っていると、読むたびに引けない ID を
+// 引き直すことになる。
 //
-// **解消は 1 リクエストあたり overFetch 件ずつ。** 窓の外は見ないので、
-// 200 件すべてが宙吊りなら復帰まで複数回のフェッチが要る。
+// **解消するのは読んだ窓のぶんだけ。** limit 件集まった後の窓は見ない。
 //
 // 呼び出し側は **filter を掛ける前の ids と notes** を渡すこと。visibility /
 // mute / block で落ちた note は生きているので、filter 後の集合から差分を
@@ -711,7 +710,7 @@ func (s *Service) ListByUser(userID string) ([]*model.Antenna, error) {
 // Notes returns note ids matched by the antenna, newest first, optionally
 // constrained by `untilID` (strict upper bound — return notes strictly older)
 // or `sinceID` (strict lower bound — return notes strictly newer)。
-// limit <= 0 ならデフォルト 10、上限 100。
+// limit <= 0 ならデフォルト 10、上限 MaxNotesPerAntenna (1 つの antenna が持つ全件)。
 //
 // ZSET は score を 0 に揃えてあるので、範囲指定は member (= note id) の
 // 辞書順に対する `ZRangeArgs` (`BYLEX`) で行う。aidx は時刻順に単調増加するため、
@@ -760,8 +759,8 @@ func (s *Service) Notes(ctx context.Context, ownerID, antennaID string, limit in
 	if limit <= 0 {
 		limit = 10
 	}
-	if limit > 100 {
-		limit = 100
+	if limit > MaxNotesPerAntenna {
+		limit = MaxNotesPerAntenna
 	}
 	// 境界は **ノート ID そのもの** (#2465)。以前は ID から時刻を取り出して
 	// stream の entry id (= push 時刻) と突き合わせていたため、作成時刻と push
