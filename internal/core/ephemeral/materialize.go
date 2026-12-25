@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	"github.com/elythia-network/elythia/internal/model"
 )
@@ -53,7 +54,14 @@ func NewMaterializer(store *Store, notes NoteWriter, actor ActorMaterializer) *M
 //
 // 既に DB にある通常のノートでは Redis を一切引かないので、ホットパスの追加
 // コストは無い。
+//
+// 引用ノートでは、引用先も同じ手順で DB に起こす。引用する側だけを残すと、TTL が
+// 切れた後に引用先が「削除された投稿」になる。引用先の引用先までは起こさない。
 func (m *Materializer) EnsureNote(ctx context.Context, noteID string) (*model.Note, error) {
+	return m.ensureNote(ctx, noteID, true)
+}
+
+func (m *Materializer) ensureNote(ctx context.Context, noteID string, withQuoted bool) (*model.Note, error) {
 	if m == nil || m.notes == nil || noteID == "" {
 		return nil, ErrNoteNotFound
 	}
@@ -78,10 +86,23 @@ func (m *Materializer) EnsureNote(ctx context.Context, noteID string) (*model.No
 		return nil, err
 	}
 
+	if withQuoted && eph.RenoteID != nil {
+		// 引用先を起こせなくても、このノートは起こす (note の自己参照に外部キーは
+		// 無い)。TTL 切れで引用先がもう無いのは普通に起こる。
+		if _, err := m.ensureNote(ctx, *eph.RenoteID, false); err != nil && !errors.Is(err, ErrNoteNotFound) {
+			slog.WarnContext(ctx, "ephemeral: could not materialize the quoted note",
+				"noteId", noteID, "renoteId", *eph.RenoteID, "err", err)
+		}
+	}
+
 	// ID は ephemeral 時のものをそのまま使う。FTT のリストやストリーミングで
 	// 配った ID が有効であり続ける。
+	//
+	// **関連はすべて外す。** 付いたまま Create に渡すと、GORM が引用先とその著者も
+	// Redis の値のまま INSERT し、鍵の無い remote user の行ができる
+	// (materializeActor の注意と同じ)。
 	stored := *eph
-	stored.User = nil
+	stored.User, stored.Reply, stored.Renote, stored.Poll = nil, nil, nil, nil
 	if err := m.notes.Create(&stored); err != nil {
 		// 競合で先に別経路が作っていたら、それを正として返す。
 		if existing, ferr := m.notes.FindByID(noteID); ferr == nil && existing != nil {
@@ -97,7 +118,7 @@ func (m *Materializer) EnsureNote(ctx context.Context, noteID string) (*model.No
 	}
 	_ = m.store.DropNote(ctx, noteID, uri)
 
-	stored.User = eph.User
+	stored.User, stored.Renote = eph.User, eph.Renote
 	return &stored, nil
 }
 
