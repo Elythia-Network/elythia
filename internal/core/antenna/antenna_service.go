@@ -12,6 +12,7 @@ import (
 	"errors"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	corenote "github.com/elythia-network/elythia/internal/core/note"
@@ -40,6 +41,9 @@ var (
 	// ErrNoSuchUserList is returned when src=list references a user list the
 	// caller does not own / does not exist (upstream noSuchUserList、#1544)。
 	ErrNoSuchUserList = errors.New("no such user list")
+	// ErrConditionTooLarge is returned when keywords, excludeKeywords or users
+	// exceed MaxConditionBytes.
+	ErrConditionTooLarge = errors.New("antenna condition is too large")
 )
 
 // AllKeywordsEmpty reports whether every entry of a DNF keyword set is the
@@ -138,6 +142,10 @@ type Service struct {
 	// primaryNotes は PruneDangling が「本当に DB に無いか」を primary で
 	// 確かめるために使う。nil なら prune しない (fail-safe)。
 	primaryNotes PrimaryNoteExistence
+	// keywordCache は照合できる形にしたキーワードを antenna の ID ごとに持つ
+	// (keywordsOf)。
+	keywordMu    sync.RWMutex
+	keywordCache map[string]*compiledKeywords
 }
 
 // PrimaryNoteExistence confirms which note ids exist, reading from the primary
@@ -185,6 +193,7 @@ func NewService(
 		idGen:              idGen,
 		rolePolicyProvider: rolePolicyProvider,
 		clock:              time.Now,
+		keywordCache:       map[string]*compiledKeywords{},
 	}
 }
 
@@ -254,6 +263,10 @@ func (s *Service) Create(in CreateInput) (*model.Antenna, error) {
 	}
 	if !validSource(in.Src) {
 		return nil, ErrInvalidSource
+	}
+	if exceedsLimit(KeywordsSize(in.Keywords), 0) || exceedsLimit(KeywordsSize(in.ExcludeKeywords), 0) ||
+		exceedsLimit(UsersSize(in.Users), 0) {
+		return nil, ErrConditionTooLarge
 	}
 	// antennaLimit role policy gate (#1029)。policy 経由で取得した上限と
 	// 現在保有数を比較。provider 未配線 / policy 不在は gate skip (旧挙動)。
@@ -424,6 +437,9 @@ func (s *Service) Update(ownerID, antennaID string, in UpdateInput) (*model.Ante
 		}
 	}
 	if in.Users != nil {
+		if exceedsLimit(UsersSize(*in.Users), UsersSize(a.Users)) {
+			return nil, ErrConditionTooLarge
+		}
 		// model.Antenna.Users は model.StringArray なので plain []string で
 		// 渡すと GORM が空 slice を NULL に倒す drift がある (#896 と同 pattern)。
 		// Create と同じく model.StringArray で wrap して空配列 '{}' として
@@ -431,11 +447,17 @@ func (s *Service) Update(ownerID, antennaID string, in UpdateInput) (*model.Ante
 		fields["users"] = model.StringArray(*in.Users)
 	}
 	if in.Keywords != nil {
+		if exceedsLimit(KeywordsSize(*in.Keywords), storedKeywordsSize(a.Keywords)) {
+			return nil, ErrConditionTooLarge
+		}
 		// Marshal of [][]string never fails.
 		raw, _ := json.Marshal(*in.Keywords)
 		fields["keywords"] = []byte(raw)
 	}
 	if in.ExcludeKeywords != nil {
+		if exceedsLimit(KeywordsSize(*in.ExcludeKeywords), storedKeywordsSize(a.ExcludeKeywords)) {
+			return nil, ErrConditionTooLarge
+		}
 		raw, _ := json.Marshal(*in.ExcludeKeywords)
 		fields["excludeKeywords"] = []byte(raw)
 	}
@@ -849,6 +871,7 @@ func (s *Service) OnNoteCreated(n *model.Note, author *model.User) {
 			})
 		}
 	}
+	s.dropStaleKeywords(rows)
 }
 
 // pushNote appends a note id to the antenna's Redis ZSET and trims the oldest
@@ -912,11 +935,12 @@ func (s *Service) matchNote(a *model.Antenna, n *model.Note, author *model.User,
 	// キーワードを持つアンテナでは、多くのノートがここで落ちる。除外キーワード
 	// だけのアンテナ (キーワードは空で全てに合う) は、除外語を含まない全ての
 	// ノートで DB を読む。どの判定も条件を見るだけなので、順番を変えても結果は同じ。
-	text := noteText(n)
-	if !s.matchKeywords(text, a.Keywords, a.CaseSensitive, true) {
+	kw := s.keywordsOf(a)
+	text := memo.keywordText(n, a.CaseSensitive)
+	if !matchKeywords(text, kw.keywords, true) {
 		return false
 	}
-	if s.matchKeywords(text, a.ExcludeKeywords, a.CaseSensitive, false) {
+	if matchKeywords(text, kw.exclude, false) {
 		return false
 	}
 	// visibility gate: antenna owner を viewer とみなして CanSeeNote 判定する。
@@ -961,10 +985,33 @@ func (s *Service) matchNote(a *model.Antenna, n *model.Note, author *model.User,
 type matchMemo struct {
 	follows map[string]bool
 	lists   map[string]map[string]struct{}
+	// text / lowerText はノートの照合用の本文 (そのままと小文字)。nil は未計算。
+	text      *string
+	lowerText *string
 }
 
 func newMatchMemo() *matchMemo {
 	return &matchMemo{follows: map[string]bool{}, lists: map[string]map[string]struct{}{}}
+}
+
+// keywordText returns the note's text for keyword matching, lower-cased unless
+// caseSensitive, building each form at most once per note.
+func (m *matchMemo) keywordText(n *model.Note, caseSensitive bool) string {
+	if m == nil {
+		m = &matchMemo{}
+	}
+	if m.text == nil {
+		text := noteText(n)
+		m.text = &text
+	}
+	if caseSensitive {
+		return *m.text
+	}
+	if m.lowerText == nil {
+		lower := strings.ToLower(*m.text)
+		m.lowerText = &lower
+	}
+	return *m.lowerText
 }
 
 // followsFunc exposes ownerFollows as the predicate CanSeeNoteFunc takes.
@@ -1112,50 +1159,6 @@ func matchesAntennaAcct(users []string, author *model.User) bool {
 	return false
 }
 
-// matchKeywords evaluates a DNF (Disjunctive Normal Form) keyword set:
-// outer is OR, inner is AND. emptyMatches=true なら空セットを「常にマッチ」、
-// false なら「常に非マッチ」として扱う (keywords は emptyMatches=true、
-// excludeKeywords は emptyMatches=false)。
-func (s *Service) matchKeywords(text string, raw []byte, caseSensitive bool, emptyMatches bool) bool {
-	groups, err := decodeKeywords(raw)
-	if err != nil {
-		return emptyMatches
-	}
-	// upstream AntennaService は判定の直前に空文字の要素と空になった行を
-	// 落とす (`map(xs => xs.filter(x => x !== '')).filter(xs => xs.length > 0)`)。
-	// 保存値は素通しなので、`[[""]]` のような入力は「キーワード指定なし」と
-	// 同じ扱いになる。ここで落とさないと空文字が全 note に部分一致して
-	// 全件マッチ (keywords) / 全件除外 (excludeKeywords) になる。
-	groups = cleanKeywordGroups(groups)
-	if len(groups) == 0 {
-		return emptyMatches
-	}
-	target := text
-	if !caseSensitive {
-		target = strings.ToLower(text)
-	}
-	for _, group := range groups {
-		if len(group) == 0 {
-			continue
-		}
-		matched := true
-		for _, kw := range group {
-			needle := kw
-			if !caseSensitive {
-				needle = strings.ToLower(kw)
-			}
-			if !strings.Contains(target, needle) {
-				matched = false
-				break
-			}
-		}
-		if matched {
-			return true
-		}
-	}
-	return false
-}
-
 // noteText returns the note's text + cw concatenated for keyword search.
 func noteText(n *model.Note) string {
 	var sb strings.Builder
@@ -1167,36 +1170,6 @@ func noteText(n *model.Note) string {
 		sb.WriteString(*n.Text)
 	}
 	return sb.String()
-}
-
-// cleanKeywordGroups drops empty entries and rows that become empty, mirroring
-// upstream AntennaService's clean-up right before matching.
-func cleanKeywordGroups(groups [][]string) [][]string {
-	out := make([][]string, 0, len(groups))
-	for _, row := range groups {
-		clean := make([]string, 0, len(row))
-		for _, kw := range row {
-			if kw != "" {
-				clean = append(clean, kw)
-			}
-		}
-		if len(clean) > 0 {
-			out = append(out, clean)
-		}
-	}
-	return out
-}
-
-// decodeKeywords parses the JSON-encoded DNF keyword groups.
-func decodeKeywords(raw []byte) ([][]string, error) {
-	if len(raw) == 0 {
-		return nil, nil
-	}
-	var groups [][]string
-	if err := json.Unmarshal(raw, &groups); err != nil {
-		return nil, err
-	}
-	return groups, nil
 }
 
 // validSource reports whether s is one of the allowed antenna source values.

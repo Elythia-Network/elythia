@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/elythia-network/elythia/internal/core/antenna"
 	"github.com/elythia-network/elythia/internal/model"
 	"gorm.io/datatypes"
 )
@@ -45,8 +46,13 @@ func (i *Importer) importAntennas(user *model.User, body []byte) (*ImportResult,
 			res.Skipped++
 			continue
 		}
-		keywords := normalizeJSON(ent.Keywords, "[]")
-		excludeKeywords := normalizeJSON(ent.ExcludeKeywords, "[]")
+		keywords, okKeywords := importedKeywords(ent.Keywords)
+		excludeKeywords, okExclude := importedKeywords(ent.ExcludeKeywords)
+		if !okKeywords || !okExclude {
+			res.Skipped++
+			slog.Warn("transfer import: antenna skipped: keywords malformed or too large", "userId", user.ID)
+			continue
+		}
 
 		// #2106 N24: upstream ImportAntennasProcessorService 互換 — list source antenna は
 		// userListAccts を users source へ倒して取り込む (cross-instance では userListId が
@@ -66,8 +72,13 @@ func (i *Importer) importAntennas(user *model.User, body []byte) (*ImportResult,
 		if users == nil {
 			users = model.StringArray{}
 		}
+		if antenna.UsersSize(users) > antenna.MaxConditionBytes {
+			res.Skipped++
+			slog.Warn("transfer import: antenna skipped: users too large", "userId", user.ID)
+			continue
+		}
 
-		antenna := &model.Antenna{
+		row := &model.Antenna{
 			ID:                             i.deps.IDGen.Generate(time.Now()),
 			UserID:                         user.ID,
 			Name:                           ent.Name,
@@ -85,7 +96,7 @@ func (i *Importer) importAntennas(user *model.User, body []byte) (*ImportResult,
 			IsActive:                       true,
 			LastUsedAt:                     time.Now(),
 		}
-		if err := i.deps.AntennaRepo.Create(antenna); err != nil {
+		if err := i.deps.AntennaRepo.Create(row); err != nil {
 			res.Skipped++
 			slog.Warn("transfer import: antenna create failed",
 				"name", ent.Name, "err", err)
@@ -96,11 +107,35 @@ func (i *Importer) importAntennas(user *model.User, body []byte) (*ImportResult,
 	return res, nil
 }
 
-// normalizeJSON returns raw if it's non-empty, otherwise the fallback literal.
-// 本家の export フォーマットは keywords: [] を省略せず出力するが、念のため。
-func normalizeJSON(raw json.RawMessage, fallback string) []byte {
-	if len(raw) == 0 {
-		return []byte(fallback)
+// importedKeywords returns the value to store for a keyword set of the file, or
+// false when it is not an array of string arrays or exceeds the size
+// antennas/create accepts. 本家は値が無いと取り込まないが、Elythia は空として扱う。
+func importedKeywords(raw json.RawMessage) ([]byte, bool) {
+	// null の行と語を、空と区別して断るためにポインタで受ける。
+	var decoded []*[]*string
+	if len(raw) > 0 {
+		if err := json.Unmarshal(raw, &decoded); err != nil {
+			return nil, false
+		}
 	}
-	return raw
+	groups := make([][]string, 0, len(decoded))
+	for _, row := range decoded {
+		if row == nil {
+			return nil, false
+		}
+		words := make([]string, 0, len(*row))
+		for _, w := range *row {
+			if w == nil {
+				return nil, false
+			}
+			words = append(words, *w)
+		}
+		groups = append(groups, words)
+	}
+	if antenna.KeywordsSize(groups) > antenna.MaxConditionBytes {
+		return nil, false
+	}
+	// Marshal of [][]string never fails.
+	out, _ := json.Marshal(groups)
+	return out, true
 }

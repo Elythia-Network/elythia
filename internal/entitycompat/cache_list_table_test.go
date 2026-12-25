@@ -64,6 +64,8 @@ var cacheEntries = map[string]cacheEntry{
 		[]string{"cancel", "closed", "ctx", "dropped", "mu", "running", "stopping", "timers", "wg"}, nil},
 	"internal/core/accesstoken.LastUsedBuffer": {kindWriteBuffer, "トークンが使われた時刻を溜めてDBへまとめて書く(#3065)。recordedは書き込みを間引くための、このプロセスが最後に記録した時刻で、DBから読んだ値ではない。メンテナンスでは世代を止めるときのCloseが書き出してからDBを戻す(4.4、#3802)",
 		[]string{"armCh", "clock", "closed", "doneCh", "flushIn", "interval", "mu", "pending", "recorded", "started", "stopCh", "target"}, nil},
+	"internal/core/antenna.Service": {kindFollowsRegistered, "keywordCacheは照合できる形にしたアンテナのキーワード。登録済みのアンテナの一覧のキャッシュが返した行の値と同じかを使うたびに比べ、違えば作り直すので、一覧を捨てれば追従する",
+		[]string{"client", "clock", "followingRepo", "idGen", "keywordCache", "keywordMu", "primaryNotes", "publisher", "repo", "rolePolicyProvider", "sensitiveChannels", "unreadRepo", "userListRepo", "userRepo"}, nil},
 	"internal/core/avatardecoration.EmojiResolver": {kindDropLocal, "",
 		[]string{"entries", "gen", "invalidated", "loaded", "mu", "repo"}, nil},
 	"internal/core/avatardecoration.Resolver": {kindDropLocal, "",

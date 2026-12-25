@@ -1001,3 +1001,22 @@ func TestNameLength(t *testing.T) {
 		}
 	}
 }
+
+// A keyword set over the size limit is the client's fault, not a 500.
+func TestConditionTooLarge(t *testing.T) {
+	h, repo, _ := newHandler(t)
+	word := strings.Repeat("a", coreantenna.MaxConditionBytes)
+	c, rec := newReq(t, `{"name":"n","src":"all","keywords":[["`+word+`"]],"excludeKeywords":[],"users":[],"caseSensitive":false,"withReplies":false,"withFile":false}`)
+	setUser(c, "alice")
+	require.NoError(t, h.Create(c))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "INVALID_PARAM")
+	assert.Empty(t, repo.Antennas)
+
+	repo.Antennas["a1"] = &model.Antenna{ID: "a1", UserID: "alice", Name: "alpha"}
+	c, rec = newReq(t, `{"antennaId":"a1","keywords":[["`+word+`"]]}`)
+	setUser(c, "alice")
+	require.NoError(t, h.Update(c))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "INVALID_PARAM")
+}

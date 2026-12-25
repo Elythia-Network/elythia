@@ -246,8 +246,9 @@ func (h *Handler) Create(c *echo.Context) error {
 	})
 	if err != nil {
 		// Name / EMPTY_KEYWORD は事前に弾いているため、ここに来るのは
-		// ErrInvalidSource / NO_SUCH_USER_LIST / antennaLimit / repo エラー。
-		if errors.Is(err, coreantenna.ErrInvalidSource) {
+		// ErrInvalidSource / 条件の大きさ / NO_SUCH_USER_LIST / antennaLimit /
+		// repo エラー。
+		if errors.Is(err, coreantenna.ErrInvalidSource) || errors.Is(err, coreantenna.ErrConditionTooLarge) {
 			return apierr.JSONInvalidParam(c)
 		}
 		if errors.Is(err, coreantenna.ErrNoSuchUserList) {
@@ -352,7 +353,8 @@ func (h *Handler) Update(c *echo.Context) error {
 		case errors.Is(err, coreantenna.ErrNoSuchUserList):
 			return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_USER_LIST", "No such user list.", "1c6b35c9-943e-48c2-81e4-2844989407f7"))
 		case errors.Is(err, coreantenna.ErrAntennaNameRequired),
-			errors.Is(err, coreantenna.ErrInvalidSource):
+			errors.Is(err, coreantenna.ErrInvalidSource),
+			errors.Is(err, coreantenna.ErrConditionTooLarge):
 			return apierr.JSONInvalidParam(c)
 		}
 		if repository.IsRejectedValue(err) {
