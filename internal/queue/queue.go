@@ -730,6 +730,18 @@ func (c *Client) EnqueueUnblock(payload UnblockPayload) error {
 	return c.enqueueRelationship(TaskTypeUnblock, body)
 }
 
+// revokeQuoteApprovalBackoff is the base of the exponential retry delay of a
+// revocation. 失敗するのは DB か Redis に触れないときなので、戻るのを待つ。
+const revokeQuoteApprovalBackoff = time.Minute
+
+// EnqueueRevokeQuoteApproval schedules the delivery of one quote approval
+// revocation (#4557).
+func (c *Client) EnqueueRevokeQuoteApproval(payload RevokeQuoteApprovalPayload) error {
+	body := mustMarshal(payload)
+	return c.enqueueRelationship(TaskTypeRevokeQuoteApproval, body,
+		driver.WithBackoff(driver.BackoffExponential, revokeQuoteApprovalBackoff))
+}
+
 // importResolveBackoff is the base of the exponential retry delay of an
 // import-resolve job (5, 10, 20 minutes).
 //

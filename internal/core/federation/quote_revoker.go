@@ -2,11 +2,14 @@ package federation
 
 import (
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"strings"
 
 	"github.com/elythia-network/elythia/internal/activitypub"
 	"github.com/elythia-network/elythia/internal/model"
+	"github.com/elythia-network/elythia/internal/queue"
+	"github.com/elythia-network/elythia/internal/repository"
 )
 
 // QuoteApprovalRemover removes approvals granted by a local author.
@@ -29,8 +32,10 @@ type NoteUpdateSender interface {
 // 段階 2 でブロック中の QuoteRequest は Reject するので、ブロックする前に出した
 // 承認だけが残り続けていた。
 //
-// 承認の行を先に消す (承認は 404 になる)。配送は best-effort — ブロックの hook は
-// 再試行の仕組みを持たないが、相手が承認を取り直せば 404 で失効する。
+// 承認の行を先に消す (承認は 404 になる)。配送は承認ごとのジョブにして、ブロックの
+// 応答から切り離す (#4557)。承認 1 件につき、フォロワーの inbox を引いてその数だけ
+// 配送を積むので、承認の多い相手をブロックすると応答が待たされる。ジョブにすれば、
+// 途中でサーバーが止まっても残りが続き、失敗した承認だけをやり直せる。
 type QuoteRevoker struct {
 	approvals QuoteApprovalRemover
 	users     interface {
@@ -42,7 +47,18 @@ type QuoteRevoker struct {
 	deletes ApprovalDeleteSender
 	updates NoteUpdateSender
 	urls    *activitypub.URLBuilder
+	// jobs が nil なら、その場で配送する。
+	jobs QuoteRevocationQueue
 }
+
+// QuoteRevocationQueue queues the delivery of one revocation, which
+// QuoteRevoker.DeliverRevocation runs later.
+type QuoteRevocationQueue interface {
+	EnqueueRevokeQuoteApproval(payload queue.RevokeQuoteApprovalPayload) error
+}
+
+// SetQueue makes RevokeQuotesOnBlock queue the deliveries through q.
+func (r *QuoteRevoker) SetQueue(q QuoteRevocationQueue) { r.jobs = q }
 
 // NewQuoteRevoker constructs a QuoteRevoker.
 func NewQuoteRevoker(approvals QuoteApprovalRemover, users interface {
@@ -71,36 +87,68 @@ func (r *QuoteRevoker) RevokeQuotesOnBlock(blockerID, blockeeID string) {
 	if len(rows) == 0 {
 		return
 	}
-	quoter, err := r.users.FindByID(blockeeID)
-	if err != nil {
-		slog.Warn("quote revocation: find blockee", "blockee", blockeeID, "err", err)
-		return
-	}
 	for i := range rows {
 		a := &rows[i]
-		if err := r.deletes.SendApprovalDelete(author, quoter, a); err != nil {
-			slog.Warn("quote revocation: send delete", "approval", a.ID, "err", err)
+		job := queue.RevokeQuoteApprovalPayload{
+			AuthorID: blockerID, QuoterID: blockeeID,
+			ApprovalID: a.ID, NoteID: a.NoteID, QuotingURI: a.QuotingURI,
 		}
-		// 引用する投稿もこちらのものなら、承認を外した Update を配り直す (第三者は
-		// 承認の抜けた Update を受けて引用を未承認に戻す)。リモートの相手の投稿は
-		// 相手のサーバーが配り直す。
-		noteID, ok := strings.CutPrefix(a.QuotingURI, r.urls.NoteURI(""))
-		if !ok {
-			continue
+		if r.jobs != nil {
+			err = r.jobs.EnqueueRevokeQuoteApproval(job)
+		} else {
+			err = r.DeliverRevocation(job)
 		}
-		note, err := r.notes.FindByID(noteID)
 		if err != nil {
-			slog.Warn("quote revocation: find quoting note", "noteId", noteID, "err", err)
-			continue
-		}
-		// 相手本人の投稿だけ (他人の投稿を相手の名前で配り直さない)。
-		if note.UserID != quoter.ID {
-			continue
-		}
-		if err := r.updates.SendNoteUpdate(note, quoter); err != nil {
-			slog.Warn("quote revocation: send update", "noteId", noteID, "err", err)
+			slog.Warn("quote revocation: deliver", "approval", a.ID, "err", err)
 		}
 	}
+}
+
+// DeliverRevocation sends the revocation of one removed approval: the Delete,
+// and the quoting note without the approval when the quoter is local too. An
+// error means that it should be tried again; receiving the same Delete or
+// Update twice changes nothing.
+func (r *QuoteRevoker) DeliverRevocation(job queue.RevokeQuoteApprovalPayload) error {
+	author, err := r.users.FindByID(job.AuthorID)
+	if err != nil {
+		return ignoreNotFound("quote revocation: find author", err)
+	}
+	quoter, err := r.users.FindByID(job.QuoterID)
+	if err != nil {
+		return ignoreNotFound("quote revocation: find quoter", err)
+	}
+	a := &model.NoteQuoteAuthorization{ID: job.ApprovalID, NoteID: job.NoteID, QuoterID: job.QuoterID, QuotingURI: job.QuotingURI}
+	if err := r.deletes.SendApprovalDelete(author, quoter, a); err != nil {
+		return fmt.Errorf("quote revocation: send delete: %w", err)
+	}
+	// 引用する投稿もこちらのものなら、承認を外した Update を配り直す (第三者は
+	// 承認の抜けた Update を受けて引用を未承認に戻す)。リモートの相手の投稿は
+	// 相手のサーバーが配り直す。
+	noteID, ok := strings.CutPrefix(a.QuotingURI, r.urls.NoteURI(""))
+	if !ok {
+		return nil
+	}
+	note, err := r.notes.FindByID(noteID)
+	if err != nil {
+		return ignoreNotFound("quote revocation: find quoting note", err)
+	}
+	// 相手本人の投稿だけ (他人の投稿を相手の名前で配り直さない)。
+	if note.UserID != quoter.ID {
+		return nil
+	}
+	if err := r.updates.SendNoteUpdate(note, quoter); err != nil {
+		return fmt.Errorf("quote revocation: send update: %w", err)
+	}
+	return nil
+}
+
+// ignoreNotFound wraps err with what, or returns nil when the row is gone:
+// trying again would not bring it back.
+func ignoreNotFound(what string, err error) error {
+	if repository.IsNotFound(err) {
+		return nil
+	}
+	return fmt.Errorf("%s: %w", what, err)
 }
 
 // SendApprovalDelete implements ApprovalDeleteSender: the Delete goes to the

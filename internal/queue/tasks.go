@@ -703,6 +703,22 @@ func DecodeUnblockPayload(body []byte) (UnblockPayload, error) {
 	return p, nil
 }
 
+// TaskTypeRevokeQuoteApproval is the task type for delivering the revocation of
+// one quote approval, after the author blocked the quoter (#4557). ブロックから
+// 出る仕事なので relationship キューに載せる。Elythia 独自で、本家には無い
+// (引用の承認が無い)。
+const TaskTypeRevokeQuoteApproval = "relationship:revokeQuoteApproval"
+
+// RevokeQuoteApprovalPayload identifies a removed approval. 行は積む前に消えて
+// いるので、Delete を組み立てるのに要る値を持つ。
+type RevokeQuoteApprovalPayload struct {
+	AuthorID   string `json:"authorId"`
+	QuoterID   string `json:"quoterId"`
+	ApprovalID string `json:"approvalId"`
+	NoteID     string `json:"noteId"`
+	QuotingURI string `json:"quotingUri"`
+}
+
 // PostScheduledNotePayload identifies a draft scheduled for future publish.
 // upstream `PostScheduledNoteJobData { noteDraftId }` と shape 一致 (#1040)。
 type PostScheduledNotePayload struct {
