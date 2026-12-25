@@ -6,6 +6,10 @@ import (
 
 // Channel represents the `channel` table. ユーザーが作成するトピックスペース
 // (Misskey 互換)。Channel は ActivityPub 連携を持たないローカル機能。
+//
+// AllowRenoteToExternal の列の既定値は true だが、gorm の default は付けない。付けると、
+// GORM が false を未設定とみなし、タグの値の true に置き換えて保存する。
+// 行を作る側が必ず値を入れること。
 type Channel struct {
 	ID                    string      `gorm:"column:id;type:varchar(32);primaryKey" json:"id"`
 	LastNotedAt           *time.Time  `gorm:"column:lastNotedAt;type:timestamp with time zone" json:"lastNotedAt"`
@@ -19,7 +23,7 @@ type Channel struct {
 	NotesCount            int         `gorm:"column:notesCount;default:0" json:"notesCount"`
 	UsersCount            int         `gorm:"column:usersCount;default:0" json:"usersCount"`
 	IsSensitive           bool        `gorm:"column:isSensitive;default:false" json:"isSensitive"`
-	AllowRenoteToExternal bool        `gorm:"column:allowRenoteToExternal;default:true" json:"allowRenoteToExternal"`
+	AllowRenoteToExternal bool        `gorm:"column:allowRenoteToExternal" json:"allowRenoteToExternal"`
 }
 
 func (Channel) TableName() string { return "channel" }
