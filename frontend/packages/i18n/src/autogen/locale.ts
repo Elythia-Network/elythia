@@ -15230,6 +15230,10 @@ export interface Locale extends ILocale {
     };
     "_elythiaUpload": {
         /**
+         * アップロードが混み合っています。しばらくしてからもう一度お試しください。
+         */
+        "busy": string;
+        /**
          * 画像の縦横のサイズが大きすぎるため、アップロードできません。縮小してからもう一度お試しください。
          */
         "imageTooLargeToProcess": string;
