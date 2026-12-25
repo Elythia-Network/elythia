@@ -225,8 +225,9 @@ func fuzzPixelCap() int64 {
 	return MaxPixels
 }
 
-// FuzzDecodeWithPixelCap fuzzes the entry point drive uses for uploads and
-// remote attachments.
+// FuzzDecodeWithPixelCap fuzzes the decode pipeline behind every entry point
+// (drive's DecodeUpload runs the same pipeline without the budget for the
+// coefficients of a progressive JPEG).
 func FuzzDecodeWithPixelCap(f *testing.F) {
 	f.Add([]byte{})
 	f.Add([]byte("\x89PNG\r\n\x1a\n"))

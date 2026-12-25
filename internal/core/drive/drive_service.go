@@ -1396,7 +1396,7 @@ func (s *Service) detectSensitiveOfficialImage(ctx context.Context, body []byte,
 
 	if normalized == nil {
 		// **ここも枠を取る (#3037)。** `NormalizeImageForDetection` は
-		// `decodeImage` (= `DecodeWithPixelCap(body, UpstreamMaxPixels)`) +
+		// `decodeImage` (= `DecodeUpload(body, UpstreamMaxPixels)`) +
 		// `imaging.Fill` で、`processImage` と**同じ cap・同じ大きさ**の中間
 		// バッファを確保する。枠の外に置くと、並行アップロードのぶんだけ
 		// 無制限に積み上がって「同時にデコードする本数を縛る」という枠の不変条件が

@@ -35,6 +35,11 @@ func MaxImagePixels() int64 { return imagedecode.MaxPixels }
 // **取得元からのバイト数を絞るだけでは足りない。** 圧縮された入力が小さくても、
 // 展開後のラスタは宣言寸法で決まる。`io.LimitReader` で読み込みを止めていても
 // このデコードを通さなければ確保は起きる。
+//
+// 上限は画素数だけでなく、確保量の予算 (上限の画素数 x 4 バイト) としても効く。
+// 16bit の画像や、係数を別に持つプログレッシブ JPEG は、画素数が上限の内側でも
+// 予算を超えれば断られる (プログレッシブ JPEG は、間引きなしなら上限の 1/4、
+// 色差を縦横とも半分に間引いた形なら 2/5 の画素数まで)。
 func DecodeImage(data []byte) (image.Image, error) {
 	return imagedecode.DecodeWithPixelCap(data, imagedecode.MaxPixels)
 }

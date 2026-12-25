@@ -102,6 +102,22 @@ func Decode(data []byte) (image.Image, error) {
 // 引く経路なので厳しく (64MP)、drive は認証済みのアップロードで
 // `maxFileSize` と同時実行枠にも縛られるので upstream と同じ値にする。
 func DecodeWithPixelCap(data []byte, maxPixels int64) (image.Image, error) {
+	return decodeWithPixelCap(data, maxPixels, true)
+}
+
+// DecodeUpload is DecodeWithPixelCap for an authenticated upload: the
+// coefficients of a progressive JPEG are not counted against the budget.
+//
+// **drive だけが使う。** drive でデコードを断ると、サムネイルと webpublic が
+// 作られず、EXIF (GPS を含む) の付いた原本が公開側へ出る。プログレッシブ JPEG の
+// 係数を予算に数えると、3 成分・間引きなしなら約 67MP から上がその状態になる。
+// 認証済みで、同時実行の枠と maxFileSize にも縛られる経路なので、こちらは
+// 画素数とラスタの予算だけで判定する (残る確保量は docs/divergence/security.md)。
+func DecodeUpload(data []byte, maxPixels int64) (image.Image, error) {
+	return decodeWithPixelCap(data, maxPixels, false)
+}
+
+func decodeWithPixelCap(data []byte, maxPixels int64, countCoefficients bool) (image.Image, error) {
 	// **wasm のデコーダへ渡す前に入力の大きさを見る (#3037)。**
 	// 下の `image.DecodeConfig` は**ヘッダを読むためだけでも wasm を起動して
 	// 入力を丸ごと linear memory へ写す**ので、この判定はその前に置く。
@@ -112,6 +128,13 @@ func DecodeWithPixelCap(data []byte, maxPixels int64) (image.Image, error) {
 	// imaging へ渡す前に見る (checkEmbeddedMetadata の doc)。
 	if err := checkEmbeddedMetadata(data); err != nil {
 		return nil, err
+	}
+	// **標本化の比が、ラスタを宣言の寸法より大きくする JPEG は断る。** 下の
+	// 見積もりは「ラスタは宣言の寸法どおり」を前提にしている (jpegFrame の doc)。
+	// 普通のエンコーダが作らない形なので、drive の経路でも断る。
+	frame := inspectJPEGFrame(data)
+	if frame.rasterInflated {
+		return nil, fmt.Errorf("%w: JPEG whose first component is not the most densely sampled", ErrTooManyPixels)
 	}
 	// **ラスタを確保する前にヘッダの寸法を見る。** `image.DecodeConfig` は
 	// 登録済みデコーダのヘッダだけを読むので、ここで弾けば巨大な確保が起きない。
@@ -138,6 +161,15 @@ func DecodeWithPixelCap(data []byte, maxPixels int64) (image.Image, error) {
 		if px*bpp > maxPixels*rasterBytesPerPixelBaseline {
 			return nil, fmt.Errorf("%w: %dx%d at %d bytes/pixel",
 				ErrTooManyPixels, cfg.Width, cfg.Height, bpp)
+		}
+		// **プログレッシブ JPEG の係数も同じ予算に数える。** ラスタとは別に、
+		// 成分ごとに 1 画素あたり最大 4 バイトを確保する (jpegFrame)。逐次の JPEG と
+		// ほかの形式は 0 なので、判定は変わらない。drive は数えない (DecodeUpload)。
+		if countCoefficients {
+			if coeff := frame.coefficientBytes; px*bpp+coeff > maxPixels*rasterBytesPerPixelBaseline {
+				return nil, fmt.Errorf("%w: %dx%d progressive JPEG with %d bytes of coefficients",
+					ErrTooManyPixels, cfg.Width, cfg.Height, coeff)
+			}
 		}
 	}
 	// **アニメーションは 1 コマだけ読む。** `imaging.Decode` は内部で

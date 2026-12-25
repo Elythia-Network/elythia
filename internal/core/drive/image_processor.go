@@ -122,6 +122,13 @@ func NewDefaultImageProcessor() *DefaultImageProcessor {
 	return &DefaultImageProcessor{}
 }
 
+// decodeUpload is the decoder of uploaded images.
+//
+// **imagedecode.DecodeWithPixelCap に替えない。** あちらはプログレッシブ JPEG の
+// 係数も予算に数えるので、大きなプログレッシブ JPEG の写真がデコードできなくなり、
+// webpublic が作られず、EXIF の付いた原本が公開側へ出る (DecodeUpload の doc)。
+var decodeUpload = imagedecode.DecodeUpload
+
 // decodeImage decodes image bytes into an image.Image. Auto-orients JPEG
 // images using EXIF orientation data. golang.org/x/image の webp/bmp/tiff
 // デコーダは import _ で init 登録済み。
@@ -141,7 +148,7 @@ func decodeImage(body []byte, mimeType string) (image.Image, error) {
 	// upstream は `limitInputPixels` を上書きしないので、アップロードで通る
 	// 上限は sharp の既定 (0x3FFF^2) になる。ここを揃えても宣言寸法での爆弾
 	// (46341^2 = 21 億画素) は引き続き弾ける。
-	img, err := imagedecode.DecodeWithPixelCap(body, imagedecode.UpstreamMaxPixels)
+	img, err := decodeUpload(body, imagedecode.UpstreamMaxPixels)
 	if err != nil {
 		return nil, fmt.Errorf("unsupported image format: %s: %w", mimeType, err)
 	}
