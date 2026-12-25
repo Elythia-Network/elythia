@@ -24,7 +24,8 @@ import (
 //
 // ここでは同 package の `DecodeConfig` (ヘッダだけを読み、ラスタを確保しない)
 // で寸法を先に取り、cap を通してから本体をデコードする。
-func DecodeTGAWithPixelCap(data []byte, maxPixels int64) (image.Image, error) {
+func DecodeTGAWithPixelCap(data []byte, maxPixels int64) (decoded image.Image, err error) {
+	defer recoverDecoderPanic(&decoded, &err)
 	cfg, err := tga.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		return nil, fmt.Errorf("tga: decode config: %w", err)

@@ -17,6 +17,10 @@ var ErrMalformedMetadata = errors.New("imagedecode: malformed embedded metadata"
 // 大きいものでも数百 KB (印刷用の CMYK で 500KB 程度)。
 const maxICCProfileBytes = 4 << 20
 
+// maxICCInputChannels is the most input channels of an ICC lookup table that
+// imaging can interpolate.
+const maxICCInputChannels = 4
+
 // checkEmbeddedMetadata validates the EXIF and ICC data embedded in a JPEG,
 // PNG, WebP or TIFF file before imaging parses it.
 //
@@ -257,6 +261,11 @@ func checkICCProfile(p []byte) error {
 		// slice の範囲外になる
 		if off < tableEnd || off+n > size {
 			return fmt.Errorf("%w: ICC tag %d at %d+%d is outside the profile", ErrMalformedMetadata, i, off, n)
+		}
+		// mft1 / mft2 の入力チャンネル数 (9 バイト目) を、imaging は 4 までしか
+		// 扱えない。画像のプロファイルは RGB か CMYK なので、普通は 4 以下になる。
+		if n > 8 && (string(p[off:off+4]) == "mft1" || string(p[off:off+4]) == "mft2") && p[off+8] > maxICCInputChannels {
+			return fmt.Errorf("%w: ICC tag %d declares %d input channels", ErrMalformedMetadata, i, p[off+8])
 		}
 	}
 	// `curv` はタグの中 (mAB / mBA / mft の中に埋め込まれた曲線を含む) で要素数の

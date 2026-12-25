@@ -1,10 +1,8 @@
 package federation
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"image"
 	"io"
 	"log/slog"
 	"mime"
@@ -26,6 +24,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/config"
 	coredrive "github.com/elythia-network/elythia/internal/core/drive"
+	"github.com/elythia-network/elythia/internal/misc/imagedecode"
 )
 
 // attachmentFetchTimeout は AP Document attachment の先頭取得に使う
@@ -113,7 +112,7 @@ func fetchAttachmentProbe(ctx context.Context, httpClient *http.Client, rawURL s
 		FileName: dispositionFileName(resp.Header.Get("Content-Disposition")),
 	}
 	if strings.HasPrefix(p.MIME, "image/") {
-		if cfg, _, err := image.DecodeConfig(bytes.NewReader(body)); err == nil && cfg.Width > 0 && cfg.Height > 0 {
+		if cfg, err := imagedecode.DecodeConfig(body); err == nil && cfg.Width > 0 && cfg.Height > 0 {
 			p.Width, p.Height = cfg.Width, cfg.Height
 		}
 	}

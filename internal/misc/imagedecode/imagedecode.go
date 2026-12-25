@@ -18,6 +18,8 @@ import (
 	"image/draw"
 	"image/gif"
 	"image/png"
+	"log/slog"
+	"runtime/debug"
 
 	"github.com/kovidgoyal/imaging"
 )
@@ -29,6 +31,26 @@ var ErrTooManyPixels = errors.New("imagedecode: declared dimensions exceed the p
 // ErrEncodedTooLarge reports that a WASM-backed decoder was asked to read more
 // encoded bytes than SandboxedDecoderMaxBytes.
 var ErrEncodedTooLarge = errors.New("imagedecode: encoded input is too large for the sandboxed decoder")
+
+// ErrDecoderPanic reports that a decoder panicked on the input. 読めない画像と
+// して扱えばよい。
+var ErrDecoderPanic = errors.New("imagedecode: decoder panicked")
+
+// recoverDecoderPanic turns a decoder panic into ErrDecoderPanic. It must be
+// deferred directly.
+//
+// デコーダは外から来たバイト列を読む第三者のコードなので、範囲外の添字などで
+// panic しうる。上へ抜けると、呼び出し側は「読めない画像」の扱いも後始末もでき
+// ない。大きすぎる確保の失敗は fatal で、ここでは受けられない (寸法の上限と
+// メタデータの検査が先に断る)。
+func recoverDecoderPanic(img *image.Image, err *error) {
+	r := recover()
+	if r == nil {
+		return
+	}
+	slog.Error("imagedecode: 画像のデコーダがpanicしました", "panic", r, "stack", string(debug.Stack()))
+	*img, *err = nil, fmt.Errorf("%w: %v", ErrDecoderPanic, r)
+}
 
 // SandboxedDecoderMaxBytes caps the encoded bytes handed to the wazero-backed
 // decoders (AVIF / HEIC / HEIF / JPEG XL / WebP).
@@ -102,7 +124,8 @@ func Decode(data []byte) (image.Image, error) {
 // `maxFileSize` と同時実行枠にも縛られるので upstream と同じ値にする。
 // 予算の数え方 (declaredBudgetError) はどちらも同じ。drive は、予算を超える
 // 画像をアップロードの時点で断る (ExceedsDecodeBudget、#4551)。
-func DecodeWithPixelCap(data []byte, maxPixels int64) (image.Image, error) {
+func DecodeWithPixelCap(data []byte, maxPixels int64) (decoded image.Image, err error) {
+	defer recoverDecoderPanic(&decoded, &err)
 	// **wasm のデコーダへ渡す前に入力の大きさを見る (#3037)。**
 	// 下の `image.DecodeConfig` は**ヘッダを読むためだけでも wasm を起動して
 	// 入力を丸ごと linear memory へ写す**ので、この判定はその前に置く。
@@ -220,7 +243,7 @@ func declaredBudgetError(data []byte, maxPixels int64) error {
 	// `image.RegisterFormat` されていない形式はここで判定できない。判定できない
 	// ことを理由に拒否すると、これまで読めていた画像が読めなくなる。その場合は
 	// 従来どおりデコード後の cap が受け止める。
-	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	cfg, err := DecodeConfig(data)
 	if err != nil {
 		return nil
 	}
@@ -248,6 +271,14 @@ func declaredBudgetError(data []byte, maxPixels int64) error {
 			ErrTooManyPixels, cfg.Width, cfg.Height, coeff)
 	}
 	return nil
+}
+
+// DecodeConfig is image.DecodeConfig with a decoder panic turned into an error.
+func DecodeConfig(data []byte) (cfg image.Config, err error) {
+	var img image.Image // recoverDecoderPanic の引数を揃えるためだけに置く
+	defer recoverDecoderPanic(&img, &err)
+	cfg, _, err = image.DecodeConfig(bytes.NewReader(data))
+	return cfg, err
 }
 
 // usesSandboxedDecoder reports whether data would be decoded by one of the
