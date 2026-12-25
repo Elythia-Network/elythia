@@ -1087,14 +1087,56 @@ func TestUnsuspendUser_DeliversUndoDelete(t *testing.T) {
 	assert.Empty(t, fed.deleted)
 }
 
+// 本家は admin/delete-account と admin/accounts/delete のどちらも
+// DeleteAccountService を通すので、どちらでも Delete(actor) を配る。
 func TestDeleteAccount_DeliversAPDelete(t *testing.T) {
-	h, userRepo, _, _ := newTestHandler(t)
-	userRepo.Users["u1"] = &model.User{ID: "u1", Username: "target"}
-	fed := &stubUserModFed{}
-	h.SetUserModerationFederationHook(fed)
-	rec := doPost(h.DeleteAccount, `{"userId":"u1"}`, nil)
-	require.Equal(t, http.StatusNoContent, rec.Code)
-	assert.Equal(t, []string{"u1"}, fed.deleted)
+	for _, name := range []string{"delete-account", "accounts/delete"} {
+		t.Run(name, func(t *testing.T) {
+			h, userRepo, _, _ := newTestHandler(t)
+			userRepo.Users["u1"] = &model.User{ID: "u1", Username: "target"}
+			fed := &stubUserModFed{}
+			h.SetUserModerationFederationHook(fed)
+			handler := h.DeleteAccount
+			if name == "accounts/delete" {
+				handler = h.AccountsDelete
+			}
+			rec := doPost(handler, `{"userId":"u1"}`, nil)
+			require.Equal(t, http.StatusNoContent, rec.Code)
+			assert.Equal(t, []string{"u1"}, fed.deleted)
+		})
+	}
+}
+
+// secondLookupFailsRepo fails FindByID from its second call on: the first one
+// is the check that the account is not a protected one.
+type secondLookupFailsRepo struct {
+	*testutil.MockUserRepository
+	calls int
+}
+
+func (r *secondLookupFailsRepo) FindByID(id string) (*model.User, error) {
+	r.calls++
+	if r.calls > 1 {
+		return nil, errors.New("db down")
+	}
+	return r.MockUserRepository.FindByID(id)
+}
+
+// 対象の行を読めないまま進めると、リモートの利用者を物理削除に回し、ローカルの
+// 利用者の Delete(actor) を配らずに消す。
+func TestDeleteAccount_LookupFailureChangesNothing(t *testing.T) {
+	userRepo, metaRepo := testutil.NewMockUserRepository(), testutil.NewMockMetaRepository()
+	metaRepo.Meta = &model.Meta{ID: "x"}
+	host := "remote.example"
+	userRepo.Users["r1"] = &model.User{ID: "r1", Username: "target", Host: &host}
+	h := apiadmin.NewHandler(nil, nil, metaRepo, &secondLookupFailsRepo{MockUserRepository: userRepo}, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+	enq := &stubDeleteAccountEnqueuer{}
+	h.SetDeleteAccountEnqueuer(enq)
+	rec := doPost(h.DeleteAccount, `{"userId":"r1"}`, nil)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Zero(t, enq.called)
+	assert.False(t, userRepo.Users["r1"].IsDeleted)
+	assert.False(t, userRepo.Users["r1"].IsSuspended)
 }
 
 // #1759: suspend は双方向 followRequest を削除し、outgoing follow を全 unfollow する

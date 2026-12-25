@@ -16,6 +16,22 @@ import (
 
 // AccountsDelete handles POST /api/admin/accounts/delete.
 func (h *Handler) AccountsDelete(c *echo.Context) error {
+	return h.deleteAccountByRequest(c)
+}
+
+// DeleteAccount handles POST /api/admin/delete-account. AccountsDelete と
+// 機能的には同じだが、本家 Misskey が両 endpoint を持つので互換性のため
+// 別 handler として保持する。
+func (h *Handler) DeleteAccount(c *echo.Context) error {
+	return h.deleteAccountByRequest(c)
+}
+
+// deleteAccountByRequest deletes the account named by the request, for both
+// admin/accounts/delete and admin/delete-account.
+//
+// 本家はどちらも DeleteAccountService.deleteAccount を呼ぶ。経路ごとに本体を
+// 書くと、片方で消したアカウントだけ連合に Delete が届かない類のずれが生まれる。
+func (h *Handler) deleteAccountByRequest(c *echo.Context) error {
 	var req struct {
 		UserID string `json:"userId"`
 	}
@@ -31,8 +47,13 @@ func (h *Handler) AccountsDelete(c *echo.Context) error {
 	case protected:
 		return c.JSON(http.StatusBadRequest, apierr.Error("ACCESS_DENIED", "Cannot delete a root or system account.", "1fb7cb09-d46a-4fff-b8df-057708cce513"))
 	}
-	// #2230: local user は物理削除 (Soft=false)、remote user は tombstone (Soft=true)。
-	user, _ := h.userRepo.FindByID(req.UserID)
+	// AP Delete(actor) 配信のため、更新前に user を控える (#1759)。読めなかったら、
+	// 何も変えずに 500 を返す。ローカルかリモートか分からないまま進めると、Delete を
+	// 配らずに行を消すか、墓標を残すはずのリモートの利用者を物理削除する。
+	user, err := h.userRepo.FindByID(req.UserID)
+	if err != nil && !repository.IsNotFound(err) {
+		return apierr.JSONInternalError(c)
+	}
 	if err := h.markAccountDeleted(req.UserID, user); err == nil {
 		// 論理削除直後の auth bypass 防止 (#965)。target の全 token cache
 		// entry を即時 invalidate して 30s stale window を消す。DB 更新が
@@ -41,9 +62,20 @@ func (h *Handler) AccountsDelete(c *echo.Context) error {
 		h.revokeUserStreams(req.UserID)
 		h.logUserAction(c, moderationlog.LogDeleteAccount, req.UserID)
 	}
+	// upstream DeleteAccountService: local user は物理削除 job の前に、フォロー関係の
+	// あるリモートの inbox へ Delete(actor) を配信する (#1759、#4432)。deliver は cascade より先に enqueue され、
+	// cascade も note purge を先に行うため実運用では署名鍵が生存した状態で配信される
+	// (別 queue ゆえ厳密な順序保証は無い best-effort、upstream も同構造)。
+	if user != nil && h.userModerationFed != nil {
+		h.userModerationFed.OnUserDeleted(user)
+	}
+	// #2230: local user (host==nil) は user 行を物理削除 (Soft=false)、remote user は再連合での
+	// 復活を防ぐため tombstone として残す (Soft=true)。upstream DeleteAccountService の
+	// isLocalUser 分岐に対応する。
+	soft := user != nil && user.Host != nil
 	// 積めなかったことは scheduleAccountCascade がログに残す。管理画面の削除は、flag が
 	// 立っていれば成功として返す (もう一度消せば積み直せる)。
-	_ = h.scheduleAccountCascade(req.UserID, user != nil && user.Host != nil)
+	_ = h.scheduleAccountCascade(req.UserID, soft)
 	return c.NoContent(http.StatusNoContent)
 }
 
@@ -113,49 +145,6 @@ func (h *Handler) AccountsFindByEmail(c *echo.Context) error {
 	// 閲覧者は null なので、カウントのゲート・ピン留め・移行先も匿名の閲覧者として
 	// 扱う (呼んだ管理者には非公開のカウントを見せない、#3330)。
 	return c.JSON(http.StatusOK, h.packUserAnonymous(c.Request().Context(), user, profile))
-}
-
-// DeleteAccount handles POST /api/admin/delete-account. AccountsDelete と
-// 機能的には同じだが、本家 Misskey が両 endpoint を持つので互換性のため
-// 別 handler として保持する。
-func (h *Handler) DeleteAccount(c *echo.Context) error {
-	var req struct {
-		UserID string `json:"userId"`
-	}
-	if err := c.Bind(&req); err != nil || req.UserID == "" {
-		// 本家は paramDef の ajv 検査で 400 にする (#3330)。
-		return apierr.JSONInvalidParam(c)
-	}
-	// root / system アカウントの削除は連合を壊すため拒否する (#parity review F1)。
-	// **判定できないときは 500 に倒す** — 分からないまま不可逆な削除を通さない。
-	switch protected, undetermined := h.isProtectedAccount(req.UserID); {
-	case undetermined:
-		return apierr.JSONInternalError(c)
-	case protected:
-		return c.JSON(http.StatusBadRequest, apierr.Error("ACCESS_DENIED", "Cannot delete a root or system account.", "1fb7cb09-d46a-4fff-b8df-057708cce513"))
-	}
-	// AP Delete(actor) 配信のため、更新前に user を控える (#1759)。
-	user, _ := h.userRepo.FindByID(req.UserID)
-	if err := h.markAccountDeleted(req.UserID, user); err == nil {
-		// AccountsDelete と同じ。target の全 token cache entry を即時
-		// invalidate (#965)。
-		h.invalidateUserTokenCache(req.UserID)
-		h.revokeUserStreams(req.UserID)
-		h.logUserAction(c, moderationlog.LogDeleteAccount, req.UserID)
-	}
-	// upstream DeleteAccountService: local user は物理削除 job の前に、フォロー関係の
-	// あるリモートの inbox へ Delete(actor) を配信する (#1759、#4432)。deliver は cascade より先に enqueue され、
-	// cascade も note purge を先に行うため実運用では署名鍵が生存した状態で配信される
-	// (別 queue ゆえ厳密な順序保証は無い best-effort、upstream も同構造)。
-	if user != nil && h.userModerationFed != nil {
-		h.userModerationFed.OnUserDeleted(user)
-	}
-	// #2230: local user (host==nil) は user 行を物理削除 (Soft=false)、remote user は再連合での
-	// 復活を防ぐため tombstone として残す (Soft=true)。upstream DeleteAccountService の
-	// isLocalUser 分岐に対応する。
-	soft := user != nil && user.Host != nil
-	_ = h.scheduleAccountCascade(req.UserID, soft) // 失敗はログに残す (上の AccountsDelete と同じ)
-	return c.NoContent(http.StatusNoContent)
 }
 
 // DeletePluginManagedAccount deletes an account that a plugin manages (#3468),
