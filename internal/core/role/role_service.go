@@ -1932,6 +1932,11 @@ func (s *Service) Assign(userID, roleID string, expiresAt *time.Time) error {
 	if exists {
 		return ErrAlreadyAssigned
 	}
+	// 期限の切れた割り当ての行は、日次の掃除まで残る。残したまま作ると
+	// (userId, roleId) の一意制約に当たるので、本家と同じく先に消す。
+	if err := s.assignmentRepo.DeleteExpiredOf(userID, roleID, time.Now()); err != nil {
+		return err
+	}
 	a := &model.RoleAssignment{
 		ID:        s.idGen.Generate(time.Now()),
 		UserID:    userID,
@@ -1978,6 +1983,10 @@ func (s *Service) Unassign(userID, roleID string) error {
 		return err
 	}
 	if !exists {
+		// 本家と同じく、期限の切れた行が残っていれば消したうえで「割り当て無し」にする。
+		if err := s.assignmentRepo.DeleteExpiredOf(userID, roleID, time.Now()); err != nil {
+			return err
+		}
 		return ErrNotAssigned
 	}
 	if err := s.assignmentRepo.Delete(userID, roleID); err != nil {

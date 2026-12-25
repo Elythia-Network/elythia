@@ -844,6 +844,51 @@ func TestAssign_AlreadyAssigned(t *testing.T) {
 	assert.ErrorIs(t, err, role.ErrAlreadyAssigned)
 }
 
+// 期限の切れた割り当ての行が掃除の前に残っていても、付け直せる。
+func TestAssign_OverExpiredAssignment(t *testing.T) {
+	svc, roleRepo, assignRepo, _ := newTestService(t)
+	roleRepo.Roles["r1"] = &model.Role{ID: "r1"}
+	past := time.Now().Add(-time.Minute)
+	assignRepo.Assignments["user1:r1"] = &model.RoleAssignment{ID: "a1", UserID: "user1", RoleID: "r1", ExpiresAt: &past}
+
+	exp := time.Now().Add(time.Hour)
+	require.NoError(t, svc.Assign("user1", "r1", &exp))
+	got := assignRepo.Assignments["user1:r1"]
+	require.NotNil(t, got)
+	assert.NotEqual(t, "a1", got.ID)
+	assert.Equal(t, exp, *got.ExpiresAt)
+}
+
+// 期限の切れた割り当てを外すと、行を消したうえで ErrNotAssigned を返す。
+func TestUnassign_ExpiredAssignment(t *testing.T) {
+	svc, _, assignRepo, _ := newTestService(t)
+	past := time.Now().Add(-time.Minute)
+	assignRepo.Assignments["user1:r1"] = &model.RoleAssignment{ID: "a1", UserID: "user1", RoleID: "r1", ExpiresAt: &past}
+
+	assert.ErrorIs(t, svc.Unassign("user1", "r1"), role.ErrNotAssigned)
+	assert.Empty(t, assignRepo.Assignments)
+}
+
+type failingDeleteExpiredOfRepo struct {
+	*testutil.MockRoleAssignmentRepository
+}
+
+func (f *failingDeleteExpiredOfRepo) DeleteExpiredOf(string, string, time.Time) error {
+	return assert.AnError
+}
+
+// 期限の切れた行を消せなかったら、割り当てずにエラーを返す。
+func TestAssignUnassign_DeleteExpiredError(t *testing.T) {
+	roleRepo := testutil.NewMockRoleRepository()
+	roleRepo.Roles["r1"] = &model.Role{ID: "r1"}
+	assignRepo := testutil.NewMockRoleAssignmentRepository(roleRepo)
+	svc := role.NewService(roleRepo, &failingDeleteExpiredOfRepo{assignRepo}, testutil.NewMockMetaRepository(), nil)
+
+	assert.ErrorIs(t, svc.Assign("user1", "r1", nil), assert.AnError)
+	assert.ErrorIs(t, svc.Unassign("user1", "r1"), assert.AnError)
+	assert.Empty(t, assignRepo.Assignments)
+}
+
 func TestAssign_WithExpiry(t *testing.T) {
 	svc, roleRepo, _, _ := newTestService(t)
 	roleRepo.Roles["r1"] = &model.Role{ID: "r1"}
