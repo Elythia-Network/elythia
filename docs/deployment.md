@@ -1348,6 +1348,10 @@ map $http_upgrade $connection_upgrade {
     ''      '';
 }
 
+# アップロードを同時に受ける数を、サーバー全体で数える (下記の注意点を参照)
+limit_conn_zone $server_name zone=drive_upload:1m;
+limit_conn_zone $server_name zone=drive_chunk:1m;
+
 server {
     listen 443 ssl;
     server_name misskey.example.com;
@@ -1355,7 +1359,8 @@ server {
     ssl_certificate     /path/to/cert.pem;
     ssl_certificate_key /path/to/key.pem;
 
-    client_max_body_size 512M;
+    # アップロード以外の本文の上限 (下記の注意点を参照)
+    client_max_body_size 2m;
     proxy_read_timeout 1d;
     proxy_send_timeout 1d;
 
@@ -1384,6 +1389,36 @@ server {
         proxy_redirect off;
     }
 
+    # ドライブへのアップロード
+    location = /api/drive/files/create {
+        client_max_body_size 512m;
+        limit_conn drive_upload 20;
+        proxy_read_timeout 1h;
+        proxy_pass http://mkgo;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_redirect off;
+    }
+
+    # 分割アップロードの1片
+    location = /api/drive/files/create-chunked/append {
+        client_max_body_size 34m;
+        limit_conn drive_chunk 40;
+        proxy_read_timeout 1h;
+        proxy_pass http://mkgo;
+        proxy_http_version 1.1;
+        proxy_set_header Connection "";
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+        proxy_redirect off;
+    }
+
     location / {
         proxy_pass http://mkgo;
         proxy_http_version 1.1;
@@ -1399,7 +1434,12 @@ server {
 ```
 
 **注意点:**
-- `client_max_body_size`はElythiaの`maxFileSize`設定 (デフォルト250MB) 以上に設定する
+- **`client_max_body_size`は、パスごとに分ける。** nginxは本文を受け終えるまで一時ファイルに貯めてからElythiaへ渡すので、全体を大きくすると、どのパスへの要求でもその大きさまでディスクを使う
+  - `/api/drive/files/create`: Elythiaの`maxFileSize`設定 (デフォルト250MB) より大きくする。`maxFileSize`を上げたら、ここも上げる
+  - `/api/drive/files/create-chunked/append`: 34MB (Elythiaの上限は33MiB)
+  - それ以外: 2MB (Elythiaの上限は1MiB)
+- **`limit_conn`は、アップロードを同時に受ける数をサーバー全体で抑える。** アップロードが一時ファイルに使う量は、最大で「上限 × 数」(この例では512MB×20と34MB×40) になる。**枠が埋まっているあいだは、誰のアップロードも503になる**ので、利用者の多いサーバーでは、ディスクの空きを見て数を上げる。`$server_name`が空だと数えられないので、`server_name`を必ず書く。Cloudflare Tunnelなどの後ろでは全員が同じIPに見えるので、IPごとには数えない
+- **この例より前の形を写した環境は、設定を直してnginxに読み直させる。** UDS構成の`deploy/uds/nginx/mkgo.conf`は単一ファイルのbind mountなので、取り込んだ後にreloadやrestartをしても古い中身のまま。`docker compose -f compose.uds.yaml up -d --force-recreate --no-deps nginx`で作り直す
 - `proxy_read_timeout 1d`はWebSocket (`/streaming`)のために必要
 - `Upgrade`/`Connection`ヘッダーはWebSocketパススルーに必要。`Connection`は`map`で、WebSocketの要求のときだけ`upgrade`、それ以外は空にする
 - **`upstream`の`keepalive`と、各`location`の`proxy_http_version 1.1`と`Connection`の指定は、Elythiaへの接続を使い回すために要る。** どれかが無いと(nginxの既定はHTTP/1.0)、nginxはAPIや静的ファイルの要求のたびにElythiaへの接続を張り直して閉じる(`Connection`を指定しないと、nginxは`Connection: close`を送る)。隔離した環境で`POST /api/meta`を300件、1本の接続で順に流すと、Elythiaが受け入れた接続は、無いときの300回から1回になった(#3963)。nginxの待機中の接続は、`upstream`ブロックの`keepalive_timeout`の既定(60秒。`http`や`server`の階層にある、クライアント向けの同じ名前の指令とは別)で閉じ、ElythiaのIdleTimeout(120秒)より短いので、Elythiaが先に閉じた接続へ要求を送る形にはならない。`upstream`の`keepalive_timeout`を120秒以上にしないこと。この例より前の形を写した環境は、設定を直してnginxをreloadすれば反映される
