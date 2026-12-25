@@ -349,6 +349,7 @@ func decodeCheckedWebP(data []byte) (image.Image, error) {
 	}
 	decoded, _, err := imaging.DecodeAll(
 		bytes.NewReader(data),
+		goBackendOnly,
 		imaging.AutoOrientation(false),
 		imaging.ColorSpace(imaging.NO_CHANGE_OF_COLORSPACE),
 	)

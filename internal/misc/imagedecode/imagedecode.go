@@ -32,6 +32,14 @@ var ErrTooManyPixels = errors.New("imagedecode: declared dimensions exceed the p
 // encoded bytes than SandboxedDecoderMaxBytes.
 var ErrEncodedTooLarge = errors.New("imagedecode: encoded input is too large for the sandboxed decoder")
 
+// goBackendOnly keeps imaging from falling back to ImageMagick. Pass it to
+// every imaging decode.
+//
+// imaging の既定は、Go のデコーダが失敗した入力を、ホストに `magick` があれば
+// そちらへ渡す。別プロセスには、この package の寸法・コマ数・メタデータの制限も
+// 期限も効かない。読める形式がホストによって変わるのも避ける。
+var goBackendOnly = imaging.Backends(imaging.GO_IMAGE)
+
 // ErrDecoderPanic reports that a decoder panicked on the input. 読めない画像と
 // して扱えばよい。
 var ErrDecoderPanic = errors.New("imagedecode: decoder panicked")
@@ -176,7 +184,7 @@ func DecodeWithPixelCap(data []byte, maxPixels int64) (decoded image.Image, err 
 		// なる。**捨てるのは `acTL` / `fcTL` / `fdAT` の 3 種だけ**で、
 		// `iCCP` / `cICP` / `eXIf` は残す。
 		if still := stripAPNGAnimation(data); still != nil {
-			return imaging.Decode(bytes.NewReader(still), imaging.AutoOrientation(true))
+			return imaging.Decode(bytes.NewReader(still), goBackendOnly, imaging.AutoOrientation(true))
 		}
 		// 書き換えられなかった (壊れている) ときは stdlib で 1 コマ目だけ読む。
 		return png.Decode(bytes.NewReader(data))
@@ -190,7 +198,7 @@ func DecodeWithPixelCap(data []byte, maxPixels int64) (decoded image.Image, err 
 	if isWebP(data) {
 		return decodeWebP(data, maxPixels)
 	}
-	return imaging.Decode(bytes.NewReader(data), imaging.AutoOrientation(true))
+	return imaging.Decode(bytes.NewReader(data), goBackendOnly, imaging.AutoOrientation(true))
 }
 
 // ExceedsDecodeBudget reports whether DecodeWithPixelCap would refuse data
