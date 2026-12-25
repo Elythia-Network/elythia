@@ -8,11 +8,14 @@ import (
 	"image/gif"
 	"image/jpeg"
 	"image/png"
+	"reflect"
 	"testing"
 
 	"github.com/gen2brain/avif"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/elythia-network/elythia/internal/misc/imagedecode"
 )
 
 // ---------------------------------------------------------------------------
@@ -483,4 +486,12 @@ func TestGenerateThumbnail_AVIF(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, result)
 	assert.Equal(t, "image/webp", result.MimeType)
+}
+
+// Uploads are decoded without the budget for the coefficients of a
+// progressive JPEG: refusing one leaves the upload without a webpublic.
+func TestDecodeUpload_IsTheUploadDecoder(t *testing.T) {
+	assert.Equal(t,
+		reflect.ValueOf(imagedecode.DecodeUpload).Pointer(),
+		reflect.ValueOf(decodeUpload).Pointer())
 }
