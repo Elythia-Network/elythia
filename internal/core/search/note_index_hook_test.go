@@ -1,6 +1,7 @@
 package search
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/elythia-network/elythia/internal/model"
@@ -33,4 +34,20 @@ func TestNoteIndexHook_NilSafety(t *testing.T) {
 	hook = NewNoteIndexHook(NewService(&recordingProvider{}))
 	hook.OnNoteCreated(nil)
 	hook.OnNoteDeleted(nil)
+}
+
+func TestNoteIndexHook_OnNotesDeleted(t *testing.T) {
+	provider := &recordingProvider{}
+	hook := NewNoteIndexHook(NewService(provider))
+	hook.OnNotesDeleted([]string{"n1", "n2"})
+	hook.OnNotesDeleted(nil)
+	assert.Equal(t, []string{"n1", "n2"}, provider.unindexedIDs)
+
+	// 索引の失敗は呼び出し側へ返さない。
+	provider.unindexErr = errors.New("down")
+	hook.OnNotesDeleted([]string{"n3"})
+
+	var nilHook *NoteIndexHook
+	nilHook.OnNotesDeleted([]string{"x"})
+	NewNoteIndexHook(nil).OnNotesDeleted([]string{"x"})
 }

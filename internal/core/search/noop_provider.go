@@ -21,6 +21,9 @@ func (p *NoopProvider) IndexNote(_ *model.Note) error { return nil }
 // UnindexNote is a no-op.
 func (p *NoopProvider) UnindexNote(_ *model.Note) error { return nil }
 
+// UnindexNotes is a no-op.
+func (p *NoopProvider) UnindexNotes(_ []string) error { return nil }
+
 // SearchNote returns ErrUnavailable so the handler can translate it to a
 // 400 UNAVAILABLE response (= upstream TS と同 shape、#877)。
 func (p *NoopProvider) SearchNote(_ *model.User, _ string, _ SearchOpts, _ Pagination) ([]*model.Note, error) {

@@ -2969,24 +2969,25 @@ func TestNoteRepository_DeleteByUserBatch(t *testing.T) {
 	}
 
 	// 1 バッチで 2 件だけ消える。
-	n, err := repo.DeleteByUserBatch(user.ID, 2)
+	first, err := repo.DeleteByUserBatch(user.ID, 2)
 	require.NoError(t, err)
-	assert.EqualValues(t, 2, n)
+	assert.Len(t, first, 2)
 
 	// 残りの 1 件は次のバッチで消える。
-	n, err = repo.DeleteByUserBatch(user.ID, 100)
+	n, err := repo.DeleteByUserBatch(user.ID, 100)
 	require.NoError(t, err)
-	assert.EqualValues(t, 1, n)
+	assert.Len(t, n, 1)
+	assert.ElementsMatch(t, ids, append(first, n...), "消した行の id を返す")
 
 	// 以降はすべて 0 件 (呼び出し側の break 条件)。
 	n, err = repo.DeleteByUserBatch(user.ID, 100)
 	require.NoError(t, err)
-	assert.EqualValues(t, 0, n)
+	assert.Empty(t, n)
 
 	// userId 空は no-op
 	n, err = repo.DeleteByUserBatch("", 10)
 	require.NoError(t, err)
-	assert.EqualValues(t, 0, n)
+	assert.Empty(t, n)
 }
 
 // TestNoteRepository_ListHomeTimeline_MutedChannelsRespectedWithPrecedence

@@ -42,6 +42,8 @@ var handlerNilAllowed = map[string]string{
 	// テストだけが SetClockForTest (export_test.go) で入れる。本番では常に nil で、
 	// now() は time.Now を使う。
 	"admin.clock": "テスト専用の seam。setupRoutes は入れず、nil のとき time.Now を使う",
+	// 時間切れを起こすテストだけが差し替える。本番では常に nil で、Handle は time.Now を使う。
+	"cleanProcessor.now": "テスト専用の seam。setupRoutes は入れず、nil のとき time.Now を使う",
 	// 1:1 のメッセージをプラグインへ届ける口 (#3469)。setupRoutes は
 	// newPluginNotificationDispatcher が nil でないとき (通知を受け取るプラグインが
 	// 居るとき) だけ SetMessageObserver を呼ぶ。テストの組み立てはプラグインを登録しない。
@@ -342,6 +344,7 @@ var requiredDepChecks = []string{
 	"feed.ugcVisibility", "peer.blocker",
 	// ここから #3829 (queue の processor)。
 	"deleteAccountProcessor.pageRepo", "deleteAccountProcessor.pushCache",
+	"deleteAccountProcessor.index", "cleanProcessor.index",
 	"postScheduledNoteProcessor.lock",
 	"deliverProcessor.deliveryGate", "deliverProcessor.keySource", "deliverProcessor.suspendedChecker",
 	"deliverProcessor.metadataRefresher", "deliverProcessor.statsEnabled",

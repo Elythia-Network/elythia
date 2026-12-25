@@ -899,25 +899,25 @@ func (m *MockNoteRepository) ListPublicNotes(filter model.PublicNotesFilter, lim
 	}, untilID, sinceID, limit), nil
 }
 
-func (m *MockNoteRepository) DeleteExpiredRemoteNotesAfter(_ string, _ int, _ string) (int64, int, string, error) {
-	return 0, 0, "", nil
+func (m *MockNoteRepository) DeleteExpiredRemoteNotesAfter(_ string, _ int, _ string) ([]string, int, string, error) {
+	return nil, 0, "", nil
 }
 
-func (m *MockNoteRepository) DeleteByUserBatch(userID string, batchSize int) (int64, error) {
+func (m *MockNoteRepository) DeleteByUserBatch(userID string, batchSize int) ([]string, error) {
 	if batchSize <= 0 {
 		batchSize = 100
 	}
-	n := int64(0)
+	var ids []string
 	for id, note := range m.Notes {
-		if n >= int64(batchSize) {
+		if len(ids) >= batchSize {
 			break
 		}
 		if note.UserID == userID {
 			delete(m.Notes, id)
-			n++
+			ids = append(ids, id)
 		}
 	}
-	return n, nil
+	return ids, nil
 }
 
 // ListByUserList mirrors the real repository's SQL push-down for user-list

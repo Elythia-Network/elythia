@@ -35,6 +35,7 @@ var (
 
 func (f *fakeMeiliIndex) AddDocuments([]search.NoteDocument) error  { return nil }
 func (f *fakeMeiliIndex) DeleteDocument(string) error               { return nil }
+func (f *fakeMeiliIndex) DeleteDocuments([]string) error            { return nil }
 func (f *fakeMeiliIndex) UpdateSettings(search.IndexSettings) error { return nil }
 func (f *fakeMeiliIndex) Search(_ string, req search.IndexSearchRequest) (*search.IndexSearchResponse, error) {
 	f.requests = append(f.requests, req)

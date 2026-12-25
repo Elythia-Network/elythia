@@ -105,6 +105,16 @@ func (p *MeilisearchProvider) UnindexNote(n *model.Note) error {
 	return p.index.DeleteDocument(n.ID)
 }
 
+// UnindexNotes removes the notes with the given ids from the index. 公開範囲や
+// scope では絞らない。索引に無い id は Meilisearch が無視するし、scope を
+// global から local へ変えたサーバーの索引には、以前のリモートノートが残っている。
+func (p *MeilisearchProvider) UnindexNotes(ids []string) error {
+	if len(ids) == 0 {
+		return nil
+	}
+	return p.index.DeleteDocuments(ids)
+}
+
 // SearchNote queries the index, then loads the matching notes from the
 // database and post-filters by viewer visibility.
 func (p *MeilisearchProvider) SearchNote(viewer *model.User, query string, opts SearchOpts, page Pagination) ([]*model.Note, error) {

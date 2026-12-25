@@ -107,8 +107,8 @@ func TestDeleteAccountProcessor_CanceledContextReturnsError(t *testing.T) {
 // repo error は上に返る
 type failingNoteRepoForDelete struct{ *testutil.MockNoteRepository }
 
-func (f *failingNoteRepoForDelete) DeleteByUserBatch(_ string, _ int) (int64, error) {
-	return 0, errors.New("boom")
+func (f *failingNoteRepoForDelete) DeleteByUserBatch(_ string, _ int) ([]string, error) {
+	return nil, errors.New("boom")
 }
 
 func TestDeleteAccountProcessor_NoteDeleteErrorPropagates(t *testing.T) {
@@ -167,13 +167,13 @@ type oneFullBatchNoteRepo struct {
 	calls int
 }
 
-func (o *oneFullBatchNoteRepo) DeleteByUserBatch(_ string, batchSize int) (int64, error) {
+func (o *oneFullBatchNoteRepo) DeleteByUserBatch(_ string, batchSize int) ([]string, error) {
 	o.calls++
 	// 最初の 1 回だけ batchSize 件返してループを継続させる
 	if o.calls == 1 {
-		return int64(batchSize), nil
+		return make([]string, batchSize), nil
 	}
-	return 0, nil
+	return nil, nil
 }
 
 func TestDeleteAccountProcessor_CanceledDuringPacingReturnsError(t *testing.T) {
@@ -949,4 +949,26 @@ func TestDeleteAccountProcessor_PacesOnlyBatchesWithObjectStorageFiles(t *testin
 	}
 	assert.Less(t, run(t, false), 200*time.Millisecond, "local files only: no pause")
 	assert.GreaterOrEqual(t, run(t, true), 250*time.Millisecond, "one object storage file pauses its batch")
+}
+
+// recordingNoteIndex records the ids removed from the search index.
+type recordingNoteIndex struct{ ids []string }
+
+func (r *recordingNoteIndex) OnNotesDeleted(ids []string) { r.ids = append(r.ids, ids...) }
+
+func TestDeleteAccountProcessor_RemovesDeletedNotesFromTheIndex(t *testing.T) {
+	noteRepo := testutil.NewMockNoteRepository()
+	var want []string
+	// 1 バッチ (100 件) を超えて、2 バッチ目の id も渡ることを見る。
+	for i := range 101 {
+		id := fmt.Sprintf("n%03d", i)
+		noteRepo.Notes[id] = &model.Note{ID: id, UserID: "target"}
+		want = append(want, id)
+	}
+	noteRepo.Notes["other"] = &model.Note{ID: "other", UserID: "someone"}
+	p := processors.NewDeleteAccountProcessor(noteRepo, testutil.NewMockDriveFileRepository(), testutil.NewMockFollowingRepository(), nil, nil)
+	index := &recordingNoteIndex{}
+	p.SetNoteIndexRemover(index)
+	require.NoError(t, p.Handle(context.Background(), deleteAccountTask(t, queue.DeleteAccountPayload{UserID: "target"})))
+	assert.ElementsMatch(t, want, index.ids)
 }

@@ -75,5 +75,8 @@ type Pagination struct {
 type Provider interface {
 	IndexNote(note *model.Note) error
 	UnindexNote(note *model.Note) error
+	// UnindexNotes removes the notes with the given ids, whether or not they
+	// were indexed. For jobs that delete many rows at once.
+	UnindexNotes(ids []string) error
 	SearchNote(viewer *model.User, query string, opts SearchOpts, page Pagination) ([]*model.Note, error)
 }

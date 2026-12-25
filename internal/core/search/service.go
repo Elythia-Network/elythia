@@ -28,6 +28,11 @@ func (s *Service) UnindexNote(n *model.Note) error {
 	return s.provider.UnindexNote(n)
 }
 
+// UnindexNotes forwards to the underlying provider.
+func (s *Service) UnindexNotes(ids []string) error {
+	return s.provider.UnindexNotes(ids)
+}
+
 // SearchNote forwards to the underlying provider after rejecting blank queries.
 func (s *Service) SearchNote(viewer *model.User, query string, opts SearchOpts, page Pagination) ([]*model.Note, error) {
 	if query == "" {

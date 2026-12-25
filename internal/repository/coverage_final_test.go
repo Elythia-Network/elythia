@@ -363,7 +363,7 @@ func TestNoteRepository_DeleteByUserBatch_EarlyReturns(t *testing.T) {
 	// userID空はno-op
 	n, err := nr.DeleteByUserBatch("", 10)
 	require.NoError(t, err)
-	assert.Equal(t, int64(0), n)
+	assert.Empty(t, n)
 
 	// batchSize <= 0 のときdefault 100適用 (存在しないuserで呼ぶ)
 	_, err = nr.DeleteByUserBatch("nonexistent_user", 0)

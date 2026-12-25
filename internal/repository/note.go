@@ -217,18 +217,19 @@ type NoteRepository interface {
 	// after the given cursor ("" = from the beginning). It examines up to
 	// batchSize roots per call; callers drive the loop themselves so
 	// cancellation checkpoints and sleep pacing live in the processor (see
-	// CleanRemoteNotesProcessor). It returns the note rows deleted, the
+	// CleanRemoteNotesProcessor). It returns the ids of the note
+	// rows deleted (replies and renotes in the trees included), the
 	// number of roots examined (fewer than batchSize = reached the end) and
 	// the id of the last root examined (to resume after; "" when none).
 	//
 	// cutoffID must be an id of the configured id method for the moment
 	// notes expire. An empty cutoffID deletes nothing.
-	DeleteExpiredRemoteNotesAfter(cutoffID string, batchSize int, after string) (deleted int64, scanned int, lastRootID string, err error)
+	DeleteExpiredRemoteNotesAfter(cutoffID string, batchSize int, after string) (deletedIDs []string, scanned int, lastRootID string, err error)
 	// DeleteByUserBatch deletes up to batchSize notes authored by userID in a
-	// single DELETE statement. Returns the count actually removed. Callers
+	// single DELETE statement. Returns the ids actually removed. Callers
 	// drive the loop themselves so that cancellation checkpoints and sleep
 	// pacing live in the processor (see DeleteAccountProcessor).
-	DeleteByUserBatch(userID string, batchSize int) (int64, error)
+	DeleteByUserBatch(userID string, batchSize int) ([]string, error)
 	// ListByUserList returns notes authored by members of the given user list
 	// with keyset pagination via paginationOrder (DESC by default; ASC when
 	// only sinceID is supplied). Channel notes are excluded.
@@ -2067,11 +2068,11 @@ const noteRemovableExpr = `
 // 進めれば、消せないツリーは 1 度見たら通り過ぎる。
 //
 // cutoff 以上のカーソル (期限を延ばした後など) は先頭からにする (upstream と同じ)。
-func (r *noteRepository) DeleteExpiredRemoteNotesAfter(cutoffID string, batchSize int, after string) (int64, int, string, error) {
+func (r *noteRepository) DeleteExpiredRemoteNotesAfter(cutoffID string, batchSize int, after string) ([]string, int, string, error) {
 	// 期限の無い呼び出しでは何も消さない。SQL の `id < ''` も偽だが、不可逆な
 	// 削除なので、式の評価に頼らずここで止める。
 	if cutoffID == "" {
-		return 0, 0, "", nil
+		return nil, 0, "", nil
 	}
 	if batchSize <= 0 {
 		batchSize = 100
@@ -2111,7 +2112,7 @@ func (r *noteRepository) DeleteExpiredRemoteNotesAfter(cutoffID string, batchSiz
 	// upstream に合わせた効率の話で、外しても結果は変わらない (子から辿っても
 	// 同じツリーに到達するため)。変異検証でもそこは検出できない。
 	var out struct {
-		Deleted    int64
+		DeletedIDs model.StringArray `gorm:"column:deleted_ids"`
 		Scanned    int
 		LastRootID *string
 	}
@@ -2146,38 +2147,38 @@ func (r *noteRepository) DeleteExpiredRemoteNotesAfter(cutoffID string, batchSiz
 					WHERE k."rootId" = j."rootId" AND k.removable = FALSE
 				)
 			)
-			RETURNING 1
+			RETURNING id
 		)
-		SELECT (SELECT count(*) FROM deleted) AS deleted,
+		SELECT (SELECT COALESCE(array_agg(id), '{}') FROM deleted) AS deleted_ids,
 		       (SELECT count(*) FROM roots) AS scanned,
 		       (SELECT max(id) FROM roots) AS last_root_id`, after, cutoffID, batchSize, cutoffID).Scan(&out)
 	if res.Error != nil {
-		return 0, 0, "", res.Error
+		return nil, 0, "", res.Error
 	}
 	last := ""
 	if out.LastRootID != nil {
 		last = *out.LastRootID
 	}
-	return out.Deleted, out.Scanned, last, nil
+	return out.DeletedIDs, out.Scanned, last, nil
 }
 
-func (r *noteRepository) DeleteByUserBatch(userID string, batchSize int) (int64, error) {
+func (r *noteRepository) DeleteByUserBatch(userID string, batchSize int) ([]string, error) {
 	if userID == "" {
-		return 0, nil
+		return nil, nil
 	}
 	if batchSize <= 0 {
 		batchSize = 100
 	}
-	res := r.db.Exec(`
+	var ids []string
+	if err := r.db.Raw(`
 		DELETE FROM "note" WHERE id IN (
 			SELECT id FROM "note"
 			WHERE "userId" = ?
 			LIMIT ?
-		)`, userID, batchSize)
-	if res.Error != nil {
-		return 0, res.Error
+		) RETURNING id`, userID, batchSize).Scan(&ids).Error; err != nil {
+		return nil, err
 	}
-	return res.RowsAffected, nil
+	return ids, nil
 }
 
 // ListByUserList returns notes authored by members of the given user list

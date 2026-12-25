@@ -92,10 +92,14 @@ type countingNoteRepo struct {
 	onDelete func(calls int)
 }
 
-func (r *countingNoteRepo) DeleteExpiredRemoteNotesAfter(_ string, batchSize int, _ string) (int64, int, string, error) {
+func (r *countingNoteRepo) DeleteExpiredRemoteNotesAfter(_ string, batchSize int, _ string) ([]string, int, string, error) {
 	n, err := r.DeleteExpiredRemoteNotes(0, 0)
 	// 常に batchSize ちょうど見たことにして「まだ残っている」と見せる。
-	return n, batchSize, "cursor", err
+	ids := make([]string, n)
+	for i := range ids {
+		ids[i] = fmt.Sprintf("c%d-%d", r.calls, i)
+	}
+	return ids, batchSize, "cursor", err
 }
 
 func (r *countingNoteRepo) DeleteExpiredRemoteNotes(int, int) (int64, error) {
@@ -117,7 +121,7 @@ type pagingNoteRepo struct {
 	onCall  func()
 }
 
-func (r *pagingNoteRepo) DeleteExpiredRemoteNotesAfter(cutoffID string, batchSize int, after string) (int64, int, string, error) {
+func (r *pagingNoteRepo) DeleteExpiredRemoteNotesAfter(cutoffID string, batchSize int, after string) ([]string, int, string, error) {
 	r.cutoffs = append(r.cutoffs, cutoffID)
 	r.afters = append(r.afters, after)
 	if r.onCall != nil {
@@ -130,9 +134,9 @@ func (r *pagingNoteRepo) DeleteExpiredRemoteNotesAfter(cutoffID string, batchSiz
 		}
 	}
 	if len(page) == 0 {
-		return 0, 0, "", nil
+		return nil, 0, "", nil
 	}
-	return 0, len(page), page[len(page)-1], nil
+	return nil, len(page), page[len(page)-1], nil
 }
 
 type memCursorStore struct {
@@ -291,4 +295,22 @@ func TestCleanRemoteNotes_JobLogTimeoutOnlyWhenTimedOut(t *testing.T) {
 			assert.Regexp(t, `^Deleted 7 notes; \d+ms$`, lines[0])
 		})
 	}
+}
+
+// recordingNoteIndex records the ids removed from the search index.
+type recordingNoteIndex struct{ ids []string }
+
+func (r *recordingNoteIndex) OnNotesDeleted(ids []string) { r.ids = append(r.ids, ids...) }
+
+func TestCleanRemoteNotes_RemovesDeletedNotesFromTheIndex(t *testing.T) {
+	repo := &countingNoteRepo{batch: 3}
+	enabled := true
+	repo.onDelete = func(int) { enabled = false }
+	p := NewCleanRemoteNotesProcessor(repo, testNoteCutoffID, func() CleanRemoteNotesConfig {
+		return CleanRemoteNotesConfig{Enabled: enabled, ExpiryDays: 90, MaxProcessingMinutes: 60}
+	})
+	index := &recordingNoteIndex{}
+	p.SetNoteIndexRemover(index)
+	require.NoError(t, p.Handle(context.Background(), driver.RawTask{}))
+	assert.Equal(t, []string{"c1-0", "c1-1", "c1-2"}, index.ids)
 }

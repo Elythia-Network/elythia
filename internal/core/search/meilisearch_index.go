@@ -9,6 +9,7 @@ package search
 type MeilisearchIndex interface {
 	AddDocuments(docs []NoteDocument) error
 	DeleteDocument(id string) error
+	DeleteDocuments(ids []string) error
 	Search(query string, req IndexSearchRequest) (*IndexSearchResponse, error)
 	UpdateSettings(settings IndexSettings) error
 }

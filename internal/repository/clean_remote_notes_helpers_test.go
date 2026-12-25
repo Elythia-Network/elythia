@@ -23,5 +23,5 @@ func remoteNotesCutoffDaysAgo(days int) string {
 // cutoff of expiryDays ago.
 func deleteExpiredRemoteNotes(nr NoteRepository, expiryDays, batchSize int) (int64, error) {
 	deleted, _, _, err := nr.DeleteExpiredRemoteNotesAfter(remoteNotesCutoffDaysAgo(expiryDays), batchSize, "")
-	return deleted, err
+	return int64(len(deleted)), err
 }
