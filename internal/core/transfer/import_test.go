@@ -3,9 +3,11 @@ package transfer_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/elythia-network/elythia/internal/core/antenna"
 	"github.com/elythia-network/elythia/internal/core/transfer"
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/model"
@@ -466,5 +468,48 @@ func TestImport_Antennas_EmptyUserListAcctsConvertsToUsers(t *testing.T) {
 		assert.Equal(t, model.AntennaSourceUsers, a.Src)
 		assert.Empty(t, a.Users)
 		assert.Nil(t, a.UserListID)
+	}
+}
+
+// Entries antennas/create would not accept are skipped, the rest are imported.
+func TestImport_Antennas_SkipsMalformedOrOversizedConditions(t *testing.T) {
+	big := strings.Repeat("a", antenna.MaxConditionBytes)
+	for _, tt := range []struct {
+		name  string
+		entry string
+		// want は保存される keywords。空なら取り込まない。
+		want string
+	}{
+		{"valid", `"keywords":[["a","b"],["c"]]`, `[["a","b"],["c"]]`},
+		{"absent", `"users":[]`, `[]`},
+		{"null", `"keywords":null`, `[]`},
+		{"string", `"keywords":"a"`, ""},
+		{"flat array", `"keywords":["a"]`, ""},
+		{"non-string word", `"keywords":[[1]]`, ""},
+		{"null row", `"keywords":[null]`, ""},
+		{"null word", `"keywords":[["a",null]]`, ""},
+		{"oversized keywords", `"keywords":[["` + big + `"]]`, ""},
+		{"malformed excludeKeywords", `"keywords":[["a"]],"excludeKeywords":{}`, ""},
+		{"oversized excludeKeywords", `"keywords":[["a"]],"excludeKeywords":[["` + big + `"]]`, ""},
+		{"oversized users", `"keywords":[["a"]],"users":["` + big + `"]`, ""},
+		{"oversized userListAccts", `"src":"list","keywords":[["a"]],"userListAccts":["` + big + `"]`, ""},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			body := `[{"name":"x","src":"all",` + tt.entry + `},{"name":"ok","src":"all","keywords":[["k"]]}]`
+			deps, user, _, _, _, _ := newImporterDeps(t, []byte(body))
+			res, err := transfer.NewImporter(deps).Import(context.Background(), user.ID, transfer.ImportAntennas, "fid")
+			require.NoError(t, err)
+			stored := map[string]string{}
+			for _, a := range deps.AntennaRepo.(*testutil.MockAntennaRepository).Antennas {
+				stored[a.Name] = string(a.Keywords)
+			}
+			want := map[string]string{"ok": `[["k"]]`}
+			if tt.want != "" {
+				want["x"] = tt.want
+			}
+			assert.Equal(t, want, stored)
+			assert.Equal(t, 2-len(want), res.Skipped)
+			assert.Equal(t, len(want), res.Applied)
+		})
 	}
 }
