@@ -11,6 +11,7 @@ import (
 	"path"
 	"time"
 
+	"github.com/elythia-network/elythia/internal/core/drive"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/safehttp"
 )
@@ -73,10 +74,18 @@ type emojiMetaEmoji struct {
 // emoji. Per-image download failures are tolerated (downloaded=false, no zip
 // entry) so a single unreachable image does not abort the whole export, matching
 // the import side which skips records with downloaded=false / missing entries.
-func (e *Exporter) exportCustomEmojis(ctx context.Context) ([]byte, error) {
+//
+// **保存できないと決まった時点で止める。** 種類の制限は取得の前に、大きさの制限は
+// 画像を 1 件足すごとに見て、保存できない書き出しのために取得とメモリの確保をしない。
+// 残りの容量と meta.json の分は見ないので、最後の判定は Upload に任せる。
+func (e *Exporter) exportCustomEmojis(ctx context.Context, user *model.User) ([]byte, error) {
 	if e.deps.EmojiRepo == nil {
 		return nil, fmt.Errorf("emoji source not configured")
 	}
+	if err := e.deps.Drive.CheckUploadType(user, "application/zip"); err != nil {
+		return nil, err
+	}
+	maxBytes, limited := e.deps.Drive.MaxUploadBytes(user)
 	emojis, err := e.deps.EmojiRepo.ListLocal()
 	if err != nil {
 		return nil, fmt.Errorf("list local emojis: %w", err)
@@ -99,7 +108,11 @@ func (e *Exporter) exportCustomEmojis(ctx context.Context) ([]byte, error) {
 			if img, ferr := e.deps.EmojiImageFetcher.Fetch(ctx, url); ferr != nil {
 				slog.Warn("emoji export: image fetch failed", "emoji", em.Name, "err", ferr)
 			} else if len(img) > 0 {
-				w, werr := zw.Create(fileName)
+				if limited && int64(buf.Len())+int64(len(img)) > maxBytes {
+					return nil, drive.ErrMaxFileSizeExceeded
+				}
+				// 画像はもう圧縮されているので、縮めずに格納する (本家と同じ)。
+				w, werr := zw.CreateHeader(&zip.FileHeader{Name: fileName, Method: zip.Store})
 				if werr != nil {
 					return nil, fmt.Errorf("zip entry %s: %w", fileName, werr)
 				}

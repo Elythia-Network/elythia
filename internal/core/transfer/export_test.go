@@ -25,6 +25,20 @@ type fakeDriveSaver struct {
 	uploads []drive.UploadInput
 	err     error
 	ctxErr  error // the state of the context passed to the last Upload
+
+	typeErr  error
+	maxBytes int64    // 0 means no limit
+	checked  []string // the arguments of the checks before the upload
+}
+
+func (f *fakeDriveSaver) CheckUploadType(u *model.User, mimeType string) error {
+	f.checked = append(f.checked, u.ID+" "+mimeType)
+	return f.typeErr
+}
+
+func (f *fakeDriveSaver) MaxUploadBytes(u *model.User) (int64, bool) {
+	f.checked = append(f.checked, u.ID+" size")
+	return f.maxBytes, f.maxBytes > 0
 }
 
 func (f *fakeDriveSaver) Upload(ctx context.Context, in drive.UploadInput) (*model.DriveFile, error) {

@@ -44,6 +44,10 @@ const (
 // DriveSaver writes a byte buffer as a DriveFile for a given user. Implemented
 // by *drive.Service in production.
 type DriveSaver interface {
+	// CheckUploadType and MaxUploadBytes report in advance what Upload would
+	// refuse, so that a large export is not built only to be thrown away.
+	CheckUploadType(user *model.User, mimeType string) error
+	MaxUploadBytes(user *model.User) (int64, bool)
 	Upload(ctx context.Context, in drive.UploadInput) (*model.DriveFile, error)
 }
 
@@ -185,7 +189,7 @@ func (e *Exporter) Export(ctx context.Context, userID, exportType string, opts .
 		body, err = e.exportClips(user)
 		name = timestampedName("clips", "json")
 	case ExportCustomEmojis:
-		body, err = e.exportCustomEmojis(ctx)
+		body, err = e.exportCustomEmojis(ctx, user)
 		name = timestampedName("custom-emojis", "zip")
 	default:
 		return nil, fmt.Errorf("%w: %s", ErrUnsupportedType, exportType)

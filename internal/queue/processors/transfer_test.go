@@ -22,6 +22,9 @@ import (
 
 type stubTransferDriveSaver struct{}
 
+func (stubTransferDriveSaver) CheckUploadType(*model.User, string) error { return nil }
+func (stubTransferDriveSaver) MaxUploadBytes(*model.User) (int64, bool)  { return 0, false }
+
 func (stubTransferDriveSaver) Upload(_ context.Context, in drive.UploadInput) (*model.DriveFile, error) {
 	return &model.DriveFile{ID: "f_" + in.Name, Name: in.Name}, nil
 }
