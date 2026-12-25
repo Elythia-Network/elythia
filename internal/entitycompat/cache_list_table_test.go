@@ -41,7 +41,7 @@ var cacheEntries = map[string]cacheEntry{
 	"internal/api/notes.FeaturedRankingCache": {kindDropLocal, "",
 		[]string{"fetchedAt", "ids", "mu"}, nil},
 	"internal/api/notes.TimelineJSONCache": {kindDropLocal, "",
-		[]string{"gen", "m", "maxEntries", "mu", "ttl"}, nil},
+		[]string{"bytes", "expiry", "gen", "m", "maxBytes", "maxEntries", "mu", "ttl"}, nil},
 	"internal/api/paramschema.upstreamOnce": {kindNotCache, "バイナリに埋め込んだ本家のparamDef(upstream_paramdefs.json)を1回だけ解析する。DBから読んだ値ではない",
 		nil, nil},
 	"internal/api/paramschema.effectiveOnce": {kindNotCache, "バイナリに埋め込んだ本家のparamDefとElythiaの重ねる宣言(elythia_overlays.json)を1回だけ解析する。DBから読んだ値ではない (#3865)",

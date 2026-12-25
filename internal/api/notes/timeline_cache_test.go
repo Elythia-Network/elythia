@@ -79,4 +79,49 @@ func TestTimelineJSONCache_Bounded(t *testing.T) {
 	assert.Equal(t, "4", string(body))
 }
 
+// Expired responses do not stay in memory until the same key is read again or
+// the cache is full (#4557).
+func TestTimelineJSONCache_DropsExpiredEntries(t *testing.T) {
+	base := time.Unix(1000, 0)
+	for name, touch := range map[string]func(c *TimelineJSONCache, now time.Time){
+		"on a read of another key":  func(c *TimelineJSONCache, now time.Time) { c.get("other", now) },
+		"on a write of another key": func(c *TimelineJSONCache, now time.Time) { c.set(c.generation(), "z", nil, now) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			c := newTimelineJSONCache(3 * time.Second)
+			c.set(c.generation(), "a", []byte("12"), base)
+			c.set(c.generation(), "b", []byte("345"), base.Add(2*time.Second))
+			// a を積み直すと、b より後まで残る。
+			c.set(c.generation(), "a", []byte("6789"), base.Add(3*time.Second))
+			assert.Equal(t, 7, c.bytes)
+
+			touch(c, base.Add(5500*time.Millisecond))
+			assert.NotContains(t, c.m, "b")
+			assert.Contains(t, c.m, "a", "期限内の応答まで捨てた")
+			assert.Equal(t, 4, c.bytes)
+
+			touch(c, base.Add(7*time.Second))
+			assert.NotContains(t, c.m, "a")
+			assert.Zero(t, c.bytes)
+		})
+	}
+}
+
+// The total size is bounded too, since one response can be large.
+func TestTimelineJSONCache_BoundedBytes(t *testing.T) {
+	c := newTimelineJSONCache(3 * time.Second)
+	c.maxBytes = 10
+	base := time.Unix(1000, 0)
+	c.set(c.generation(), "a", make([]byte, 6), base)
+	c.set(c.generation(), "b", make([]byte, 5), base)
+	assert.NotContains(t, c.m, "b", "上限を超える応答を積んだ")
+	c.set(c.generation(), "c", make([]byte, 4), base)
+	assert.Contains(t, c.m, "c", "上限ちょうどまでは積む")
+
+	c.DropLocal()
+	assert.Zero(t, c.bytes)
+	c.set(c.generation(), "b", make([]byte, 10), base)
+	assert.Contains(t, c.m, "b", "捨てた分の大きさが残っている")
+}
+
 func intPtr(v int) *jsnum.Int { n := jsnum.Int(v); return &n }
