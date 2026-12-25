@@ -226,6 +226,7 @@ type HybridTimelineChannel struct {
 	ctx       stream.ChannelContext
 	homeTopic string
 	filter    noteFilter
+	sent      recentIDs // 送ったノートの id。2 つのトピックの重なりを除くのに使う
 }
 
 // NewHybridTimeline returns a channel factory for "hybridTimeline".
@@ -280,6 +281,15 @@ func (c *HybridTimelineChannel) OnRedisEvent(payload []byte) {
 	}
 	if !note.replyShouldEmit(viewerID, c.ctx.FollowingSnapshot(), c.filter.WithReplies, replyGateHybrid) {
 		return
+	}
+	// ローカルの公開ノートは、投稿者が自分かフォロー中の人なら localTimeline と
+	// homeTimeline の両方のトピックに出るので、2 通目を捨てる (本家は 1 本の
+	// notesStream を振り分けるので 1 通しか送らない)。**絞り込みをすべて通った後に
+	// 覚える。** 先に覚えると、落とした 1 通のせいで、通るはずのもう 1 通まで捨てうる。
+	if c.homeTopic != "" {
+		if id := note.id(); id != "" && !c.sent.add(id) {
+			return
+		}
 	}
 	// 埋め込みを隠し、pure renote の renote.myReaction を viewer 毎に in-memory
 	// 算出して inject する (#1536 / #2058)。書き換えが要らなければ元の bytes を送る。
