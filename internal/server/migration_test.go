@@ -163,4 +163,14 @@ func TestWaitNoteDeletes(t *testing.T) {
 	defer cancelDone()
 	require.NoError(t, s.WaitNoteDeletes(done))
 	assert.Zero(t, s.BackgroundDropped())
+
+	// 検索の索引から外す処理も待つ。
+	s.noteIndexRunner = newAsyncHookRunner(group, 1)
+	release = make(chan struct{})
+	s.noteIndexRunner.run("note unindex", "n1", func() { <-release })
+	ctx, cancel = context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	assert.ErrorIs(t, s.WaitNoteDeletes(ctx), context.DeadlineExceeded)
+	close(release)
+	require.NoError(t, s.WaitNoteDeletes(done))
 }

@@ -55,8 +55,9 @@ type asyncHookRunner struct {
 	inflight atomic.Int64
 }
 
-// idle reports whether every hook called on r has finished.
-func (r *asyncHookRunner) idle() bool { return r.inflight.Load() == 0 }
+// idle reports whether every hook called on r has finished. A nil runner (not
+// wired) is idle.
+func (r *asyncHookRunner) idle() bool { return r == nil || r.inflight.Load() == 0 }
 
 // newAsyncHookRunner returns a runner of background with n slots. n <= 0
 // selects the default of the note hooks (GOMAXPROCS * 2).
@@ -150,6 +151,24 @@ func (h asyncReactionFederationHook) OnReactionRemoved(reactor *model.User, targ
 type asyncNoteDeleteFederationHook struct {
 	inner  corenote.DeleteFederationHook
 	runner *asyncHookRunner
+}
+
+// asyncNoteIndexHook runs the removal of a deleted note from the search index
+// outside the request (#4557).
+//
+// 外の検索サーバーを待つと、notes/delete の応答と、受信した Delete の処理が
+// 検索サーバーの応答に引きずられる。本家 (NoteDeleteService の unindexNote) も
+// 待たない。索引に残っても、検索は当たった投稿を DB から読み直すので出ない。
+type asyncNoteIndexHook struct {
+	corenote.IndexHook
+	runner *asyncHookRunner
+}
+
+func (h asyncNoteIndexHook) OnNoteDeleted(note *model.Note) {
+	if note == nil {
+		return
+	}
+	h.runner.run("note unindex", note.ID, func() { h.IndexHook.OnNoteDeleted(note) })
 }
 
 func (h asyncNoteDeleteFederationHook) OnNoteDeleted(author *model.User, note *model.Note) {

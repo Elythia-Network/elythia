@@ -1128,7 +1128,7 @@ func (s *CreateService) Create(in CreateInput) (*model.Note, error) {
 		s.antennaHook.OnNoteCreated(finalNote, in.User)
 	}
 	if s.indexHook != nil {
-		safeGo(s.background, s.hookSlots, func() { s.indexHook.OnNoteCreated(finalNote) })
+		safeGoKind(s.background, s.hookSlots, hookIndex, func() { s.indexHook.OnNoteCreated(finalNote) })
 	}
 	if s.chartHook != nil {
 		safeGo(s.background, s.hookSlots, func() { s.chartHook.OnNoteCreated(finalNote) })

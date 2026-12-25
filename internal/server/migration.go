@@ -72,15 +72,13 @@ func (s *Server) DeleteMigratedNote(noteID string) error {
 //
 // 投稿の削除は、連合への配送のジョブを裏の goroutine で積む (#4216)。止める
 // (Shutdown) 前にここで待たないと、件数が多いときに停止の待ち (bgwork.MaxWait) を
-// 超えた分が捨てられ、削除が連合先へ届かない。待つのは削除の配送の処理だけで、
+// 超えた分が捨てられ、削除が連合先へ届かない。検索の索引から外す処理 (#4557) も
+// 同じ形なので待つ。待つのはこの 2 つだけで、
 // 世代の箱の全体 (プラグインの常駐の処理を含む) は待たない。
 func (s *Server) WaitNoteDeletes(ctx context.Context) error {
-	if s.noteDeleteRunner == nil {
-		return nil
-	}
 	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()
-	for !s.noteDeleteRunner.idle() {
+	for !s.noteDeleteRunner.idle() || !s.noteIndexRunner.idle() {
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("server: note delete deliveries still being queued: %w", ctx.Err())

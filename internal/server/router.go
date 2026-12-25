@@ -997,7 +997,12 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	noteCreateService.SetIndexHook(coresearch.NewNoteIndexHook(searchService))
 	// ノートの編集 (#4319) を、表示中の利用者の note の stream へ流す。
 	noteCreateService.SetNoteEventPublisher(noteEventPub)
-	noteDeleteService.SetIndexHook(coresearch.NewNoteIndexHook(searchService))
+	noteIndexRunner := newAsyncHookRunner(s.background, s.config.NoteHookConcurrency)
+	noteDeleteService.SetIndexHook(asyncNoteIndexHook{
+		IndexHook: coresearch.NewNoteIndexHook(searchService),
+		runner:    noteIndexRunner,
+	})
+	s.noteIndexRunner = noteIndexRunner
 
 	// ActivityPub。apURLs と apRenderer は buildFederation で作る (#3688)。
 	// actor の `published` (アカウントの作成日時) を ID から出す (#3465)。

@@ -1,12 +1,16 @@
 package search
 
 import (
+	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	meili "github.com/meilisearch/meilisearch-go"
 	"github.com/stretchr/testify/assert"
@@ -296,4 +300,29 @@ func TestMeilisearchClient_NewMeilisearchServiceWithoutAPIKey(t *testing.T) {
 	var _ MeilisearchIndex = c
 	// Sanity check the SDK type imports compile.
 	_ = meili.All
+}
+
+// A Meilisearch that accepts the connection and does not answer must not hold
+// the caller, who may be a user waiting for a search.
+func TestMeilisearchClient_HasDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// ネットワークを使わず、読むだけで返事をしない相手につなぐ。
+		transport := newMeilisearchTransport()
+		transport.Proxy = nil
+		transport.DialContext = func(context.Context, string, string) (net.Conn, error) {
+			client, server := net.Pipe()
+			go func() { _, _ = io.Copy(io.Discard, server) }()
+			return client, nil
+		}
+		client := OpenIndex(newMeilisearchService("http://meili.example", "", transport), "notes")
+		for name, call := range map[string]func() error{
+			"search": func() error { _, err := client.Search("q", IndexSearchRequest{Limit: 1}); return err },
+			"add":    func() error { return client.AddDocuments([]NoteDocument{{ID: "n1"}}) },
+			"delete": func() error { return client.DeleteDocument("n1") },
+		} {
+			start := time.Now()
+			require.Error(t, call(), name)
+			assert.Equal(t, meilisearchTimeout, time.Since(start), name)
+		}
+	})
 }

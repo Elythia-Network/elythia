@@ -56,6 +56,28 @@ func (h *gatedDeliveryHook) OnReactionRemoved(_ *model.User, n *model.Note, _ st
 
 func (h *gatedDeliveryHook) OnNoteDeleted(_ *model.User, n *model.Note) { h.call("deleted:" + n.ID) }
 
+// gatedIndexHook is gatedDeliveryHook as a note.IndexHook.
+type gatedIndexHook struct{ *gatedDeliveryHook }
+
+func (h gatedIndexHook) OnNoteCreated(n *model.Note) { h.call("indexed:" + n.ID) }
+func (h gatedIndexHook) OnNoteDeleted(n *model.Note) { h.call("unindexed:" + n.ID) }
+
+// 検索の索引から外す処理は、検索サーバーが応答しなくても削除を待たせない (#4557)。
+// リモートのノートも索引に入りうるので、誰のノートでも呼ぶ。
+func TestAsyncNoteIndexHookReturnsBeforeTheInnerHook(t *testing.T) {
+	inner := newGatedDeliveryHook("unindexed:n1")
+	hook := asyncNoteIndexHook{IndexHook: gatedIndexHook{inner}, runner: newAsyncHookRunner(bgwork.New(), 0)}
+	host := "remote.example"
+
+	returnsWithin(t, func() {
+		hook.OnNoteDeleted(&model.Note{ID: "n1", UserHost: &host})
+		hook.OnNoteDeleted(nil)
+	})
+	require.Eventually(t, func() bool { return len(inner.startedCalls()) == 1 }, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, []string{"unindexed:n1"}, inner.startedCalls())
+	close(inner.gates["unindexed:n1"])
+}
+
 func localUser(id string) *model.User { return &model.User{ID: id} }
 
 func remoteUser(id string) *model.User {

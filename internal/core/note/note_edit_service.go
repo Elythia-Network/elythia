@@ -312,7 +312,7 @@ func (s *CreateService) Edit(in EditInput) (*model.Note, error) {
 	}
 	if s.indexHook != nil {
 		noteID, visibility := target.ID, target.Visibility
-		safeGo(s.background, s.hookSlots, func() { s.reindexEditedNote(noteID, visibility) })
+		safeGoKind(s.background, s.hookSlots, hookIndex, func() { s.reindexEditedNote(noteID, visibility) })
 	}
 	// 表示中の利用者に編集を知らせる。型の名前は `edited` にする — 本家が 2023.10.0 の
 	// beta で一度入れて取り消したノートの編集は `updated` に本文 (`{ cw, text }`) を

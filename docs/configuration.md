@@ -41,7 +41,7 @@ cp .config/docker.yml.example .config/docker.yml
 | `disableHsts` | bool | `false` | HSTSヘッダーを無効化。`url` が https のとき既定で `Strict-Transport-Security: max-age=15552000; preload` を付ける (upstream ServerService と同値・同条件)。http の構成では `disableHsts` に関わらず付けない — 平文で配っている host に付くと、ブラウザが以後 https でしか開かなくなり max-age の間は戻せない |
 | `bcryptCost` | int | `10` | アカウントパスワードの bcrypt work factor (4-31)。upstream は全経路 8 固定で設定不可。**+1 ごとにハッシュ生成も検証も倍**になるので、ログインの待ち時間でもある (実測: 10=約50ms / 12=約185ms / 13=約370ms)。cost は `$2a$NN$` に埋まるので上げても drop-in で TS 側が検証できる。既存利用者のハッシュはログイン成功時に焼き直されるので、上げれば戻ってきた順に移行する。範囲外は警告して既定に落とす |
 | `crossOriginOpenerPolicy` | string | `off` | `Cross-Origin-Opener-Policy` の値。`off` / `same-origin-allow-popups` / `same-origin`。upstream はテスト専用の cross-origin-isolation モードでしか出さない。**既定を off にしてあるのは、外部アプリが認証ページをポップアップで開いて閉じるのを待つ形の連携を切りうるため。** MiAuth / OAuth は callbackUrl で完結するので通常は問題にならないが、切れたときの症状から原因に辿り着きにくい。未知の値は警告して無視 |
-| `noteHookConcurrency` | int | `GOMAXPROCS * 2` | 投稿後のベストエフォートフック (タイムライン配布 / 通知 / 連合 / チャンネル / 索引 / チャート / webhook) を種別ごとに何本まで同時に走らせるか。**絞らないと応答のテールが伸びる** — 投稿の集中で数百 goroutine が生まれ、応答を返す goroutine と実行機会を奪い合うため (2 CPU の実測で `notes/create` p95 が 105ms → 181ms)。枠は「タイムライン配布」と「その他」の 2 つに分けてあり、遅いフックが配布を止めて反映が遅れるのを防ぐ。**リアクションとノートの削除の配送の枠 (それぞれ別) にも同じ値を使う** (#4216。要求の外で積むようになったため)。0 以下は既定値扱い |
+| `noteHookConcurrency` | int | `GOMAXPROCS * 2` | 投稿後のベストエフォートフック (タイムライン配布 / 通知 / 連合 / チャンネル / 索引 / チャート / webhook) を種別ごとに何本まで同時に走らせるか。**絞らないと応答のテールが伸びる** — 投稿の集中で数百 goroutine が生まれ、応答を返す goroutine と実行機会を奪い合うため (2 CPU の実測で `notes/create` p95 が 105ms → 181ms)。枠は「タイムライン配布」「検索の索引への登録」「その他」に分けてあり (#4557)、遅いフックが配布を止めて反映が遅れるのを防ぐ。**リアクションとノートの削除の配送、削除したノートを索引から外す処理の枠 (それぞれ別) にも同じ値を使う** (#4216。要求の外で積むようになったため)。0 以下は既定値扱い |
 | `mediaProxyConcurrency` | int | `GOMAXPROCS / 2` (最低 1) | media proxy の画像処理 (decode/resize/encode) を同時に何本走らせてよいか (#3032)。**ピークメモリの上限**にあたる — 同時に走る本数がそのまま同時に確保される中間バッファの本数になり、内蔵プロキシは API サーバーと同じプロセスなのでそれがインスタンス全体の RSS になる。8 core で AVIF を c=8 流したときの peak RSS の実測は枠 1 → 131MB / 2 → 409MB / 4 → 636MB / 8 → 995MB / 無制限 → 959MB、同条件の jpg→avatar スループットは 30.7 / 45.5 / 63.9 / 71.2 / 71.6 rps。既定は peak RSS -34% をスループット -11% で買う点。枠が 5 秒空かなければ 503 (`?fallback` 指定時はダミー画像) で落とす。0 以下は既定値扱い |
 | `enableIpRateLimit` | bool | `true` | IPベースのレート制限を有効化 |
 | `disableEndpointRateLimits` | bool | `false` | per-endpoint rate limit table 全体を無効化。Misskey TS の `NODE_ENV=development` 相当で、ベンチマーク等で公正比較する用途専用。**本番で絶対に使わない** |
@@ -304,7 +304,7 @@ provider 別の挙動:
 
 - `sqlLike` (デフォルト) — `lower(text) LIKE '%q%'` で部分一致検索する。**ILIKE ではない** — pg_bigm の GIN index (`gin (lower(text) gin_bigm_ops)`) は LIKE しか加速せず、ILIKE だと拡張を入れても index が効かないため。追加の DB 拡張は不要だが、index が無ければ note 行数に対して線形スキャンになる。
 - `sqlPgroonga` — PGroonga の `&@~` 演算子で全文検索する。日本語を含む高速な転置 index 検索が利用可能。**事前に PostgreSQL 側で pgroonga 拡張のインストールと note.text への index 作成が必要** (下記)。
-- `meilisearch` — 別プロセスの Meilisearch にノートを index する。`meilisearch.host` 必須。未設定時は自動的に `sqlLike` にフォールバックする(起動時に警告する。`fulltextSearch.provider`が`sqlLike` / `sqlPgroonga` / `meilisearch` / `none`のどれでもない値のときも同じ。[効いていない設定の警告](#効いていない設定の警告-3056))。
+- `meilisearch` — 別プロセスの Meilisearch にノートを index する。応答は 1 回の試行につき 10 秒まで待つ (#4557)。`meilisearch.host` 必須。未設定時は自動的に `sqlLike` にフォールバックする(起動時に警告する。`fulltextSearch.provider`が`sqlLike` / `sqlPgroonga` / `meilisearch` / `none`のどれでもない値のときも同じ。[効いていない設定の警告](#効いていない設定の警告-3056))。
 
 #### PGroonga セットアップ
 
