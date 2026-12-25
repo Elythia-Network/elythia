@@ -1,0 +1,17 @@
+-- drive_fileの"folderId"に、フォルダに入っている行だけの部分索引を張る。
+--
+-- フォルダの中の数(internal/repository/drive_file.goのCountByFolder)と、消してよいかの
+-- 確認(drive_folder.goのHasChildren)は、"folderId"だけでdrive_fileを引く。フォルダの行を
+-- 消したときの外部キー(ON DELETE SET NULL)も、同じ条件で引く。("userId", "folderId", id)の
+-- 索引(000142)は先頭の列が条件に無いので使えず、リモートの添付も含めた表を全部読む。
+--
+-- リモートの添付と、フォルダに入れていないファイルは"folderId"がNULLなので、索引に
+-- 入らず、書き込みも増やさない。"folderId" = $1からNOT NULLが導けるので、3つとも
+-- 問い合わせを変えずに使える。
+--
+-- 名前は本家の"folderId"の索引(全行)と同じにする。TS版から移したDBには元から
+-- あるので、IF NOT EXISTSで何もしない。
+-- CONCURRENTLYで書き込みを止めずに作る(トランザクションの外でしか流せないので、
+-- 1ファイル1文にする)。失敗したときの回復はdocs/deployment.mdの
+-- 「大きな表にindexを足すmigration」にある。
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_bb90d1956dafc4068c28aa7560" ON "drive_file" ("folderId") WHERE "folderId" IS NOT NULL;
