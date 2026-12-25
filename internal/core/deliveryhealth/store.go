@@ -1,9 +1,13 @@
 package deliveryhealth
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
+	"maps"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -40,6 +44,23 @@ const bucketTTL = 2 * time.Hour
 
 // lastErrorTTL bounds how long a stale host keeps its error visible.
 const lastErrorTTL = 7 * 24 * time.Hour
+
+// maxLastErrors bounds the hosts in the lastError hash; a flush that leaves
+// more keeps only the newest lastErrorsKept of them.
+//
+// 受信の側のホストは、署名を確かめる前に keyId が名乗った値を含むので、種類の数は
+// 送る側が決められる。TTL はキー全体に付き、新しい失敗のたびに伸びるので、件数は別に
+// 抑える。画面 (Query) が使うのは直近 MaxWindow に数えたホストの分だけなので、古い
+// ものから落とせば、今失敗しているホストの記録は残る。上限より少なく残すのは、溢れた
+// 後の flush のたびに全件を読み直さないため。
+const (
+	maxLastErrors  = 5000
+	lastErrorsKept = 4000
+)
+
+// lastErrorScanCount is the number of fields read or deleted at once while
+// trimming the lastError hash.
+const lastErrorScanCount = 1000
 
 // MaxWindow is the longest window Query accepts. bucketTTL より短くしないと
 // 「期限切れで消えた分が 0 として合算される」ことになる。
@@ -99,6 +120,7 @@ func (s *Store) Flush(ctx context.Context, deltas []Delta) error {
 	}
 	key := s.bucketKey(s.clock())
 	pipe := s.rdb.Pipeline()
+	wroteError := false
 	for _, d := range deltas {
 		for class, n := range d.ByClass {
 			if n == 0 {
@@ -115,15 +137,67 @@ func (s *Store) Flush(ctx context.Context, deltas []Delta) error {
 		if d.LastError != nil {
 			if encoded, err := json.Marshal(d.LastError); err == nil {
 				pipe.HSet(ctx, s.lastErrorKey(), d.Host, encoded)
+				wroteError = true
 			}
 		}
 	}
 	// TTL は毎回付け直す。バケットは 1 分ごとに新しくなるので、期限が伸び続ける
 	// ことはない。
 	pipe.Expire(ctx, key, bucketTTL)
-	pipe.Expire(ctx, s.lastErrorKey(), lastErrorTTL)
+	// 失敗の無い flush では lastError の期限を延ばさない。
+	var stored *redis.IntCmd
+	if wroteError {
+		pipe.Expire(ctx, s.lastErrorKey(), lastErrorTTL)
+		stored = pipe.HLen(ctx, s.lastErrorKey())
+	}
 	if _, err := pipe.Exec(ctx); err != nil {
 		return fmt.Errorf("deliveryhealth: flush: %w", err)
+	}
+	if stored != nil && stored.Val() > maxLastErrors {
+		if err := s.trimLastErrors(ctx); err != nil {
+			// 件数は書けているので失敗にしない。次の失敗を書く flush でもう一度切る。
+			slog.Warn("deliveryhealth: cannot trim the last errors", "err", err)
+		}
+	}
+	return nil
+}
+
+// trimLastErrors deletes the oldest fields of the lastError hash until
+// lastErrorsKept are left. Unreadable fields go first.
+//
+// HGETALL で一度に読まない。上限を置く前から溜まっていたハッシュは大きいことがあり、
+// 1 回の命令で Redis を塞ぐ。
+func (s *Store) trimLastErrors(ctx context.Context) error {
+	key := s.lastErrorKey()
+	at := map[string]int64{}
+	var cursor uint64
+	for {
+		pairs, next, err := s.rdb.HScan(ctx, key, cursor, "", lastErrorScanCount).Result()
+		if err != nil {
+			return err
+		}
+		for i := 0; i+1 < len(pairs); i += 2 {
+			var le LastError
+			at[pairs[i]] = 0
+			if json.Unmarshal([]byte(pairs[i+1]), &le) == nil {
+				at[pairs[i]] = le.At.UnixMilli()
+			}
+		}
+		if cursor = next; cursor == 0 {
+			break
+		}
+	}
+	excess := len(at) - lastErrorsKept
+	if excess <= 0 {
+		return nil
+	}
+	hosts := slices.SortedFunc(maps.Keys(at), func(a, b string) int {
+		return cmp.Or(cmp.Compare(at[a], at[b]), cmp.Compare(a, b))
+	})
+	for chunk := range slices.Chunk(hosts[:excess], lastErrorScanCount) {
+		if err := s.rdb.HDel(ctx, key, chunk...).Err(); err != nil {
+			return err
+		}
 	}
 	return nil
 }

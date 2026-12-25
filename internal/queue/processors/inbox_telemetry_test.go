@@ -3,6 +3,7 @@ package processors_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -168,4 +169,17 @@ func TestInboxTelemetry_NoHostWithoutSignature(t *testing.T) {
 
 	require.NoError(t, runInbox(t, p, queue.InboxPayload{Body: []byte(`{"id":"https://remote.example/follows/t","type":"Follow","actor":"https://remote.example/users/alice"}`)}))
 	assert.Empty(t, tel.outcomes, "host が特定できないものは数えない")
+}
+
+// TestInboxTelemetry_HostCaseIsFolded pins that spellings of one host that
+// differ only in case are recorded as one host when the signature fails.
+func TestInboxTelemetry_HostCaseIsFolded(t *testing.T) {
+	payload, _, host := signedInboxFixture(t, []byte(`{"id":"https://remote.example/follows/t","type":"Follow","actor":"https://remote.example/users/alice"}`))
+	payload.Headers["Signature"] = strings.Replace(payload.Headers["Signature"], "https://remote.example/", "https://ReMote.Example/", 1)
+	p := processors.NewInboxProcessor(&stubFedProcessor{}, &stubVerifier{}, nil, nil, nil, nil)
+	tel := &recordingTelemetry{}
+	p.SetDeliveryTelemetry(tel)
+
+	require.NoError(t, runInbox(t, p, payload))
+	assert.Equal(t, []string{host}, tel.hosts)
 }
