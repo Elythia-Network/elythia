@@ -255,6 +255,29 @@ func TestMockDriveFileRepository_MultiMatchIsDeterministic(t *testing.T) {
 		}
 	})
 
+	t.Run("FindReusableByURI", func(t *testing.T) {
+		uri, host := ptr("https://remote/o/1"), ptr("remote")
+		for range 20 {
+			repo := NewMockDriveFileRepository()
+			repo.Files["a"] = &model.DriveFile{ID: "a", URI: uri, UserID: ptr("other"), UserHost: host}
+			repo.Files["b"] = &model.DriveFile{ID: "b", URI: uri, UserHost: host}
+			repo.Files["c"] = &model.DriveFile{ID: "c", URI: uri, UserHost: host}
+			repo.Files["d"] = &model.DriveFile{ID: "d", URI: uri, UserID: ptr("me"), UserHost: host}
+			repo.Files["e"] = &model.DriveFile{ID: "e", URI: uri, UserID: ptr("me"), UserHost: host}
+
+			got, err := repo.FindReusableByURI(*uri, "me", host)
+			require.NoError(t, err)
+			require.Equal(t, "d", got.ID, "the author's own row comes first")
+			got, err = repo.FindReusableByURI(*uri, "nobody", host)
+			require.NoError(t, err)
+			require.Equal(t, "b", got.ID)
+			_, err = repo.FindReusableByURI(*uri, "nobody", nil)
+			require.ErrorIs(t, err, ErrNotFound)
+			_, err = repo.FindReusableByURI("", "me", host)
+			require.ErrorIs(t, err, ErrNotFound)
+		}
+	})
+
 	t.Run("FindByAnyAccessKey", func(t *testing.T) {
 		for i := 0; i < 20; i++ {
 			repo := NewMockDriveFileRepository()

@@ -3,10 +3,10 @@ package federation
 import (
 	"context"
 	"encoding/json"
-	"net/url"
-	"strings"
-
 	"log/slog"
+	"net/url"
+	"slices"
+	"strings"
 
 	"github.com/elythia-network/elythia/internal/activitypub"
 	coredrive "github.com/elythia-network/elythia/internal/core/drive"
@@ -217,7 +217,11 @@ func attachmentFileName(rawURL string) string {
 	return base
 }
 
-func (r *Resolver) upsertAttachments(docs []activitypub.Document, userID, host *string) model.StringArray {
+// upsertAttachments returns the drive_file ids for the attachments of a post
+// by the author userID on host, creating the rows that are missing. ephemeral
+// is set for a post that is not stored in the database (#2332), whose author
+// may have no user row.
+func (r *Resolver) upsertAttachments(docs []activitypub.Document, userID, host *string, ephemeral bool) model.StringArray {
 	if r.driveFileRepo == nil || len(docs) == 0 {
 		return model.StringArray{}
 	}
@@ -261,8 +265,7 @@ func (r *Resolver) upsertAttachments(docs []activitypub.Document, userID, host *
 				"url", truncateRunes(doc.URL, driveFileURLMaxRunes))
 			continue
 		}
-		// URI ベースで dedup。既存ならその ID を再利用する。
-		if existing, err := r.driveFileRepo.FindByURI(doc.URL); err == nil && existing != nil {
+		if existing := r.reusableAttachment(doc, userID, host, ephemeral); existing != nil {
 			ids = append(ids, existing.ID)
 			continue
 		}
@@ -384,6 +387,64 @@ func (r *Resolver) upsertAttachments(docs []activitypub.Document, userID, host *
 		ids = append(ids, f.ID)
 	}
 	return ids
+}
+
+// reusableAttachment returns the drive_file row already stored for doc that a
+// post by the author userID may use, or nil.
+//
+// **使うのは投稿者自身の行だけ** (本家の DriveService.addFile の重複判定は md5 + userId
+// で、同じく投稿者ごとに行を持つ)。代替テキスト・サムネイル・センシティブの印は行が
+// 持ち、行は持ち主のアカウントと一緒に消えるので、同じ URL でも他人の行は使わない。
+// リレー由来の投稿の著者は user 行が無いことがあり、そのときの行は持ち主を持たない
+// (upsertAttachments の Create の失敗の扱い)。その投稿に限り、同じホストの持ち主の無い
+// 行も使う。使わないと、同じ画像が届くたびに行が増える。
+func (r *Resolver) reusableAttachment(doc activitypub.Document, userID, host *string, ephemeral bool) *model.DriveFile {
+	if userID == nil {
+		return nil
+	}
+	var ownerlessHost *string
+	if ephemeral {
+		ownerlessHost = host
+	}
+	existing, err := r.driveFileRepo.FindReusableByURI(doc.URL, *userID, ownerlessHost)
+	if err != nil || existing == nil {
+		return nil
+	}
+	// 本家と同じく、前は申告の無かったファイルが今回センシティブと申告されたら、行にも
+	// 立てる (外す向きには変えない)。持ち主の無い行は誰のものか分からないので書き換えない。
+	if doc.Sensitive && !existing.IsSensitive && existing.UserID != nil {
+		if err := r.driveFileRepo.Update(existing.ID, map[string]any{"isSensitive": true}); err != nil {
+			slog.Warn("federation: cannot mark a reused attachment sensitive", "fileId", existing.ID, "err", err)
+		}
+	}
+	return existing
+}
+
+// sameAttachmentURIs reports whether two lists of drive_file ids stand for the
+// same remote files in the same order.
+func (r *Resolver) sameAttachmentURIs(a, b model.StringArray) bool {
+	if slices.Equal(a, b) {
+		return true
+	}
+	if len(a) != len(b) {
+		return false
+	}
+	files, err := r.driveFileRepo.FindByIDs(slices.Concat(a, b))
+	if err != nil {
+		return false
+	}
+	uris := make(map[string]string, len(files))
+	for _, f := range files {
+		if f.URI != nil {
+			uris[f.ID] = *f.URI
+		}
+	}
+	for i := range a {
+		if u, ok := uris[a[i]]; !ok || u != uris[b[i]] {
+			return false
+		}
+	}
+	return true
 }
 
 // collectAttachedFileTypes returns the MIME type list for the given drive

@@ -438,7 +438,7 @@ func (r *Resolver) UpdateRemoteNote(body []byte, actorURI string, inboundSourceH
 	// 誤って空に上書きしない、Devin #400 #1)。
 	if r.driveFileRepo != nil {
 		fileIDs := r.upsertAttachments(applyRulesToAttachments(ruleDecision,
-			extractAttachments(apNote.Attachment, apNote.Sensitive.Bool())), &existing.UserID, existing.UserHost)
+			extractAttachments(apNote.Attachment, apNote.Sensitive.Bool())), &existing.UserID, existing.UserHost, false)
 		// ルールを先に当てる (取り込み側と同じ理由)。
 		folded := ruleDecision.Sensitive && !r.markFilesSensitive(fileIDs, existing.UserID)
 		if !r.markMediaSilencedFiles(fileIDs, existing.UserID, existing.UserHost) {
@@ -461,7 +461,8 @@ func (r *Resolver) UpdateRemoteNote(body []byte, actorURI string, inboundSourceH
 	// 編集日時を記録する (#4318)。`updated` があればその日時を書く。無ければ、本文・
 	// CW・添付のどれかが変わったときだけ、受け取った日時まで進める。`updated` の無い
 	// Update は、引用の承認の配り直しのような付随情報の更新でも届く (Elythia 自身も
-	// 送る、#3234) ので、中身が変わっていなければ編集として数えない。
+	// 送る、#3234) ので、中身が変わっていなければ編集として数えない。添付は URI で比べる
+	// (同じファイルを、投稿者自身の行へ指し直しただけなら変わっていない)。
 	//
 	// **`updated` の無い Update は、これまでどおり無条件に書く。** 順序を比べられる
 	// のは送り手の `updated` 同士だけで、受け取った日時と比べると、保存済みの編集日時が
@@ -470,7 +471,7 @@ func (r *Resolver) UpdateRemoteNote(body []byte, actorURI string, inboundSourceH
 	var receivedAt *time.Time
 	if !hasEditedAt && (!pointerStringsEqual(prevText, existing.Text) ||
 		!pointerStringsEqual(prevCW, existing.CW) ||
-		!slices.Equal([]string(prevFileIDs), []string(existing.FileIDs))) {
+		!r.sameAttachmentURIs(prevFileIDs, existing.FileIDs)) {
 		t := r.clock().UTC().Truncate(time.Microsecond)
 		receivedAt = &t
 		fields["updatedAt"] = repository.AdvanceNoteEditedAt(t)

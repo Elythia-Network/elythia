@@ -324,7 +324,7 @@ func newProbeTestResolver(t *testing.T, client *http.Client) (*Resolver, *testut
 func upsertOne(t *testing.T, r *Resolver, drive *testutil.MockDriveFileRepository, doc activitypub.Document) *model.DriveFile {
 	t.Helper()
 	userID, host := "ru", "remote.example"
-	ids := r.upsertAttachments([]activitypub.Document{doc}, &userID, &host)
+	ids := r.upsertAttachments([]activitypub.Document{doc}, &userID, &host, false)
 	require.Len(t, ids, 1)
 	return drive.Files[ids[0]]
 }

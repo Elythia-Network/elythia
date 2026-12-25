@@ -856,15 +856,11 @@ func (r *Resolver) noteEmojisFor(emojis model.StringArray, host *string) model.S
 // `maybeSensitive` は upstream でも検出の結果なので触らない。
 //
 // 書き換えるのは投稿者自身の行と、**持ち主のホストもメディアサイレンス対象の行**
-// (本来センシティブであるべき行なので、書き換えを悪用される経路にならない)。
-// upstream は投稿者ごとに行を作る (`addFile` の dedup は md5 + userId) ので必ず
-// 投稿者の行に当たるが、mk-go は URL で再利用するので他人の行を指しうる。他人の
-// 行は書き換えない (#3090 と同じ理由。URL を指すだけで他人のファイルを書き換え
-// られる)。**書き換えられない添付が残ったら false を返す** — 呼び出し側は投稿ごと
-// 空の CW で畳む (そのままだと他人の URL を指すだけでメディアサイレンスを
-// すり抜けられる)。再利用する投稿者自身の行にも当てるのは upstream に無い
-// 挙動で、設定する前に取り込んだ画像を同じ人が添付し直すとそのまま表示される
-// のを防ぐ。
+// (設定の上で既にセンシティブになるはずの行なので、書き換えても表示は変わらない)。後者は
+// リレー由来の投稿が使う、持ち主の無い行のためにある (reusableAttachment)。
+// **書き換えられない添付が残ったら false を返す** — 呼び出し側は投稿ごと空の CW で
+// 畳む。再利用する行にも当てるのは upstream に無い挙動で、設定する前に取り込んだ
+// 画像を同じ人が添付し直すとそのまま表示されるのを防ぐ。
 func (r *Resolver) markMediaSilencedFiles(ids model.StringArray, authorID string, host *string) bool {
 	if !r.isMediaSilencedHost(host) {
 		return true

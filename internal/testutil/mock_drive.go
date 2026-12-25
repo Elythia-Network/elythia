@@ -155,6 +155,30 @@ func (m *MockDriveFileRepository) FindByURI(uri string) (*model.DriveFile, error
 	return match, nil
 }
 
+func (m *MockDriveFileRepository) FindReusableByURI(uri, userID string, ownerlessHost *string) (*model.DriveFile, error) {
+	if uri == "" {
+		return nil, ErrNotFound
+	}
+	var match *model.DriveFile
+	for _, f := range m.Files {
+		if f.URI == nil || *f.URI != uri {
+			continue
+		}
+		own := f.UserID != nil && *f.UserID == userID
+		ownerless := f.UserID == nil && ownerlessHost != nil && f.UserHost != nil && *f.UserHost == *ownerlessHost
+		if !own && !ownerless {
+			continue
+		}
+		if match == nil || (own && match.UserID == nil) || (own == (match.UserID != nil) && f.ID < match.ID) {
+			match = f
+		}
+	}
+	if match == nil {
+		return nil, ErrNotFound
+	}
+	return match, nil
+}
+
 func (m *MockDriveFileRepository) FindByAccessKey(accessKey string) (*model.DriveFile, error) {
 	if accessKey == "" {
 		return nil, ErrNotFound

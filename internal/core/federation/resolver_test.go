@@ -4636,7 +4636,7 @@ func TestUpsertAttachments(t *testing.T) {
 
 		uri := "https://r/dup.png"
 		drive.Files["pre-existing"] = &model.DriveFile{
-			ID: "pre-existing", URI: &uri, URL: uri, Type: "image/png", Name: "dup",
+			ID: "pre-existing", UserID: strPtr("u1"), URI: &uri, URL: uri, Type: "image/png", Name: "dup",
 		}
 
 		userID := "u1"

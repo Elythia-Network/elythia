@@ -1,12 +1,14 @@
 package federation_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/elythia-network/elythia/internal/model"
+	"github.com/elythia-network/elythia/internal/testutil"
 )
 
 type stubMediaSilenced struct{ hosts map[string]bool }
@@ -30,8 +32,9 @@ func TestIngestNote_MediaSilencedHostMarksAttachmentsSensitive(t *testing.T) {
 	assert.True(t, created.IsSensitive)
 	assert.False(t, created.MaybeSensitive, "maybeSensitive is a detection result and stays as is")
 	assert.False(t, files.Files["other"].IsSensitive, "another user's file is not touched")
-	require.NotNil(t, note.CW, "a file that cannot be marked folds the note instead")
-	assert.Equal(t, "", *note.CW)
+	assert.NotEqual(t, "other", note.FileIDs[1], "another user's file is not used")
+	assert.True(t, files.Files[note.FileIDs[1]].IsSensitive)
+	assert.Nil(t, note.CW, "every file is sensitive, so the note is not folded")
 
 	// 投稿者自身が前に添付した行 (設定する前に取り込んだもの) にも当てる。
 	author := note.UserID
@@ -42,19 +45,6 @@ func TestIngestNote_MediaSilencedHostMarksAttachmentsSensitive(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, files.Files["own"].IsSensitive)
 	assert.Nil(t, note.CW, "every file is sensitive, so the note is not folded")
-
-	// 持ち主のホストもメディアサイレンス対象なら、他人の行でも書き換える
-	// (本来センシティブであるべき行)。
-	silencedHost := "remote.example"
-	neighbour := "neighbour-id"
-	files.Files["neigh"] = &model.DriveFile{ID: "neigh", UserID: &neighbour, UserHost: &silencedHost,
-		URI: strPtr("https://remote.example/files/n.png"), URL: "https://remote.example/files/n.png"}
-	note, _, err = r.IngestNoteWithCreated([]byte(`{"id":"https://remote.example/notes/n3","type":"Note",
-		"attributedTo":"https://remote.example/users/alice","content":"neighbour",
-		"attachment":[{"type":"Document","mediaType":"image/png","url":"https://remote.example/files/n.png"}]}`), "")
-	require.NoError(t, err)
-	assert.True(t, files.Files["neigh"].IsSensitive)
-	assert.Nil(t, note.CW)
 }
 
 // ルールの「センシティブにする」と重なっても、ルールの maybeSensitive は付く
@@ -115,15 +105,23 @@ func TestUpdateRemoteNote_MediaSilencedHostMarksAttachmentsSensitive(t *testing.
 	assert.Nil(t, got.CW)
 }
 
-// 編集でも、書き換えられない他人の行が残れば投稿ごと畳む。
+// failingUpdateDriveFiles fails every Update.
+type failingUpdateDriveFiles struct {
+	*testutil.MockDriveFileRepository
+}
+
+func (failingUpdateDriveFiles) Update(string, map[string]any) error { return errors.New("db down") }
+
+// 編集でも、書き換えられなかった行が残れば投稿ごと畳む。
 func TestUpdateRemoteNote_MediaSilencedFoldsWhenAFileCannotBeMarked(t *testing.T) {
 	r, noteRepo, files := newRuleUpdateResolver(t, nil)
 	r.SetMediaSilencedHostChecker(stubMediaSilenced{hosts: map[string]bool{"remote.example": true}})
-	victim := "victim-id"
-	files.Files["pre"] = &model.DriveFile{ID: "pre", UserID: &victim, URI: strPtr("https://remote.example/files/a.png"), URL: "https://remote.example/files/a.png"}
+	author := "alice-id"
+	files.Files["pre"] = &model.DriveFile{ID: "pre", UserID: &author, URI: strPtr("https://remote.example/files/a.png"), URL: "https://remote.example/files/a.png"}
+	r.SetDriveFileRepo(failingUpdateDriveFiles{files})
 	got, err := r.UpdateRemoteNote([]byte(ruleUpdateBody), "")
 	require.NoError(t, err)
-	assert.False(t, files.Files["pre"].IsSensitive)
+	require.Equal(t, model.StringArray{"pre"}, got.FileIDs)
 	require.NotNil(t, got.CW)
 	assert.Equal(t, "", *got.CW)
 	require.NotNil(t, noteRepo.Notes["n1"].CW)
@@ -147,11 +145,11 @@ func TestUpdateRemoteNote_MediaSilencedAndRuleSensitiveOnAReusedFile(t *testing.
 // 空にして作る) も、userHost がメディアサイレンス対象なら書き換える。これが
 // 効かないと、対象ホストのリレー投稿が全部畳まれる。
 func TestIngestNote_MediaSilencedMarksOwnerlessRowOfTheHost(t *testing.T) {
-	r, _, files := newRuleResolver(t, nil)
+	r, files := newRelayImageResolver(t, "false")
 	r.SetMediaSilencedHostChecker(stubMediaSilenced{hosts: map[string]bool{"remote.example": true}})
 	host := "remote.example"
 	files.Files["relay"] = &model.DriveFile{ID: "relay", UserHost: &host, URI: strPtr("https://remote.example/files/a.png"), URL: "https://remote.example/files/a.png"}
-	note, _, err := r.IngestNoteWithCreated([]byte(remoteNoteBody(`"content": "x", `+ruleImage)), "")
+	note, err := r.ResolveNoteEphemeral("https://remote.example/notes/n1")
 	require.NoError(t, err)
 	require.Equal(t, model.StringArray{"relay"}, note.FileIDs)
 	assert.True(t, files.Files["relay"].IsSensitive)
