@@ -15,6 +15,8 @@ import (
 //
 // upstream unset-user-avatar.ts: avatarId が既に null なら no-op (log も書かない)、
 // それ以外は解除して moderation log に fileId: 旧 avatarId を含めて記録する (#1539)。
+// 本家はリモートの人のアイコンもドライブのファイルにして avatarId を持たせるが、
+// Elythia は avatarUrl だけを持つので、avatarUrl も見る。
 func (h *Handler) UnsetUserAvatar(c *echo.Context) error {
 	var req struct {
 		UserID string `json:"userId"`
@@ -24,13 +26,17 @@ func (h *Handler) UnsetUserAvatar(c *echo.Context) error {
 		return apierr.JSONInvalidParam(c)
 	}
 	user, err := h.userRepo.FindByID(req.UserID)
-	if err != nil || user == nil || user.AvatarID == nil {
+	if err != nil || user == nil || (user.AvatarID == nil && (user.AvatarURL == nil || *user.AvatarURL == "")) {
 		// 既に未設定 / 不在なら no-op (upstream は avatarId==null で early-return)。
 		return c.NoContent(http.StatusNoContent)
 	}
 	// fileId は UpdateUser が user pointer を mutate する前に値で控える
 	// (log は goroutine で後から marshal するため、pointer のままだと nil 化する)。
-	fileID := *user.AvatarID
+	// リモートの人では null。
+	var fileID any
+	if user.AvatarID != nil {
+		fileID = *user.AvatarID
+	}
 	if err := h.userRepo.UpdateUser(req.UserID, map[string]any{"avatarId": nil, "avatarUrl": nil, "avatarBlurhash": nil}); err == nil {
 		info := moderationlog.UserInfo(user)
 		info["fileId"] = fileID

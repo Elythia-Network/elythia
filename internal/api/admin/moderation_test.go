@@ -245,7 +245,8 @@ func TestUnsetUserBanner_WritesModerationLog(t *testing.T) {
 // #1539: 既に未設定なら no-op で moderation log を書かない。
 func TestUnsetUserAvatar_AlreadyUnsetNoLog(t *testing.T) {
 	h, userRepo, _, _ := newTestHandler(t)
-	userRepo.Users["u1"] = &model.User{ID: "u1", Username: "alice"} // avatarId nil
+	empty := ""
+	userRepo.Users["u1"] = &model.User{ID: "u1", Username: "alice", AvatarURL: &empty} // avatarId nil
 	repo := attachModLog(t, h)
 
 	rec := doPost(h.UnsetUserAvatar, `{"userId":"u1"}`, adminUser)
@@ -299,6 +300,27 @@ func TestUpdateUserNote_WritesModerationLog(t *testing.T) {
 	assert.Equal(t, "u1", info["userId"])
 	assert.Equal(t, "old note", info["before"])
 	assert.Equal(t, "new note", info["after"])
+}
+
+// アイコンもバナーと同じく、リモートの人は avatarId を持たず avatarUrl だけを持つ。
+func TestUnsetUserAvatar_RemoteUserWithoutAvatarID(t *testing.T) {
+	h, userRepo, _, _ := newTestHandler(t)
+	host := "remote.example"
+	avatarURL := "https://remote.example/a.webp"
+	userRepo.Users["u1"] = &model.User{ID: "u1", Username: "alice", Host: &host, AvatarURL: &avatarURL}
+	repo := attachModLog(t, h)
+
+	rec := doPost(h.UnsetUserAvatar, `{"userId":"u1"}`, adminUser)
+	require.Equal(t, http.StatusNoContent, rec.Code)
+	assert.Nil(t, userRepo.Users["u1"].AvatarURL, "avatarUrl を外す")
+
+	require.Eventually(t, func() bool { return len(repo.Snapshot()) == 1 }, 500*time.Millisecond, 5*time.Millisecond)
+	assert.Equal(t, "unsetUserAvatar", repo.Snapshot()[0].Type)
+	var info map[string]any
+	require.NoError(t, json.Unmarshal(repo.Snapshot()[0].Info, &info))
+	v, ok := info["fileId"]
+	assert.True(t, ok, "fileId の鍵は残す")
+	assert.Nil(t, v)
 }
 
 // リモートの人は bannerId を持たず bannerUrl だけを持つ (#3526)。それでも外せること。
