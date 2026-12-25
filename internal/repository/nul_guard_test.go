@@ -72,6 +72,13 @@ func TestFindByIDRejectsUnstorableIDBeforeQuerying(t *testing.T) {
 		require.Error(t, err)
 		assert.True(t, IsNotFound(err), "SELECT に載せてしまっている: %v", err)
 	})
+	t.Run("pure renote", func(t *testing.T) {
+		for _, ids := range [][2]string{{unstorable, "n"}, {"u", unstorable}} {
+			_, err := NewNoteRepository(db).FindPureRenoteOf(ids[0], ids[1])
+			require.Error(t, err)
+			assert.True(t, IsNotFound(err), "SELECT に載せてしまっている: %v", err)
+		}
+	})
 	t.Run("drive file", func(t *testing.T) {
 		_, err := NewDriveFileRepository(db).FindByID(unstorable)
 		require.Error(t, err)

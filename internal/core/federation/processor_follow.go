@@ -13,6 +13,7 @@ import (
 	corenote "github.com/elythia-network/elythia/internal/core/note"
 	corereaction "github.com/elythia-network/elythia/internal/core/reaction"
 	corereversi "github.com/elythia-network/elythia/internal/core/reversi"
+	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
 )
 
@@ -359,44 +360,58 @@ func (p *Processor) handleUndoAnnounce(act genericActivity, inner genericActivit
 		// 知らない投稿のリノートは作っていないので、消すものが無い。
 		return nil
 	}
-	// announcer が pure renote を 1 件でも持っていれば削除する。複数あった場合
-	// は最新の 1 件のみで十分 (本家 misskey の挙動と同じ)。
-	// viewerID には announcer.ID を渡す: push-down 後 (#1500) も self-branch で
-	// announcer 自身の renote は visibility を問わず全件見えるため、下の
-	// `n.UserID != announcer.ID` で残す対象行は従来どおり取得できる。
-	renotes, err := p.noteRepo.ListRenotesOf(target.ID, announcer.ID, "", "", 50)
+	renote, err := p.renoteToUndo(inner.ID, announcer, target)
 	if err != nil {
 		return err
 	}
-	for _, n := range renotes {
-		if n.UserID != announcer.ID {
-			continue
-		}
-		if !corenote.IsPureRenote(n) {
-			continue
-		}
-		if err := p.noteRepo.Delete(n); err != nil {
-			return err
-		}
-		// 取り消されたブーストの通知を消す (#3201)。**この経路は DeleteService を
-		// 通らない** (noteRepo.Delete を直接呼ぶ) ので、DeleteService 側の hook
-		// だけではリモートからのリノート取り消しが丸ごと漏れる。
-		if p.notificationHook != nil {
-			p.notificationHook.OnNoteDeleted(n)
-		}
-		// handleAnnounce の increment と同条件でのみ減算する。条件がずれると
-		// 加算しなかった boost の undo で count が負に振れる (#2283)。
-		//
-		// なお upstream は renoteCount を減算しない (incRenoteCount しか無く、
-		// note 削除時も据え置き) ため、これは mk-go の意図的な divergence。
-		// unrenote 後もカウントが残り続ける方が不自然なので維持する
-		// (docs/divergence.md 参照)。
-		if target.UserID != announcer.ID && !announcer.IsBot {
-			_ = p.noteRepo.IncrementCount(target.ID, "renoteCount", -1)
-		}
+	if renote == nil {
 		return nil
 	}
+	if err := p.noteRepo.Delete(renote); err != nil {
+		return err
+	}
+	// 取り消されたブーストの通知を消す (#3201)。**この経路は DeleteService を
+	// 通らない** (noteRepo.Delete を直接呼ぶ) ので、DeleteService 側の hook
+	// だけではリモートからのリノート取り消しが丸ごと漏れる。
+	if p.notificationHook != nil {
+		p.notificationHook.OnNoteDeleted(renote)
+	}
+	// handleAnnounce の increment と同条件でのみ減算する。条件がずれると
+	// 加算しなかった boost の undo で count が負に振れる (#2283)。
+	//
+	// なお upstream は renoteCount を減算しない (incRenoteCount しか無く、
+	// note 削除時も据え置き) ため、これは mk-go の意図的な divergence。
+	// unrenote 後もカウントが残り続ける方が不自然なので維持する
+	// (docs/divergence.md 参照)。
+	if target.UserID != announcer.ID && !announcer.IsBot {
+		_ = p.noteRepo.IncrementCount(target.ID, "renoteCount", -1)
+	}
 	return nil
+}
+
+// renoteToUndo returns announcer's pure renote of target that an
+// Undo(Announce) takes back, or nil when there is none. announceID is the id
+// of the undone Announce, which the renote row keeps in its uri.
+//
+// 本家 (ApInboxService.undoAnnounce) と同じく、Announce の id と本人で引く。
+// id の無い Undo と、id が保存した行と合わない Undo では、本人の最新の純粋な
+// リノートを取り消す。どちらも本人の行だけを引くので、対象のリノートが何件
+// あっても見失わない。
+func (p *Processor) renoteToUndo(announceID string, announcer *model.User, target *model.Note) (*model.Note, error) {
+	if announceID != "" {
+		n, err := p.noteRepo.FindByURI(announceID)
+		if err != nil && !repository.IsNotFound(err) {
+			return nil, err
+		}
+		if err == nil && n.UserID == announcer.ID && corenote.IsPureRenote(n) && *n.RenoteID == target.ID {
+			return n, nil
+		}
+	}
+	n, err := p.noteRepo.FindPureRenoteOf(announcer.ID, target.ID)
+	if repository.IsNotFound(err) {
+		return nil, nil
+	}
+	return n, err
 }
 
 // lookup の失敗を ack するか伝播させるかの規則 (#3115 / #3116 / #3121)。

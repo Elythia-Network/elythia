@@ -1165,6 +1165,37 @@ func TestNoteRepository_IncrementCount(t *testing.T) {
 	assert.Equal(t, int16(3), found.RepliesCount)
 }
 
+func TestNoteRepository_FindPureRenoteOf(t *testing.T) {
+	repo := NewNoteRepository(testDB)
+	user := insertTestUser(t, "u_fpr_1", "fpruser")
+	defer cleanupUser(t, user.ID)
+	other := insertTestUser(t, "u_fpr_2", "fprother")
+	defer cleanupUser(t, other.ID)
+
+	parentID, text := "n_fpr_parent", "quote"
+	for _, n := range []*model.Note{
+		{ID: parentID, UserID: user.ID},
+		{ID: "n_fpr_r1", UserID: user.ID, RenoteID: &parentID},
+		{ID: "n_fpr_r2", UserID: user.ID, RenoteID: &parentID, Visibility: model.NoteVisibilityFollowers},
+		{ID: "n_fpr_r3", UserID: user.ID, RenoteID: &parentID, Text: &text},
+		{ID: "n_fpr_r4", UserID: other.ID, RenoteID: &parentID},
+	} {
+		if n.Visibility == "" {
+			n.Visibility = model.NoteVisibilityPublic
+		}
+		n.Reactions = datatypes.JSON([]byte("{}"))
+		require.NoError(t, repo.Create(n))
+		defer cleanupNote(t, n.ID)
+	}
+
+	got, err := repo.FindPureRenoteOf(user.ID, parentID)
+	require.NoError(t, err)
+	assert.Equal(t, "n_fpr_r2", got.ID)
+
+	_, err = repo.FindPureRenoteOf(user.ID, "n_fpr_r4")
+	assert.True(t, IsNotFound(err))
+}
+
 func TestNoteRepository_ListRenotesOf(t *testing.T) {
 	repo := NewNoteRepository(testDB)
 	user := insertTestUser(t, "u_lr_1", "lruser")
