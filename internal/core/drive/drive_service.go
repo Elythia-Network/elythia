@@ -1129,6 +1129,12 @@ func (s *Service) Upload(ctx context.Context, in UploadInput) (*model.DriveFile,
 	// 失敗していれば始まらない。返すのは原本のエラー (waitStoredObjects)。要求の
 	// 中断では止まらない (ctx は入口で切り離してある。#4553)。
 	var originalPut *pendingPut
+	// 行を作る前に panic で抜けたときに、書いたオブジェクトを消す。行の無い
+	// オブジェクトは容量にも掃除の対象にも数えられないので、後からは消せない。
+	// 通常の失敗の後始末は、それぞれの場所 (waitStoredObjects と Create の後) が
+	// 行う。
+	var unowned uploadLeftovers
+	defer func() { unowned.discard(backend) }()
 	altCtx, cancelAlts := context.WithCancel(ctx)
 	defer cancelAlts()
 	if in.PreStored != nil {
@@ -1145,6 +1151,7 @@ func (s *Service) Upload(ctx context.Context, in UploadInput) (*model.DriveFile,
 			return nil, err
 		}
 		originalPut = startPut(backend, accessKey, info.Body, cancelAlts)
+		unowned.pending = originalPut
 	}
 
 	// 画像/動画処理 (best-effort)
@@ -1181,20 +1188,24 @@ func (s *Service) Upload(ctx context.Context, in UploadInput) (*model.DriveFile,
 	var thumbnailAccessKey, webpublicAccessKey *string
 	var webpublicType *string
 
+	unowned.pending = nil // ここからは waitStoredObjects が後始末を持つ
 	stored, err := waitStoredObjects(backend, originalPut, thumbnail, webpublic)
 	if err != nil {
 		return nil, err
 	}
 	if originalPut != nil {
 		url = stored.url
+		unowned.keys = append(unowned.keys, accessKey)
 	}
 	if stored.thumbnailKey != "" {
 		thumbnailURL = &stored.thumbnailURL
 		thumbnailAccessKey = &stored.thumbnailKey
+		unowned.keys = append(unowned.keys, stored.thumbnailKey)
 	}
 	if stored.webpublicKey != "" {
 		webpublicURL = &stored.webpublicURL
 		webpublicAccessKey = &stored.webpublicKey
+		unowned.keys = append(unowned.keys, stored.webpublicKey)
 		webpublicType = &webpublic.MimeType
 	}
 
@@ -1243,6 +1254,7 @@ func (s *Service) Upload(ctx context.Context, in UploadInput) (*model.DriveFile,
 		f.IsSensitive = s.judgeSensitive(ctx, sensRoute, in.Body, info.MimeType, sensSettings, detectionImage)
 	}
 
+	unowned.keys = nil
 	if err := s.fileRepo.Create(f); err != nil {
 		// ロールバックとして storage を削除する
 		_ = backend.Delete(accessKey)

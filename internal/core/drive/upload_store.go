@@ -159,3 +159,25 @@ func waitStoredObjects(backend Storage, original *pendingPut, thumbnail, webpubl
 	}
 	return storedObjects{}, originalErr
 }
+
+// uploadLeftovers tracks the objects Upload has written and that no
+// drive_file row owns yet.
+type uploadLeftovers struct {
+	pending *pendingPut
+	keys    []string
+}
+
+// discard deletes the tracked objects, waiting for a write still in progress.
+func (l *uploadLeftovers) discard(backend Storage) {
+	keys := l.keys
+	if l.pending != nil {
+		if _, err := l.pending.wait(); err == nil && !l.pending.panicked {
+			keys = append(keys, l.pending.key)
+		}
+	}
+	for _, key := range keys {
+		if err := backend.Delete(key); err != nil {
+			slog.Warn("drive: アップロードの中断の後、保存したオブジェクトを消せませんでした", "accessKey", key, "error", err)
+		}
+	}
+}

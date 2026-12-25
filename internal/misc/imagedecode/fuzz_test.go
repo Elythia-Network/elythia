@@ -2,6 +2,7 @@ package imagedecode
 
 import (
 	"bytes"
+	"errors"
 	"flag"
 	"fmt"
 	"image"
@@ -235,6 +236,15 @@ func FuzzDecodeWithPixelCap(f *testing.F) {
 		start := time.Now()
 		_, err := DecodeWithPixelCap(data, pixelCap)
 		checkDecodeTime(t, start, "decode", len(data))
+		if errors.Is(err, ErrDecoderPanic) {
+			t.Fatal(err)
+		}
+		// ヘッダを読む段の panic は、上の経路では「読めないヘッダ」に丸められて見えない。
+		if !ExceedsSandboxedDecoderSize(data) {
+			if _, err := DecodeConfig(data); errors.Is(err, ErrDecoderPanic) {
+				t.Fatal(err)
+			}
+		}
 		// 保存の前に断るための述語が「予算を超える」と言った入力を、デコードが
 		// 受け付けてはいけない (drive は述語だけを見て断る。#4551)。
 		if ExceedsDecodeBudget(data, pixelCap) && err == nil {
@@ -249,7 +259,9 @@ func FuzzDecodeTGAWithPixelCap(f *testing.F) {
 	pixelCap := fuzzPixelCap()
 	f.Fuzz(func(t *testing.T, data []byte) {
 		start := time.Now()
-		_, _ = DecodeTGAWithPixelCap(data, pixelCap)
+		if _, err := DecodeTGAWithPixelCap(data, pixelCap); errors.Is(err, ErrDecoderPanic) {
+			t.Fatal(err)
+		}
 		checkDecodeTime(t, start, "tga decode", len(data))
 	})
 }
