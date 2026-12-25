@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/elythia-network/elythia/internal/safehttp"
 )
@@ -75,6 +76,19 @@ func NewClient(httpClient *http.Client, userAgent string) *Client {
 		httpClient = http.DefaultClient
 	}
 	return &Client{httpClient: httpClient, userAgent: userAgent}
+}
+
+// WithTimeout returns a copy of c whose requests, including reading the
+// response body, end within d. A shorter timeout already set on c is kept. When
+// d is not positive the requests time out at once.
+func (c *Client) WithTimeout(d time.Duration) *Client {
+	// http.Client は 0 以下の Timeout を期限なしとして扱う。
+	d = max(d, 1)
+	hc := *c.httpClient
+	if hc.Timeout <= 0 || hc.Timeout > d {
+		hc.Timeout = d
+	}
+	return &Client{httpClient: &hc, userAgent: c.userAgent}
 }
 
 // PostSigned sends a signed POST containing body to url, signed with key.

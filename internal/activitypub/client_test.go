@@ -1,11 +1,14 @@
 package activitypub
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/elythia-network/elythia/internal/safehttp"
 	"github.com/stretchr/testify/assert"
@@ -468,3 +471,26 @@ func TestFetchJSONWithURLSameHost(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, elsewhereHit)
 }
+
+// TestClient_WithTimeout_NoTimeLeft pins that a duration that is not positive
+// ends the request at once instead of removing the limit.
+func TestClient_WithTimeout_NoTimeLeft(t *testing.T) {
+	for _, d := range []time.Duration{0, -time.Second} {
+		synctest.Test(t, func(t *testing.T) {
+			hc := &http.Client{Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
+				select {
+				case <-time.After(time.Hour):
+					return nil, errors.New("answered")
+				case <-req.Context().Done():
+					return nil, req.Context().Err()
+				}
+			})}
+			_, err := NewClient(hc, "test").WithTimeout(d).FetchUnsigned("https://remote.example/x")
+			assert.ErrorIs(t, err, context.DeadlineExceeded)
+		})
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) { return f(req) }

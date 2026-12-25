@@ -56,6 +56,16 @@ func newRefetchResolver(t *testing.T, f *refetchFetcher) (*Resolver, *time.Time)
 	return r, &now
 }
 
+// refetch is RefetchPublicKey for tests in which the domain's slots never run
+// out.
+func refetch(r *Resolver, actorID, actorURI string) bool {
+	ok, err := r.RefetchPublicKey(actorID, actorURI)
+	if err != nil {
+		panic(err)
+	}
+	return ok
+}
+
 // 検証に失敗した後の取り直しは、actor ごとに keyRefetchInterval に 1 回まで (#4437)。
 // 間隔の中は取得しないが、直前の取り直しが成功していれば確かめ直させる。
 func TestRefetchPublicKey_OncePerInterval(t *testing.T) {
@@ -64,21 +74,21 @@ func TestRefetchPublicKey_OncePerInterval(t *testing.T) {
 	f := &refetchFetcher{pem: pub}
 	r, now := newRefetchResolver(t, f)
 
-	require.True(t, r.RefetchPublicKey("alice", refetchActorURI))
+	require.True(t, refetch(r, "alice", refetchActorURI))
 	assert.Equal(t, int32(1), f.fetches.Load())
 	got, err := r.PublicKeyForActor("alice")
 	require.NoError(t, err)
 	assert.Equal(t, pub, got, "the refetched key is not stored")
 
-	assert.True(t, r.RefetchPublicKey("alice", refetchActorURI), "a recent successful refetch must let the caller verify again")
+	assert.True(t, refetch(r, "alice", refetchActorURI), "a recent successful refetch must let the caller verify again")
 	assert.Equal(t, int32(1), f.fetches.Load(), "refetched again within the interval")
 
 	*now = now.Add(keyRefetchInterval)
-	assert.True(t, r.RefetchPublicKey("alice", refetchActorURI))
+	assert.True(t, refetch(r, "alice", refetchActorURI))
 	assert.Equal(t, int32(2), f.fetches.Load(), "not refetched after the interval")
 
-	assert.False(t, r.RefetchPublicKey("", refetchActorURI))
-	assert.False(t, r.RefetchPublicKey("alice", ""))
+	assert.False(t, refetch(r, "", refetchActorURI))
+	assert.False(t, refetch(r, "alice", ""))
 	assert.Equal(t, int32(2), f.fetches.Load())
 }
 
@@ -87,12 +97,12 @@ func TestRefetchPublicKey_OncePerInterval(t *testing.T) {
 func TestRefetchPublicKey_FailureIsThrottled(t *testing.T) {
 	f := &refetchFetcher{fail: true}
 	r, _ := newRefetchResolver(t, f)
-	assert.False(t, r.RefetchPublicKey("alice", refetchActorURI))
+	assert.False(t, refetch(r, "alice", refetchActorURI))
 	// 取得の失敗の backoff (keyFetchFailures) を消しても、間引きだけで止まること。
 	r.keysMu.Lock()
 	delete(r.keyFetchFailures, "alice")
 	r.keysMu.Unlock()
-	assert.False(t, r.RefetchPublicKey("alice", refetchActorURI))
+	assert.False(t, refetch(r, "alice", refetchActorURI))
 	assert.Equal(t, int32(1), f.fetches.Load())
 }
 
@@ -110,7 +120,7 @@ func TestRefetchPublicKey_ConcurrentCallsShareOneFetch(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			results[i] = r.RefetchPublicKey("alice", refetchActorURI)
+			results[i] = refetch(r, "alice", refetchActorURI)
 		}()
 	}
 	require.Eventually(t, func() bool { return f.fetches.Load() == 1 }, 5*time.Second, time.Millisecond)
@@ -142,7 +152,7 @@ func TestRefetchPublicKey_SkipsRightAfterTheActorWasFetched(t *testing.T) {
 	f := &refetchFetcher{pem: pub}
 	r, _ := newRefetchResolver(t, f)
 	r.cachePublicKey("alice", refetchActorURI+"#main-key", pub)
-	assert.True(t, r.RefetchPublicKey("alice", refetchActorURI))
+	assert.True(t, refetch(r, "alice", refetchActorURI))
 	assert.Zero(t, f.fetches.Load(), "fetched again right after the actor was fetched")
 }
 
@@ -155,7 +165,7 @@ func TestRefetchPublicKey_Ed25519OnlyActor(t *testing.T) {
 	f := &ed25519OnlyFetcher{multibase: mk}
 	r := NewResolverNilDeps(testutil.NewMockUserRepository(), testutil.NewMockNoteRepository(),
 		activitypub.NewURLBuilder("https://example.com"), f, nil)
-	assert.True(t, r.RefetchPublicKey("alice", refetchActorURI))
+	assert.True(t, refetch(r, "alice", refetchActorURI))
 }
 
 // ed25519OnlyFetcher serves alice with an Ed25519 assertionMethod and no
@@ -194,12 +204,12 @@ func TestRefetchPublicKey_FailureKeepsAConcurrentSuccess(t *testing.T) {
 	f := &refetchFetcher{fail: true, hold: make(chan struct{})}
 	r, now := newRefetchResolver(t, f)
 	done := make(chan bool)
-	go func() { done <- r.RefetchPublicKey("alice", refetchActorURI) }()
+	go func() { done <- refetch(r, "alice", refetchActorURI) }()
 	require.Eventually(t, func() bool { return f.fetches.Load() == 1 }, 5*time.Second, time.Millisecond)
 	r.keyRefetch.remember("alice", *now) // 取得の途中に、別の経路が鍵を保存した
 	close(f.hold)
 	assert.True(t, <-done, "the key another path stored was not verified again")
-	assert.True(t, r.RefetchPublicKey("alice", refetchActorURI), "the concurrent success was overwritten")
+	assert.True(t, refetch(r, "alice", refetchActorURI), "the concurrent success was overwritten")
 	assert.Equal(t, int32(1), f.fetches.Load())
 }
 
@@ -234,6 +244,6 @@ func TestRefetchPublicKey_SkipsRightAfterEd25519KeysWereStored(t *testing.T) {
 	r.cacheAssertionMethods("alice", refetchActorURI, activitypub.MultikeyList{Keys: []activitypub.Multikey{{
 		ID: refetchActorURI + "#ed25519-key", Controller: refetchActorURI, PublicKeyMultibase: mk,
 	}}})
-	assert.True(t, r.RefetchPublicKey("alice", refetchActorURI))
+	assert.True(t, refetch(r, "alice", refetchActorURI))
 	assert.Zero(t, f.fetches.Load())
 }

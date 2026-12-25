@@ -1,8 +1,10 @@
 package processors_test
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -102,4 +104,51 @@ func TestInboxProcessor_RefetchesTheStoredActorURI(t *testing.T) {
 		Body:     mustEncode(t, signedInboxPayload(t, key, body)),
 	}))
 	assert.Equal(t, stored, verifier.refetchedURI)
+}
+
+// TestInboxProcessor_BusySignerDomainIsRetried pins that an activity whose
+// signer could not be checked because the signer's domain is busy is retried
+// instead of being acknowledged.
+func TestInboxProcessor_BusySignerDomainIsRetried(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		err   error
+		level string
+	}{
+		{"busy domain", federation.ErrSignerFetchBusy, "level=INFO"},
+		{"database failure", fmt.Errorf("%w: db", federation.ErrLookupUnavailable), "level=ERROR"},
+	} {
+		t.Run(tc.name, func(t *testing.T) { testUnavailableSignerIsRetried(t, tc.err, tc.level) })
+	}
+}
+
+func testUnavailableSignerIsRetried(t *testing.T, refetchErr error, level string) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+	priv, _, err := activitypub.GenerateRSAKeypair()
+	require.NoError(t, err)
+	key, err := activitypub.NewPrivateKey("https://remote.example/users/alice#main-key", priv)
+	require.NoError(t, err)
+	_, oldPub, err := activitypub.GenerateRSAKeypair()
+	require.NoError(t, err)
+	host := "remote.example"
+	aliceURI := "https://remote.example/users/alice"
+	verifier := &stubVerifier{
+		actor:      &model.User{ID: "alice", Host: &host, URI: &aliceURI},
+		pubKey:     oldPub,
+		refetchErr: refetchErr,
+	}
+	stub := &stubFedProcessor{}
+	p := processors.NewInboxProcessor(stub, verifier, nil, nil, nil, nil)
+	body := []byte(`{"id":"https://remote.example/follows/1","type":"Follow","actor":"https://remote.example/users/alice"}`)
+	err = p.Handle(context.Background(), driver.RawTask{
+		TypeName: queue.TaskTypeInbox,
+		Body:     mustEncode(t, signedInboxPayload(t, key, body)),
+	})
+	assert.ErrorIs(t, err, federation.ErrLookupUnavailable)
+	assert.NotErrorIs(t, err, driver.ErrSkipRetry)
+	assert.Empty(t, stub.calls)
+	assert.Contains(t, logs.String(), level+` msg="inbox: cannot verify signature`)
 }

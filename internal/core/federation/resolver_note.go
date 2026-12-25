@@ -141,7 +141,14 @@ func (r *Resolver) ResolveNoteEphemeral(uri string) (*model.Note, error) {
 //
 // 既に DB に在る行には印を付けない。リレー購読前から居る行や、プロフィール閲覧・
 // スレッド遡りで解決された行を巻き込まないため。
+//
+// creator の署名はまだ確かめていないので、取得は ResolveSigner と同じ枠を通す。
 func (r *Resolver) ResolveActorViaRelay(uri string) (*model.User, error) {
+	return r.resolveSignerWith(uri, r.resolveRelayedActor)
+}
+
+// resolveRelayedActor is ResolveActorViaRelay without the bound on fetches.
+func (r *Resolver) resolveRelayedActor(uri string) (*model.User, error) {
 	key := crossHostKey(uri, false)
 	chain := (*resolveChain)(nil).ensureTree()
 	v, err := r.joinResolve(&r.resolveActorGroup, chain, actorWaitKey(key), key, func() (any, error) {

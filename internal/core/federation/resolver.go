@@ -346,6 +346,7 @@ type publicKeyEntry struct {
 type PublickeyStore interface {
 	Upsert(pk *model.UserPublickey) error
 	FindByUserID(userID string) (*model.UserPublickey, error)
+	FindByKeyID(keyID string) (*model.UserPublickey, error)
 }
 
 // PublickeyExtraStore abstracts persistence of *additional* remote actor
@@ -404,6 +405,8 @@ type Resolver struct {
 	keyFetchFailures map[string]time.Time
 	// keyRefetch は、署名の検証に失敗したときの鍵の取り直しの間引き (#4437)。
 	keyRefetch keyRefetchGuard
+	// signerFetches は、署名を確かめるための取得の同時数をドメインごとに抑える。
+	signerFetches signerFetchGuard
 	// missingExtra は user_publickey_extra に行が無かった (userID, keyId) の記録
 	// (#3610)。missingExtraKeyTTL の説明を参照。
 	missingExtra missingExtraKeys

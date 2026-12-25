@@ -117,19 +117,24 @@ type stubVerifier struct {
 	refetchedKey string
 	refetches    int
 	refetchedURI string
+	// refetchErr fails RefetchPublicKey.
+	refetchErr error
 }
 
-func (s *stubVerifier) RefetchPublicKey(_, actorURI string) bool {
+func (s *stubVerifier) RefetchPublicKey(_, actorURI string) (bool, error) {
 	s.refetches++
 	s.refetchedURI = actorURI
+	if s.refetchErr != nil {
+		return false, s.refetchErr
+	}
 	if s.refetchedKey == "" {
-		return false
+		return false, nil
 	}
 	s.pubKey = s.refetchedKey
-	return true
+	return true, nil
 }
 
-func (s *stubVerifier) ResolveActor(_ string) (*model.User, error) {
+func (s *stubVerifier) ResolveSigner(_ string) (*model.User, error) {
 	if s.actor == nil {
 		return nil, errors.New("not found")
 	}
@@ -532,7 +537,7 @@ func (s *stubLDVerifier) VerifyAndCompact(body []byte) (federation.VerifiedLDAct
 }
 
 // multiActorVerifier resolves different actors keyed by the (fragment-less)
-// actor URI passed to ResolveActor, so actor-authorization tests can model a
+// actor URI passed to ResolveSigner, so actor-authorization tests can model a
 // signer and an LD-Signature creator that map to distinct users.
 type multiActorVerifier struct {
 	pubKey string
@@ -544,12 +549,12 @@ type multiActorVerifier struct {
 	errByURI map[string]error
 }
 
-func (m *multiActorVerifier) RefetchPublicKey(_, _ string) bool {
+func (m *multiActorVerifier) RefetchPublicKey(_, _ string) (bool, error) {
 	m.refetches++
-	return false
+	return false, nil
 }
 
-func (m *multiActorVerifier) ResolveActor(actorURI string) (*model.User, error) {
+func (m *multiActorVerifier) ResolveSigner(actorURI string) (*model.User, error) {
 	if err, ok := m.errByURI[actorURI]; ok {
 		return nil, err
 	}
@@ -1187,12 +1192,12 @@ type unavailableKeyVerifier struct {
 	refetches int
 }
 
-func (u *unavailableKeyVerifier) RefetchPublicKey(_, _ string) bool {
+func (u *unavailableKeyVerifier) RefetchPublicKey(_, _ string) (bool, error) {
 	u.refetches++
-	return false
+	return false, nil
 }
 
-func (u *unavailableKeyVerifier) ResolveActor(_ string) (*model.User, error) {
+func (u *unavailableKeyVerifier) ResolveSigner(_ string) (*model.User, error) {
 	if u.actorErr != nil {
 		return nil, u.actorErr
 	}
@@ -1485,9 +1490,9 @@ type countingVerifier struct {
 	resolved int
 }
 
-func (c *countingVerifier) ResolveActor(uri string) (*model.User, error) {
+func (c *countingVerifier) ResolveSigner(uri string) (*model.User, error) {
 	c.resolved++
-	return c.stubVerifier.ResolveActor(uri)
+	return c.stubVerifier.ResolveSigner(uri)
 }
 
 // **署名を検証する前に、keyId のホストで止めること (#3362)。** 検証は署名者の

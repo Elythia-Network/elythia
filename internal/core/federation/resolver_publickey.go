@@ -86,17 +86,21 @@ func (r *Resolver) keyFetchBackedOff(userID string) bool {
 	return failed && r.clock().Sub(failedAt) < keyFetchBackoff
 }
 
-// hasPublicKey reports whether a public key of userID is at hand, loading it
-// from the database into the in-memory cache when it is only there. A failed
-// lookup counts as present: it does not say the key is missing.
+// lacksPublicKey reports whether the public key of userID should be fetched:
+// it is neither in memory nor in the database (a key found there is loaded
+// into memory), and the last fetch did not just fail. A failed lookup counts
+// as present: it does not say the key is missing.
 //
 // **メモリに無いだけでは相手へ取りに行かない。** メモリの件数には上限があり
 // (publicKeyCacheMax)、溢れた分は落とすので、落とすたびに外への取得が走ると、
 // 件数を抑えるほど相手への要求が増える。保存した鍵が古ければ、検証に失敗した後の
 // 取り直し (RefetchPublicKey) が拾う。
-func (r *Resolver) hasPublicKey(userID string) bool {
+func (r *Resolver) lacksPublicKey(userID string) bool {
+	if r.keyFetchBackedOff(userID) {
+		return false
+	}
 	_, err := r.PublicKeyForActor(userID)
-	return err == nil || errors.Is(err, ErrLookupUnavailable)
+	return err != nil && !errors.Is(err, ErrLookupUnavailable)
 }
 
 // publicKeyCacheMax bounds the number of public keys kept in memory.
@@ -594,7 +598,7 @@ func (m *missingExtraKeys) deleteLocked(userID, keyID string) {
 // 取得の失敗の backoff (keyFetchFailures) と mentionFetch は捨てない (#3729 と
 // 同じ判断。値のキャッシュではなく、捨てると backoff が外れるだけ)。捨てた
 // 鍵は DB から読み直す。相手から取り直すのは、DB にも鍵が無い actor だけ
-// (hasPublicKey)。
+// (lacksPublicKey)。
 func (r *Resolver) DropLocal() {
 	r.keysMu.Lock()
 	r.keysGen++
