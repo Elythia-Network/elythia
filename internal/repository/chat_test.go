@@ -1216,3 +1216,86 @@ func TestChatRepository_CountRemoteInvitesByOwnerSince(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 2, n, "境より新しい、owner の room への招待だけ")
 }
+
+// An update that loses the race against a delete must not bring the row back.
+func TestChatRepository_UpdateMessageAndInvitationTouchOnlyLiveRows(t *testing.T) {
+	repo := NewChatRepository(testDB)
+	user := insertTestUser(t, "u_chat_gone2", "chatgone2")
+	defer cleanupUser(t, user.ID)
+	room := &model.ChatRoom{ID: "cr_gone2", Name: "Room", OwnerID: user.ID}
+	require.NoError(t, repo.CreateRoom(room))
+	defer testDB.Exec(`DELETE FROM "chat_room" WHERE id = ?`, room.ID)
+
+	before, after := "before", "after"
+	require.NoError(t, repo.CreateMessage(&model.ChatMessage{ID: "msg_gone2", FromUserID: user.ID, ToRoomID: &room.ID, Text: &before}))
+	msg, err := repo.FindMessageByID("msg_gone2")
+	require.NoError(t, err)
+	// 編集のために読んだ後で付いたリアクションは、編集で消えない。
+	require.NoError(t, testDB.Exec(`UPDATE "chat_message" SET "reactions" = ARRAY['x/:a:'] WHERE id = ?`, msg.ID).Error)
+	msg.Text = &after
+	require.NoError(t, repo.UpdateMessage(msg))
+	stored, err := repo.FindMessageByID(msg.ID)
+	require.NoError(t, err)
+	require.NotNil(t, stored.Text)
+	assert.Equal(t, after, *stored.Text)
+	assert.Equal(t, []string{"x/:a:"}, []string(stored.Reactions))
+
+	require.NoError(t, repo.DeleteMessage(msg.ID))
+	require.NoError(t, repo.UpdateMessage(msg))
+	_, err = repo.FindMessageByID(msg.ID)
+	assert.True(t, IsNotFound(err), "the message must stay deleted: %v", err)
+
+	inv := &model.ChatRoomInvitation{ID: "inv_gone2", UserID: user.ID, RoomID: room.ID}
+	require.NoError(t, repo.CreateInvitation(inv))
+	inv.Ignored = true
+	require.NoError(t, repo.UpdateInvitation(inv))
+	got, err := repo.FindInvitation(user.ID, room.ID)
+	require.NoError(t, err)
+	assert.True(t, got.Ignored)
+	require.NoError(t, repo.DeleteInvitation(inv.ID))
+	require.NoError(t, repo.UpdateInvitation(inv))
+	_, err = repo.FindInvitation(user.ID, room.ID)
+	assert.True(t, IsNotFound(err), "the invitation must stay deleted: %v", err)
+}
+
+func TestChatRepository_UpdateDoesNotRecreateDeletedRow(t *testing.T) {
+	repo := NewChatRepository(testDB)
+	user := insertTestUser(t, "u_chat_gone", "chatgone")
+	defer cleanupUser(t, user.ID)
+	room := &model.ChatRoom{ID: "cr_gone", Name: "Room", OwnerID: user.ID, Description: "d"}
+	require.NoError(t, repo.CreateRoom(room))
+	defer testDB.Exec(`DELETE FROM "chat_room" WHERE id = ?`, room.ID)
+	require.NoError(t, repo.CreateMembership(&model.ChatRoomMembership{ID: "mem_gone", UserID: user.ID, RoomID: room.ID}))
+
+	mem, err := repo.FindMembership(user.ID, room.ID)
+	require.NoError(t, err)
+
+	mem.IsMuted = true
+	require.NoError(t, repo.UpdateMembership(mem))
+	stored, err := repo.FindMembership(user.ID, room.ID)
+	require.NoError(t, err)
+	assert.True(t, stored.IsMuted)
+	mem.IsMuted = false
+	require.NoError(t, repo.UpdateMembership(mem))
+	stored, err = repo.FindMembership(user.ID, room.ID)
+	require.NoError(t, err)
+	assert.False(t, stored.IsMuted, "the zero value must be written")
+
+	require.NoError(t, repo.DeleteMembership(user.ID, room.ID))
+	mem.IsMuted = true
+	require.NoError(t, repo.UpdateMembership(mem))
+	_, err = repo.FindMembership(user.ID, room.ID)
+	assert.True(t, IsNotFound(err), "the membership must stay deleted: %v", err)
+
+	room.Name, room.Description = "Renamed", ""
+	require.NoError(t, repo.UpdateRoom(room))
+	got, err := repo.FindRoomByID(room.ID)
+	require.NoError(t, err)
+	assert.Equal(t, "Renamed", got.Name)
+	assert.Empty(t, got.Description, "an empty description must be written")
+
+	require.NoError(t, testDB.Exec(`DELETE FROM "chat_room" WHERE id = ?`, room.ID).Error)
+	require.NoError(t, repo.UpdateRoom(room))
+	_, err = repo.FindRoomByID(room.ID)
+	assert.True(t, IsNotFound(err), "the room must stay deleted: %v", err)
+}
