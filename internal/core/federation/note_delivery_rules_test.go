@@ -283,6 +283,30 @@ func TestNoteDeliveryHook_Rules_FiltersAnnounce(t *testing.T) {
 	assert.Equal(t, "Announce", got["type"])
 }
 
+// リノート元の作者への直接の配送にも、配送先の絞り込みを掛ける。
+func TestNoteDeliveryHook_Rules_AnnounceSkipsExcludedRenotedAuthor(t *testing.T) {
+	hook, enq, userRepo, _, keypairRepo, noteRepo, rules := newRuledNoteDeliveryHook(t)
+	author := makeLocalAuthor(t, userRepo, keypairRepo)
+	remoteUser(userRepo, "bob", "b.example")
+	noteRepo.Notes["bobnote"] = &model.Note{ID: "bobnote", UserID: "bob"}
+
+	renote := makeNote(author.ID, model.NoteVisibilityPublic)
+	target := "bobnote"
+	renote.RenoteID = &target
+	noteRepo.Notes[renote.ID] = renote
+	rules.set(map[string]plugin.DeliveryTargets{
+		renote.ID: {Mode: plugin.DeliveryTargetsExclude, Hosts: []string{"b.example"}},
+	}, false)
+	hook.OnNoteCreated(renote, author)
+	assert.Empty(t, enq.calls)
+
+	rules.set(map[string]plugin.DeliveryTargets{
+		renote.ID: {Mode: plugin.DeliveryTargetsExclude, Hosts: []string{"a.example"}},
+	}, false)
+	hook.OnNoteCreated(renote, author)
+	assert.Len(t, enq.calls, 1)
+}
+
 func TestNoteDeliveryHook_Rules_SendNoteUpdate(t *testing.T) {
 	hook, enq, userRepo, followingRepo, keypairRepo, noteRepo, rules := newRuledNoteDeliveryHook(t)
 	author := makeLocalAuthor(t, userRepo, keypairRepo)

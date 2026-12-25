@@ -201,12 +201,11 @@ func (h *NoteDeleteDeliveryHook) directInboxes(note *model.Note, allow func(host
 		ids = append(ids, note.VisibleUserIDs...)
 	}
 	ids = append(ids, note.Mentions...)
-	// 引用元・リノート元の作者。引用は作成時に Create を直接送っている
-	// (note_delivery_hook.go)。フォロワーとは限らないので、足さないと引用
-	// (と「引用された」通知) が相手のサーバーに残る (#4432。以前は全リモートへの
-	// 配送で届いていた)。純粋なリノートは、作成時に Announce を作者へ直接は
-	// 送っていないが、本家 (getMentionedRemoteUsers は renoteUserId を入れる) に
-	// 合わせて Undo を送る (知らない Announce の Undo は相手が捨てるだけ)。
+	// 引用元・リノート元の作者。作成時に Create (引用) か Announce (純粋な
+	// リノート) を直接送っている (note_delivery_hook.go)。フォロワーとは限らないので、
+	// 足さないと引用・リノートとその通知が相手のサーバーに残る (#4432。以前は
+	// 全リモートへの配送で届いていた)。本家 (getMentionedRemoteUsers) も
+	// renoteUserId を入れる。
 	if note.Visibility != model.NoteVisibilitySpecified && note.RenoteUserID != nil {
 		ids = append(ids, *note.RenoteUserID)
 	}

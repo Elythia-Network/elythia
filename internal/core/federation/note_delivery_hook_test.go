@@ -450,32 +450,42 @@ func TestNoteDeliveryHook_QuoteRenote_DeliversToRenoteAuthor(t *testing.T) {
 	assert.Equal(t, inbox, enq.calls[0].Inbox)
 }
 
-func TestNoteDeliveryHook_PureRenoteRemote_NoDirectDelivery(t *testing.T) {
-	// pure renote は Announce で follower に配信されるので、quote 経路の
-	// 直接配信は発動しない。
-	hook, enq, userRepo, followingRepo, keypairRepo, noteRepo := newNoteDeliveryHook(t)
-	author := makeLocalAuthor(t, userRepo, keypairRepo)
-	// follower は 0。Announce でも enqueue されない。
-	followingRepo.RemoteInboxes[author.ID] = []string{}
+// 本家の NoteCreateService は、本文の有無を問わずリノート元のリモートの作者へ
+// 直接配る。フォロワーへ積んだ inbox で届く相手には重ねて送らない。
+func TestNoteDeliveryHook_PureRenoteRemote_DeliversToRenotedAuthor(t *testing.T) {
+	const inbox, shared = "https://remote.example/users/bob/inbox", "https://remote.example/inbox"
+	for _, tc := range []struct {
+		name      string
+		followers []string
+		want      []string
+	}{
+		{"no followers", nil, []string{inbox}},
+		{"followers elsewhere", []string{"https://r.example/inbox"}, []string{"https://r.example/inbox", inbox}},
+		{"covered by a follower's shared inbox", []string{shared}, []string{shared}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hook, enq, userRepo, followingRepo, keypairRepo, noteRepo := newNoteDeliveryHook(t)
+			author := makeLocalAuthor(t, userRepo, keypairRepo)
+			followingRepo.RemoteInboxes[author.ID] = tc.followers
+			host, in, sh := "remote.example", inbox, shared
+			userRepo.Users["bob"] = &model.User{ID: "bob", Username: "bob", UsernameLower: "bob", Host: &host, Inbox: &in, SharedInbox: &sh}
+			uri := "https://remote.example/notes/bobnote"
+			noteRepo.Notes["bobnote"] = &model.Note{ID: "bobnote", UserID: "bob", URI: &uri}
 
-	host := "remote.example"
-	inbox := "https://remote.example/users/bob/inbox"
-	bob := &model.User{
-		ID: "bob", Username: "bob", UsernameLower: "bob",
-		Host: &host, Inbox: &inbox,
+			renoteID := "bobnote"
+			note := makeNote(author.ID, model.NoteVisibilityPublic)
+			note.RenoteID = &renoteID
+			hook.OnNoteCreated(note, author)
+
+			require.Equal(t, tc.want, enqueuedInboxes(enq))
+			for _, call := range enq.calls {
+				var got map[string]any
+				require.NoError(t, json.Unmarshal(call.Body, &got))
+				assert.Equal(t, "Announce", got["type"])
+				assert.Equal(t, uri, got["object"])
+			}
+		})
 	}
-	userRepo.Users["bob"] = bob
-	bobNote := &model.Note{ID: "bobnote", UserID: "bob"}
-	noteRepo.Notes["bobnote"] = bobNote
-
-	renoteID := "bobnote"
-	note := makeNote(author.ID, model.NoteVisibilityPublic)
-	note.RenoteID = &renoteID
-	// text/cw/files なし → pure renote
-
-	hook.OnNoteCreated(note, author)
-	// follower 0 + pure renote → enqueue 無し (quote 直接配信は発動しない)
-	assert.Empty(t, enq.calls)
 }
 
 func TestNoteDeliveryHook_PureRenote_LocalTarget_EmitsAnnounce(t *testing.T) {
