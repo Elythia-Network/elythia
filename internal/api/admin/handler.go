@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"net/http"
 	"time"
 
 	"github.com/elythia-network/elythia/internal/api/meself"
@@ -181,6 +182,10 @@ type Handler struct {
 	// admin/captcha/save verification. nil uses the real providers; tests
 	// inject a stub to avoid external HTTP calls.
 	captchaVerifierFactory CaptchaVerifierFactory
+	// captchaHTTPClient sends the verification requests of admin/captcha/save.
+	//
+	// サインアップの検証と同じ、宛先の検査と外向きのプロキシを通る client を渡す。
+	captchaHTTPClient *http.Client
 	// serverPlugins は組み込み済みプラグインのスナップショット (#2497)。
 	// 起動時の配線で確定する情報なので、リクエストごとに再計算しない。
 	serverPlugins []ServerPluginInfo
@@ -679,6 +684,9 @@ type CaptchaVerifierFactory func(provider, secret, sitekey, instanceURL string) 
 func (h *Handler) SetCaptchaVerifierFactory(f CaptchaVerifierFactory) {
 	h.captchaVerifierFactory = f
 }
+
+// SetCaptchaHTTPClient sets the client admin/captcha/save verifies with.
+func (h *Handler) SetCaptchaHTTPClient(client *http.Client) { h.captchaHTTPClient = client }
 
 // SetDeleteAccountEnqueuer wires the enqueuer that schedules cascade
 // deletion of related rows for admin/accounts/delete and admin/delete-account.

@@ -220,13 +220,13 @@ func (h *Handler) buildCaptchaVerifier(provider, secret, sitekey, instanceURL st
 	}
 	switch provider {
 	case "hcaptcha":
-		return captcha.NewHcaptcha(secret)
+		return captcha.NewHcaptchaWithClient(secret, h.captchaHTTPClient)
 	case "recaptcha":
-		return captcha.NewRecaptcha(secret)
+		return captcha.NewRecaptchaWithClient(secret, h.captchaHTTPClient)
 	case "turnstile":
-		return captcha.NewTurnstile(secret)
+		return captcha.NewTurnstileWithClient(secret, h.captchaHTTPClient)
 	case "mcaptcha":
-		return captcha.NewMcaptcha(instanceURL, sitekey, secret)
+		return captcha.NewMcaptchaWithClient(instanceURL, sitekey, secret, h.captchaHTTPClient)
 	case "testcaptcha":
 		return captcha.NewTestcaptcha()
 	}
