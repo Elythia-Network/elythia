@@ -25,6 +25,13 @@ type Sender interface {
 	Send(ctx context.Context, sub *webpushlib.Subscription, message []byte, opts *webpushlib.Options) (*http.Response, error)
 }
 
+// webPushTTLSeconds is how long the push service keeps a message for a device
+// it cannot reach. 本家は TTL を渡さず、web-push の既定値 (4 週間) で送る。短いと、
+// 電源の切れた端末や圏外の端末への通知を、プッシュサービスが届けずに捨てる。
+// 戻ってきた端末に古い通知が並ぶことは無い (service worker が、1 日を過ぎた通知の
+// 中身を出さない)。
+const webPushTTLSeconds = 4 * 7 * 24 * 60 * 60
+
 // LibraryWebPushSender is the production Sender backed by webpush-go.
 //
 // HTTPClient は webpushlib.Options.HTTPClient に注入する outbound HTTP
@@ -196,7 +203,7 @@ func (p *WebPushProcessor) deliverOne(
 		Subscriber:      p.subject,
 		VAPIDPublicKey:  vapidPublic,
 		VAPIDPrivateKey: vapidPrivate,
-		TTL:             30,
+		TTL:             webPushTTLSeconds,
 	}
 	resp, err := p.sender.Send(ctx, s, message, opts)
 	if err != nil {

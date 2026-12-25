@@ -153,6 +153,9 @@ func TestWebPushProcessor_Success(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, sender.calls, 1)
 
+	// 本家 (web-push の既定値) と同じ 4 週間。
+	assert.Equal(t, 2419200, sender.calls[0].options.TTL)
+
 	// Check the wire format: {type, body, userId, dateTime}
 	var envelope map[string]any
 	require.NoError(t, json.Unmarshal(sender.calls[0].body, &envelope))
