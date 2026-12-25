@@ -149,7 +149,10 @@ func (m *MockChatRepository) FindRoomByURI(uri string) (*model.ChatRoom, error) 
 func (m *MockChatRepository) UpdateRoom(room *model.ChatRoom) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.Rooms[room.ID] = room
+	// 本物と同じく、無くなった行は作り直さない (下の Update* も同じ)。
+	if _, ok := m.Rooms[room.ID]; ok {
+		m.Rooms[room.ID] = room
+	}
 	return nil
 }
 
@@ -291,8 +294,11 @@ func (m *MockChatRepository) UpdateMessage(msg *model.ChatMessage) error {
 	if m.UpdateErr != nil {
 		return m.UpdateErr
 	}
-	clone := *msg
-	m.Messages[msg.ID] = &clone
+	if stored, ok := m.Messages[msg.ID]; ok {
+		clone := *stored
+		clone.Text = msg.Text
+		m.Messages[msg.ID] = &clone
+	}
 	return nil
 }
 
@@ -440,7 +446,11 @@ func (m *MockChatRepository) FindMembership(userID, roomID string) (*model.ChatR
 func (m *MockChatRepository) UpdateMembership(mem *model.ChatRoomMembership) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.Memberships[membershipKey(mem.UserID, mem.RoomID)] = mem
+	// 本物と同じく、無くなった行は作り直さない。
+	key := membershipKey(mem.UserID, mem.RoomID)
+	if _, ok := m.Memberships[key]; ok {
+		m.Memberships[key] = mem
+	}
 	return nil
 }
 
@@ -544,7 +554,9 @@ func (m *MockChatRepository) DeleteInvitationsToOwnedRooms(ownerID, userID strin
 func (m *MockChatRepository) UpdateInvitation(inv *model.ChatRoomInvitation) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	m.Invitations[inv.ID] = inv
+	if _, ok := m.Invitations[inv.ID]; ok {
+		m.Invitations[inv.ID] = inv
+	}
 	return nil
 }
 

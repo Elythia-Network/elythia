@@ -223,8 +223,15 @@ func (r *chatRepository) FindRoomByURI(uri string) (*model.ChatRoom, error) {
 	return &room, nil
 }
 
+// UpdateRoom writes the name and the description of an existing room. It does
+// nothing when the room is already gone.
+//
+// **db.Save を使わない。** Save は UPDATE が 0 行だと INSERT に切り替わるので、
+// 読んでから書くまでの間に消えた行を作り直す。
 func (r *chatRepository) UpdateRoom(room *model.ChatRoom) error {
-	return r.db.Save(room).Error
+	return r.db.Model(&model.ChatRoom{}).
+		Where(`"id" = ?`, room.ID).
+		Updates(map[string]any{"name": room.Name, "description": room.Description}).Error
 }
 
 // TransferRoomOwnership hands roomID over from oldOwnerID to newOwnerID in one
@@ -384,8 +391,15 @@ func (r *chatRepository) FindMessageByURI(uri string) (*model.ChatMessage, error
 	return &msg, nil
 }
 
+// UpdateMessage writes the text of an existing message. It does nothing when
+// the message is already gone.
+//
+// **db.Save を使わない** (UpdateRoom と同じ理由)。全列を書き戻すと、読んでから
+// 書くまでに入ったリアクションと既読も、古い値で消える。
 func (r *chatRepository) UpdateMessage(msg *model.ChatMessage) error {
-	return r.db.Save(msg).Error
+	return r.db.Model(&model.ChatMessage{}).
+		Where(`"id" = ?`, msg.ID).
+		Update("text", msg.Text).Error
 }
 
 func (r *chatRepository) DeleteMessage(id string) error {
@@ -493,8 +507,15 @@ func (r *chatRepository) FindMembership(userID, roomID string) (*model.ChatRoomM
 	return &m, nil
 }
 
+// UpdateMembership writes the mute flag of an existing membership. It does
+// nothing when the membership is already gone.
+//
+// **db.Save を使わない** (UpdateRoom と同じ理由)。退出した・外された利用者の
+// 行を、設定の更新が作り直してはいけない。
 func (r *chatRepository) UpdateMembership(m *model.ChatRoomMembership) error {
-	return r.db.Save(m).Error
+	return r.db.Model(&model.ChatRoomMembership{}).
+		Where(`"id" = ?`, m.ID).
+		Update("isMuted", m.IsMuted).Error
 }
 
 func (r *chatRepository) DeleteMembership(userID, roomID string) error {
@@ -544,8 +565,15 @@ func (r *chatRepository) DeleteInvitationsToOwnedRooms(ownerID, userID string) e
 		Delete(&model.ChatRoomInvitation{}).Error
 }
 
+// UpdateInvitation writes the ignored flag of an existing invitation. It does
+// nothing when the invitation is already gone.
+//
+// **db.Save を使わない** (UpdateRoom と同じ理由)。取り消された招待を
+// 戻してはいけない。
 func (r *chatRepository) UpdateInvitation(inv *model.ChatRoomInvitation) error {
-	return r.db.Save(inv).Error
+	return r.db.Model(&model.ChatRoomInvitation{}).
+		Where(`"id" = ?`, inv.ID).
+		Update("ignored", inv.Ignored).Error
 }
 
 func (r *chatRepository) FindInvitation(userID, roomID string) (*model.ChatRoomInvitation, error) {
