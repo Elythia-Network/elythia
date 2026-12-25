@@ -1778,7 +1778,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// MyReaction / Channel の post-pack 解決は notes 以外でも必要 (#426)。
 	// 共通 resolver を 1 つだけ作って全 handler に注入する。添付ファイルも投稿の
 	// 本体と同じ Packer で包むよう、entityPacker を渡す (#3790)。
-	noteFieldResolver := entity.NewNoteFieldResolver(entityPacker, driveFileRepo, driveFolderRepo, userRepo, reactionRepo, channelRepo, idGen)
+	noteFieldResolver := entity.NewNoteFieldResolver(entityPacker, driveFileRepo, reactionRepo, channelRepo, idGen)
 	// viewer の poll vote から Poll.choices[i].IsVoted を埋める (#690)。
 	// frontend の MkPoll.vue が `showResult = isVoted || closed` を初期化に
 	// 使うため、これがないと「結果を見る」toggle が reload で揮発する。

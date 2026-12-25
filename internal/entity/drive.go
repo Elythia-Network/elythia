@@ -188,7 +188,8 @@ func isImageMime(t string) bool {
 
 // PackDriveFileWithRelations is PackDriveFile (non-self) + optional folder/user
 // embedding. The caller is responsible for fetching the related rows (so
-// batch/cached access is possible). Pass nil for fields you do not want to
+// batch/cached access is possible). ノートの添付など、所有者以外にも出る応答には
+// 使わない (フォルダの名前は所有者だけのもの)。Pass nil for fields you do not want to
 // expose — JSON 上は `null` として出る (#812 で omitempty を外した)。
 func (pkr *Packer) PackDriveFileWithRelations(f *model.DriveFile, idGen id.Generator, folder *model.DriveFolder, user *model.User) DriveFileEntity {
 	return pkr.packDriveFileWithRelations(f, idGen, folder, user, false)

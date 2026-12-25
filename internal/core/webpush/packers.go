@@ -39,9 +39,7 @@ type NoteRepoPacker struct {
 func NewNoteRepoPacker(repo repository.NoteRepository, idGen id.Generator, followingRepo repository.FollowingRepository, driveFile entity.DriveFileLookup, pk *entity.Packer) *NoteRepoPacker {
 	p := &NoteRepoPacker{repo: repo, idGen: idGen, followingRepo: followingRepo, entityPacker: pk}
 	if driveFile != nil {
-		// folder / owner の lookup は渡さない。push payload では使われず、
-		// 1 ファイルあたり 312-367 B 増えるだけで上限に近づく (#2737)。
-		p.files = entity.NewNoteFieldResolver(pk, driveFile, nil, nil, nil, nil, idGen)
+		p.files = entity.NewNoteFieldResolver(pk, driveFile, nil, nil, idGen)
 	}
 	return p
 }
@@ -126,7 +124,7 @@ func (p *NoteRepoPacker) PackLoadedNote(n *model.Note, viewerID string) (map[str
 		// リテラルを渡すとコピーだけが埋まり top-level の files が空のままになる
 		// (embed は pointer なので気付きにくい)。
 		notes := []entity.NoteEntity{packed}
-		p.files.ResolveFilesShallow(notes)
+		p.files.ResolveFiles(notes)
 		packed = notes[0]
 	}
 	return toMap(packed)

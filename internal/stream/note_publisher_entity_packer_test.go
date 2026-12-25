@@ -34,7 +34,7 @@ func TestNotePublisher_PacksWithTheGivenPacker(t *testing.T) {
 	driveRepo.Files[fileID] = &model.DriveFile{
 		ID: fileID, Name: "a.png", Type: "image/png", URL: uri, URI: &uri, UserHost: &host, IsLink: true,
 	}
-	np.SetFieldResolver(entity.NewNoteFieldResolver(pk, driveRepo, nil, nil, nil, nil, idGen))
+	np.SetFieldResolver(entity.NewNoteFieldResolver(pk, driveRepo, nil, nil, idGen))
 
 	avatar := remote + "/avatar.png"
 	n := &model.Note{ID: idGen.Generate(time.Now()), UserID: "u1", FileIDs: []string{fileID}, Visibility: model.NoteVisibilityPublic}

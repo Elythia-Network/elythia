@@ -48,7 +48,7 @@ func newHandlerNilDeps(
 func TestNewHandlerKeepsDependencies(t *testing.T) {
 	hider := notehide.NewHider(nil, nil)
 	packer := entity.NewPacker(nil, entity.PackerDeps{})
-	resolver := entity.NewNoteFieldResolver(packer, nil, nil, nil, nil, nil, nil)
+	resolver := entity.NewNoteFieldResolver(packer, nil, nil, nil, nil)
 	policies := &draftStubPolicyProvider{}
 	files := testutil.NewMockDriveFileRepository()
 	meta := testutil.NewMockMetaRepository()
