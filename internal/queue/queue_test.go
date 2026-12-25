@@ -485,7 +485,7 @@ func TestClient_ClearScheduledNote_RemovesMatchingTasks(t *testing.T) {
 		driver.WithProcessIn(time.Hour),
 	))
 
-	require.NoError(t, c.ClearScheduledNote("target"))
+	require.NoError(t, c.ClearScheduledNote(context.Background(), "target", time.Now().Add(time.Hour)))
 
 	tasks, err := newInspector(t).ListScheduledTasks(queue.QueueName, 1, 100)
 	require.NoError(t, err)
@@ -495,13 +495,38 @@ func TestClient_ClearScheduledNote_RemovesMatchingTasks(t *testing.T) {
 	assert.Equal(t, "other", payload.NoteDraftID)
 }
 
+// TestClient_ClearScheduledNote_KeepsLaterTask pins, against the real driver,
+// that the creation time of a task decides whether it is removed.
+func TestClient_ClearScheduledNote_KeepsLaterTask(t *testing.T) {
+	testutil.SkipIfNoDocker(t)
+	flushTestRedis(t)
+	c := queue.NewClient(newDriver(t))
+	defer func() { _ = c.Close() }()
+
+	enqueue := func(delay time.Duration) {
+		t.Helper()
+		require.NoError(t, c.EnqueuePostScheduledNote(
+			queue.PostScheduledNotePayload{NoteDraftID: "d1"}, driver.WithProcessIn(delay)))
+	}
+	enqueue(time.Hour)
+	time.Sleep(5 * time.Millisecond)
+	before := time.Now()
+	enqueue(2 * time.Hour)
+	require.NoError(t, c.ClearScheduledNote(context.Background(), "d1", before))
+
+	tasks, err := newInspector(t).ListScheduledTasks(queue.QueueName, 1, 100)
+	require.NoError(t, err)
+	require.Len(t, tasks, 1)
+	assert.GreaterOrEqual(t, tasks[0].EnqueuedAt.UnixMilli(), before.UnixMilli(), "the later task was removed")
+}
+
 // inspector 未配線 (= test 用 fake driver や zero-value Client) でも
 // ClearScheduledNote は no-op で error しない。
 func TestClient_ClearScheduledNote_NilInspectorIsNoop(t *testing.T) {
 	// queue.NewClient 経由ではなく直接 zero-value Client を組んで
 	// inspector=nil の状態を作る (= production では起こらないが defensive)。
 	var c queue.Client
-	assert.NoError(t, c.ClearScheduledNote("x"))
+	assert.NoError(t, c.ClearScheduledNote(context.Background(), "x", time.Now().Add(time.Hour)))
 }
 
 func TestClient_EnqueueImport(t *testing.T) {

@@ -102,7 +102,8 @@ type Enqueuer interface {
 	// と同 pattern で線形探索 (= page-by-page で全 delayed task を走査し、
 	// payload.NoteDraftID 一致を DeleteTask)。caller (NoteDraftService.update
 	// / delete) が re-schedule / unschedule する際に呼ぶ (#1045 Phase 2-C)。
-	ClearScheduledNote(draftID string) error
+	// before 以降に積まれた task は消さない。
+	ClearScheduledNote(ctx context.Context, draftID string, before time.Time) error
 	Close() error
 }
 
@@ -119,6 +120,9 @@ type Client struct {
 	// (#1045 Phase 2-C)。enqueue 経路は inner.Client のみ使用、inspector
 	// は lazy に Driver から取得しキャッシュする。
 	inspector driver.Inspector
+	// clearSlot は ClearScheduledNote の走査を 1 本ずつにする (容量 1)。待つのを
+	// 途中でやめられるように、mutex ではなく channel にしてある。
+	clearSlot chan struct{}
 
 	mu       sync.RWMutex
 	policies PolicyMap
@@ -129,6 +133,7 @@ func NewClient(d driver.Driver) *Client {
 	return &Client{
 		inner:     d.Client(),
 		inspector: d.Inspector(),
+		clearSlot: make(chan struct{}, 1),
 	}
 }
 
@@ -285,8 +290,13 @@ func (c *Client) EnqueuePostScheduledNote(payload PostScheduledNotePayload, opts
 // 抑えつつ大量 delayed task の場合も全件走査できる pragmatic な閾値。
 const clearScheduledNotePageSize = 100
 
+// clearScheduledNoteWait bounds how long ClearScheduledNote waits for the walk
+// of another call. API の要求の中で待つので、応答が返らなくなるほどは待たせない。
+const clearScheduledNoteWait = 10 * time.Second
+
 // ClearScheduledNote scans the deliver queue for tasks matching
-// noteDraftId == draftID and deletes them. inspector が未配線の
+// noteDraftId == draftID that were enqueued before before, and deletes them.
+// inspector が未配線の
 // 場合は no-op (= test fixture / wire 未配線 path)。upstream の線形探索
 // と同 pattern (`getJobs(['delayed', 'waiting', 'active'])` → match →
 // `job.remove()`) を driver の inspector API で再現する。
@@ -305,14 +315,36 @@ const clearScheduledNotePageSize = 100
 // 「保存できたのに失敗と表示される」ほうが利用者に不利益。upstream も
 // `clearSchedule` を fire-and-forget で呼ぶ。
 //
+// **before 以降に積まれた job は残す。** before は、呼び出し側が下書きの行を書き
+// 換える直前の時刻。走査には時間がかかるので、その間に別の要求が同じ下書きを予約し
+// 直すことがある。区別せずに消すと、後の要求の job まで消え、行は予約済みなのに
+// 公開されない。この要求より前に行を書いた要求の job が before より後に積まれて残る
+// ことはあるが、job は発火したときに下書きの行を見て、予約が無ければ何もせず、時刻が
+// まだなら待つ (PostScheduledNoteProcessor) ので、早く公開することも、取り消した
+// 予約を公開することも無い。時刻を比べるので、API を複数のホストで動かすなら時計を
+// 合わせておくこと。
+//
+// 他の呼び出しの走査を待つのは clearScheduledNoteWait まで。ctx が切れても諦める。
+// 諦めたときに残る job も、同じ理由で害は無い。
+//
 // **active な job は消せない。** mkq の `RemoveJob` は locked な job に
 // `ErrJobActive` を返す。走査に active を含めているのは「実行中のものを
 // 見つけて報告する」ためで、消せるわけではない (実行が終われば
 // completed / failed へ移るので、そこで初めて消える)。
-func (c *Client) ClearScheduledNote(draftID string) error {
+func (c *Client) ClearScheduledNote(ctx context.Context, draftID string, before time.Time) error {
 	if c.inspector == nil {
 		return nil
 	}
+	// 滞留を本文ごと読むので、同時に走らせると読んだ分だけメモリと Redis の負荷が
+	// 重なる。頻度の低い操作なので、待たせて 1 本ずつにする。
+	waitCtx, cancel := context.WithTimeout(ctx, clearScheduledNoteWait)
+	defer cancel()
+	select {
+	case c.clearSlot <- struct{}{}:
+	case <-waitCtx.Done():
+		return fmt.Errorf("queue: waiting for another scheduled note scan: %w", waitCtx.Err())
+	}
+	defer func() { <-c.clearSlot }()
 	var firstErr error
 	// **wait / active も走査する。** upstream の `NoteDraftService` は
 	// `getJobs(['delayed', 'waiting', 'active'])` の 3 バケットを見る。
@@ -328,7 +360,7 @@ func (c *Client) ClearScheduledNote(draftID string) error {
 		{"pending", c.inspector.ListPendingTasks},
 		{"active", c.inspector.ListActiveTasks},
 	} {
-		if err := c.clearScheduledNoteIn(bucket.name, bucket.list, draftID, &firstErr); err != nil {
+		if err := c.clearScheduledNoteIn(bucket.name, bucket.list, draftID, before, &firstErr); err != nil {
 			return err
 		}
 	}
@@ -342,7 +374,7 @@ func (c *Client) ClearScheduledNote(draftID string) error {
 // 後ろの task が前へ詰まり、次のページで読み飛ばす (#3169)。走査中に新しい
 // job が入って既に読んだ task が次のページにもう一度出ることがあるので、ID で
 // 重複を除く。
-func (c *Client) clearScheduledNoteIn(bucket string, list func(string, int, int) ([]*driver.TaskSummary, error), draftID string, firstErr *error) error {
+func (c *Client) clearScheduledNoteIn(bucket string, list func(string, int, int) ([]*driver.TaskSummary, error), draftID string, before time.Time, firstErr *error) error {
 	var ids []string
 	seen := make(map[string]struct{})
 	// 一覧の取得に途中で失敗しても、それまでに見つけた job は消してから返す。
@@ -371,6 +403,11 @@ func (c *Client) clearScheduledNoteIn(bucket string, list func(string, int, int)
 				continue
 			}
 			if _, dup := seen[t.ID]; dup {
+				continue
+			}
+			// job の時刻はミリ秒までなので、before も揃えて比べる。同じミリ秒なら残す
+			// (残すほうは害が無い)。
+			if t.EnqueuedAt.UnixMilli() >= before.UnixMilli() {
 				continue
 			}
 			payload, derr := DecodePostScheduledNotePayload(t.Payload)

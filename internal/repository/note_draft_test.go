@@ -2,6 +2,7 @@ package repository
 
 import (
 	"testing"
+	"time"
 
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/stretchr/testify/assert"
@@ -107,4 +108,60 @@ func TestNoteDraftRepository_Full(t *testing.T) {
 	rows, err = repo.Delete("draft_1", user.ID)
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), rows)
+}
+
+// TestNoteDraftRepository_DeleteReportingScheduled pins what is reported for a
+// scheduled draft, a plain one, somebody else's and a missing one.
+func TestNoteDraftRepository_DeleteReportingScheduled(t *testing.T) {
+	repo := NewNoteDraftRepository(testDB)
+	user := insertTestUser(t, "u_ddrs", "ddrs")
+	defer cleanupUser(t, user.ID)
+	at := time.Now().Add(time.Hour)
+	require.NoError(t, repo.Create(&model.NoteDraft{ID: "ddrs_s", UserID: user.ID, Visibility: "public", ScheduledAt: &at, IsActuallyScheduled: true}))
+	require.NoError(t, repo.Create(&model.NoteDraft{ID: "ddrs_p", UserID: user.ID, Visibility: "public"}))
+
+	for _, tc := range []struct {
+		id, userID         string
+		deleted, scheduled bool
+	}{
+		{"ddrs_s", "somebody_else", false, false},
+		{"ddrs_s", user.ID, true, true},
+		{"ddrs_s", user.ID, false, false},
+		{"ddrs_p", user.ID, true, false},
+	} {
+		deleted, scheduled, err := repo.DeleteReportingScheduled(tc.id, tc.userID)
+		require.NoError(t, err)
+		assert.Equal(t, tc.deleted, deleted, "%+v", tc)
+		assert.Equal(t, tc.scheduled, scheduled, "%+v", tc)
+	}
+	count, err := repo.CountByUser(user.ID)
+	require.NoError(t, err)
+	assert.Zero(t, count)
+}
+
+// Update writes zero values too, and does not bring back a draft that was
+// published or deleted in the meantime.
+func TestNoteDraftRepository_UpdateOnlyLiveRows(t *testing.T) {
+	repo := NewNoteDraftRepository(testDB)
+	u := insertTestUser(t, "u_drgone", "drgone")
+	t.Cleanup(func() { cleanupUser(t, u.ID) })
+	text, at := "before", time.Now().Add(time.Hour)
+	d := &model.NoteDraft{ID: "d_drgone", UserID: u.ID, Visibility: "public", Text: &text, ScheduledAt: &at, IsActuallyScheduled: true}
+	require.NoError(t, repo.Create(d))
+	t.Cleanup(func() { testDB.Exec(`DELETE FROM "note_draft" WHERE id = ?`, d.ID) })
+
+	d.Text, d.ScheduledAt, d.IsActuallyScheduled, d.Visibility = nil, nil, false, "home"
+	require.NoError(t, repo.Update(d))
+	got, err := repo.FindByIDAndUser(d.ID, u.ID)
+	require.NoError(t, err)
+	assert.Nil(t, got.Text)
+	assert.Nil(t, got.ScheduledAt)
+	assert.False(t, got.IsActuallyScheduled)
+	assert.Equal(t, "home", string(got.Visibility))
+
+	_, err = repo.Delete(d.ID, u.ID)
+	require.NoError(t, err)
+	require.ErrorIs(t, repo.Update(d), ErrNotFound)
+	_, err = repo.FindByIDAndUser(d.ID, u.ID)
+	assert.True(t, IsNotFound(err), "the draft must stay deleted: %v", err)
 }

@@ -311,7 +311,7 @@ func (h *Handler) EnableTimelineJSONCache(ttl time.Duration) {
 // drafts/create. Implemented by *queue.Client (= EnqueuePostScheduledNote)。
 type ScheduledNoteEnqueuer interface {
 	EnqueuePostScheduledNote(payload queue.PostScheduledNotePayload, opts ...driver.EnqueueOption) error
-	ClearScheduledNote(draftID string) error
+	ClearScheduledNote(ctx context.Context, draftID string, before time.Time) error
 }
 
 // SetScheduledNoteEnqueuer wires a delayed queue client used by drafts/create

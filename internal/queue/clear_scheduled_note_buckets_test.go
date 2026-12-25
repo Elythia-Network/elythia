@@ -1,10 +1,15 @@
 package queue_test
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/elythia-network/elythia/internal/queue"
 	"github.com/elythia-network/elythia/internal/queue/driver"
@@ -92,6 +97,34 @@ func scheduledNoteSummary(t *testing.T, taskID, draftID string) *driver.TaskSumm
 	return &driver.TaskSummary{ID: taskID, Type: queue.TaskTypePostScheduledNote, Payload: body}
 }
 
+// overlapInspector records whether two walks of the queue ever overlapped.
+type overlapInspector struct {
+	bucketInspector
+	walking, overlapped atomic.Int32
+}
+
+func (i *overlapInspector) ListDelayedTasks(string, int, int) ([]*driver.TaskSummary, error) {
+	if i.walking.Add(1) > 1 {
+		i.overlapped.Add(1)
+	}
+	time.Sleep(20 * time.Millisecond)
+	i.walking.Add(-1)
+	return nil, nil
+}
+
+// TestClearScheduledNote_OneWalkAtATime pins that concurrent calls do not read
+// the queue at the same time.
+func TestClearScheduledNote_OneWalkAtATime(t *testing.T) {
+	insp := &overlapInspector{}
+	c := queue.NewClient(&bucketDriver{insp: insp})
+	var wg sync.WaitGroup
+	for range 5 {
+		wg.Go(func() { assert.NoError(t, c.ClearScheduledNote(context.Background(), "d1", time.Now().Add(time.Hour))) })
+	}
+	wg.Wait()
+	assert.Zero(t, insp.overlapped.Load())
+}
+
 // #3121: attempts を積んだので、予約投稿の job は「backoff 待ち」の状態を
 // 取りうる。そちらは retry bucket にしか出ないので、delayed だけ見ていると
 // **再スケジュールが古い job に届かず、backoff 明けに予定と違う時刻で公開
@@ -106,7 +139,7 @@ func TestClearScheduledNote_ScansRetryBucket(t *testing.T) {
 	}
 	c := queue.NewClient(&bucketDriver{insp: insp})
 
-	require.NoError(t, c.ClearScheduledNote("target"))
+	require.NoError(t, c.ClearScheduledNote(context.Background(), "target", time.Now().Add(time.Hour)))
 	assert.Equal(t, []string{"sched-1", "retry-1"}, insp.deleted,
 		"retry 待ちの job が消し残っている")
 }
@@ -127,7 +160,7 @@ func TestClearScheduledNote_ScansPendingAndActiveBuckets(t *testing.T) {
 				insp.active = []*driver.TaskSummary{task}
 			}
 			c := queue.NewClient(&bucketDriver{insp: insp})
-			require.NoError(t, c.ClearScheduledNote("draft1"))
+			require.NoError(t, c.ClearScheduledNote(context.Background(), "draft1", time.Now().Add(time.Hour)))
 			require.Equal(t, []string{"t1"}, insp.deleted,
 				"%s バケットの job も消すこと", bucket)
 		})
@@ -149,7 +182,7 @@ func TestClearScheduledNote_DeletesAfterWalking(t *testing.T) {
 	}
 	c := queue.NewClient(&bucketDriver{insp: insp})
 
-	require.NoError(t, c.ClearScheduledNote("target"))
+	require.NoError(t, c.ClearScheduledNote(context.Background(), "target", time.Now().Add(time.Hour)))
 	assert.Equal(t, []string{"target-1", "target-2"}, insp.deleted)
 }
 
@@ -164,7 +197,7 @@ func TestClearScheduledNote_ContinuesPastShortPage(t *testing.T) {
 	insp := &shortPageInspector{bucketInspector: bucketInspector{scheduled: scheduled}}
 	c := queue.NewClient(&bucketDriver{insp: insp})
 
-	require.NoError(t, c.ClearScheduledNote("target"))
+	require.NoError(t, c.ClearScheduledNote(context.Background(), "target", time.Now().Add(time.Hour)))
 	assert.Equal(t, []string{"target-1"}, insp.deleted)
 }
 
@@ -192,7 +225,7 @@ func TestClearScheduledNote_DeletesFoundTasksOnListError(t *testing.T) {
 	insp := &failingPageInspector{bucketInspector: bucketInspector{scheduled: scheduled}}
 	c := queue.NewClient(&bucketDriver{insp: insp})
 
-	require.Error(t, c.ClearScheduledNote("target"))
+	require.Error(t, c.ClearScheduledNote(context.Background(), "target", time.Now().Add(time.Hour)))
 	assert.Equal(t, []string{"target-1"}, insp.deleted)
 }
 
@@ -224,7 +257,7 @@ func TestClearScheduledNote_DeletesDuplicateOnce(t *testing.T) {
 		scheduledNoteSummary(t, "other-last", "other"))
 	c := queue.NewClient(&bucketDriver{insp: insp})
 
-	require.NoError(t, c.ClearScheduledNote("target"))
+	require.NoError(t, c.ClearScheduledNote(context.Background(), "target", time.Now().Add(time.Hour)))
 	assert.Equal(t, []string{"target-1"}, insp.deleted)
 }
 
@@ -249,4 +282,58 @@ func (i *headPushInspector) DeleteTask(q, taskID string) error {
 		}
 	}
 	return errors.New("job not found")
+}
+
+// blockingInspector holds the walk until release is closed.
+type blockingInspector struct {
+	bucketInspector
+	release chan struct{}
+}
+
+func (i *blockingInspector) ListDelayedTasks(string, int, int) ([]*driver.TaskSummary, error) {
+	<-i.release
+	return nil, nil
+}
+
+// TestClearScheduledNote_WaitIsBounded pins that a call waiting for the walk of
+// another one gives up when its request ends, and after a while anyway.
+func TestClearScheduledNote_WaitIsBounded(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		insp := &blockingInspector{release: make(chan struct{})}
+		c := queue.NewClient(&bucketDriver{insp: insp})
+		var wg sync.WaitGroup
+		wg.Go(func() { assert.NoError(t, c.ClearScheduledNote(context.Background(), "d1", time.Now())) })
+		synctest.Wait()
+
+		start := time.Now()
+		assert.ErrorIs(t, c.ClearScheduledNote(context.Background(), "d1", time.Now()), context.DeadlineExceeded)
+		assert.Equal(t, 10*time.Second, time.Since(start))
+
+		ctx, cancel := context.WithCancel(context.Background())
+		time.AfterFunc(time.Second, cancel)
+		start = time.Now()
+		assert.ErrorIs(t, c.ClearScheduledNote(ctx, "d1", time.Now()), context.Canceled)
+		assert.Equal(t, time.Second, time.Since(start))
+
+		close(insp.release)
+		wg.Wait()
+		assert.NoError(t, c.ClearScheduledNote(context.Background(), "d1", time.Now()))
+	})
+}
+
+// TestClearScheduledNote_KeepsTasksEnqueuedLater pins that a task enqueued at or
+// after the given time, by a request that scheduled the draft again, survives.
+func TestClearScheduledNote_KeepsTasksEnqueuedLater(t *testing.T) {
+	before := time.Now()
+	at := func(id string, enqueued time.Time) *driver.TaskSummary {
+		s := scheduledNoteSummary(t, id, "d1")
+		s.EnqueuedAt = enqueued.Truncate(time.Millisecond)
+		return s
+	}
+	insp := &bucketInspector{scheduled: []*driver.TaskSummary{
+		at("old", before.Add(-time.Millisecond)), at("same", before), at("new", before.Add(time.Second)),
+	}}
+	c := queue.NewClient(&bucketDriver{insp: insp})
+	require.NoError(t, c.ClearScheduledNote(context.Background(), "d1", before))
+	assert.Equal(t, []string{"old"}, insp.deleted)
 }

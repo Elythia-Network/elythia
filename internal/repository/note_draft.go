@@ -3,6 +3,8 @@ package repository
 import (
 	"github.com/elythia-network/elythia/internal/model"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
+	"gorm.io/plugin/dbresolver"
 )
 
 // NoteDraftRepository handles note_draft persistence.
@@ -21,11 +23,16 @@ type NoteDraftRepository interface {
 	// upstream の sinceDate/untilDate (NoteDraft に createdAt 列が無い) は
 	// 非対応 (#1538)。
 	ListByUser(userID, sinceID, untilID string, scheduled *bool, limit int) ([]*model.NoteDraft, error)
+	// Update writes every column of an existing draft. It returns ErrNotFound
+	// when the draft is already gone.
 	Update(draft *model.NoteDraft) error
 	// Delete returns the number of rows affected so callers can detect
 	// "no such draft" without a separate FindByIDAndUser pre-check (single
 	// SQL round-trip + no TOCTOU race)。0 = 該当 draft なし、1 = 削除成功。
 	Delete(id, userID string) (int64, error)
+	// DeleteReportingScheduled is Delete that also reports whether the deleted
+	// draft was flagged with isActuallyScheduled.
+	DeleteReportingScheduled(id, userID string) (deleted, scheduled bool, err error)
 	CountByUser(userID string) (int64, error)
 	// CountScheduledByUser returns the number of drafts owned by userID that
 	// are flagged with isActuallyScheduled=true. Used to enforce
@@ -51,7 +58,9 @@ func (r *noteDraftRepository) FindByIDAndUser(id, userID string) (*model.NoteDra
 		return nil, ErrNotFound
 	}
 	var d model.NoteDraft
-	if err := r.db.Where(`"id" = ? AND "userId" = ?`, id, userID).First(&d).Error; err != nil {
+	// レプリカから読まない。更新は読んだ行を全列書き戻すので、複製の遅れた行を読むと、
+	// 直前の予約が消える。
+	if err := r.db.Clauses(dbresolver.Write).Where(`"id" = ? AND "userId" = ?`, id, userID).First(&d).Error; err != nil {
 		return nil, err
 	}
 	return &d, nil
@@ -82,12 +91,30 @@ func (r *noteDraftRepository) ListByUser(userID, sinceID, untilID string, schedu
 }
 
 func (r *noteDraftRepository) Update(draft *model.NoteDraft) error {
-	return r.db.Save(draft).Error
+	// **db.Save を使わない。** gorm の Save は 0 行の UPDATE を INSERT に切り替えるので、
+	// 公開か削除の済んだ下書きが戻り、もう一度公開されうる。
+	tx := r.db.Model(&model.NoteDraft{}).
+		Where(`"id" = ? AND "userId" = ?`, draft.ID, draft.UserID).
+		Select("*").Omit("id", "userId", clause.Associations).Updates(draft)
+	if tx.Error == nil && tx.RowsAffected == 0 {
+		return ErrNotFound
+	}
+	return tx.Error
 }
 
 func (r *noteDraftRepository) Delete(id, userID string) (int64, error) {
 	tx := r.db.Where(`"id" = ? AND "userId" = ?`, id, userID).Delete(&model.NoteDraft{})
 	return tx.RowsAffected, tx.Error
+}
+
+func (r *noteDraftRepository) DeleteReportingScheduled(id, userID string) (deleted, scheduled bool, err error) {
+	var rows []model.NoteDraft
+	tx := r.db.Clauses(clause.Returning{Columns: []clause.Column{{Name: "isActuallyScheduled"}}}).
+		Where(`"id" = ? AND "userId" = ?`, id, userID).Delete(&rows)
+	if tx.Error != nil || len(rows) == 0 {
+		return false, false, tx.Error
+	}
+	return true, rows[0].IsActuallyScheduled, nil
 }
 
 func (r *noteDraftRepository) CountByUser(userID string) (int64, error) {
@@ -103,7 +130,10 @@ func (r *noteDraftRepository) FindByID(id string) (*model.NoteDraft, error) {
 		return nil, ErrNotFound
 	}
 	var d model.NoteDraft
-	if err := r.db.Where(`"id" = ?`, id).First(&d).Error; err != nil {
+	// レプリカから読まない。予約投稿の job が、発火したときに予約の有無と時刻と本文を
+	// 確かめるのに使う。複製の遅れた行を読むと、取り消した予約や変える前の時刻と本文で
+	// 公開する。
+	if err := r.db.Clauses(dbresolver.Write).Where(`"id" = ?`, id).First(&d).Error; err != nil {
 		return nil, err
 	}
 	return &d, nil

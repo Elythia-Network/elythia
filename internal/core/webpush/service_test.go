@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 	"unicode/utf8"
 
 	"github.com/elythia-network/elythia/internal/core/webpush"
@@ -45,8 +46,8 @@ func (f *fakeEnqueuer) EnqueueInbox(_ context.Context, _ queue.InboxPayload) err
 func (f *fakeEnqueuer) EnqueuePostScheduledNote(_ queue.PostScheduledNotePayload, _ ...driver.EnqueueOption) error {
 	return nil
 }
-func (f *fakeEnqueuer) ClearScheduledNote(_ string) error { return nil }
-func (f *fakeEnqueuer) Close() error                      { return nil }
+func (f *fakeEnqueuer) ClearScheduledNote(context.Context, string, time.Time) error { return nil }
+func (f *fakeEnqueuer) Close() error                                                { return nil }
 
 func TestService_PushNotification_Enqueues(t *testing.T) {
 	enq := &fakeEnqueuer{}
