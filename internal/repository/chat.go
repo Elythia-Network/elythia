@@ -842,6 +842,10 @@ const dmHistoryPeerSQL = `CASE WHEN "fromUserId" = ? THEN COALESCE("toUserId", ?
 
 // ListRoomHistory returns the latest message per room that userID owns or
 // is a member of. Mirrors upstream ChatService.roomHistory (#692)。
+//
+// 自分のルームを先に求め、ルームごとに最新の 1 件を引く (#4557)。chat_message から
+// 引いてルームで絞ると、入っていないルームも含めた全ルームのメッセージを読む。
+// untilID で絞るのは、ListUserHistory と同じくルームごとの最新を選んだ後。
 func (r *chatRepository) ListRoomHistory(userID string, limit int, untilID string) ([]*model.ChatMessage, error) {
 	if limit <= 0 {
 		limit = 10
@@ -851,16 +855,20 @@ func (r *chatRepository) ListRoomHistory(userID string, limit int, untilID strin
 	}
 	var ids []string
 	err := r.db.Raw(`
-		SELECT max(cm.id) AS id
-		FROM "chat_message" cm
-		WHERE cm."toRoomId" IS NOT NULL
-		AND (
-			EXISTS (SELECT 1 FROM "chat_room_membership" m WHERE m."roomId" = cm."toRoomId" AND m."userId" = ?)
-			OR EXISTS (SELECT 1 FROM "chat_room" cr WHERE cr."id" = cm."toRoomId" AND cr."ownerId" = ?)
-		)
-		GROUP BY cm."toRoomId"
-		HAVING (? = '' OR max(cm.id) < ?)
-		ORDER BY id DESC
+		SELECT latest.id
+		FROM (
+			SELECT "roomId" AS id FROM "chat_room_membership" WHERE "userId" = ?
+			UNION
+			SELECT "id" FROM "chat_room" WHERE "ownerId" = ?
+		) room
+		CROSS JOIN LATERAL (
+			SELECT cm.id FROM "chat_message" cm
+			WHERE `+chatRoomRangeSQL("cm", "room.id")+`
+			ORDER BY cm."toRoomId" DESC, cm.id DESC
+			LIMIT 1
+		) latest
+		WHERE (? = '' OR latest.id < ?)
+		ORDER BY latest.id DESC
 		LIMIT ?
 	`, userID, userID, untilID, untilID, limit).Pluck("id", &ids).Error
 	if err != nil {
@@ -874,6 +882,19 @@ func (r *chatRepository) ListRoomHistory(userID string, limit int, untilID strin
 		return nil, err
 	}
 	return msgs, nil
+}
+
+// chatRoomRangeSQL returns the condition that a chat_message row belongs to the
+// room given by the SQL expression room. Use it with
+// ORDER BY "toRoomId" DESC, id DESC when only the newest rows are needed.
+//
+// "toRoomId" = X ORDER BY id DESC LIMIT 1 と書くと、planner は主キーを新しい順に
+// たどってルームで絞る計画も選べる。「ルームはどこにも均等に混ざっている」と
+// 見積もるためで、長く動きの無いルームでは表を端まで読む。等値を範囲で書くと
+// "toRoomId" が定数とみなされず、並びを出せるのが 000206 の索引だけになる。
+func chatRoomRangeSQL(alias, room string) string {
+	col := alias + `."toRoomId"`
+	return col + ` >= ` + room + ` AND ` + col + ` <= ` + room
 }
 
 func (r *chatRepository) MarkAllRead(userID string) error {

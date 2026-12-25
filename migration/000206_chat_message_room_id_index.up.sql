@@ -1,0 +1,14 @@
+-- chat_messageのルーム宛てのメッセージに、("toRoomId", id)の部分索引を張る。
+--
+-- ルームの一覧(internal/repository/chat.goのListRoomHistory)は、入っているルームごとに
+-- 最新の1件だけを引く。ルームのタイムライン(ListMessagesByRoom)もid順に引く。既存の
+-- "toRoomId"だけの索引では、どちらもそのルームのメッセージを全部読んで並べることになる。
+--
+-- 1対1のDMは"toRoomId"がNULLなので、索引に入らない。"toRoomId" = $1からNOT NULLが
+-- 導けるので、問い合わせに条件を足さなくても使える。
+--
+-- 本家にあるのは"toRoomId"だけの索引(IDX_f006b8a76efd1abf9f221c175c)で、この組は無い。
+-- CONCURRENTLYで書き込みを止めずに作る(トランザクションの外でしか流せないので、
+-- 1ファイル1文にする)。失敗したときの回復はdocs/deployment.mdの
+-- 「大きな表にindexを足すmigration」にある。
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_chat_message_toRoomId_id" ON "chat_message" ("toRoomId", "id") WHERE "toRoomId" IS NOT NULL;
