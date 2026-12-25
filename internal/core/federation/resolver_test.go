@@ -5794,7 +5794,14 @@ func (s *stubPublickeyRepo) FindByUserID(userID string) (*model.UserPublickey, e
 	return nil, gorm.ErrRecordNotFound
 }
 
-func (s *stubPublickeyRepo) FindByKeyID(string) (*model.UserPublickey, error) {
+func (s *stubPublickeyRepo) FindByKeyID(keyID string) (*model.UserPublickey, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, pk := range s.entries {
+		if pk.KeyID == keyID {
+			return pk, nil
+		}
+	}
 	return nil, gorm.ErrRecordNotFound
 }
 

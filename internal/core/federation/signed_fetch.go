@@ -49,7 +49,7 @@ func NewSignedFetchAuthenticator(users repository.UserRepository, keys signedFet
 // The signature must cover (request-target), host and date, Host must be this
 // server, and Date must be readable and within the clock skew
 // (activitypub.VerifyFetchAdmission). The signer is looked up by the keyId
-// without its fragment, the same actor URI the inbox resolves.
+// without its fragment, taken as the URI of the actor.
 func (a *SignedFetchAuthenticator) AuthenticateFetch(req *http.Request) (*model.User, error) {
 	parsed, err := activitypub.ParseSignatureHeader(req.Header.Get("Signature"))
 	if err != nil {
@@ -61,7 +61,7 @@ func (a *SignedFetchAuthenticator) AuthenticateFetch(req *http.Request) (*model.
 		return nil, err
 	}
 	// **知らない actor を取りに行かない。** GET のたびに外へ取りに行くと、
-	// 署名を付けるだけで任意のホストへの取得をこちらにさせられる。受信と同じく
+	// 署名を付けるだけで任意のホストへの取得をこちらにさせられる。
 	// keyId の fragment を落とした URI を actor とみなし、DB にある利用者だけを
 	// 相手にする (keyId が actor の URI の下の path になっている実装は、ここでは
 	// 署名した人として扱えない。公開の投稿は署名を見ずに返るので、困るのは

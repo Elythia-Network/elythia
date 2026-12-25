@@ -346,6 +346,7 @@ type publicKeyEntry struct {
 type PublickeyStore interface {
 	Upsert(pk *model.UserPublickey) error
 	FindByUserID(userID string) (*model.UserPublickey, error)
+	// FindByKeyID looks a key up by its keyId alone (findKnownActor).
 	FindByKeyID(keyID string) (*model.UserPublickey, error)
 }
 

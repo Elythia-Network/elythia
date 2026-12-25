@@ -660,6 +660,9 @@ func (r *Resolver) fetchActor(uri string, allowCrossHost bool) (*activitypub.Per
 	actor.SharedInbox = activitypub.APLenientID(trimWHATWGURL(actor.SharedInbox.String()))
 	actor.Endpoints.SharedInbox = activitypub.APLenientID(trimWHATWGURL(actor.Endpoints.SharedInbox.String()))
 	actor.PublicKey.ID = trimWHATWGURL(actor.PublicKey.ID)
+	if actor.Inbox == "" && actor.ID != uri {
+		return nil, &keyURLStubError{actorURI: actor.ID}
+	}
 	// inbox / sharedInbox の host を actor に縛る。upstream validateActor と同型
 	// (前者は Error、後者は破棄)。ここを見ないと、任意のリモート actor が
 	// 第三者ホストを配送先として宣言できてしまう (deliver は blocklist しか
