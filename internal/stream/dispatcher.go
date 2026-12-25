@@ -111,6 +111,7 @@ type Dispatcher struct {
 	bus      PubSubBus
 
 	mu       sync.RWMutex
+	closed   bool                       // CloseAll の後。以後チャンネルを登録しない
 	channels map[string]*channelEntry   // channel id → entry
 	topics   map[string]map[string]bool // topic → set of channel ids
 	// **bus の解除は名前ではなくハンドルで行う。** 同じトピックを別の接続も
@@ -119,6 +120,7 @@ type Dispatcher struct {
 
 	// subNote の refcount 管理 (noteID → count)
 	noteSubMu   sync.Mutex
+	noteClosed  bool // CloseAll の後。以後ノートを購読しない (closed とは別のロックで守る)
 	noteSubs    map[string]int
 	noteCancels map[string]*pendingCancel // noteID → 購読解除の枠
 	noteOrder   *list.List                // 購読した順 (先頭が最も古い)。値は noteID
@@ -234,6 +236,10 @@ func (d *Dispatcher) handleConnect(body json.RawMessage) {
 		return
 	}
 	d.mu.Lock()
+	if d.closed {
+		d.mu.Unlock()
+		return
+	}
 	if _, exists := d.channels[req.ID]; exists {
 		d.mu.Unlock()
 		return
@@ -392,9 +398,15 @@ func (d *Dispatcher) removeChannel(id string) {
 }
 
 // CloseAll tears down every registered channel and noteStream subscription.
-// Manager が connection close 時に呼ぶ。
+// Manager が connection close 時に呼ぶ。以後の connect と subNote は何も登録しない。
+//
+// 読み取りループとは別の goroutine からも呼ばれるので、読み取りループが処理している
+// 途中のメッセージが、ここが終わった後に登録へ進むことがある。解除する人はもう来ない
+// ので、印を立てて登録の側で止める。印は一覧を取るのと同じロックの中で立てる — 先に
+// 登録されたものは一覧に入り、後から来たものは印を見る。
 func (d *Dispatcher) CloseAll() {
 	d.mu.Lock()
+	d.closed = true
 	ids := make([]string, 0, len(d.channels))
 	for id := range d.channels {
 		ids = append(ids, id)
@@ -405,6 +417,7 @@ func (d *Dispatcher) CloseAll() {
 	}
 	// noteStream の Redis subscription もクリーンアップ
 	d.noteSubMu.Lock()
+	d.noteClosed = true
 	cancels := make([]func(), 0, len(d.noteCancels))
 	// **全ての枠に印を残す。** `noteSubs` に無い枠 (購読の確立中) も含めて
 	// 回らないと、直後に埋まったハンドルが残る。
@@ -727,6 +740,10 @@ func (d *Dispatcher) handleSubNote(body json.RawMessage) {
 	}
 	topic := "noteStream:" + req.ID
 	d.noteSubMu.Lock()
+	if d.noteClosed {
+		d.noteSubMu.Unlock()
+		return
+	}
 	if needsFollowRecheck(viewer, n) {
 		d.noteFollowGates[req.ID] = n.UserID
 	} else {
