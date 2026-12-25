@@ -127,3 +127,98 @@ func TestListRoomHistory_ReadsOnlyOwnRooms(t *testing.T) {
 	require.Contains(t, sql, "chat_room_membership")
 	requireIndexPlan(t, db, "chat_message", chatRoomIndex, `toRoomId`, sql, vars)
 }
+
+// The per-conversation unread checks and the bulk read of a DM must read only
+// the unread rows through the partial index of 000156.
+func TestDMRead_UsesUnreadIndex(t *testing.T) {
+	db, m := openPerfIndexSchema(t, "dmreadplan")
+	require.NoError(t, runMigrate(m.Up))
+	seedChatRooms(t, db)
+	// 普段の状態に合わせ、u2からu1への1通を残してすべて既読にする。
+	require.NoError(t, db.Exec(`UPDATE "chat_message" SET "reads" = ARRAY["toUserId"]
+		WHERE "toUserId" IS NOT NULL AND id <> 'm00001'`).Error)
+	require.NoError(t, db.Exec(`VACUUM "chat_message"`).Error)
+	require.EqualValues(t, "u2", func() (from string) {
+		require.NoError(t, db.Raw(`SELECT "fromUserId" FROM "chat_message" WHERE id = 'm00001' AND "toUserId" = 'u1'`).Scan(&from).Error)
+		return from
+	}())
+
+	for _, tc := range []struct {
+		name string
+		run  func(ChatRepository)
+	}{
+		{"HasUnreadFromUser", func(r ChatRepository) {
+			unread, err := r.HasUnreadFromUser("u1", "u2")
+			require.NoError(t, err)
+			assert.True(t, unread)
+		}},
+		{"UnreadFromUsers", func(r ChatRepository) {
+			unread, err := r.UnreadFromUsers("u1", []string{"u2", "u3"})
+			require.NoError(t, err)
+			assert.Equal(t, map[string]bool{"u2": true}, unread)
+		}},
+		{"MarkAllReadFromUser", func(r ChatRepository) {
+			require.NoError(t, r.MarkAllReadFromUser("u1", "u2"))
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			sql, vars := recordSQL(t, db, func(s *gorm.DB) { tc.run(NewChatRepository(s)) })
+			requireIndexPlan(t, db, "chat_message", chatUnreadIndex, "toUserId", sql, vars)
+		})
+	}
+	unread, err := NewChatRepository(db).HasUnreadFromUser("u1", "u2")
+	require.NoError(t, err)
+	assert.False(t, unread, "既読にした後も未読のまま")
+}
+
+// Marking a room read and asking whether it is unread look only at the newest
+// messages, not at everything the reader has already read.
+func TestRoomRead_StopsAtNewestReadMessage(t *testing.T) {
+	db, m := openPerfIndexSchema(t, "roomreadplan")
+	require.NoError(t, runMigrate(m.Up))
+	seedChatRooms(t, db)
+	repo := NewChatRepository(db)
+	unreadCount := func() (n int64) {
+		require.NoError(t, db.Raw(`SELECT count(*) FROM "chat_message"
+			WHERE "toRoomId" = 'r1' AND "fromUserId" <> 'u1' AND NOT ("reads" @> ARRAY['u1']::varchar[])`).Scan(&n).Error)
+		return n
+	}
+	requireUnread := func(want bool) {
+		t.Helper()
+		one, err := repo.HasUnreadInRoom("u1", "r1")
+		require.NoError(t, err)
+		assert.Equal(t, want, one)
+		many, err := repo.UnreadInRooms("u1", []string{"r1", "none"})
+		require.NoError(t, err)
+		assert.Equal(t, want, many["r1"])
+		assert.NotContains(t, many, "none")
+	}
+
+	// 一度も読んでいなければ、最初の1回で全部に付く。
+	require.EqualValues(t, 400, unreadCount())
+	requireUnread(true)
+	require.NoError(t, repo.MarkAllReadInRoom("u1", "r1"))
+	assert.Zero(t, unreadCount())
+	requireUnread(false)
+
+	// 他人のメッセージの後に自分のメッセージが続いても、未読は残る。
+	require.NoError(t, db.Exec(`INSERT INTO "chat_message" ("id", "fromUserId", "toRoomId")
+		VALUES ('n1', 'u2', 'r1'), ('n2', 'u3', 'r1'), ('n3', 'u1', 'r1')`).Error)
+	requireUnread(true)
+	sql, vars := recordSQL(t, db, func(s *gorm.DB) {
+		require.NoError(t, NewChatRepository(s).MarkAllReadInRoom("u1", "r1"))
+	})
+	assert.Zero(t, unreadCount())
+	requireUnread(false)
+	var own []string
+	require.NoError(t, db.Raw(`SELECT id FROM "chat_message" WHERE "fromUserId" = 'u1' AND "reads" @> ARRAY['u1']::varchar[]`).Scan(&own).Error)
+	assert.Empty(t, own, "自分のメッセージに既読を付けた")
+
+	// 書き換える範囲の始まりも、既読の最新を探すのも、同じ索引で行う。
+	requireIndexPlan(t, db, "chat_message", chatRoomIndex, `toRoomId.*id\)?::text > `, sql, vars)
+	sql, vars = recordSQL(t, db, func(s *gorm.DB) {
+		_, err := NewChatRepository(s).UnreadInRooms("u1", []string{"r1", "r2"})
+		require.NoError(t, err)
+	})
+	requireIndexPlan(t, db, "chat_message", chatRoomIndex, "toRoomId", sql, vars)
+}
