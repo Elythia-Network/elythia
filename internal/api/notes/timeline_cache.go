@@ -36,33 +36,71 @@ type TimelineJSONCache struct {
 	m          map[string]timelineCacheEntry
 	ttl        time.Duration
 	maxEntries int
+	// maxBytes は応答の本文の合計の上限。応答は 1 件で数十〜数百 KB になるので、
+	// 件数の上限だけではメモリの量が決まらない (#4557)。
+	maxBytes int
+	bytes    int
+	// expiry は積んだ順のキー。TTL は全部同じなので、期限の順にもなっている。
+	expiry []timelineCacheExpiry
 	// gen は DropLocal で進める世代の番号 (#3736)。応答はロックの外で組み立てる
 	// ので、捨てる前に組み立て始めた応答を、捨てた後に積まないために使う。
 	gen uint64
 }
+
+// timelineCacheExpiry is one stored entry in the order of expiry.
+type timelineCacheExpiry struct {
+	key string
+	at  time.Time
+}
+
+// timelineCacheMaxBytes is the default TimelineJSONCache.maxBytes.
+//
+// TTL (既定 3 秒) の間に積まれた分だけが残るので、100 KB の応答なら、3 秒に 1,300 人が
+// 1 ページ目を読むところまで入る。超えた分は積まずに毎回組み立てる。
+const timelineCacheMaxBytes = 128 << 20
 
 func newTimelineJSONCache(ttl time.Duration) *TimelineJSONCache {
 	return &TimelineJSONCache{
 		m:          make(map[string]timelineCacheEntry),
 		ttl:        ttl,
 		maxEntries: 50000,
+		maxBytes:   timelineCacheMaxBytes,
 	}
 }
 
-// get returns the cached body if present and unexpired. 期限切れ entry は lazy に
-// 削除する。
+// get returns the cached body if present and unexpired. 期限切れ entry は、この
+// キーのものに限らずここで捨てる。
 func (c *TimelineJSONCache) get(key string, now time.Time) ([]byte, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.dropExpired(now)
 	e, ok := c.m[key]
-	if !ok {
-		return nil, false
-	}
-	if now.After(e.expiresAt) {
-		delete(c.m, key)
+	if !ok || now.After(e.expiresAt) {
 		return nil, false
 	}
 	return e.body, true
+}
+
+// dropExpired removes the entries that have expired by now. The caller holds
+// mu.
+//
+// 期限の順に先頭から見て、期限内のものに当たったら止まる。積んだ数だけ捨てれば
+// 終わるので、呼ぶたびに全体を走査しない。
+func (c *TimelineJSONCache) dropExpired(now time.Time) {
+	n := 0
+	for ; n < len(c.expiry) && now.After(c.expiry[n].at); n++ {
+		// 同じキーに積み直した後の entry は、後ろに自分の行を持つ。
+		if e, ok := c.m[c.expiry[n].key]; ok && now.After(e.expiresAt) {
+			c.remove(c.expiry[n].key, e)
+		}
+		c.expiry[n] = timelineCacheExpiry{}
+	}
+	c.expiry = c.expiry[n:]
+}
+
+func (c *TimelineJSONCache) remove(key string, e timelineCacheEntry) {
+	c.bytes -= len(e.body)
+	delete(c.m, key)
 }
 
 // generation returns the current drop generation. 組み立てを始める前に読み、
@@ -80,28 +118,29 @@ func (c *TimelineJSONCache) DropLocal() {
 	defer c.mu.Unlock()
 	c.gen++
 	clear(c.m)
+	c.bytes, c.expiry = 0, nil
 }
 
 // set stores body under key with the configured TTL, unless the cache was
-// dropped after gen was read. 上限到達時はまず期限切れを
-// 掃き、それでも上限なら今回は cache しない (= bounded、メモリ無制限増加を防ぐ)。
+// dropped after gen was read. 期限切れを捨てても件数か合計の大きさの上限を超えるなら、
+// 今回は cache しない (= bounded、メモリ無制限増加を防ぐ)。
 func (c *TimelineJSONCache) set(gen uint64, key string, body []byte, now time.Time) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.gen != gen {
 		return
 	}
-	if len(c.m) >= c.maxEntries {
-		for k, e := range c.m {
-			if now.After(e.expiresAt) {
-				delete(c.m, k)
-			}
-		}
-		if len(c.m) >= c.maxEntries {
-			return
-		}
+	c.dropExpired(now)
+	if old, ok := c.m[key]; ok {
+		c.remove(key, old)
 	}
-	c.m[key] = timelineCacheEntry{body: body, expiresAt: now.Add(c.ttl)}
+	if len(c.expiry) >= c.maxEntries || c.bytes+len(body) > c.maxBytes {
+		return
+	}
+	at := now.Add(c.ttl)
+	c.m[key] = timelineCacheEntry{body: body, expiresAt: at}
+	c.bytes += len(body)
+	c.expiry = append(c.expiry, timelineCacheExpiry{key: key, at: at})
 }
 
 // timelineCacheKey builds a cache key from everything that affects the output
