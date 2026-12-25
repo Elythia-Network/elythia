@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -140,12 +139,10 @@ func TestNotes_DoesNotPruneFilteredNotes(t *testing.T) {
 		"filter で落ちた note は生きているので zset から消してはいけない")
 }
 
-// TestNotes_AllDanglingRecoversOnNextFetch は、issue が挙げた「行き止まり」が
-// どこまで解消するかを固定する。
-//
-// overFetch 窓が全部宙吊りだと**そのレスポンスは空のまま**で、prune が効くのは
-// 次回以降のフェッチ。1 回目で枠が空き、2 回目で奥の実在 note が返る。
-func TestNotes_AllDanglingRecoversOnNextFetch(t *testing.T) {
+// TestNotes_ReadsPastDanglingWindow は、先頭の窓 (limit*2) が全部宙吊りでも、
+// 同じリクエストで続きの窓を読んで奥の実在 note を返し、読んだ窓の宙吊り ID を
+// 除くことを固定する。空を返すと、クライアントは次の untilId を得られない。
+func TestNotes_ReadsPastDanglingWindow(t *testing.T) {
 	h, repo, noteRepo := newHandler(t)
 	wirePrimary(h, noteRepo)
 	repo.Antennas["a1"] = &model.Antenna{ID: "a1", UserID: "alice"}
@@ -154,20 +151,15 @@ func TestNotes_AllDanglingRecoversOnNextFetch(t *testing.T) {
 	deep := "a_deep"
 	noteRepo.Notes[deep] = &model.Note{ID: deep, UserID: "alice"}
 	seedAntennaNote(t, "antennaTimeline:a1", deep)
-	// deep より「新しい」宙吊りを overFetch (limit*2) 以上積んで押し出す。
 	for i := 0; i < 25; i++ {
 		seedAntennaNote(t, "antennaTimeline:a1", fmt.Sprintf("z_gone%02d", i))
 	}
 
-	c1, rec1 := newReq(t, `{"antennaId":"a1","limit":10}`)
-	setUser(c1, "alice")
-	require.NoError(t, h.Notes(c1))
-	assert.Equal(t, "[]", strings.TrimSpace(rec1.Body.String()), "1 回目は空 (行き止まり)")
-
-	c2, rec2 := newReq(t, `{"antennaId":"a1","limit":10}`)
-	setUser(c2, "alice")
-	require.NoError(t, h.Notes(c2))
-	assert.Contains(t, rec2.Body.String(), deep, "prune で枠が空き、次のフェッチで奥の note が返る")
+	c, rec := newReq(t, `{"antennaId":"a1","limit":10}`)
+	setUser(c, "alice")
+	require.NoError(t, h.Notes(c))
+	assert.Contains(t, rec.Body.String(), deep)
+	assert.Equal(t, []string{deep}, zsetMembers(t, "antennaTimeline:a1"))
 }
 
 // TestNotes_PruneOrderIsIndependentOfPrimaryCheck は、prune を filter の前に

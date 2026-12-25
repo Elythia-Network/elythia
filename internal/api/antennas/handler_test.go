@@ -620,6 +620,7 @@ func TestNotes_NoteRepoError(t *testing.T) {
 	svc := coreantenna.NewService(repo, testutil.NewMockUserRepository(), testRedis.Client, idGen, nil)
 	noteRepo := &failingNoteRepo{MockNoteRepository: testutil.NewMockNoteRepository()}
 	h := NewHandler(svc, noteRepo, idGen, nil, nil, nil, nil, nil, nil)
+	seedAntennaNote(t, "antennaTimeline:a1", "n1")
 	c, rec := newReq(t, `{"antennaId":"a1"}`)
 	setUser(c, "alice")
 	require.NoError(t, h.Notes(c))
@@ -700,6 +701,55 @@ func TestNotes_OverFetchTrim_PreservesLimitAfterFilterVisible(t *testing.T) {
 	for i := 0; i < 5; i++ {
 		assert.NotContains(t, body, fmt.Sprintf("n-fol-%02d", i),
 			"residual followers note should be filtered out")
+	}
+}
+
+// ミュートした相手のノートが窓 (limit*2) を埋めていても、続きを読んで limit 件を
+// 返す。空のページを返すと、クライアントは次のカーソルを得られずそこで止まる。
+func TestNotes_ReadsPastWindowOfMutedNotes(t *testing.T) {
+	h, repo, noteRepo := newHandler(t)
+	repo.Antennas["a-far"] = &model.Antenna{ID: "a-far", UserID: "alice"}
+	muting := testutil.NewMockMutingRepository()
+	require.NoError(t, muting.Create(&model.Muting{ID: "m1", MuterID: "alice", MuteeID: "muted"}))
+	h.mutingRepo, h.blockingRepo, h.channelMutingRepo = muting, testutil.NewMockBlockingRepository(), testutil.NewMockChannelMutingRepository()
+
+	seed := func(id, userID string) {
+		noteRepo.Notes[id] = &model.Note{ID: id, UserID: userID, Visibility: model.NoteVisibilityPublic}
+		seedAntennaNote(t, "antennaTimeline:a-far", id)
+	}
+	// 新しい側と古い側にミュートした相手のノートを 95 件ずつ、間に見えるノートを置く。
+	for i := range 95 {
+		seed(fmt.Sprintf("a-%03d", i), "muted")
+		seed(fmt.Sprintf("z-%03d", i), "muted")
+	}
+	for i := range 6 {
+		seed(fmt.Sprintf("m-%03d", i), "author")
+	}
+
+	for _, tc := range []struct {
+		name, body string
+		want       []string
+	}{
+		{"newest first", `{"antennaId":"a-far","limit":5}`, []string{"m-005", "m-004", "m-003", "m-002", "m-001"}},
+		{"sinceId alone reads forward", `{"antennaId":"a-far","limit":5,"sinceId":"a-000"}`, []string{"m-000", "m-001", "m-002", "m-003", "m-004"}},
+		{"untilId", `{"antennaId":"a-far","limit":5,"untilId":"m-001"}`, []string{"m-000"}},
+		{"limit 100", `{"antennaId":"a-far","limit":100}`, []string{"m-005", "m-004", "m-003", "m-002", "m-001", "m-000"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c, rec := newReq(t, tc.body)
+			setUser(c, "alice")
+			require.NoError(t, h.Notes(c))
+			require.Equal(t, http.StatusOK, rec.Code)
+			var resp []struct {
+				ID string `json:"id"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+			got := make([]string, 0, len(resp))
+			for _, n := range resp {
+				got = append(got, n.ID)
+			}
+			assert.Equal(t, tc.want, got)
+		})
 	}
 }
 

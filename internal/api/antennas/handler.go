@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"slices"
 	"unicode/utf8"
 
 	"github.com/elythia-network/elythia/internal/api/apierr"
@@ -455,16 +456,13 @@ func (h *Handler) Notes(c *echo.Context) error {
 	if !limitOK {
 		return apierr.JSONInvalidParam(c)
 	}
-	// over-fetch: zset に滞留した followers/specified entry や hardMute hit が
-	// handler 側 filter で削られると、返却件数が limit を下回り得る。安全側に
-	// limit の 2 倍 (上限 MaxNotesPerAntenna) で zset から拾い、filter 後に
-	// limit へトリミングする (#1467 review)。FE は最後の note id を untilId
-	// に渡してくるため、トリミングしてもページング境界は保たれる。
-	overFetch := limit * 2
-	if overFetch > coreantenna.MaxNotesPerAntenna {
-		overFetch = coreantenna.MaxNotesPerAntenna
-	}
-	ids, err := h.svc.Notes(c.Request().Context(), user.ID, req.AntennaID, overFetch, sinceID, untilID)
+	// zset に積まれるのは、キーワードなどに合ったノートで、読む人のミュート・
+	// ブロック・hardMute・凍結などは見ていない。それらは下で落とすので、読む id を
+	// limit 件だけにすると、先頭がすべて落ちたときに空のページを返し、クライアントは
+	// 次の untilId を得られずそこで止まる。id は範囲のもの全部 (上限
+	// MaxNotesPerAntenna) を取り、ノートは limit の 2 倍ずつ、limit 件集まるまで読む。
+	// limit が小さいときも antennaNotesMinWindow 件は読み、DB の往復を増やさない。
+	ids, err := h.svc.Notes(c.Request().Context(), user.ID, req.AntennaID, coreantenna.MaxNotesPerAntenna, sinceID, untilID)
 	if err != nil {
 		switch {
 		case errors.Is(err, coreantenna.ErrAntennaNotFound):
@@ -474,58 +472,38 @@ func (h *Handler) Notes(c *echo.Context) error {
 		}
 		return apierr.JSONInternalError(c)
 	}
-	notes, err := h.noteRepo.FindManyByIDsWithUser(ids)
+	filter, err := h.antennaNoteFilter(user)
 	if err != nil {
 		return apierr.JSONInternalError(c)
 	}
-	// 解決できなかった ID を zset から除く (#2719)。**filter を掛ける前の
-	// notes で判定する。** 下の visibility / mute / block で落ちた note は
-	// 生きているので、filter 後の集合で差分を取ると消してはいけない ID を
-	// 消す (#2718 と同じ不変条件)。
-	//
-	// FindManyByIDsWithUser は素の `WHERE id IN ?` で soft-delete 条件も
-	// 持たないので、単一 primary なら「ids に有って戻りに無い = DB 行が無い」
-	// が言える。**リードレプリカ構成では言えない** — 複製前の行が引けない
-	// ので、service 側が消す前に primary で存在を確かめる。
-	// err のときは prune しない (上で早期 return 済み)。
-	h.svc.PruneDangling(c.Request().Context(), req.AntennaID, ids, notes)
-	// visibility filter (defense-in-depth, #1464): push 段 (core/antenna
-	// matchNote) で followers/specified note は antenna owner 視点で gate されて
-	// いるが、過去に zset に滞留した entry や設定ミスに対するフォールバック
-	// として handler でも 1 段 filter する (`notes/user-list-timeline`
-	// (`internal/api/notes/handler_extra.go:UserListTimeline`) と同じパターン。
-	// なお `channels/timeline` は service/repo 層で SQL push-down する別パターン
-	// で filter している (#1440))。queryService 未配線時は filter skip (旧挙動)。
-	if h.queryService != nil {
-		notes = h.queryService.FilterVisible(user, notes)
-	}
-	// mute/block/channel-mute/instance-mute filter (#1544 / #1630): upstream
-	// notes.ts の generateBaseNoteFilteringQuery + channelMuting に相当。set の
-	// ロードに失敗したら fail-closed で 500 を返す (security 項目なので
-	// silently leak しない)。renote 先の入れ子 author 検査は h.noteRepo 経由。
-	mbSets, err := notesfilter.LoadMuteBlockSetsCached(h.relationCache, user, h.mutingRepo, h.blockingRepo, h.channelMutingRepo, h.userRepo)
-	if err != nil {
-		return apierr.JSONInternalError(c)
-	}
-	notes, err = notesfilter.ApplyMuteBlockChannel(notes, mbSets, h.noteRepo)
-	if err != nil {
-		return apierr.JSONInternalError(c)
-	}
-	notes = notesfilter.ApplyHardMute(h.userRepo, user, notes, h.idGen)
-	// #2106 N5: admin の blockedHosts でブロックした remote host の note と、suspended な
-	// author の note を除外する (upstream notes.ts:132-133 の generateBaseNoteFilteringQuery
-	// = generateBlockedHostQueryForNote + generateSuspendedUserQueryForNote)。clips/notes が
-	// blocked-host を適用済なのに antennas は未適用で非対称だった。truncate 前に適用する。
-	blockedHosts, err := h.blockedHosts()
-	if err != nil {
-		return apierr.JSONInternalError(c)
-	}
-	notes = notesfilter.ApplyBlockedHosts(notes, blockedHosts)
-	notes = notesfilter.ApplySuspended(notes)
-	// over-fetch 分を要求 limit に揃える。FindManyByIDsWithUser が ids の順序を
-	// 保つので newest-first の先頭 limit 件を返せばよい (#1467 review)。
-	if len(notes) > limit {
-		notes = notes[:limit]
+	notes := []*model.Note{}
+	for window := range slices.Chunk(ids, max(limit*2, antennaNotesMinWindow)) {
+		page, err := h.noteRepo.FindManyByIDsWithUser(window)
+		if err != nil {
+			return apierr.JSONInternalError(c)
+		}
+		// 解決できなかった ID を zset から除く (#2719)。**filter を掛ける前の
+		// ノートで判定する。** 下の visibility / mute / block で落ちた note は
+		// 生きているので、filter 後の集合で差分を取ると消してはいけない ID を
+		// 消す (#2718 と同じ不変条件)。
+		//
+		// FindManyByIDsWithUser は素の `WHERE id IN ?` で soft-delete 条件も
+		// 持たないので、単一 primary なら「ids に有って戻りに無い = DB 行が無い」
+		// が言える。**リードレプリカ構成では言えない** — 複製前の行が引けない
+		// ので、service 側が消す前に primary で存在を確かめる。
+		// err のときは prune しない (上で早期 return 済み)。
+		h.svc.PruneDangling(c.Request().Context(), req.AntennaID, window, page)
+		page, err = filter(page)
+		if err != nil {
+			return apierr.JSONInternalError(c)
+		}
+		notes = append(notes, page...)
+		// FindManyByIDsWithUser が ids の順序を保つので、先頭 limit 件を返せば
+		// ページの境界は保たれる (#1467 review)。
+		if len(notes) >= limit {
+			notes = notes[:limit]
+			break
+		}
 	}
 	entities := h.entityPacker.PackNotes(c.Request().Context(), notes, h.idGen, h.instanceLookup(), h.emojiLookup(), h.reactionReader())
 	h.fieldRes.Apply(entities, user)
@@ -535,6 +513,50 @@ func (h *Handler) Notes(c *echo.Context) error {
 		out = append(out, pn)
 	}
 	return c.JSON(http.StatusOK, out)
+}
+
+// antennaNotesMinWindow is the smallest number of notes antennas/notes reads at
+// a time.
+const antennaNotesMinWindow = 50
+
+// antennaNoteFilter loads the mutes and blocks once and returns the filter
+// antennas/notes applies to every window of notes it reads.
+func (h *Handler) antennaNoteFilter(user *model.User) (func([]*model.Note) ([]*model.Note, error), error) {
+	// mute/block/channel-mute/instance-mute filter (#1544 / #1630): upstream
+	// notes.ts の generateBaseNoteFilteringQuery + channelMuting に相当。set の
+	// ロードに失敗したら fail-closed で 500 を返す (security 項目なので
+	// silently leak しない)。renote 先の入れ子 author 検査は h.noteRepo 経由。
+	mbSets, err := notesfilter.LoadMuteBlockSetsCached(h.relationCache, user, h.mutingRepo, h.blockingRepo, h.channelMutingRepo, h.userRepo)
+	if err != nil {
+		return nil, err
+	}
+	blockedHosts, err := h.blockedHosts()
+	if err != nil {
+		return nil, err
+	}
+	return func(notes []*model.Note) ([]*model.Note, error) {
+		// visibility filter (defense-in-depth, #1464): push 段 (core/antenna
+		// matchNote) で followers/specified note は antenna owner 視点で gate されて
+		// いるが、過去に zset に滞留した entry や設定ミスに対するフォールバック
+		// として handler でも 1 段 filter する (`notes/user-list-timeline`
+		// (`internal/api/notes/handler_extra.go:UserListTimeline`) と同じパターン。
+		// なお `channels/timeline` は service/repo 層で SQL push-down する別パターン
+		// で filter している (#1440))。queryService 未配線時は filter skip (旧挙動)。
+		if h.queryService != nil {
+			notes = h.queryService.FilterVisible(user, notes)
+		}
+		notes, err := notesfilter.ApplyMuteBlockChannel(notes, mbSets, h.noteRepo)
+		if err != nil {
+			return nil, err
+		}
+		notes = notesfilter.ApplyHardMute(h.userRepo, user, notes, h.idGen)
+		// #2106 N5: admin の blockedHosts でブロックした remote host の note と、suspended な
+		// author の note を除外する (upstream notes.ts:132-133 の generateBaseNoteFilteringQuery
+		// = generateBlockedHostQueryForNote + generateSuspendedUserQueryForNote)。clips/notes が
+		// blocked-host を適用済なのに antennas は未適用で非対称だった。truncate 前に適用する。
+		notes = notesfilter.ApplyBlockedHosts(notes, blockedHosts)
+		return notesfilter.ApplySuspended(notes), nil
+	}, nil
 }
 
 func (h *Handler) antennaToMap(a *model.Antenna) map[string]any {
