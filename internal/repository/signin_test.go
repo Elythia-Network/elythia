@@ -39,3 +39,16 @@ func TestSigninRepository_CreateAndList(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, newer, 2)
 }
+
+// A failed signin is stored as a failure, not as the database default.
+func TestSigninRepository_StoresFailure(t *testing.T) {
+	repo := NewSigninRepository(testDB)
+	seedUser(t, "si_f1")
+	t.Cleanup(func() { testDB.Exec(`DELETE FROM "signin" WHERE "userId" = ?`, "si_f1") })
+	require.NoError(t, repo.Create(&model.Signin{ID: "si_fail", UserID: "si_f1", IP: "127.0.0.1", Headers: datatypes.JSON([]byte(`{}`))}))
+
+	rows, err := repo.ListByUserID("si_f1", 10, "", "")
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.False(t, rows[0].Success)
+}
