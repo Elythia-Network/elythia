@@ -74,7 +74,7 @@ func TestToMkqAddOptions_JobNameOnly(t *testing.T) {
 func TestUniqueKey_DistinctPayloads(t *testing.T) {
 	// Two payloads with the same (queue, task type) must produce
 	// different unique keys so deleteAccount-for-userA and
-	// deleteAccount-for-userB don't collapse within the 24h window.
+	// deleteAccount-for-userB don't collapse into one job.
 	a := uniqueKey("deliver", "delete", []byte(`{"userId":"a"}`))
 	b := uniqueKey("deliver", "delete", []byte(`{"userId":"b"}`))
 	if a == b {

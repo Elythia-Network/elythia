@@ -679,16 +679,22 @@ func (c *Client) EnqueueReactionFlush() error {
 	return c.inner.Enqueue(context.Background(), TaskTypeReactionFlush, nil, base...)
 }
 
+// deleteAccountMaxRetry is the number of retries of the account cascade
+// deletion. 間隔は 1 分から倍々なので、8 回で合わせて約 4 時間になる。論理削除の
+// 後はこのジョブだけがデータを消すので、DB の再起動や短い障害では諦めない。
+const deleteAccountMaxRetry = 8
+
 // EnqueueDeleteAccount schedules a cascade deletion of the user's
-// related rows. Uniqueness over a 24h window prevents duplicate jobs
-// if the admin clicks delete multiple times while the previous run is
-// still processing.
+// related rows. A duplicate is dropped while the previous job is waiting,
+// running or due for a retry; once it has completed or failed for good,
+// deleting the account again queues a new one.
 func (c *Client) EnqueueDeleteAccount(payload DeleteAccountPayload) error {
 	body := mustMarshal(payload)
 	base := []driver.EnqueueOption{
 		driver.WithQueue(QueueName),
-		driver.WithMaxRetry(2),
-		driver.WithUnique(24 * time.Hour),
+		driver.WithMaxRetry(deleteAccountMaxRetry),
+		driver.WithBackoff(driver.BackoffExponential, time.Minute),
+		driver.WithUniqueUntilFinished(),
 	}
 	base = append(base, c.retentionOpts(QueueName)...)
 	return c.inner.Enqueue(context.Background(), TaskTypeDeleteAccount, body, base...)

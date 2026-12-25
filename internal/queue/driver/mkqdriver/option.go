@@ -52,7 +52,7 @@ func toMkqAddOptions(o driver.EnqueueOptions, taskType string, payload []byte) [
 			out = append(out, mkq.WithBackoff(mkq.FixedBackoff(o.BackoffDelay)))
 		}
 	}
-	if o.UniqueTTL > 0 {
+	if o.UniqueUntilFinished || o.UniqueTTL > 0 {
 		// dedup の単位は (queue, type, payload) — queue / payload が違えば
 		// 別ジョブとして許容する。mkq.WithUnique は明示 ID 必須なので
 		// queue + taskType + payload hash を結合した文字列を使う。
@@ -69,7 +69,14 @@ func toMkqAddOptions(o driver.EnqueueOptions, taskType string, payload []byte) [
 		// payload は事実上 immutable の前提 (mk-go 内部からの enqueue
 		// 経路はすべて構造体を JSON marshal してから渡す) なので、
 		// hash 衝突は SHA-256 衝突と同レベルの確率で起きるだけ。
-		out = append(out, mkq.WithUnique(uniqueKey(o.Queue, taskType, payload), o.UniqueTTL))
+		ttl := o.UniqueTTL
+		if o.UniqueUntilFinished {
+			// 期限の無い dedup の key は、ジョブが完了するか、再試行を使い切って
+			// 失敗したときに mkq (BullMQ の script) が消す。期限のある key は
+			// ジョブが終わっても期限まで残る。
+			ttl = 0
+		}
+		out = append(out, mkq.WithUnique(uniqueKey(o.Queue, taskType, payload), ttl))
 	}
 	if o.ProcessIn > 0 {
 		out = append(out, mkq.WithDelay(o.ProcessIn))

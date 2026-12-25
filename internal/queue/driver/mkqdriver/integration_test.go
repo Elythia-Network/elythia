@@ -320,6 +320,53 @@ func TestEnqueue_DuplicateUniqueDropsSilently(t *testing.T) {
 	assert.Equal(t, 1, info.Pending)
 }
 
+// WithUniqueUntilFinished drops a duplicate while the earlier job waits, runs
+// or is due for a retry, and lets a new one in once it failed for good or
+// completed.
+func TestEnqueue_UniqueUntilFinished(t *testing.T) {
+	d := newDriver(t)
+	enqueue := func() {
+		t.Helper()
+		require.NoError(t, d.Client().Enqueue(context.Background(), "unique:finished", []byte(`{"userId":"u1"}`),
+			driver.WithQueue("deliver"),
+			driver.WithMaxRetry(1),
+			driver.WithBackoff(driver.BackoffFixed, 300*time.Millisecond),
+			driver.WithUniqueUntilFinished()))
+	}
+	eventually := func(msg string, cond func(*driver.InspectorInfo) bool) {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			info, err := d.Inspector().GetQueueInfo("deliver")
+			return err == nil && cond(info)
+		}, 10*time.Second, 20*time.Millisecond, msg)
+	}
+
+	enqueue()
+	enqueue()
+	eventually("待っている間の 2 件目は捨てる", func(i *driver.InspectorInfo) bool { return i.Pending == 1 })
+
+	var runs atomic.Int64
+	srv := d.Server()
+	srv.Handle("unique:finished", func(context.Context, driver.Task) error {
+		n := runs.Add(1)
+		enqueue() // 実行中 (1 回目の後は再試行待ち) の重複も捨てる。
+		if n <= 2 {
+			return errors.New("boom")
+		}
+		return nil
+	})
+	require.NoError(t, srv.Start())
+	t.Cleanup(srv.Shutdown)
+	eventually("再試行を使い切って失敗する", func(i *driver.InspectorInfo) bool { return i.Failed == 1 })
+	require.EqualValues(t, 2, runs.Load())
+
+	enqueue()
+	eventually("失敗した後は積み直せる", func(i *driver.InspectorInfo) bool { return i.Completed == 1 })
+	enqueue()
+	eventually("完了した後も積み直せる", func(i *driver.InspectorInfo) bool { return i.Completed == 2 })
+	assert.EqualValues(t, 4, runs.Load())
+}
+
 // TestServer_HandleSkipRetryConvertsToUnrecoverable ensures the
 // driver-level ErrSkipRetry sentinel reaches mkq as ErrUnrecoverable
 // (which mkq surfaces as a permanent failure rather than a retry).
