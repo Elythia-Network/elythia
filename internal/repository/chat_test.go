@@ -277,11 +277,28 @@ func TestChatRepository_Reactions(t *testing.T) {
 	defer testDB.Exec(`DELETE FROM "chat_message" WHERE id = ?`, msg.ID)
 
 	// AddReaction
-	require.NoError(t, repo.AddReaction(msg.ID, user1.ID+"/👍"))
-	require.NoError(t, repo.AddReaction(msg.ID, user2.ID+"/❤️"))
+	added, err := repo.AddReaction(msg.ID, user1.ID+"/👍")
+	require.NoError(t, err)
+	assert.True(t, added, "新しいリアクションを足せていない")
+	added, err = repo.AddReaction(msg.ID, user2.ID+"/❤️")
+	require.NoError(t, err)
+	assert.True(t, added)
 
 	found, _ := repo.FindMessageByID(msg.ID)
 	assert.Len(t, found.Reactions, 2)
+
+	// **既に持っているものを足そうとしたら false。** 呼び出し側はこれを見て
+	// stream への publish を決める (#4537)。行も増えない。
+	added, err = repo.AddReaction(msg.ID, user1.ID+"/👍")
+	require.NoError(t, err)
+	assert.False(t, added, "既にあるリアクションを足したと報告している")
+	found, _ = repo.FindMessageByID(msg.ID)
+	assert.Len(t, found.Reactions, 2)
+
+	// 無いメッセージにも false。
+	added, err = repo.AddReaction("cm_rx_missing", user1.ID+"/👍")
+	require.NoError(t, err)
+	assert.False(t, added)
 
 	// RemoveReaction
 	removed, err := repo.RemoveReaction(msg.ID, user1.ID+"/👍")

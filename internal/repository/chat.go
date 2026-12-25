@@ -135,7 +135,9 @@ type ChatRepository interface {
 	MarkAllReadInRoom(readerID, roomID string) error
 
 	// Reactions
-	AddReaction(messageID, reaction string) error
+	// AddReaction adds reaction to the message and reports whether it was
+	// added: false when the message already has it (or does not exist).
+	AddReaction(messageID, reaction string) (bool, error)
 	// RemoveReaction removes one reaction and reports whether a row changed.
 	//
 	// **消えたかどうかを返すのが要点 (#3037)。** 呼び出し側はこれを見て
@@ -870,10 +872,16 @@ func (r *chatRepository) MarkAllReadInRoom(readerID, roomID string) error {
 	).Error
 }
 
-func (r *chatRepository) AddReaction(messageID, reaction string) error {
+func (r *chatRepository) AddReaction(messageID, reaction string) (bool, error) {
 	// MarkReadと同じく重複ガード付き。同一reactionの二重追加を防ぐ。
-	return r.db.Exec(`UPDATE "chat_message" SET "reactions" = array_append("reactions", ?) WHERE "id" = ? AND NOT ("reactions" @> ARRAY[?]::varchar[])`,
-		reaction, messageID, reaction).Error
+	// 足したかどうかを返す (RemoveReaction と対称)。呼び出し側は、足したときだけ
+	// 配信する (#4537)。
+	res := r.db.Exec(`UPDATE "chat_message" SET "reactions" = array_append("reactions", ?) WHERE "id" = ? AND NOT ("reactions" @> ARRAY[?]::varchar[])`,
+		reaction, messageID, reaction)
+	if res.Error != nil {
+		return false, res.Error
+	}
+	return res.RowsAffected > 0, nil
 }
 
 func (r *chatRepository) RemoveReaction(messageID, reaction string) (bool, error) {
