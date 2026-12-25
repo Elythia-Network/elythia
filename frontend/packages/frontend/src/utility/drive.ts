@@ -19,6 +19,7 @@ import { globalEvents } from '@/events.js';
 import { getProxiedImageUrl } from '@/utility/media-proxy.js';
 import { genId } from '@/utility/id.js';
 import { chunkedStartRequest } from '@/utility/drive-chunked-start.js';
+import { isChunkAlreadyStored, isDefiniteRefusal, retryChunk, UploadRejectedError } from '@/utility/drive-chunk-retry.js';
 
 type UploadReturnType = {
 	filePromise: Promise<Misskey.entities.DriveFile>;
@@ -77,23 +78,18 @@ function showUploadError(status: number, rawResponse: string | null): void {
 		return;
 	}
 
-	if (!rawResponse) {
-		os.alert({
-			type: 'error',
-			title: 'Failed to upload',
-			text: `${JSON.stringify(rawResponse)}`,
-		});
-		return;
-	}
-
-	let res: any;
+	let res: any = null;
 	try {
-		res = JSON.parse(rawResponse);
+		res = JSON.parse(rawResponse ?? '');
 	} catch {
+		// 本文が JSON でないのは、手前のリバースプロキシが答えたとき。中身は HTML なので、
+		// そのまま出さない (#4566)。
+	}
+	if (res == null) {
 		os.alert({
 			type: 'error',
-			title: 'Failed to upload',
-			text: rawResponse,
+			title: i18n.ts.failedToUpload,
+			text: status === 503 ? i18n.ts._elythiaUpload.busy : `${i18n.ts.somethingHappened} (${status})`,
 		});
 		return;
 	}
@@ -281,13 +277,14 @@ function uploadFileChunked(file: File | Blob, options: UploadOptions): UploadRet
 	// 進行中の append。abort() から中断できるよう保持する。
 	let currentXhr: XMLHttpRequest | null = null;
 	let uploadId: string | null = null;
-
-	// **ダイアログを出したかを持つ (#2959)。** 単発経路は reject の前に必ず
-	// 1 枚出す契約で、呼び出し側はそれに乗って空 catch にしている。chunked 側は
-	// `appendChunk` の `onerror` と `post` の fetch 失敗で何も出さずに reject
-	// しており、**大きい画像で回線が切れると無言で終わっていた**。同じ契約に
-	// 揃える。
-	let reported = false;
+	let finishing = false;
+	// 送り直しで進捗が戻って見えないよう、伝えた最大の値を持つ。送信中の値には本文の
+	// 区切りの分も入るので、ファイルの大きさで止める。
+	let reportedBytes = 0;
+	const reportProgress = (loaded: number): void => {
+		reportedBytes = Math.max(reportedBytes, Math.min(loaded, file.size));
+		options.onProgress?.({ total: file.size, loaded: reportedBytes });
+	};
 
 	// misskeyApi を通さないのは、失敗のステータスと本文を showUploadError に渡す
 	// ため。型は elythia-js から引く。
@@ -302,9 +299,7 @@ function uploadFileChunked(file: File | Blob, options: UploadOptions): UploadRet
 		});
 		const text = await res.text();
 		if (!res.ok) {
-			showUploadError(res.status, text || null);
-			reported = true;
-			throw new Error(`${endpoint} failed: ${res.status}`);
+			throw new UploadRejectedError(res.status, text || null);
 		}
 		// 成功した start / finish は必ず本文を返す。空なら JSON.parse が投げ、
 		// 呼び出し側の catch が汎用のダイアログを出す。start は null を返していた
@@ -332,8 +327,11 @@ function uploadFileChunked(file: File | Blob, options: UploadOptions): UploadRet
 		void (async () => {
 			try {
 				const session = await post('drive/files/create-chunked/start', chunkedStartRequest(file, options));
-				if (signal.aborted) return;
 				uploadId = session.uploadId;
+				if (signal.aborted) {
+					discardSession();
+					return;
+				}
 
 				// サーバーが返した chunkSize に従う (start と告知の間に admin が
 				// 設定を変えた場合、セッションに固定された値はこちら)。start は必ず
@@ -345,19 +343,31 @@ function uploadFileChunked(file: File | Blob, options: UploadOptions): UploadRet
 					if (signal.aborted) return;
 					const start = index * chunkSize;
 					const blob = file.slice(start, Math.min(start + chunkSize, file.size));
-					await appendChunk(uploadId!, index, blob, start);
+					// 混雑 (503) と通信の失敗と、前の送信をサーバーがまだ処理しているときは、
+					// 間隔を空けて送り直す (#4566)。同じ片を
+					// 2 回送っても、サーバーは 1 回分として扱う。
+					await retryChunk(attempt => appendChunk(session.uploadId, index, blob, start, attempt), signal);
 				}
 				if (signal.aborted) return;
 
-				const driveFile = await post('drive/files/create-chunked/finish', { uploadId });
+				finishing = true;
+				const driveFile = await post('drive/files/create-chunked/finish', { uploadId: session.uploadId });
 				uploadId = null; // finish 済みなので abort で破棄しない
 				globalEvents.emit('driveFileCreated', driveFile);
 				resolve(driveFile);
 			} catch (err) {
 				if (signal.aborted) return;
-				// 誰もダイアログを出していなければここで出す (transport の
-				// 失敗がこれに当たる)。中断は `signal.aborted` で抜けている。
-				if (!reported) {
+				if (!finishing || isDefiniteRefusal(err)) {
+					discardSession();
+				} else {
+					// サーバーが結合を続けているかもしれないので、後から中止されても破棄しない。
+					uploadId = null;
+				}
+				// **reject の前に、必ずここで 1 枚だけ出す (#2959)。** 呼び出し側はそれに
+				// 乗って空 catch にしている。中断は `signal.aborted` で抜けている。
+				if (err instanceof UploadRejectedError && err.status !== 0) {
+					showUploadError(err.status, err.body);
+				} else {
 					os.alert({
 						type: 'error',
 						title: i18n.ts.failedToUpload,
@@ -371,25 +381,23 @@ function uploadFileChunked(file: File | Blob, options: UploadOptions): UploadRet
 
 	// チャンク 1 つを送る。進捗は「確定済みバイト数 + 送信中チャンクの loaded」で
 	// 合算し、単発アップロードと同じ体験にする。
-	function appendChunk(id: string, index: number, blob: Blob, uploadedBefore: number): Promise<void> {
+	function appendChunk(id: string, index: number, blob: Blob, uploadedBefore: number, attempt: number): Promise<void> {
 		return new Promise<void>((resolve, reject) => {
 			const xhr = new XMLHttpRequest();
 			currentXhr = xhr;
 			xhr.open('POST', `${apiUrl}/drive/files/create-chunked/append`, true);
 			xhr.onload = () => {
 				currentXhr = null;
-				if (xhr.status !== 200) {
-					showUploadError(xhr.status, xhr.response ?? null);
-					reported = true;
-					reject(new Error(`append ${index} failed: ${xhr.status}`));
+				if (xhr.status !== 200 && !(attempt > 0 && isChunkAlreadyStored(xhr.status, xhr.response, index))) {
+					reject(new UploadRejectedError(xhr.status, xhr.response ?? null));
 					return;
 				}
-				options.onProgress?.({ total: file.size, loaded: uploadedBefore + blob.size });
+				reportProgress(uploadedBefore + blob.size);
 				resolve();
 			};
 			xhr.onerror = () => {
 				currentXhr = null;
-				reject(new Error(`append ${index} failed`));
+				reject(new UploadRejectedError(0, null));
 			};
 			xhr.onabort = () => {
 				currentXhr = null;
@@ -398,7 +406,7 @@ function uploadFileChunked(file: File | Blob, options: UploadOptions): UploadRet
 			if (options.onProgress) {
 				xhr.upload.onprogress = ev => {
 					if (ev.lengthComputable) {
-						options.onProgress?.({ total: file.size, loaded: uploadedBefore + ev.loaded });
+						reportProgress(uploadedBefore + ev.loaded);
 					}
 				};
 			}
@@ -416,6 +424,10 @@ function uploadFileChunked(file: File | Blob, options: UploadOptions): UploadRet
 	const abort = () => {
 		currentXhr?.abort();
 		abortController.abort();
+		discardSession();
+	};
+
+	function discardSession(): void {
 		// サーバー側にセッションを残さない。放置すると未完了のマルチパート
 		// アップロードが期限切れ GC まで残り、オブジェクトストレージの課金対象に
 		// なる。best-effort なので失敗は握り潰す。
@@ -429,7 +441,7 @@ function uploadFileChunked(file: File | Blob, options: UploadOptions): UploadRet
 				keepalive: true,
 			}).catch(() => {});
 		}
-	};
+	}
 
 	return { filePromise, abort };
 }

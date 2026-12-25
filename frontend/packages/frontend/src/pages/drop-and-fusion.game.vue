@@ -210,7 +210,6 @@ import * as Matter from 'matter-js';
 import * as Misskey from 'misskey-js';
 import { DropAndFusionGame, parseGameMode } from 'misskey-bubble-game';
 import { useInterval } from '@@/js/use-interval.js';
-import { apiUrl } from '@@/js/config.js';
 import type { GameMode, Mono } from 'misskey-bubble-game';
 import { definePage } from '@/page.js';
 import MkRippleEffect from '@/components/MkRippleEffect.vue';
@@ -226,6 +225,7 @@ import { $i } from '@/i.js';
 import * as sound from '@/utility/sound.js';
 import MkRange from '@/components/MkRange.vue';
 import { copyToClipboard } from '@/utility/copy-to-clipboard.js';
+import { loadImage, uploadGameImage } from '@/utility/upload-game-image.js';
 import { prefer } from '@/preferences.js';
 import { clearDropAndFusionSave, writeDropAndFusionSave } from '@/utility/drop-and-fusion-save.js';
 import { fastForwardGame } from '@/utility/drop-and-fusion-fast-forward.js';
@@ -712,18 +712,8 @@ function updateSettings<
 	});
 }
 
-function loadImage(url: string) {
-	return new Promise<HTMLImageElement>(res => {
-		const img = new Image();
-		img.src = url;
-		img.addEventListener('load', () => {
-			res(img);
-		});
-	});
-}
-
 function getGameImageDriveFile() {
-	return new Promise<Misskey.entities.DriveFile | null>(res => {
+	return new Promise<Misskey.entities.DriveFile | null>((res, rej) => {
 		const dcanvas = window.document.createElement('canvas');
 		dcanvas.width = game.GAME_WIDTH;
 		dcanvas.height = game.GAME_HEIGHT;
@@ -752,35 +742,19 @@ function getGameImageDriveFile() {
 			dcanvas.toBlob(blob => {
 				if (!blob) return res(null);
 				if ($i == null) return res(null);
-				const formData = new FormData();
-				// 認証に使う i は、ファイルより前に送る (サーバーはファイルより後ろの i を読まない)。
-				formData.append('i', $i.token);
-				formData.append('file', blob);
-				formData.append('name', `bubble-game-${Date.now()}.png`);
-				formData.append('isSensitive', 'false');
-				if (prefer.s.uploadFolder) {
-					formData.append('folderId', prefer.s.uploadFolder);
-				}
-
-				window.fetch(apiUrl + '/drive/files/create', {
-					method: 'POST',
-					body: formData,
-				})
-					.then(response => response.json())
-					.then(f => {
-						res(f);
-					});
+				uploadGameImage(blob, $i.token, prefer.s.uploadFolder).then(res, rej);
 			}, 'image/png');
 
 			dcanvas.remove();
-		});
+		}).catch(() => rej(i18n.ts.somethingHappened));
 	});
 }
 
 async function share() {
 	const uploading = getGameImageDriveFile();
 	os.promiseDialog(uploading);
-	const file = await uploading;
+	// 失敗は promiseDialog が伝える。
+	const file = await uploading.catch(() => null);
 	if (!file) return;
 	os.post({
 		initialText: `#BubbleGame (${props.gameMode})
