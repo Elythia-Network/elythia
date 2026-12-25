@@ -4498,3 +4498,50 @@ func TestNoteRepository_SearchByTag_ExcludesHiddenBeforeLimit(t *testing.T) {
 	assert.Equal(t, []string{"n_sth_1_plain"}, search("", 1), "anonymous: hidden notes must not take the LIMIT slot")
 	assert.Equal(t, []string{"n_sth_4_signin", "n_sth_1_plain"}, search(plainUser.ID, 10), "signed in: requireSignin author is listed, suspended are not")
 }
+
+// The public list hides the same authors as the other public timelines, before
+// the LIMIT, whether they wrote the note or the note it replies to or quotes.
+func TestNoteRepository_ListPublicNotes_HiddenAuthors(t *testing.T) {
+	repo := NewNoteRepository(testDB)
+	host := "remote.example"
+	users := map[string]*model.User{}
+	for id, set := range map[string]map[string]any{
+		"ulph_a": nil,
+		"ulph_s": {"isSuspended": true},
+		"ulph_d": {"isDeleted": true},
+		// 退会の印は、リモートの利用者では一覧から隠す条件に入らない。
+		"ulph_rd": {"isDeleted": true, "host": host},
+		"ulph_rs": {"isSuspended": true, "host": host},
+	} {
+		u := insertTestUser(t, id, id)
+		defer cleanupUser(t, u.ID)
+		if set != nil {
+			require.NoError(t, testDB.Model(&model.User{}).Where("id = ?", id).Updates(set).Error)
+		}
+		users[id] = u
+	}
+	mk := func(id, userID string, mut func(*model.Note)) {
+		n := &model.Note{ID: id, UserID: userID, Visibility: model.NoteVisibilityPublic, Reactions: datatypes.JSON([]byte("{}"))}
+		if mut != nil {
+			mut(n)
+		}
+		require.NoError(t, repo.Create(n))
+		t.Cleanup(func() { cleanupNote(t, n.ID) })
+	}
+	susp, suspNote := users["ulph_s"].ID, "zz_lph_2"
+	mk("zz_lph_1", "ulph_a", nil)
+	mk(suspNote, susp, nil)
+	mk("zz_lph_3", "ulph_d", nil)
+	mk("zz_lph_4", "ulph_rs", nil)
+	mk("zz_lph_5", "ulph_a", func(n *model.Note) { n.ReplyID, n.ReplyUserID = &suspNote, &susp })
+	mk("zz_lph_6", "ulph_a", func(n *model.Note) { n.RenoteID, n.RenoteUserID = &suspNote, &susp })
+	mk("zz_lph_0", "ulph_rd", nil)
+
+	rows, err := repo.ListPublicNotes(model.PublicNotesFilter{}, 2, "", "zz_lph_9")
+	require.NoError(t, err)
+	ids := make([]string, 0, len(rows))
+	for _, r := range rows {
+		ids = append(ids, r.ID)
+	}
+	assert.Equal(t, []string{"zz_lph_1", "zz_lph_0"}, ids)
+}

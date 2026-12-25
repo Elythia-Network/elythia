@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 	"net/http"
 	"sync"
 	"time"
@@ -1289,7 +1290,7 @@ func (h *Handler) Search(c *echo.Context) error {
 }
 
 // maxSearchRefills caps the extra fetches searchVisiblePage makes to refill a
-// page whose notes were hidden from the viewer.
+// page whose notes were hidden from the viewer. listPublicNotes uses the same cap.
 const maxSearchRefills = 3
 
 // searchPage is the cursor of one fetch made by searchVisiblePage.
@@ -1546,17 +1547,52 @@ func (h *Handler) BulkShow(c *echo.Context) error {
 			local = true
 		}
 	}
-	notes, err := h.noteRepo.ListPublicNotes(model.PublicNotesFilter{
+	// ほかの一覧と同じく、meta が読めないときは素通しにせず 500 にする。
+	blocked, err := h.blockedHosts()
+	if err != nil {
+		return apierr.JSONInternalError(c)
+	}
+	notes, err := h.listPublicNotes(model.PublicNotesFilter{
 		Local:     local,
 		Reply:     req.Reply,
 		Renote:    req.Renote,
 		WithFiles: req.WithFiles,
 		Poll:      req.Poll,
-	}, limit, sinceID, untilID)
+	}, blocked, limit, sinceID, untilID)
 	if err != nil {
 		return c.JSON(http.StatusOK, []any{})
 	}
 	return c.JSON(http.StatusOK, h.packMany(c.Request().Context(), notes, viewer))
+}
+
+// listPublicNotes returns up to limit notes of ListPublicNotes without those
+// involving a blocked host. When the filter leaves the page short, it reads on
+// (at most maxSearchRefills times).
+//
+// 空のページを返すと、クライアントは一覧の終わりと受け取って遡るのをやめるため。
+func (h *Handler) listPublicNotes(filter model.PublicNotesFilter, blocked []string, limit int, sinceID, untilID string) ([]*model.Note, error) {
+	out := make([]*model.Note, 0, limit)
+	page := searchPage{sinceID: sinceID, untilID: untilID}
+	for attempt := 0; attempt <= maxSearchRefills; attempt++ {
+		raw, err := h.noteRepo.ListPublicNotes(filter, limit, page.sinceID, page.untilID)
+		if err != nil {
+			// 読み足しの失敗で、集まっている分まで捨てない (続きは次のページで読める)。
+			if len(out) > 0 {
+				slog.Warn("notes: 公開ノートの一覧の読み足しに失敗しました", "err", err)
+				return out, nil
+			}
+			return nil, err
+		}
+		out = append(out, notesfilter.ApplyBlockedHosts(raw, blocked)...)
+		if len(out) >= limit {
+			return out[:limit], nil
+		}
+		if len(raw) < limit {
+			break
+		}
+		page = nextSearchPage(page, raw)
+	}
+	return out, nil
 }
 
 // packReferencedNote packs a single note referenced by a draft (reply/renote)

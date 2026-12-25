@@ -1923,6 +1923,9 @@ func (r *noteRepository) ListLocalTimelineUnhydrated(limit int, sinceID, untilID
 // notes time-ordered with optional local/reply/renote/withFiles/poll filters.
 // Unlike ListGlobalTimeline this does NOT exclude channel notes (upstream notes.ts
 // has no channelId filter) (#2106 L4 / #2215).
+//
+// 凍結した利用者と退会したローカルの利用者のノートは、ほかの公開の一覧と同じく
+// LIMIT の前に除く (本家の notes.ts は除かない)。
 func (r *noteRepository) ListPublicNotes(filter model.PublicNotesFilter, limit int, sinceID, untilID string) ([]*model.Note, error) {
 	q := r.db.
 		Where(`"visibility" = 'public' AND "localOnly" = FALSE`).
@@ -1964,6 +1967,7 @@ func (r *noteRepository) ListPublicNotes(filter model.PublicNotesFilter, limit i
 			q = q.Where(`"hasPoll" = FALSE`)
 		}
 	}
+	q = applySuspendedAuthorExclusion(q)
 	var notes []*model.Note
 	if err := q.Find(&notes).Error; err != nil {
 		return nil, err
