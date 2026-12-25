@@ -68,6 +68,8 @@ type EphemeralFileChecker interface {
 // 設定の `id` を運用途中で変えた場合、旧方式で採番された行は新方式の cutoff と
 // 辞書順で比較できない。方式ごとに「常に対象外」か「年齢を無視して対象」の
 // どちらかに倒れるので、変えるなら掃除を止めてから行う。
+//
+// リモートノートの掃除 (CleanRemoteNotesProcessor) も同じ型を使う。
 type CutoffIDFunc func(t time.Time) string
 
 // OrphanAttachmentCleanupProcessor deletes owner-less remote link attachments

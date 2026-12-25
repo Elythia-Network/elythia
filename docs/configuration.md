@@ -36,7 +36,7 @@ cp .config/docker.yml.example .config/docker.yml
 | `port` | int | - | HTTPポート。**既定値は無い** (`SetDefault` していないので未指定だと `:0` を listen し、OS が空きポートを割り当てる)。`socket` を使うときを除いて必ず指定する |
 | `socket` | string | - | UNIXドメインソケットパス (設定するとTCPの代わりにUDSでリッスン) |
 | `chmodSocket` | string | - | UDSファイルのパーミッション (例: `"770"`) |
-| `id` | string | `"aidx"` | IDジェネレータ (`aidx`, `aid`, `meid`, `ulid`, `objectid`) |
+| `id` | string | `"aidx"` | IDジェネレータ (`aidx`, `aid`, `meid`, `ulid`, `objectid`)。**運用の途中で変えない。** 作成時刻はIDから読むので、古い方式のIDと新しい方式のIDは並び順で比べられない。リモートノートの掃除などの「古いものを消す」処理は、古い方式の行を、方式の組み合わせによって「常に対象外」か「年齢に関係なく対象」として扱う (#4542) |
 | `setupPassword` | string | - | 初期セットアップ時のパスワード |
 | `disableHsts` | bool | `false` | HSTSヘッダーを無効化。`url` が https のとき既定で `Strict-Transport-Security: max-age=15552000; preload` を付ける (upstream ServerService と同値・同条件)。http の構成では `disableHsts` に関わらず付けない — 平文で配っている host に付くと、ブラウザが以後 https でしか開かなくなり max-age の間は戻せない |
 | `bcryptCost` | int | `10` | アカウントパスワードの bcrypt work factor (4-31)。upstream は全経路 8 固定で設定不可。**+1 ごとにハッシュ生成も検証も倍**になるので、ログインの待ち時間でもある (実測: 10=約50ms / 12=約185ms / 13=約370ms)。cost は `$2a$NN$` に埋まるので上げても drop-in で TS 側が検証できる。既存利用者のハッシュはログイン成功時に焼き直されるので、上げれば戻ってきた順に移行する。範囲外は警告して既定に落とす |

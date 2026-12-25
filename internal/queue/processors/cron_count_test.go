@@ -131,7 +131,7 @@ func TestCleanupProcessors_ReportProcessed(t *testing.T) {
 		},
 		"clean remote notes": {
 			run: func(ctx context.Context) error {
-				p := NewCleanRemoteNotesProcessor(testutil.NewMockNoteRepository(), func() CleanRemoteNotesConfig {
+				p := NewCleanRemoteNotesProcessor(testutil.NewMockNoteRepository(), testNoteCutoffID, func() CleanRemoteNotesConfig {
 					return CleanRemoteNotesConfig{Enabled: true, ExpiryDays: 90, MaxProcessingMinutes: 1}
 				})
 				return p.Handle(ctx, driver.RawTask{})

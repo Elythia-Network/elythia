@@ -3,7 +3,6 @@ package repository
 import (
 	"gorm.io/plugin/dbresolver"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 
@@ -12,12 +11,6 @@ import (
 	"github.com/elythia-network/elythia/internal/pgarray"
 	"gorm.io/gorm"
 )
-
-// aidxTime2000Ms は aidx ID のタイムスタンプ部分 (最初の8文字 base36) の
-// epoch 起点 (2000-01-01T00:00:00Z in ms since Unix epoch)。
-// misc/id パッケージに同値の非公開定数があるが、本ファイル内で時刻→ID 先頭
-// 変換に使うため独自に定義する。
-const aidxTime2000Ms int64 = 946684800000
 
 // FeaturedNotesPerUserPoolSize は users/featured-notes の selection 段で
 // engagement DESC top-N を SQL から取得する際の上限。upstream
@@ -55,26 +48,6 @@ const pureRenoteCondSQL = `"renoteId" IS NOT NULL AND "text" IS NULL AND "cw" IS
 // text/cw/files/poll/reply のいずれかを伴う renote)。children listing で quote を
 // 含めるのに使う (#1888)。
 const renoteHasContentSQL = `("text" IS NOT NULL OR "cw" IS NOT NULL OR "fileIds" != '{}' OR "hasPoll" = TRUE OR "replyId" IS NOT NULL)`
-
-// aidxCutoffID は与えられた time に対応する最小のaidx ID文字列を返す。
-// aidxは「時刻base36(8) + nodeID(4) + counter(4)」の 16 文字で、先頭 8 文字が
-// ms-since-2000 を base36 で表したもの。そのため lexicographic 比較で時刻順に
-// 並ぶ。時刻以降の全IDを 「id >= aidxCutoffID(t)」 で、時刻以前を
-// 「id < aidxCutoffID(t)」 で拾える。
-func aidxCutoffID(t time.Time) string {
-	ms := t.UnixMilli() - aidxTime2000Ms
-	if ms < 0 {
-		ms = 0
-	}
-	prefix := strconv.FormatInt(ms, 36)
-	if len(prefix) < 8 {
-		prefix = strings.Repeat("0", 8-len(prefix)) + prefix
-	} else if len(prefix) > 8 {
-		// 想定外 (2089年以降) だが安全側で末尾8文字を使う
-		prefix = prefix[len(prefix)-8:]
-	}
-	return prefix + "00000000"
-}
 
 // NoteRepository provides data access for notes.
 type NoteRepository interface {
@@ -236,18 +209,18 @@ type NoteRepository interface {
 	// notes.ts public-note timeline (#2106 L4 / #2215), with optional
 	// local/reply/renote/withFiles/poll filters and keyset pagination.
 	ListPublicNotes(filter model.PublicNotesFilter, limit int, sinceID, untilID string) ([]*model.Note, error)
-	// DeleteExpiredRemoteNotes deletes up to batchSize remote notes older
-	// than expiryDays in a single DELETE statement. Returns the count
-	// actually removed in this batch. Callers drive the loop themselves so
-	// cancellation checkpoints and sleep pacing live in the processor
-	// (see CleanRemoteNotesProcessor).
-	DeleteExpiredRemoteNotes(expiryDays, batchSize int) (int64, error)
-	// DeleteExpiredRemoteNotesAfter is DeleteExpiredRemoteNotes that walks
-	// root notes in id order starting after the given cursor ("" = from the
-	// beginning). It returns the note rows deleted, the number of roots
-	// examined (fewer than batchSize = reached the end) and the id of the
-	// last root examined (to resume after; "" when none).
-	DeleteExpiredRemoteNotesAfter(expiryDays, batchSize int, after string) (deleted int64, scanned int, lastRootID string, err error)
+	// DeleteExpiredRemoteNotesAfter deletes the removable remote notes whose
+	// id sorts before cutoffID, walking root notes in id order starting
+	// after the given cursor ("" = from the beginning). It examines up to
+	// batchSize roots per call; callers drive the loop themselves so
+	// cancellation checkpoints and sleep pacing live in the processor (see
+	// CleanRemoteNotesProcessor). It returns the note rows deleted, the
+	// number of roots examined (fewer than batchSize = reached the end) and
+	// the id of the last root examined (to resume after; "" when none).
+	//
+	// cutoffID must be an id of the configured id method for the moment
+	// notes expire. An empty cutoffID deletes nothing.
+	DeleteExpiredRemoteNotesAfter(cutoffID string, batchSize int, after string) (deleted int64, scanned int, lastRootID string, err error)
 	// DeleteByUserBatch deletes up to batchSize notes authored by userID in a
 	// single DELETE statement. Returns the count actually removed. Callers
 	// drive the loop themselves so that cancellation checkpoints and sleep
@@ -2038,13 +2011,18 @@ const noteRemovableExpr = `
 				INNER JOIN "user" u ON u.id = rc."userId"
 				WHERE rc."noteId" = n.id AND u.host IS NULL)`
 
-// DeleteExpiredRemoteNotes はリモートノート (userHost IS NOT NULL) のうち
-// expiryDays より前に作成されたものを最大 batchSize 件削除し、実際に消えた
-// 行数を返す。ループは呼び出し側 (CleanRemoteNotesProcessor) が sleep / ctx
-// cancellation 付きで回す。
-// ON DELETE CASCADE が reactions / replies 等に効く前提。
-// mk-go の note テーブルには createdAt カラムが無い (aidx ID から時刻を
-// 導出する設計) ため、ID 文字列の lexicographic 比較で時刻切り捨てを行う。
+// DeleteExpiredRemoteNotesAfter deletes the removable remote notes whose id
+// sorts before cutoffID.
+//
+// リモートノート (userHost IS NOT NULL) のうち、id が cutoffID より前のものを
+// 消す。ON DELETE CASCADE が reactions / replies 等に効く前提。
+// note テーブルには createdAt カラムが無く、時刻は ID から導出する設計なので、
+// ID 文字列の辞書順の比較で時刻を切る。
+//
+// **cutoffID は、設定の ID の方式で作る (呼び出し側の役目)。** 以前はここで
+// aidx の形に固定して作っていたので、方式が meid / objectid / ulid のサーバー
+// では、どの ID も期限より前に並び、保持日数に関係なく全部が期限切れに見えた。
+// upstream は採番と同じ生成器で期限の ID を作る。
 //
 // 保持条件は upstream CleanRemoteNotesProcessorService の removalCriteria に
 // 対応する (#2329)。ローカルユーザーが手を加えたリモートノートは、期限を過ぎても
@@ -2059,31 +2037,6 @@ const noteRemovableExpr = `
 // カウンタが入っている行 (TS 由来や #1768 以降の行) のために併せて見る。
 // `pageCount` は #3293 からページの作成・更新・削除で増減している。それより前に
 // 作ったページが参照する行は migration 000107 で埋めた。
-func (r *noteRepository) DeleteExpiredRemoteNotes(expiryDays, batchSize int) (int64, error) {
-	deleted, _, _, err := r.DeleteExpiredRemoteNotesAfter(expiryDays, batchSize, "")
-	return deleted, err
-}
-
-// ExpiredRemoteNotesCursorInRange reports whether DeleteExpiredRemoteNotesAfter
-// resumes from cursor instead of starting over.
-//
-// 期限より新しいカーソル (運営者が期限を延ばした後など) は、その先に消せる
-// ノートが無いので捨てて先頭から読み直す。掃除のジョブが「再開した」と
-// 記録するかどうかも、これで決める (#3551)。
-func ExpiredRemoteNotesCursorInRange(expiryDays int, cursor string) bool {
-	if cursor == "" {
-		return false
-	}
-	return cursor < expiredRemoteNotesCutoffID(expiryDays)
-}
-
-// expiredRemoteNotesCutoffID is the smallest note id that is not yet expired.
-func expiredRemoteNotesCutoffID(expiryDays int) string {
-	return aidxCutoffID(time.Now().Add(-time.Duration(expiryDays) * 24 * time.Hour))
-}
-
-// DeleteExpiredRemoteNotesAfter is the cursor-based form of
-// DeleteExpiredRemoteNotes.
 //
 // **根を id 順に、カーソルの後ろから見る (upstream 2026.9.1 #17957)。**
 // 以前は `ORDER BY` も位置も無い `LIMIT` だけで根を選んでいたので、配下に
@@ -2092,11 +2045,15 @@ func expiredRemoteNotesCutoffID(expiryDays int) string {
 // 進めれば、消せないツリーは 1 度見たら通り過ぎる。
 //
 // cutoff 以上のカーソル (期限を延ばした後など) は先頭からにする (upstream と同じ)。
-func (r *noteRepository) DeleteExpiredRemoteNotesAfter(expiryDays, batchSize int, after string) (int64, int, string, error) {
+func (r *noteRepository) DeleteExpiredRemoteNotesAfter(cutoffID string, batchSize int, after string) (int64, int, string, error) {
+	// 期限の無い呼び出しでは何も消さない。SQL の `id < ''` も偽だが、不可逆な
+	// 削除なので、式の評価に頼らずここで止める。
+	if cutoffID == "" {
+		return 0, 0, "", nil
+	}
 	if batchSize <= 0 {
 		batchSize = 100
 	}
-	cutoffID := expiredRemoteNotesCutoffID(expiryDays)
 	if after >= cutoffID {
 		after = ""
 	}

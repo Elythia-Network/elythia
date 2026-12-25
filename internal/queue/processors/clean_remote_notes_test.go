@@ -17,14 +17,14 @@ import (
 
 func TestCleanRemoteNotes_Disabled(t *testing.T) {
 	noteRepo := testutil.NewMockNoteRepository()
-	p := NewCleanRemoteNotesProcessor(noteRepo, func() CleanRemoteNotesConfig { return CleanRemoteNotesConfig{Enabled: false} })
+	p := NewCleanRemoteNotesProcessor(noteRepo, testNoteCutoffID, func() CleanRemoteNotesConfig { return CleanRemoteNotesConfig{Enabled: false} })
 	err := p.Handle(context.Background(), driver.RawTask{TypeName: "test"})
 	require.NoError(t, err)
 }
 
 func TestCleanRemoteNotes_Enabled(t *testing.T) {
 	noteRepo := testutil.NewMockNoteRepository()
-	p := NewCleanRemoteNotesProcessor(noteRepo, func() CleanRemoteNotesConfig {
+	p := NewCleanRemoteNotesProcessor(noteRepo, testNoteCutoffID, func() CleanRemoteNotesConfig {
 		return CleanRemoteNotesConfig{
 			Enabled:              true,
 			ExpiryDays:           90,
@@ -37,7 +37,7 @@ func TestCleanRemoteNotes_Enabled(t *testing.T) {
 
 func TestCleanRemoteNotes_DefaultValues(t *testing.T) {
 	noteRepo := testutil.NewMockNoteRepository()
-	p := NewCleanRemoteNotesProcessor(noteRepo, func() CleanRemoteNotesConfig {
+	p := NewCleanRemoteNotesProcessor(noteRepo, testNoteCutoffID, func() CleanRemoteNotesConfig {
 		return CleanRemoteNotesConfig{
 			Enabled:              true,
 			ExpiryDays:           0,
@@ -50,7 +50,7 @@ func TestCleanRemoteNotes_DefaultValues(t *testing.T) {
 
 func TestCleanRemoteNotes_CancelledContext(t *testing.T) {
 	noteRepo := testutil.NewMockNoteRepository()
-	p := NewCleanRemoteNotesProcessor(noteRepo, func() CleanRemoteNotesConfig {
+	p := NewCleanRemoteNotesProcessor(noteRepo, testNoteCutoffID, func() CleanRemoteNotesConfig {
 		return CleanRemoteNotesConfig{
 			Enabled:              true,
 			ExpiryDays:           90,
@@ -70,7 +70,7 @@ func TestCleanRemoteNotes_CancelledContext(t *testing.T) {
 func TestCleanRemoteNotes_StopsWhenDisabledDuringRun(t *testing.T) {
 	repo := &countingNoteRepo{batch: 100}
 	enabled := true
-	p := NewCleanRemoteNotesProcessor(repo, func() CleanRemoteNotesConfig {
+	p := NewCleanRemoteNotesProcessor(repo, testNoteCutoffID, func() CleanRemoteNotesConfig {
 		return CleanRemoteNotesConfig{Enabled: enabled, ExpiryDays: 90, MaxProcessingMinutes: 60}
 	})
 	// 1 バッチ目の直後に運営者が止める。
@@ -84,7 +84,7 @@ func TestCleanRemoteNotes_StopsWhenDisabledDuringRun(t *testing.T) {
 		"無効化した後はバッチを回さないこと (実測 %d 回)", repo.calls)
 }
 
-// countingNoteRepo は DeleteExpiredRemoteNotes の呼び出し回数を数える。
+// countingNoteRepo はバッチの呼び出し回数を数える。
 type countingNoteRepo struct {
 	repository.NoteRepository
 	calls    int
@@ -92,7 +92,7 @@ type countingNoteRepo struct {
 	onDelete func(calls int)
 }
 
-func (r *countingNoteRepo) DeleteExpiredRemoteNotesAfter(_, batchSize int, _ string) (int64, int, string, error) {
+func (r *countingNoteRepo) DeleteExpiredRemoteNotesAfter(_ string, batchSize int, _ string) (int64, int, string, error) {
 	n, err := r.DeleteExpiredRemoteNotes(0, 0)
 	// 常に batchSize ちょうど見たことにして「まだ残っている」と見せる。
 	return n, batchSize, "cursor", err
@@ -112,10 +112,13 @@ type pagingNoteRepo struct {
 	repository.NoteRepository
 	roots  []string
 	afters []string // DeleteExpiredRemoteNotesAfter が受け取った cursor
-	onCall func()
+	// cutoffs は DeleteExpiredRemoteNotesAfter が受け取った期限の ID。
+	cutoffs []string
+	onCall  func()
 }
 
-func (r *pagingNoteRepo) DeleteExpiredRemoteNotesAfter(_, batchSize int, after string) (int64, int, string, error) {
+func (r *pagingNoteRepo) DeleteExpiredRemoteNotesAfter(cutoffID string, batchSize int, after string) (int64, int, string, error) {
+	r.cutoffs = append(r.cutoffs, cutoffID)
 	r.afters = append(r.afters, after)
 	if r.onCall != nil {
 		r.onCall()
@@ -162,7 +165,7 @@ func TestCleanRemoteNotes_CursorSurvivesAcrossRuns(t *testing.T) {
 	repo := &pagingNoteRepo{roots: roots}
 	store := &memCursorStore{}
 	enabled := true
-	p := NewCleanRemoteNotesProcessor(repo, func() CleanRemoteNotesConfig {
+	p := NewCleanRemoteNotesProcessor(repo, testNoteCutoffID, func() CleanRemoteNotesConfig {
 		return CleanRemoteNotesConfig{Enabled: enabled, ExpiryDays: 90, MaxProcessingMinutes: 60}
 	})
 	p.SetCursorStore(store)
@@ -208,7 +211,7 @@ func TestCleanRemoteNotes_WritesJobLog(t *testing.T) {
 	for i := range 150 {
 		roots = append(roots, fmt.Sprintf("r%03d", i))
 	}
-	p := NewCleanRemoteNotesProcessor(&pagingNoteRepo{roots: roots}, func() CleanRemoteNotesConfig {
+	p := NewCleanRemoteNotesProcessor(&pagingNoteRepo{roots: roots}, testNoteCutoffID, func() CleanRemoteNotesConfig {
 		return CleanRemoteNotesConfig{Enabled: true, ExpiryDays: 90, MaxProcessingMinutes: 60}
 	})
 	// 期限より古いカーソル (aidx の ID は時刻順で、"0" は最も古い)。
@@ -226,7 +229,7 @@ func TestCleanRemoteNotes_WritesJobLog(t *testing.T) {
 // **時間切れで止めたときは、そのことと止めた位置を書くこと (#3551)。**
 func TestCleanRemoteNotes_WritesJobLogOnTimeout(t *testing.T) {
 	repo := &countingNoteRepo{batch: 7}
-	p := NewCleanRemoteNotesProcessor(repo, func() CleanRemoteNotesConfig {
+	p := NewCleanRemoteNotesProcessor(repo, testNoteCutoffID, func() CleanRemoteNotesConfig {
 		return CleanRemoteNotesConfig{Enabled: true, ExpiryDays: 90, MaxProcessingMinutes: 1}
 	})
 	base := time.Now()
@@ -246,7 +249,7 @@ func TestCleanRemoteNotes_WritesJobLogOnTimeout(t *testing.T) {
 // **期限より新しいカーソルでは「再開した」と書かないこと (#3551)。** repository は
 // そのカーソルを捨てて先頭から読み直すので、書くと記録が嘘になる。
 func TestCleanRemoteNotes_JobLogSkipsResumeForDiscardedCursor(t *testing.T) {
-	p := NewCleanRemoteNotesProcessor(&pagingNoteRepo{}, func() CleanRemoteNotesConfig {
+	p := NewCleanRemoteNotesProcessor(&pagingNoteRepo{}, testNoteCutoffID, func() CleanRemoteNotesConfig {
 		return CleanRemoteNotesConfig{Enabled: true, ExpiryDays: 90, MaxProcessingMinutes: 60}
 	})
 	p.SetCursorStore(&memCursorStore{value: "zzzzzzzzzz"})
@@ -264,7 +267,7 @@ func TestCleanRemoteNotes_JobLogTimeoutOnlyWhenTimedOut(t *testing.T) {
 		t.Run(tc, func(t *testing.T) {
 			repo := &countingNoteRepo{batch: 7}
 			enabled := true
-			p := NewCleanRemoteNotesProcessor(repo, func() CleanRemoteNotesConfig {
+			p := NewCleanRemoteNotesProcessor(repo, testNoteCutoffID, func() CleanRemoteNotesConfig {
 				return CleanRemoteNotesConfig{Enabled: enabled, ExpiryDays: 90, MaxProcessingMinutes: 1}
 			})
 			base := time.Now()

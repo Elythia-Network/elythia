@@ -96,7 +96,10 @@ func (s *Server) buildQueue(w *wiring, coreSvcs core, idGen id.Generator) queueP
 			MaxProcessingMinutes: cleanMeta.RemoteNotesCleaningMaxProcessingDurationInMinutes,
 		}
 	}
-	cleanProcessor := processors.NewCleanRemoteNotesProcessor(noteRepo, cleanCfgFn)
+	// 期限の ID は、設定の ID の方式で作る (cutoffIDFuncFor)。下の owner 無しの
+	// 添付の掃除も同じ。generator は processor ごとに作る (ulid の生成器は
+	// 並行に使えない)。
+	cleanProcessor := processors.NewCleanRemoteNotesProcessor(noteRepo, cutoffIDFuncFor(s.config.ID), cleanCfgFn)
 
 	// リレー由来の孤児リモートユーザーの掃除 (#2340)。転送活動の LD-Signature
 	// 検証は著者の公開鍵を DB に載せる必要があるため、その経路だけは揮発化
@@ -121,17 +124,7 @@ func (s *Server) buildQueue(w *wiring, coreSvcs core, idGen id.Generator) queueP
 	// **gate は 2 つの meta の OR。** どちらの機能もこの形の行を作るので、
 	// 片方だけ有効な構成で掃除が回らないと元の問題がそのまま残る。
 	// 猶予と cutoff の組み立ては processor 側 (ID 生成方式は設定依存なので
-	// generator をそのまま渡す)。
-	//
-	// cutoff 用の generator は**専用に作る**。`ulid` の monotonic reader は
-	// 過去時刻で呼ぶと内部の基準時刻を巻き戻すので、採番と共有すると直後の
-	// 単調性が 1 回崩れる。未知の方式なら主 idGen (setupRoutes の先頭) と同じく
-	// aidx へ倒す — **採番と cutoff で別の方式に分かれるほうが危険**で、その場合は
-	// 「常に対象外」か「年齢を無視して対象」のどちらかに倒れる。
-	cutoffGen, cutoffErr := id.NewGenerator(s.config.ID)
-	if cutoffErr != nil {
-		cutoffGen, _ = id.NewGenerator("aidx")
-	}
+	// generator をそのまま渡す。cutoffIDFuncFor)。
 	orphanAttachmentProcessor := processors.NewOrphanAttachmentCleanupProcessor(driveFileRepo, ephemeralStore,
 		func() processors.OrphanAttachmentCleanerConfig {
 			m, err := metaRepo.Fetch()
@@ -142,7 +135,7 @@ func (s *Server) buildQueue(w *wiring, coreSvcs core, idGen id.Generator) queueP
 				Enabled:      m.EnableEphemeralRelayNotes || m.EnableRelayOrphanUserCleanup,
 				EphemeralTTL: time.Duration(m.EphemeralRelayNoteTTLMinutes) * time.Minute,
 			}
-		}, cutoffGen.Generate)
+		}, cutoffIDFuncFor(s.config.ID))
 
 	// Expired-mute prune (#1563 / #1603): scheduler の cron (*/5) が enqueue する。
 	// user mute と channel mute の両方の期限切れ行を prune する。
@@ -315,4 +308,21 @@ func (s *Server) registerQueueHandlers(hs []queueHandler) {
 	for _, h := range hs {
 		s.queueServer.Handle(h.taskType, h.handle)
 	}
+}
+
+// cutoffIDFuncFor returns the function the cleaning jobs use to make the id
+// of a moment in the past, under the given id method.
+//
+// generator は**呼ぶたびに専用に作る**。`ulid` の monotonic reader は並行に
+// 使えないので、processor の間でも共有しない。また過去時刻で呼ぶと
+// 内部の基準時刻を巻き戻すので、採番と共有すると直後の単調性が 1 回崩れる。
+// 未知の方式なら主 idGen (setupRoutes の先頭) と同じく aidx へ倒す —
+// **採番と cutoff で別の方式に分かれるほうが危険**で、その場合は「常に対象外」か
+// 「年齢を無視して対象」のどちらかに倒れる。
+func cutoffIDFuncFor(method string) processors.CutoffIDFunc {
+	gen, err := id.NewGenerator(method)
+	if err != nil {
+		gen, _ = id.NewGenerator("aidx")
+	}
+	return gen.Generate
 }
