@@ -305,7 +305,7 @@ dispatcher が shareable channel の共有・pong ack を upstream `Connection.t
 
 | Elythia | Misskey-TS | 役割 |
 |---|---|---|
-| `internal/misc/id` | `core/IdService` | ID 生成 (aidx 既定 / aid/meid/ulid/objectid) |
+| `internal/misc/id` | `core/IdService` | ID 生成 (aidx 既定 / aid/meid/meidg/ulid/objectid) |
 | `internal/safehttp` | `core/HttpRequestService` の private-network guard | SSRF-safe transport（urlpreview/mediaproxy/federation で共用） |
 | `internal/misc/notesummary` | （push 本文生成） | 通知/Web Push の本文要約 |
 | `internal/config` + `internal/cli` | `config.ts` + `boot/` | Viper 設定解決・起動 |

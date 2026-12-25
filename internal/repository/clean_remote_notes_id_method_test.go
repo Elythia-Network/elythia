@@ -31,7 +31,7 @@ func TestNoteRepository_DeleteExpiredRemoteNotesAfter_EveryIDMethod(t *testing.T
 	const expiryDays = 30
 	day := 24 * time.Hour
 	now := time.Now()
-	for _, method := range []string{"aid", "aidx", "meid", "objectid", "ulid"} {
+	for _, method := range []string{"aid", "aidx", "meid", "meidg", "objectid", "ulid"} {
 		t.Run(method, func(t *testing.T) {
 			gen, err := id.NewGenerator(method)
 			require.NoError(t, err)

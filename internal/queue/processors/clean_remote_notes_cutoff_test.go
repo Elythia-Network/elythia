@@ -26,7 +26,7 @@ func testNoteCutoffID(t time.Time) string {
 func TestCleanRemoteNotes_CutoffFollowsTheIDMethod(t *testing.T) {
 	now := time.Date(2026, 12, 25, 3, 4, 5, 0, time.UTC)
 	day := 24 * time.Hour
-	for _, method := range []string{"aid", "aidx", "meid", "objectid", "ulid"} {
+	for _, method := range []string{"aid", "aidx", "meid", "meidg", "objectid", "ulid"} {
 		t.Run(method, func(t *testing.T) {
 			gen, err := id.NewGenerator(method)
 			require.NoError(t, err)

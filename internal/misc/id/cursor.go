@@ -40,7 +40,8 @@ import (
 // `untilDate: 0` は空の一覧、`sinceDate: 0` は昇順の全件になって、本家と分かれる。
 //
 // mk-go の id 生成の既定は aidx (CLAUDE.md Section 6 / `MK_ID=aidx`) なので、
-// aidx 以外の generator (aid / meid / objectid / ulid) で動かしている operator
+// aidx 以外の generator (meid / meidg / objectid / ulid。aid は時刻の部分が
+// 同じなので効く) で動かしている operator
 // では本 helper は意図通り機能しない。それらの generator は drop-in 主流路で
 // 使われない既知の制限。
 //

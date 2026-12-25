@@ -35,10 +35,9 @@ var wiringSectionName = regexp.MustCompile(`^wire[A-Z][A-Za-z]*$`)
 // sectionRedeclaredNames lists, as "<section>.<name>", the names setupRoutes
 // defines before calling a section that the section declares anew with :=,
 // with the path by which setupRoutes reads the name after the call.
-var sectionRedeclaredNames = map[string]string{
-	"wireAdmin.err": "範囲の中の `backupVerifier, err := strongauth.New(...)` は、setupRoutes にあったときは外の err への代入だった。" +
-		"setupRoutes は wireAdmin の呼び出しの後、err を `pluginSecretSvc, err := pluginsecret.New(...)` で代入してから読むので、節の中の err にしても値は変わらない",
-}
+//
+// 今は 1 件も無い。
+var sectionRedeclaredNames = map[string]string{}
 
 // wiringSection is one part of setupRoutes moved into its own method (#3901).
 type wiringSection struct {

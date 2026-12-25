@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/misc/password"
 	"github.com/spf13/viper"
 )
@@ -914,6 +915,11 @@ func resolve(src *Source) (*Config, error) {
 		return nil, err
 	}
 
+	idMethod, err := resolveIDMethod(src.ID)
+	if err != nil {
+		return nil, err
+	}
+
 	jobQueueDriver, err := resolveJobQueueDriver(src.JobQueueDriver)
 	if err != nil {
 		return nil, err
@@ -1002,7 +1008,7 @@ func resolve(src *Source) (*Config, error) {
 		Backup:         src.Backup,
 		Maintenance:    maintenance,
 
-		ID: src.ID,
+		ID: idMethod,
 
 		Proxy:                  src.Proxy,
 		Proxies:                src.Proxies,
@@ -1360,6 +1366,23 @@ func resolveJobQueueDriver(raw string) (string, error) {
 	default:
 		return "", fmt.Errorf("config: unknown jobQueueDriver %q (expected \"mkq\")", raw)
 	}
+}
+
+// resolveIDMethod normalises the id setting. Empty falls back to "aidx".
+//
+// 未知の値を既定で代えない。以前は黙って aidx で動かしていたので、書き間違いや、
+// 本家にあって Elythia に無かった方式 (meidg) を書いたサーバーが、設定と違う方式の
+// ID を作り続けた。方式の違う ID は並び順で比べられず、後から直せない。
+func resolveIDMethod(raw string) (string, error) {
+	v := strings.ToLower(strings.TrimSpace(raw))
+	if v == "" {
+		return "aidx", nil
+	}
+	if _, err := id.NewGenerator(v); err != nil {
+		return "", fmt.Errorf("config: id: %w. If this server already has data, set the method its ids were made with. "+
+			"Versions that did not know the value made aidx ids without saying so; see the upgrade notes in docs/deployment.md", err)
+	}
+	return v, nil
 }
 
 // normalizeVideoThumbMode validates and lowercases the wire-mode hint for

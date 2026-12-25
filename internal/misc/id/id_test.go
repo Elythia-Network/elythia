@@ -23,6 +23,7 @@ func TestGenerators_ClampUpperTimestampWithoutChangingFormat(t *testing.T) {
 		{"aid", testAIDEpoch.Add(time.Duration(testAIDMaxOffsetMillis) * time.Millisecond), time.Millisecond, 10, "zzzzzzzz"},
 		{"aidx", testAIDEpoch.Add(time.Duration(testAIDMaxOffsetMillis) * time.Millisecond), time.Millisecond, 16, "zzzzzzzz"},
 		{"meid", time.UnixMilli((1 << 47) - 1), time.Millisecond, 24, "ffffffffffff"},
+		{"meidg", time.UnixMilli((1 << 44) - 1), time.Millisecond, 24, "gfffffffffff"},
 		{"objectid", time.Unix((1<<32)-1, 0), time.Second, 24, "ffffffff"},
 		{"ulid", time.UnixMilli((1 << 48) - 1), time.Millisecond, 26, "7ZZZZZZZZZ"},
 	}
@@ -56,6 +57,7 @@ func TestGenerators_ClampLowerTimestampWithoutChangingFormat(t *testing.T) {
 		{"aid", testAIDEpoch, time.Millisecond, 10, "00000000"},
 		{"aidx", testAIDEpoch, time.Millisecond, 16, "00000000"},
 		{"meid", time.UnixMilli(-(1 << 47)), time.Millisecond, 24, "000000000000"},
+		{"meidg", time.UnixMilli(0), time.Millisecond, 24, "g00000000000"},
 		{"objectid", time.Unix(0, 0), time.Second, 24, "00000000"},
 		{"ulid", time.UnixMilli(0), time.Millisecond, 26, "0000000000"},
 	}
@@ -79,7 +81,7 @@ func TestGenerators_ClampLowerTimestampWithoutChangingFormat(t *testing.T) {
 }
 
 func TestNewGenerator(t *testing.T) {
-	methods := []string{"aid", "aidx", "meid", "objectid", "ulid"}
+	methods := []string{"aid", "aidx", "meid", "meidg", "objectid", "ulid"}
 	for _, m := range methods {
 		t.Run(m, func(t *testing.T) {
 			g, err := NewGenerator(m)
@@ -90,7 +92,8 @@ func TestNewGenerator(t *testing.T) {
 
 	t.Run("unknown method", func(t *testing.T) {
 		_, err := NewGenerator("invalid")
-		assert.Error(t, err)
+		require.ErrorContains(t, err, `"invalid"`)
+		assert.ErrorContains(t, err, "meidg")
 	})
 }
 
@@ -152,6 +155,24 @@ func TestMEID_GenerateAndParse(t *testing.T) {
 	parsed, err := g.ParseTime(id)
 	require.NoError(t, err)
 	assert.WithinDuration(t, now, parsed, time.Millisecond)
+}
+
+// The id must match upstream meidgRegExp, and one made by upstream genMeidg
+// must give its time back.
+func TestMEIDG_UpstreamFormat(t *testing.T) {
+	g, err := NewGenerator("MEIDG")
+	require.NoError(t, err)
+	at := time.Date(2026, 1, 2, 3, 4, 5, 678*int(time.Millisecond), time.UTC)
+
+	got := g.Generate(at)
+	assert.Regexp(t, `^g[0-9a-f]{23}$`, got)
+	// 'g' + (1767323045678).toString(16).padStart(11, '0')。今の時刻はちょうど11桁
+	assert.Equal(t, "g19b7ca98f2e", got[:12])
+	assert.NotEqual(t, got, g.Generate(at))
+
+	parsed, err := g.ParseTime("g19b7ca98f2e0123456789ab")
+	require.NoError(t, err)
+	assert.Equal(t, at, parsed.UTC())
 }
 
 func TestObjectID_GenerateAndParse(t *testing.T) {
@@ -250,7 +271,7 @@ func TestULID_CrockfordWXYZ(t *testing.T) {
 }
 
 func TestParseTime_InvalidInput(t *testing.T) {
-	methods := []string{"aid", "aidx", "meid", "objectid", "ulid"}
+	methods := []string{"aid", "aidx", "meid", "meidg", "objectid", "ulid"}
 	for _, m := range methods {
 		t.Run(m+"_too_short", func(t *testing.T) {
 			g, _ := NewGenerator(m)
@@ -269,6 +290,8 @@ func TestParseTime_InvalidChars(t *testing.T) {
 		{"aid", "!!!!!!!!00"},        // base36に!は無効
 		{"aidx", "!!!!!!!!00000000"}, // base36に!は無効
 		{"meid", "ZZZZZZZZZZZZ000000000000"},
+		{"meidg", "gZZZZZZZZZZZ000000000000"},
+		{"meidg", "8018c251a4000123456789ab"}, // 先頭がgでない (meid)
 		{"objectid", "ZZZZZZZZ0000000000000000"},
 		{"ulid", "&&&&&&&&&&0000000000000000"},
 	}
@@ -283,7 +306,7 @@ func TestParseTime_InvalidChars(t *testing.T) {
 
 func TestGenerators_Ordering(t *testing.T) {
 	// ObjectIDは秒精度のため、このテストでは除外
-	methods := []string{"aid", "aidx", "meid", "ulid"}
+	methods := []string{"aid", "aidx", "meid", "meidg", "ulid"}
 	for _, m := range methods {
 		t.Run(m, func(t *testing.T) {
 			g, _ := NewGenerator(m)
