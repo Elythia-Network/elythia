@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elythia-network/elythia/internal/activitypub"
+	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/elythia-network/elythia/internal/testutil"
@@ -49,6 +50,7 @@ func newRefetchResolver(t *testing.T, f *refetchFetcher) (*Resolver, *time.Time)
 	t.Helper()
 	r := NewResolverNilDeps(testutil.NewMockUserRepository(), testutil.NewMockNoteRepository(),
 		activitypub.NewURLBuilder("https://example.com"), f, nil)
+	r.idGen, _ = id.NewGenerator("aidx")
 	now := time.Unix(1_900_000_000, 0)
 	r.SetClock(func() time.Time { return now })
 	return r, &now

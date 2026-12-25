@@ -18,7 +18,7 @@ import (
 // keyFetchBackoff bounds how often we re-fetch an actor document solely to
 // refill the in-memory public key cache after a failure.
 //
-// この経路は TTL 内でもキャッシュが空なら毎回走る。鍵が入らない actor
+// この経路は TTL 内でも鍵がメモリにも DB にも無ければ毎回走る。鍵が入らない actor
 // (document が恒久的に不正 / `publicKey` を持たない / 相手が落ちている) では
 // 抑制しないと inbound activity 1 件につき outbound fetch が 1 回走り続ける。
 //
@@ -32,10 +32,7 @@ const keyFetchBackoff = 5 * time.Minute
 // refreshPublicKey fetches the actor again and caches its public key, and
 // reports whether it did. エラーは上に伝搬せず、keyFetchBackoff に載せて次の機会に回す。
 func (r *Resolver) refreshPublicKey(userID, uri string) bool {
-	r.keysMu.RLock()
-	failedAt, failed := r.keyFetchFailures[userID]
-	r.keysMu.RUnlock()
-	if failed && r.clock().Sub(failedAt) < keyFetchBackoff {
+	if r.keyFetchBackedOff(userID) {
 		return false
 	}
 	// background refresh は federation-loop 扱いで Strict。
@@ -56,7 +53,7 @@ func (r *Resolver) refreshPublicKey(userID, uri string) bool {
 		return false
 	}
 	// **fetch は成功したが鍵が読めない場合も backoff に載せる。** この経路は
-	// 「TTL 内かつ in-memory 鍵キャッシュが空」なら毎回走るので、キャッシュに
+	// 「TTL 内かつ鍵がメモリにも DB にも無い」なら毎回走るので、キャッシュに
 	// 何も入らないまま成功扱いにすると inbound activity 1 件につき outbound
 	// fetch が 1 回走り続ける (#2662)。空 PEM をキャッシュして黙らせるのは
 	// 論外 (既存の鍵を壊す)。
@@ -75,9 +72,53 @@ func (r *Resolver) refreshPublicKey(userID, uri string) bool {
 	r.keysMu.Lock()
 	delete(r.keyFetchFailures, userID)
 	r.keysMu.Unlock()
-	r.cachePublicKey(userID, actor.PublicKey.ID, pem)
+	stored := r.cachePublicKey(userID, actor.PublicKey.ID, pem)
 	r.cacheAssertionMethods(userID, actor.ID, actor.AssertionMethod)
-	return true
+	return stored || len(actor.AssertionMethod.Keys) > 0
+}
+
+// keyFetchBackedOff reports whether the last fetch of userID's public key
+// failed within keyFetchBackoff.
+func (r *Resolver) keyFetchBackedOff(userID string) bool {
+	r.keysMu.RLock()
+	defer r.keysMu.RUnlock()
+	failedAt, failed := r.keyFetchFailures[userID]
+	return failed && r.clock().Sub(failedAt) < keyFetchBackoff
+}
+
+// hasPublicKey reports whether a public key of userID is at hand, loading it
+// from the database into the in-memory cache when it is only there. A failed
+// lookup counts as present: it does not say the key is missing.
+//
+// **メモリに無いだけでは相手へ取りに行かない。** メモリの件数には上限があり
+// (publicKeyCacheMax)、溢れた分は落とすので、落とすたびに外への取得が走ると、
+// 件数を抑えるほど相手への要求が増える。保存した鍵が古ければ、検証に失敗した後の
+// 取り直し (RefetchPublicKey) が拾う。
+func (r *Resolver) hasPublicKey(userID string) bool {
+	_, err := r.PublicKeyForActor(userID)
+	return err == nil || errors.Is(err, ErrLookupUnavailable)
+}
+
+// publicKeyCacheMax bounds the number of public keys kept in memory.
+//
+// 鍵は DB にあるので、溢れても次の受信で 1 回引き直すだけで済む。1 件は 1KB に
+// 満たないのが普通で、列の上限 (publicKeyPEMMaxRunes) まで使われても全体で数十 MB に
+// 収まる件数にしている。
+const publicKeyCacheMax = 10000
+
+// storeKeyLocked puts a key in the in-memory cache, dropping an arbitrary one
+// when the cache is full. Callers hold r.keysMu for writing.
+//
+// 落とすものを選ばないのは、読む側 (PublicKeyForActor) を RLock のままにするため
+// (使った順を記録すると、受信のたびに書き込みのロックが要る)。
+func (r *Resolver) storeKeyLocked(userID, pem string) {
+	if _, ok := r.keys[userID]; !ok && len(r.keys) >= publicKeyCacheMax {
+		for id := range r.keys {
+			delete(r.keys, id)
+			break
+		}
+	}
+	r.keys[userID] = publicKeyEntry{pem: pem, fetchedAt: r.clock()}
 }
 
 // Causes of the key fetch failures recorded without an error of their own
@@ -126,8 +167,8 @@ func (r *Resolver) markKeyFetchFailed(userID string) {
 }
 
 // cachePublicKey stores a PEM in the in-memory cache and optionally persists
-// it to the user_publickey table.
-func (r *Resolver) cachePublicKey(userID, keyID, pem string) {
+// it to the user_publickey table. It reports whether the key was cached.
+func (r *Resolver) cachePublicKey(userID, keyID, pem string) bool {
 	// **空の PEM で既存の鍵を上書きしない。** 空を書くと in-memory も DB も
 	// 空になり、`PublicKeyForActor` が空文字を返して **その actor からの
 	// inbound HTTP Signature がすべて verify 失敗する**。refresh のたびに
@@ -143,10 +184,19 @@ func (r *Resolver) cachePublicKey(userID, keyID, pem string) {
 		// publish する実装など)。Warn だと出続けるので Debug にする。
 		slog.Debug("federation: refusing to cache empty public key",
 			"userID", userID, "keyID", keyID)
-		return
+		return false
+	}
+	// **列に入らない長さの PEM はメモリにも積まない。** 長さは相手が決める値で、
+	// actor の文書の上限 (1MiB) まで伸ばせる。本家は user_publickey の行を作れず、その
+	// actor を取り込まないので、積まなくても失う相手はいない。取り直しが受信のたびに
+	// 走らないよう、失敗として記録する (keyFetchBackoff)。
+	if !fitsColumn(pem, publicKeyPEMMaxRunes) {
+		r.warnUnstorableKey(userID, keyID)
+		r.markKeyFetchFailed(userID)
+		return false
 	}
 	r.keysMu.Lock()
-	r.keys[userID] = publicKeyEntry{pem: pem, fetchedAt: r.clock()}
+	r.storeKeyLocked(userID, pem)
 	r.keysMu.Unlock()
 	// actor の文書を取ってきたところなので、検証に失敗した後の取り直しの記録にも残す
 	// (#4437)。取り込んだ直後 (初めて知った actor、期限切れで取り直した actor) に
@@ -157,16 +207,14 @@ func (r *Resolver) cachePublicKey(userID, keyID, pem string) {
 		// 行を作らない (#2726)。upsert に投げても 22001 / 22021 で落ちるだけで、
 		// 結末は同じだが原因が DB error として残る。
 		//
-		// **in-memory cache は残す。** 上で入れた値は `PublicKeyForActor` の
-		// 高速路で、再起動後は actor を引き直して同じ値が入る (= 永続化の有無で
-		// 挙動が分かれない)。ここで消すと `refreshPublicKey` の backoff が
-		// 効かず、inbound 1 件ごとに outbound fetch が走る。
-		if !fitsColumn(keyID, publicKeyKeyIDMaxRunes) || !fitsColumn(pem, publicKeyPEMMaxRunes) {
-			slog.Warn("federation: public key does not fit user_publickey; not persisted",
-				"userID", userID, "keyID", truncateRunes(keyID, publicKeyKeyIDMaxRunes))
-			actorURI, _ := federrlog.FromKeyID(keyID)
-			r.recordKeyFetchFailure(actorURI, federrlog.ReasonKeyUnreadable, errPublicKeyTooLarge)
-			return
+		// **収まらないのが keyId だけなら in-memory cache は残す。** 上で入れた値は
+		// `PublicKeyForActor` の高速路で、再起動後は actor を引き直して同じ値が入る
+		// (= 永続化の有無で挙動が分かれない)。ここで消すと `refreshPublicKey` の
+		// backoff が効かず、inbound 1 件ごとに outbound fetch が走る。PEM の長さは
+		// 上で見ているので、残る値の大きさは列の上限までに収まる。
+		if !fitsColumn(keyID, publicKeyKeyIDMaxRunes) {
+			r.warnUnstorableKey(userID, keyID)
+			return true
 		}
 		if err := r.publickeyRepo.Upsert(&model.UserPublickey{
 			UserID: userID,
@@ -176,6 +224,16 @@ func (r *Resolver) cachePublicKey(userID, keyID, pem string) {
 			slog.Warn("failed to persist public key", "userId", userID, "err", err)
 		}
 	}
+	return true
+}
+
+// warnUnstorableKey logs and records that a public key does not fit the
+// user_publickey columns.
+func (r *Resolver) warnUnstorableKey(userID, keyID string) {
+	slog.Warn("federation: public key does not fit user_publickey; not persisted",
+		"userID", userID, "keyID", truncateRunes(keyID, publicKeyKeyIDMaxRunes))
+	actorURI, _ := federrlog.FromKeyID(keyID)
+	r.recordKeyFetchFailure(actorURI, federrlog.ReasonKeyUnreadable, errPublicKeyTooLarge)
 }
 
 // declareEd25519Capability records that actorURI's host publishes an Ed25519
@@ -534,9 +592,9 @@ func (m *missingExtraKeys) deleteLocked(userID, keyID string) {
 // internal/server calls (docs/architecture.md 4.4). It tells no other process.
 //
 // 取得の失敗の backoff (keyFetchFailures) と mentionFetch は捨てない (#3729 と
-// 同じ判断。値のキャッシュではなく、捨てると backoff が外れるだけ)。鍵を捨てた
-// 直後は、ResolveActor が鍵の無い actor を相手から取り直すので、外への取得が
-// keyFetchBackoff の範囲で増える。
+// 同じ判断。値のキャッシュではなく、捨てると backoff が外れるだけ)。捨てた
+// 鍵は DB から読み直す。相手から取り直すのは、DB にも鍵が無い actor だけ
+// (hasPublicKey)。
 func (r *Resolver) DropLocal() {
 	r.keysMu.Lock()
 	r.keysGen++

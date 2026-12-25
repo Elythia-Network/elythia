@@ -3036,8 +3036,8 @@ setupRoutes()
   取得が続く)。`DeliverService` は
   singleflight の鍵にも番号を含め、捨てた後の呼び出しが捨てる前の読み込みに相乗りしないようにした。
   `Resolver` が捨てるのは相手の公開鍵と Ed25519 の鍵が無いことの記憶で、取得の失敗の backoff
-  (`keyFetchFailures`) は捨てない。鍵を捨てた直後は、`ResolveActor` が鍵の無い actor を相手から取り直す
-  ので、外への取得が `keyFetchBackoff` の範囲で増える。instance actor の秘密鍵は、#3732 まで AP の取得用と
+  (`keyFetchFailures`) は捨てない。捨てた鍵は DB から読み直し、`ResolveActor` が相手から取り直すのは
+  DB にも鍵が無い actor だけになる。instance actor の秘密鍵は、#3732 まで AP の取得用と
   プラグインの peer 用に 2 つ作っていたのを、世代に 1 つにまとめた。system account の利用者を
   `CachedUserRepository` から引くので、`userCache` の後に登録する。ほかの 3 つは DB を直接読む
 - 投稿・タイムライン・通知の系統 (#3736) のうち、アンテナ・注目ノートの順位・ストリームの直前のノートは、

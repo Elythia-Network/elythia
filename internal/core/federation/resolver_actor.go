@@ -45,7 +45,10 @@ func (r *Resolver) PublicKeyForActor(actorID string) (string, error) {
 			return entry.pem, nil
 		}
 		r.keysMu.Lock()
-		delete(r.keys, actorID)
+		// 読んでから今までに新しい鍵が積まれていたら、それは落とさない。
+		if r.keys[actorID] == entry {
+			delete(r.keys, actorID)
+		}
 		r.keysMu.Unlock()
 	}
 	// 2. DB fallback
@@ -54,12 +57,18 @@ func (r *Resolver) PublicKeyForActor(actorID string) (string, error) {
 		switch {
 		case err == nil:
 			r.keysMu.Lock()
+			defer r.keysMu.Unlock()
+			// 読んでいる間に actor が取り直されて鍵が積まれていたら、そちらが新しい。
+			// 読んだ行は書き換わる前のものかもしれないので、上書きせず、答えにも
+			// 積まれた鍵を使う。
+			if cur, ok := r.keys[actorID]; ok {
+				return cur.pem, nil
+			}
 			// 読んでいる間に捨てられたら積まない (#3732)。読んだ行は捨てる前の
 			// ものかもしれない。この呼び出しの答えにだけ使う。
 			if r.keysGen == gen {
-				r.keys[actorID] = publicKeyEntry{pem: pk.KeyPEM, fetchedAt: r.clock()}
+				r.storeKeyLocked(actorID, pk.KeyPEM)
 			}
-			r.keysMu.Unlock()
 			return pk.KeyPEM, nil
 		case !repository.IsNotFound(err):
 			// **「鍵が無い」に潰さない** (#3121)。潰すと呼び出し側が署名検証の
@@ -156,15 +165,9 @@ func (r *Resolver) resolveActorOnceWithID(uri string, allowCrossHost bool, preas
 		if r.shouldRefreshActor(existing) {
 			// 失敗しても既存値を返す (best-effort)。
 			_ = r.refreshActor(existing, uri, skipFeatured, chain)
-		} else {
-			r.keysMu.RLock()
-			_, cached := r.keys[existing.ID]
-			r.keysMu.RUnlock()
-			if !cached {
-				// TTL 内であっても publicKey キャッシュが空 (再起動直後など)
-				// なら取り直す。
-				r.refreshPublicKey(existing.ID, uri)
-			}
+		} else if !r.keyFetchBackedOff(existing.ID) && !r.hasPublicKey(existing.ID) {
+			// TTL 内であっても、公開鍵がメモリにも DB にも無ければ取り直す。
+			r.refreshPublicKey(existing.ID, uri)
 		}
 		return existing, nil
 	case !repository.IsNotFound(ferr):

@@ -45,7 +45,7 @@ Windows checkoutでComposeが`gen-certs.sh`を直接実行するときは、work
 `faker` (Go HTTPS, AP HTTP signature 直接) → 各 receiver inbox に signed activity を blast。
 
 - 各 receiver に faker の投稿者 (既定 1,000 人) を pubkey 込みで、取得済み (`lastFetchedAt` を seed の時刻) として pre-seed する。活動 i は投稿者 `i % 人数` が送る
-- 計測の前に、投稿者ごとに 1 件ずつ送る下準備 (warm-up) をする (`INBOUND_WARMUP=0` で外す)。seed の後に app を再起動するので、Elythia は鍵のキャッシュが空のまま始まり、投稿者ごとに最初の 1 件で公開鍵を取りに行く。本家は keyId で DB から鍵を引くので取りに行かない。下準備をしないと、その取得を Elythia の計測だけに含めてしまう。下準備の結果は `inbound.json` の `warmup` に別に残す
+- 計測の前に、投稿者ごとに 1 件ずつ送る下準備 (warm-up) をする (`INBOUND_WARMUP=0` で外す)。seed の後に app を再起動するので、Elythia は鍵のキャッシュが空のまま始まり、投稿者ごとに最初の 1 件で公開鍵を DB から読む。DB に鍵が無い投稿者と、actor の有効期限 (24 時間) が切れた投稿者は、相手へ取りに行く。本家は keyId で DB から鍵を引くので、鍵があれば取りに行かない。下準備をしないと、その取得を Elythia の計測だけに含めてしまう。下準備の結果は `inbound.json` の `warmup` に別に残す
 - `faker` は **pre-sign 並列化** で sender 側を律速から外し、receiver の verify+enqueue が bottleneck になるよう設計
 - 計測: faker → receiver の RPS (= 受信→200 までの rate) と post-send drain time
 
