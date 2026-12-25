@@ -8,7 +8,10 @@ import (
 	"gorm.io/gorm"
 )
 
-const chatURIIndex = "IDX_chat_message_uri"
+const (
+	chatURIIndex  = "IDX_chat_message_uri"
+	chatRoomIndex = "IDX_chat_message_toRoomId_id"
+)
 
 // requireIndexMigration checks that the up migration of version creates the
 // named index, valid and with the given definition, and that its down removes
@@ -84,4 +87,43 @@ func TestFindMessageByURI_UsesIndex(t *testing.T) {
 		require.Equal(t, "m01500", msg.ID)
 	})
 	requireIndexPlan(t, db, "chat_message", chatURIIndex, "uri", sql, vars)
+}
+
+func TestMigration206_ChatMessageRoomIndex(t *testing.T) {
+	requireIndexMigration(t, "migrate206", 206, chatRoomIndex,
+		`.chat_message USING btree ("toRoomId", id) WHERE ("toRoomId" IS NOT NULL)`)
+}
+
+// The room history starts from the viewer's own rooms and takes the latest
+// message of each, so it must not depend on how many messages other rooms have.
+func TestListRoomHistory_ReadsOnlyOwnRooms(t *testing.T) {
+	db, m := openPerfIndexSchema(t, "roomhistoryplan")
+	require.NoError(t, runMigrate(m.Up))
+	seedChatRooms(t, db)
+	// u1はr1の持ち主で、r3のメンバー。r1にはメンバーの行もあり、2回数えない。
+	require.NoError(t, db.Exec(`INSERT INTO "chat_room_membership" ("id", "userId", "roomId")
+		VALUES ('a', 'u1', 'r3'), ('b', 'u1', 'r1'), ('c', 'u2', 'r4')`).Error)
+
+	latest := func(room string) string {
+		var id string
+		require.NoError(t, db.Raw(`SELECT max(id) FROM "chat_message" WHERE "toRoomId" = ?`, room).Scan(&id).Error)
+		return id
+	}
+	rooms, err := NewChatRepository(db).ListRoomHistory("u1", 2, "")
+	require.NoError(t, err)
+	var ids []string
+	for _, msg := range rooms {
+		ids = append(ids, msg.ID)
+	}
+	assert.ElementsMatch(t, []string{latest("r1"), latest("r3")}, ids)
+
+	// 最後に流れるのは本文の取得なので、一覧のSQLだけを拾うために、会話の無い
+	// 利用者で呼ぶ。
+	sql, vars := recordSQL(t, db, func(s *gorm.DB) {
+		got, err := NewChatRepository(s).ListRoomHistory("nobody", 10, "")
+		require.NoError(t, err)
+		require.Empty(t, got)
+	})
+	require.Contains(t, sql, "chat_room_membership")
+	requireIndexPlan(t, db, "chat_message", chatRoomIndex, `toRoomId`, sql, vars)
 }
