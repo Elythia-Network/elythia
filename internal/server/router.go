@@ -1303,8 +1303,13 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 		resendQuoteRequestsProcessor.SetRequeuer(s.queueClient)
 	}
 	// ブロックした相手の引用に出していた承認を取り消す (#3234 段階 4)。
-	blockingService.SetQuoteRevoker(corefederation.NewQuoteRevoker(quoteAuthorizationRepo, userRepo, noteRepo,
-		quoteRequestDeliveryHook, noteDeliveryHook, apURLs))
+	quoteRevoker := corefederation.NewQuoteRevoker(quoteAuthorizationRepo, userRepo, noteRepo,
+		quoteRequestDeliveryHook, noteDeliveryHook, apURLs)
+	if s.queueClient != nil {
+		quoteRevoker.SetQueue(s.queueClient)
+	}
+	blockingService.SetQuoteRevoker(quoteRevoker)
+	revokeQuoteApprovalProcessor := processors.NewRevokeQuoteApprovalProcessor(quoteRevoker)
 	// 配送は要求の外で積む (#4216)。
 	reactionService.SetFederationHook(asyncReactionFederationHook{
 		inner:  corefederation.NewReactionDeliveryHook(deliverService, apRenderer, apURLs, idGen, userRepo),
@@ -2562,6 +2567,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 		block:                   blockProcessor,
 		importResolve:           importResolveProcessor,
 		unblock:                 unblockProcessor,
+		revokeQuoteApproval:     revokeQuoteApprovalProcessor,
 		chart:                   chartProcessor,
 		instanceRefresh:         instanceRefreshProc,
 		retentionAggregate:      retentionProc,

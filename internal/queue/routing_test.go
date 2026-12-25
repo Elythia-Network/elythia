@@ -117,6 +117,10 @@ func TestClient_EnqueueRouting(t *testing.T) {
 			return c.EnqueueImportResolve(queue.ImportResolvePayload{UserID: "a", Type: "following", Username: "b", Host: "remote.example"})
 		}, queue.TaskTypeImportResolve, queue.RelationshipQueueName},
 
+		{"revoke quote approval", func(c *queue.Client) error {
+			return c.EnqueueRevokeQuoteApproval(queue.RevokeQuoteApprovalPayload{AuthorID: "a", QuoterID: "b", ApprovalID: "c"})
+		}, queue.TaskTypeRevokeQuoteApproval, queue.RelationshipQueueName},
+
 		{"unblock", func(c *queue.Client) error {
 			return c.EnqueueUnblock(queue.UnblockPayload{BlockerID: "a", BlockeeID: "b"})
 		}, queue.TaskTypeUnblock, queue.RelationshipQueueName},

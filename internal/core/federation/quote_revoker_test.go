@@ -9,6 +9,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/activitypub"
 	"github.com/elythia-network/elythia/internal/model"
+	"github.com/elythia-network/elythia/internal/queue"
 )
 
 type qvApprovals struct {
@@ -133,8 +134,69 @@ func TestQuoteRevoker_Skips(t *testing.T) {
 		{ID: "a2", NoteID: "n2", QuoterID: "dave", QuotingURI: qrBase + "/notes/dq"},
 	}
 	e.deletes.err = errors.New("queue down")
-	e.updates.err = errors.New("queue down")
 	e.r.RevokeQuotesOnBlock("alice", "dave")
 	assert.Len(t, e.deletes.sent, 2)
-	assert.Len(t, e.updates.sent, 2)
+}
+
+type qvQueue struct {
+	jobs []queue.RevokeQuoteApprovalPayload
+	err  error
+}
+
+func (q *qvQueue) EnqueueRevokeQuoteApproval(p queue.RevokeQuoteApprovalPayload) error {
+	q.jobs = append(q.jobs, p)
+	return q.err
+}
+
+// With a queue, the block itself delivers nothing: each approval becomes a job
+// that carries what the delivery needs, since the row is gone by then (#4557).
+func TestQuoteRevoker_QueuesDeliveries(t *testing.T) {
+	e := newQVEnv()
+	e.approvs.rows = []model.NoteQuoteAuthorization{
+		{ID: "a1", NoteID: "n1", QuoterID: "dave", QuotingURI: qrBase + "/notes/dq"},
+		{ID: "a2", NoteID: "n2", QuoterID: "dave", QuotingURI: "https://elsewhere.example/notes/x"},
+	}
+	q := &qvQueue{err: errors.New("queue down")}
+	e.r.SetQueue(q)
+	e.r.RevokeQuotesOnBlock("alice", "dave")
+	assert.Empty(t, e.deletes.sent)
+	assert.Empty(t, e.updates.sent)
+	assert.Equal(t, []queue.RevokeQuoteApprovalPayload{
+		{AuthorID: "alice", QuoterID: "dave", ApprovalID: "a1", NoteID: "n1", QuotingURI: qrBase + "/notes/dq"},
+		{AuthorID: "alice", QuoterID: "dave", ApprovalID: "a2", NoteID: "n2", QuotingURI: "https://elsewhere.example/notes/x"},
+	}, q.jobs, "1 件積めなくても残りは積む")
+
+	for _, job := range q.jobs {
+		require.NoError(t, e.r.DeliverRevocation(job))
+	}
+	assert.Equal(t, []string{"alice dave a1", "alice dave a2"}, e.deletes.sent)
+	assert.Equal(t, []string{"dq dave"}, e.updates.sent)
+}
+
+// DeliverRevocation reports what is worth trying again, and only that.
+func TestQuoteRevoker_DeliverRevocationErrors(t *testing.T) {
+	down := errors.New("down")
+	for name, tc := range map[string]struct {
+		setup func(e *qvEnv)
+		want  error
+	}{
+		"user lookup": {func(e *qvEnv) { e.users.err = down }, down},
+		"delete":      {func(e *qvEnv) { e.deletes.err = down }, down},
+		"update":      {func(e *qvEnv) { e.updates.err = down }, down},
+		"author gone": {func(e *qvEnv) { delete(e.users.users, "alice") }, nil},
+		"quoter gone": {func(e *qvEnv) { delete(e.users.users, "dave") }, nil},
+		"note gone":   {func(e *qvEnv) { delete(e.notes, "dq") }, nil},
+	} {
+		e := newQVEnv()
+		tc.setup(e)
+		e.r = NewQuoteRevoker(e.approvs, e.users, e.notes, e.deletes, e.updates, activitypub.NewURLBuilder(qrBase))
+		err := e.r.DeliverRevocation(queue.RevokeQuoteApprovalPayload{
+			AuthorID: "alice", QuoterID: "dave", ApprovalID: "a1", NoteID: "n1", QuotingURI: qrBase + "/notes/dq",
+		})
+		if tc.want == nil {
+			assert.NoError(t, err, name)
+		} else {
+			assert.ErrorIs(t, err, tc.want, name)
+		}
+	}
 }

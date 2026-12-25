@@ -241,6 +241,7 @@ type queueHandlerProcs struct {
 	block                   *processors.BlockProcessor
 	importResolve           *processors.ImportResolveProcessor
 	unblock                 *processors.UnblockProcessor
+	revokeQuoteApproval     *processors.RevokeQuoteApprovalProcessor
 	chart                   *processors.ChartProcessor
 	instanceRefresh         *processors.InstanceRefreshProcessor
 	retentionAggregate      *processors.RetentionAggregateProcessor
@@ -291,6 +292,7 @@ func builtinQueueHandlers(p queueHandlerProcs) []queueHandler {
 		{queue.TaskTypeBlock, p.block.Handle},
 		{queue.TaskTypeImportResolve, p.importResolve.Handle},
 		{queue.TaskTypeUnblock, p.unblock.Handle},
+		{queue.TaskTypeRevokeQuoteApproval, p.revokeQuoteApproval.Handle},
 		{queue.TaskTypeChartTick, p.chart.HandleTick},
 		{queue.TaskTypeChartResync, p.chart.HandleResync},
 		{queue.TaskTypeChartClean, p.chart.HandleClean},
