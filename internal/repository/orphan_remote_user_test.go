@@ -1,6 +1,8 @@
 package repository
 
 import (
+	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -171,4 +173,73 @@ func TestMarkObserved_Idempotent(t *testing.T) {
 	require.NoError(t, repo.MarkObserved("orph_dup"))
 	require.NoError(t, repo.MarkObserved("orph_dup"))
 	assert.NoError(t, repo.MarkObserved(""))
+}
+
+// CASCADE で道連れになる、こちらの利用者とモデレーターの記録を持つ利用者は残る。
+// 参照する列ごとに 1 行だけ置く。
+func TestDeleteOrphanRemoteUsers_KeepsRecordsAboutTheUser(t *testing.T) {
+	r := NewUserRepository(testDB)
+	local := insertTestUser(t, "orph_rl", "orphrl")
+	t.Cleanup(func() { cleanupUser(t, local.ID) })
+	seedQuoteAuthNote(t, "orph_rn", local.ID)
+	for table, sql := range map[string]string{
+		"user_list": `INSERT INTO "user_list" (id, "userId", name) VALUES ('orph_x', @local, 'l')`,
+		"role":      `INSERT INTO "role" (id, name) VALUES ('orph_x', 'r')`,
+		"chat_room": `INSERT INTO "chat_room" (id, name, "ownerId") VALUES ('orph_x', 'r', @local)`,
+	} {
+		require.NoError(t, testDB.Exec(strings.ReplaceAll(sql, "@local", "'"+local.ID+"'")).Error, table)
+		t.Cleanup(func() { testDB.Exec(`DELETE FROM "` + table + `" WHERE id = 'orph_x'`) })
+	}
+
+	for i, tc := range []struct{ name, sql string }{
+		{"suspended", `UPDATE "user" SET "isSuspended" = true WHERE id = @uid`},
+		{"deleted", `UPDATE "user" SET "isDeleted" = true WHERE id = @uid`},
+		{"unsuspended by a moderator", `INSERT INTO "user_suspension_origin" ("userId", origin) VALUES (@uid, 'local')`},
+		{"reported", `INSERT INTO "abuse_user_report" (id, "targetUserId", "reporterId") VALUES (@uid, @uid, @local)`},
+		{"reporter", `INSERT INTO "abuse_user_report" (id, "targetUserId", "reporterId") VALUES (@uid, @local, @uid)`},
+		{"role", `INSERT INTO "role_assignment" (id, "userId", "roleId") VALUES (@uid, @uid, 'orph_x')`},
+		{"moderation note", `INSERT INTO "user_profile" ("userId", "moderationNote") VALUES (@uid, 'watch')`},
+		{"list", `INSERT INTO "user_list_membership" (id, "userListId", "userId") VALUES (@uid, 'orph_x', @uid)`},
+		{"memo", `INSERT INTO "user_memo" (id, "userId", "targetUserId", memo) VALUES (@uid, @local, @uid, 'm')`},
+		{"renote mute", `INSERT INTO "renote_muting" (id, "muterId", "muteeId") VALUES (@uid, @local, @uid)`},
+		{"silent follower", `INSERT INTO "silent_follow" (id, "followerId", "followeeId") VALUES (@uid, @uid, @local)`},
+		{"silent followee", `INSERT INTO "silent_follow" (id, "followerId", "followeeId") VALUES (@uid, @local, @uid)`},
+		{"quote approval", `INSERT INTO "note_quote_authorization" (id, "noteId", "quoterId", "quotingUri") VALUES (@uid, 'orph_rn', @uid, 'https://orphan.example/q')`},
+		{"poll vote", `INSERT INTO "poll_vote" (id, "userId", "noteId", choice) VALUES (@uid, @uid, 'orph_rn', 0)`},
+		{"reversi user1", `INSERT INTO "reversi_game" (id, "user1Id", "user2Id") VALUES (@uid, @uid, @local)`},
+		{"reversi user2", `INSERT INTO "reversi_game" (id, "user1Id", "user2Id") VALUES (@uid, @local, @uid)`},
+		{"chat sender", `INSERT INTO "chat_message" (id, "fromUserId", "toUserId") VALUES (@uid, @uid, @local)`},
+		{"chat recipient", `INSERT INTO "chat_message" (id, "fromUserId", "toUserId") VALUES (@uid, @local, @uid)`},
+		{"chat approval by", `INSERT INTO "chat_approval" (id, "userId", "otherId") VALUES (@uid, @uid, @local)`},
+		{"chat approval of", `INSERT INTO "chat_approval" (id, "userId", "otherId") VALUES (@uid, @local, @uid)`},
+		{"chat room owner", `INSERT INTO "chat_room" (id, name, "ownerId") VALUES (@uid, 'r', @uid)`},
+		{"chat room member", `INSERT INTO "chat_room_membership" (id, "userId", "roomId") VALUES (@uid, @uid, 'orph_x')`},
+		{"chat room invitee", `INSERT INTO "chat_room_invitation" (id, "userId", "roomId") VALUES (@uid, @uid, 'orph_x')`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			uid := fmt.Sprintf("orph_r%02d", i)
+			seedRelayUser(t, uid, true, longAgo())
+			sql := strings.NewReplacer("@uid", "'"+uid+"'", "@local", "'"+local.ID+"'").Replace(tc.sql)
+			require.NoError(t, testDB.Exec(sql).Error)
+
+			_, err := r.DeleteOrphanRemoteUsers(30, 100)
+			require.NoError(t, err)
+			_, err = r.FindByID(uid)
+			assert.NoError(t, err)
+		})
+	}
+}
+
+// 何も書かれていない user_profile と、相手のサーバーに従って解除された凍結の由来は、
+// 残す理由にならない (どちらも引き直せば元に戻る)。
+func TestDeleteOrphanRemoteUsers_DropsRowsWithNothingOfOurs(t *testing.T) {
+	r := NewUserRepository(testDB)
+	seedRelayUser(t, "orph_plain", true, longAgo())
+	require.NoError(t, r.CreateProfile(&model.UserProfile{UserID: "orph_plain"}))
+	require.NoError(t, testDB.Exec(`INSERT INTO "user_suspension_origin" ("userId", origin) VALUES ('orph_plain', 'remote')`).Error)
+
+	_, err := r.DeleteOrphanRemoteUsers(30, 100)
+	require.NoError(t, err)
+	_, err = r.FindByID("orph_plain")
+	assert.ErrorIs(t, err, ErrNotFound)
 }

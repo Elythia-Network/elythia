@@ -14,7 +14,7 @@ ephemeralRelayNoteTtlDescription: "How long notes stay in the cache. A note olde
 ephemeralRelayNotesWarning: "When enabled, the global timeline cannot be scrolled back further than this retention period."
 relayOrphanUserCleanup: "Cleaning up users from relays"
 enableRelayOrphanUserCleanup: "Delete users nobody is connected to"
-enableRelayOrphanUserCleanupDescription: "Every day, deletes users who were only seen through a relay and have no remaining notes, reactions or follow relationships. They are fetched again automatically when seen again, so nothing changes in what is shown."
+enableRelayOrphanUserCleanupDescription: "Every day, deletes users who were only seen through a relay and have no remaining notes, reactions or follow relationships. Users with other records, such as suspensions, reports, lists or chats, are kept. The rest are fetched again automatically when seen again, so nothing changes in what is shown."
 relayOrphanUserGraceDays: "Grace period"
 relayOrphanUserGraceDaysDescription: "Users last seen this many days ago or earlier are deleted. Too short a period keeps deleting and refetching active users, so it cannot be set below 7 days."
 relayOrphanUserCleanupInfo: "Users known before the relay subscription and users whose profile has been opened are not deleted. Users you follow, block or mute are not deleted either."

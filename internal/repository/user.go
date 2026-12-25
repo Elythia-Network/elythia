@@ -1051,12 +1051,20 @@ func (r *userRepository) CountLocalUsersActiveSince(since time.Time) (int64, err
 // ノートが残っているユーザーを消すとそのノートも道連れになり、#2329 で守った
 // 保持条件 (クリップ / ピン / お気に入り / ローカルのリアクション) が無意味になる。
 //
+// **こちらの利用者やモデレーターが残したものも守る。** user への外部キーは
+// ほとんどが ON DELETE CASCADE なので、通報・リスト・メモ・チャットなどは行と
+// 一緒に消える。凍結と削除の印は行の上にあり、消すと次に現れたときに印の無い行が
+// 作り直される。モデレーターが凍結を解いた記録 (user_suspension_origin の local)
+// も、消すと相手の `toot:suspended` に従って凍結し直されるので残す。user を参照する
+// テーブルを足したら、remote user の行を持ちうるかを見てここにも足す。
+//
 // 猶予は `lastFetchedAt` で測る。ResolveActor は actorTTL (24 時間) を超えたときに
 // 再フェッチして更新するため、活動中の著者は最長 24 時間ごとに更新される。
 // graceDays を actorTTL より十分長く取らないと「削除 -> 再フェッチ」のチャーンに
 // なるので、呼び出し側で下限を設ける。
 //
-// 削除された actor が再び現れれば ResolveActor が引き直すので実害は無い。
+// 何からも参照されていない actor なら、再び現れたときに ResolveActor が引き直せば
+// 元に戻る。
 func (r *userRepository) DeleteOrphanRemoteUsers(graceDays, batchSize int) (int64, error) {
 	if batchSize <= 0 {
 		batchSize = 100
@@ -1078,6 +1086,26 @@ func (r *userRepository) DeleteOrphanRemoteUsers(graceDays, batchSize int) (int6
 			  AND NOT EXISTS (SELECT 1 FROM "muting" m WHERE m."muterId" = u.id OR m."muteeId" = u.id)
 			  AND NOT EXISTS (SELECT 1 FROM "note_reaction" rc WHERE rc."userId" = u.id)
 			  AND NOT EXISTS (SELECT 1 FROM "note_favorite" fv WHERE fv."userId" = u.id)
+			  -- モデレーションの記録
+			  AND u."isSuspended" = false
+			  AND u."isDeleted" = false
+			  AND NOT EXISTS (SELECT 1 FROM "user_suspension_origin" so WHERE so."userId" = u.id AND so."origin" = 'local')
+			  AND NOT EXISTS (SELECT 1 FROM "abuse_user_report" ar WHERE ar."targetUserId" = u.id OR ar."reporterId" = u.id)
+			  AND NOT EXISTS (SELECT 1 FROM "role_assignment" ra WHERE ra."userId" = u.id)
+			  AND NOT EXISTS (SELECT 1 FROM "user_profile" up WHERE up."userId" = u.id AND up."moderationNote" <> '')
+			  -- こちらの利用者が付けたものと、やり取りの記録
+			  AND NOT EXISTS (SELECT 1 FROM "user_list_membership" lm WHERE lm."userId" = u.id)
+			  AND NOT EXISTS (SELECT 1 FROM "user_memo" um WHERE um."targetUserId" = u.id)
+			  AND NOT EXISTS (SELECT 1 FROM "renote_muting" rm WHERE rm."muteeId" = u.id)
+			  AND NOT EXISTS (SELECT 1 FROM "silent_follow" sf WHERE sf."followerId" = u.id OR sf."followeeId" = u.id)
+			  AND NOT EXISTS (SELECT 1 FROM "note_quote_authorization" qa WHERE qa."quoterId" = u.id)
+			  AND NOT EXISTS (SELECT 1 FROM "poll_vote" pv WHERE pv."userId" = u.id)
+			  AND NOT EXISTS (SELECT 1 FROM "reversi_game" rg WHERE rg."user1Id" = u.id OR rg."user2Id" = u.id)
+			  AND NOT EXISTS (SELECT 1 FROM "chat_message" cm WHERE cm."fromUserId" = u.id OR cm."toUserId" = u.id)
+			  AND NOT EXISTS (SELECT 1 FROM "chat_approval" ca WHERE ca."userId" = u.id OR ca."otherId" = u.id)
+			  AND NOT EXISTS (SELECT 1 FROM "chat_room" cr WHERE cr."ownerId" = u.id)
+			  AND NOT EXISTS (SELECT 1 FROM "chat_room_membership" cmb WHERE cmb."userId" = u.id)
+			  AND NOT EXISTS (SELECT 1 FROM "chat_room_invitation" ci WHERE ci."userId" = u.id)
 			  -- リレー actor / instance actor / proxy を消さない
 			  AND NOT EXISTS (SELECT 1 FROM "system_account" sa WHERE sa."userId" = u.id)
 			LIMIT ?
