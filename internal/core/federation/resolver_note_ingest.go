@@ -510,7 +510,7 @@ func (r *Resolver) ingestNoteWithCreated(body []byte, deliveringActorURI string,
 	// AP `attachment` 配列を drive_file 行に upsert (#378)。link 形式のみで
 	// 実 fetch はせず、frontend が drive_file.url 経由で remote 取得する。
 	note.FileIDs = r.upsertAttachments(applyRulesToAttachments(ruleDecision,
-		extractAttachments(apNote.Attachment, apNote.Sensitive.Bool())), &actor.ID, actor.Host)
+		extractAttachments(apNote.Attachment, apNote.Sensitive.Bool())), &actor.ID, actor.Host, ephemeral)
 	// ルールを先に当てる (後に回すと、メディアサイレンスで isSensitive だけ立った
 	// 行を「済み」として飛ばし、ルールの maybeSensitive が付かない)。
 	folded := ruleDecision.Sensitive && !r.markFilesSensitive(note.FileIDs, actor.ID)

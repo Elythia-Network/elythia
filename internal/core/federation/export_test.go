@@ -22,7 +22,7 @@ var ExtractAttachments = extractAttachments
 
 // UpsertAttachments exposes the unexported upsertAttachments method for external tests.
 func (r *Resolver) UpsertAttachments(docs []activitypub.Document, userID, host *string) []string {
-	return r.upsertAttachments(docs, userID, host)
+	return r.upsertAttachments(docs, userID, host, false)
 }
 
 // SetProbeBudget shrinks the per-document image-probe budget so tests do not

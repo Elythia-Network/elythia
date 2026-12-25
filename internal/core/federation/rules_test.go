@@ -101,8 +101,7 @@ func TestIngestNote_RuleRewrites(t *testing.T) {
 	r, _, files := newRuleResolver(t, svc)
 
 	// 同じ URL の添付を別の利用者が先に持っている。**他人の行は書き換えない**
-	// (再利用は持ち主を見ないので、URL を指すだけで他人のファイルを
-	// センシティブにできてしまう)。
+	// (使いもしない)。
 	victim := "victim-id"
 	files.Files["pre"] = &model.DriveFile{ID: "pre", UserID: &victim, URI: strPtr("https://remote.example/files/a.png"), URL: "https://remote.example/files/a.png"}
 
@@ -113,7 +112,9 @@ func TestIngestNote_RuleRewrites(t *testing.T) {
 	require.NotNil(t, note.CW)
 	assert.Equal(t, "#ruletag 注意", *note.CW)
 	assert.Equal(t, model.StringArray{"mine"}, note.Tags, "the rule's CW does not add tags")
-	require.Equal(t, model.StringArray{"pre"}, note.FileIDs)
+	require.Len(t, note.FileIDs, 1)
+	assert.NotEqual(t, "pre", note.FileIDs[0], "another user's file is not used")
+	assert.True(t, files.Files[note.FileIDs[0]].IsSensitive)
 	assert.False(t, files.Files["pre"].IsSensitive, "another user's file is not touched")
 
 	// 投稿者自身が前に添付した行 (同じ画像の再投稿) はセンシティブにする。
@@ -383,34 +384,29 @@ func TestUpdateRemoteNote_NewAccountRuleIsMeasuredAtPostTime(t *testing.T) {
 	assert.Equal(t, "new account", *got.CW)
 }
 
-// 他人の行を再利用する添付は書き換えられないので、投稿ごと空の CW で畳む
-// (そのままだと「センシティブにする」が効かない)。
+// 持ち主の無い行 (リレー由来) は誰のものか分からず書き換えないので、投稿ごと空の CW で
+// 畳む (そのままだと「センシティブにする」が効かない)。
 func TestIngestNote_RuleSensitiveFoldsWhenAFileCannotBeMarked(t *testing.T) {
 	svc, _ := newRules(t, &model.FederationRule{ID: "r1", Hosts: remoteHost(), Sensitive: true})
-	r, _, files := newRuleResolver(t, svc)
-	victim := "victim-id"
-	files.Files["pre"] = &model.DriveFile{ID: "pre", UserID: &victim, URI: strPtr("https://remote.example/files/a.png"), URL: "https://remote.example/files/a.png"}
+	r, files := newRelayImageResolver(t, "false")
+	r.SetRuleEvaluator(svc)
+	host := "remote.example"
+	files.Files["pre"] = &model.DriveFile{ID: "pre", UserHost: &host, URI: strPtr("https://remote.example/files/a.png"), URL: "https://remote.example/files/a.png"}
 
-	note, _, err := r.IngestNoteWithCreated([]byte(remoteNoteBody(`"content": "look", `+ruleImage)), "")
+	note, err := r.ResolveNoteEphemeral("https://remote.example/notes/n1")
 	require.NoError(t, err)
+	require.Equal(t, model.StringArray{"pre"}, note.FileIDs)
 	require.NotNil(t, note.CW, "folded")
 	assert.Equal(t, "", *note.CW)
 	assert.False(t, files.Files["pre"].IsSensitive)
-
-	// 自分の添付だけなら畳まない (添付がセンシティブになるので足りる)。
-	note, _, err = r.IngestNoteWithCreated([]byte(`{"id":"https://remote.example/notes/n2","type":"Note",
-		"attributedTo":"https://remote.example/users/alice","content":"mine",
-		"attachment":[{"type":"Document","mediaType":"image/png","url":"https://remote.example/files/new.png"}]}`), "")
-	require.NoError(t, err)
-	assert.Nil(t, note.CW)
-	assert.True(t, files.Files[note.FileIDs[0]].IsSensitive)
 }
 
 func TestUpdateRemoteNote_RuleSensitiveFoldsWhenAFileCannotBeMarked(t *testing.T) {
 	svc, _ := newRules(t, &model.FederationRule{ID: "r1", Hosts: remoteHost(), Sensitive: true})
 	r, noteRepo, files := newRuleUpdateResolver(t, svc)
-	victim := "victim-id"
-	files.Files["pre"] = &model.DriveFile{ID: "pre", UserID: &victim, URI: strPtr("https://remote.example/files/a.png"), URL: "https://remote.example/files/a.png"}
+	author := "alice-id"
+	files.Files["pre"] = &model.DriveFile{ID: "pre", UserID: &author, URI: strPtr("https://remote.example/files/a.png"), URL: "https://remote.example/files/a.png"}
+	r.SetDriveFileRepo(failingUpdateDriveFiles{files})
 	got, err := r.UpdateRemoteNote([]byte(ruleUpdateBody), "")
 	require.NoError(t, err)
 	require.NotNil(t, got.CW)

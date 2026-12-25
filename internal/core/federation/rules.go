@@ -139,10 +139,9 @@ func applyRulesToAttachments(d fedrule.Decision, docs []activitypub.Document) []
 // sensitive を立てるだけでは、既に取り込んだ添付 (編集や同じ画像の再投稿) に
 // 効かない。
 //
-// **投稿者自身の行だけを書き換える。** 再利用は持ち主を見ないので、他人
-// (別のサーバーの利用者) の添付の URL を指す投稿を送るだけで、その人のファイルを
-// センシティブにできてしまう (#3090 の敵対的レビューで実測)。他人の行を指す
-// 添付は書き換えないので、戻り値が false になる (呼び出し側が投稿ごと畳む)。
+// **投稿者自身の行だけを書き換える。** 取り込みが使うのは投稿者自身の行だが、リレー
+// 由来の投稿は持ち主の無い行も使う (reusableAttachment)。その行は誰のものか分からない
+// ので書き換えず、戻り値が false になる (呼び出し側が投稿ごと畳む)。
 func (r *Resolver) markFilesSensitive(ids model.StringArray, authorID string) bool {
 	return r.markAuthorFiles(ids, authorID, nil, map[string]any{"isSensitive": true, "maybeSensitive": true})
 }
@@ -187,7 +186,7 @@ func (r *Resolver) markAuthorFiles(ids model.StringArray, authorID string, alsoW
 
 // foldCW is the CW used when some attachment could not be marked sensitive.
 //
-// 他人の添付の URL を指せば再利用される行は書き換えられない (上)。そのままだと
+// 持ち主の無い行は書き換えない (上)。書き込みに失敗した行も残る。そのままだと
 // 「センシティブにする」が効かないので、投稿ごと空の CW で畳む (送信者の sensitive
 // だけが立った投稿と同じ見え方)。既に CW があればそのまま。
 func foldCW(current *string) *string {

@@ -77,7 +77,7 @@ func TestUpsertAttachments_BoundsTotalProbeTime(t *testing.T) {
 
 	userID, host := "ru", "remote.example"
 	start := time.Now()
-	ids := r.upsertAttachments(docs, &userID, &host)
+	ids := r.upsertAttachments(docs, &userID, &host, false)
 	elapsed := time.Since(start)
 
 	// 添付そのものは保存される (probe は best-effort)。
@@ -114,7 +114,7 @@ func TestUpsertAttachments_ZeroProbeBudgetFallsBackToDefault(t *testing.T) {
 	userID, host := "ru", "remote.example"
 	ids := r.upsertAttachments([]activitypub.Document{{
 		Type: "Document", MediaType: "image/png", URL: srv.URL + "/cat.png",
-	}}, &userID, &host)
+	}}, &userID, &host, false)
 
 	require.Len(t, ids, 1)
 	assert.Equal(t, int32(1), hits.Load(), "既定予算で probe が走ること")

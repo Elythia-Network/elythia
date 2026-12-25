@@ -29,9 +29,13 @@ type DriveFileRepository interface {
 	// storedInternal=true rows that the configured storage backend (S3)
 	// does not hold (#1414).
 	FindByAnyAccessKey(accessKey string) (*model.DriveFile, error)
-	// FindByURI looks up a drive_file by its AP `uri` field. Used for
-	// deduping remote attachments on inbound Note ingest (#378).
+	// FindByURI looks up a drive_file by its AP `uri` field, whoever owns it.
 	FindByURI(uri string) (*model.DriveFile, error)
+	// FindReusableByURI looks up the drive_file that an attachment of userID
+	// with the AP `uri` can reuse on inbound Note ingest (#378): a row of
+	// userID or, when ownerlessHost is not nil, a row without an owner of that
+	// host. userID's own row wins, then the smallest id.
+	FindReusableByURI(uri, userID string, ownerlessHost *string) (*model.DriveFile, error)
 	Update(id string, fields map[string]any) error
 	Delete(f *model.DriveFile) error
 	// ListByUser returns the user's drive files (#1564 で filter/sort 対応):
@@ -234,6 +238,22 @@ func (r *driveFileRepository) FindByURI(uri string) (*model.DriveFile, error) {
 	}
 	var f model.DriveFile
 	if err := r.db.Where("uri = ?", uri).First(&f).Error; err != nil {
+		return nil, err
+	}
+	return &f, nil
+}
+
+func (r *driveFileRepository) FindReusableByURI(uri, userID string, ownerlessHost *string) (*model.DriveFile, error) {
+	if uri == "" || !storable(uri) || !storable(userID) || (ownerlessHost != nil && !storable(*ownerlessHost)) {
+		return nil, ErrNotFound
+	}
+	q := r.db.Where(`"uri" = ? AND "userId" = ?`, uri, userID)
+	if ownerlessHost != nil {
+		q = r.db.Where(`"uri" = ? AND ("userId" = ? OR ("userId" IS NULL AND "userHost" = ?))`, uri, userID, *ownerlessHost)
+	}
+	var f model.DriveFile
+	// 持ち主のある行を先に並べる (false < true)。
+	if err := q.Order(`("userId" IS NULL), "id"`).Take(&f).Error; err != nil {
 		return nil, err
 	}
 	return &f, nil

@@ -964,7 +964,7 @@ func TestDriveFileRepository_CleanupHelpers(t *testing.T) {
 //
 // **守るべきは「参照されている行を候補に出さない」ほう。** owner 無しの
 // リモート添付は materialize (ephemeral.Materializer) で永続化された note からも、
-// dedup (upsertAttachments の FindByURI) で再利用されて owner 有りの note からも
+// dedup (upsertAttachments の FindReusableByURI) で再利用されて owner 有りの note からも
 // 参照されうる。「owner 無し = ゴミ」は成り立たない。
 func TestDriveFileRepository_ListOrphanRemoteAttachmentCandidates(t *testing.T) {
 	repo := NewDriveFileRepository(testDB)
@@ -1240,3 +1240,56 @@ func TestDriveFileRepository_IsReferencedByEmoji(t *testing.T) {
 	// 孤児 cleanup は従来どおりリモートの絵文字も数えて、守る側に倒す。
 	assert.False(t, ids[byRemoteOrphan.ID], "リモートの絵文字が参照する行も cleanup からは守る")
 }
+
+// TestDriveFileRepository_FindReusableByURI pins which rows with the same uri
+// an author may reuse, and in which order.
+func TestDriveFileRepository_FindReusableByURI(t *testing.T) {
+	repo := NewDriveFileRepository(testDB)
+	const uri = "https://reuse.example/files/a.png"
+	host, elsewhere := "reuse.example", "elsewhere.example"
+	for _, id := range []string{"u_reuse_a", "u_reuse_b", "u_reuse_c"} {
+		u := insertTestUser(t, id, id)
+		defer cleanupUser(t, u.ID)
+	}
+	create := func(id, userID, userHost string) {
+		f := newTestDriveFile(id, userID, "", nil)
+		if userID == "" {
+			f.UserID = nil
+		}
+		f.URI, f.UserHost = strPtrOf(uri), &userHost
+		require.NoError(t, repo.Create(f))
+		t.Cleanup(func() { cleanupDriveFile(t, id) })
+	}
+	create("f_reuse_0", "", elsewhere)
+	create("f_reuse_1", "u_reuse_b", host)
+	create("f_reuse_2", "", host)
+	create("f_reuse_3", "u_reuse_a", host)
+	create("f_reuse_4", "u_reuse_a", host)
+
+	for _, tc := range []struct {
+		name, uri, userID string
+		ownerlessHost     *string
+		want              string
+	}{
+		{"own row with the smallest id", uri, "u_reuse_a", nil, "f_reuse_3"},
+		{"own row before an ownerless one", uri, "u_reuse_a", &host, "f_reuse_3"},
+		{"ownerless row of the host", uri, "u_reuse_c", &host, "f_reuse_2"},
+		{"no ownerless row unless asked", uri, "u_reuse_c", nil, ""},
+		{"other uri", uri + "x", "u_reuse_a", &host, ""},
+		{"empty uri", "", "u_reuse_a", &host, ""},
+		{"unstorable uri", "a\x00", "u_reuse_a", &host, ""},
+		{"unstorable host", uri, "u_reuse_c", strPtrOf("a\x00"), ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := repo.FindReusableByURI(tc.uri, tc.userID, tc.ownerlessHost)
+			if tc.want == "" {
+				require.True(t, IsNotFound(err), "err = %v", err)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, got.ID)
+		})
+	}
+}
+
+func strPtrOf(s string) *string { return &s }
