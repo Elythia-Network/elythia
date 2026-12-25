@@ -1,0 +1,15 @@
+-- userの"usernameLower"に、前方一致で使える索引を張る。
+--
+-- 利用者の候補(users/search-by-username-and-host、internal/repository/user.goの
+-- SearchByUsernameAndHost)は"usernameLower"の前方一致で引き、投稿フォームで宛名を
+-- 1文字打つたびに呼ばれる。既存の索引は既定の並びで、DBの照合順序がC以外だと
+-- 前方一致に使えない(postgresの公式imageの既定はen_US.utf8)ので、リモートの利用者も
+-- 含めたuserを全部読む。text_pattern_opsはバイト順の索引で、照合順序に依らず使える。
+--
+-- 既存の索引は一致と並べ替えに使うので残す。本家にあるのも既定の並びの索引だけで、
+-- 並びの違うこの索引とは重ならない。"usernameLower"は作った後に変わらないが、userの
+-- ほかの索引の列を書く更新では、この索引にも書く。
+-- CONCURRENTLYで書き込みを止めずに作る(トランザクションの外でしか流せないので、
+-- 1ファイル1文にする)。失敗したときの回復はdocs/deployment.mdの
+-- 「大きな表にindexを足すmigration」にある。
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_user_usernameLower_prefix" ON "user" ("usernameLower" text_pattern_ops);

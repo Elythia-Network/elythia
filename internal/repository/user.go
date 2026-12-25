@@ -507,7 +507,15 @@ func (r *userRepository) SearchByUsernameAndHost(query string, host *string, loc
 	// 素通りさせる。username 無し (= host だけ指定) の検索を許すため、空文字は
 	// 前方一致条件を付けない。
 	if query != "" {
-		q = q.Where(`"usernameLower" LIKE ? ESCAPE '\'`, escapeSQLLikePattern(query)+"%")
+		// 前方一致を LIKE ではなくバイト順の範囲で書く (#4557)。LIKE だと、使い回した
+		// 文が汎用の計画に切り替わったときに、パターンが定数でないので索引の範囲に
+		// ならない。~>=~ と ~<~ は text_pattern_ops の索引 (000208) の比較で、DB の
+		// 照合順序に依らない。
+		lower, upper, bounded := prefixRange(query)
+		q = q.Where(`"usernameLower" ~>=~ ?`, lower)
+		if bounded {
+			q = q.Where(`"usernameLower" ~<~ ?`, upper)
+		}
 	}
 	switch {
 	case localOnly:

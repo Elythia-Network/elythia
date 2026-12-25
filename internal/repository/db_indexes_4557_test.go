@@ -12,6 +12,7 @@ const (
 	chatURIIndex     = "IDX_chat_message_uri"
 	chatRoomIndex    = "IDX_chat_message_toRoomId_id"
 	driveFolderIndex = "IDX_bb90d1956dafc4068c28aa7560"
+	usernameIndex    = "IDX_user_usernameLower_prefix"
 )
 
 // requireIndexMigration checks that the up migration of version creates the
@@ -264,4 +265,32 @@ func TestDriveFileByFolder_UsesIndex(t *testing.T) {
 	requireIndexPlan(t, db, "drive_file", driveFolderIndex, "folderId", sql, vars)
 	requireIndexPlan(t, db, "drive_file", driveFolderIndex, "folderId",
 		`UPDATE ONLY "drive_file" SET "folderId" = NULL WHERE $1 OPERATOR(pg_catalog.=) "folderId"::text`, []any{"f3"})
+}
+
+func TestMigration208_UsernamePrefixIndex(t *testing.T) {
+	requireIndexMigration(t, "migrate208", 208, usernameIndex,
+		`."user" USING btree ("usernameLower" text_pattern_ops)`)
+}
+
+// The user picker searches by username prefix on every keystroke, so it must
+// read an index range whatever the collation of the database is.
+func TestSearchByUsernameAndHost_UsesPrefixIndex(t *testing.T) {
+	db, m := openPerfIndexSchema(t, "userprefixplan")
+	require.NoError(t, runMigrate(m.Up))
+	require.NoError(t, db.Exec(`INSERT INTO "user" ("id", "username", "usernameLower", "host")
+		SELECT 'u' || i, 'name' || i, 'name' || i, CASE WHEN i % 10 > 0 THEN 'h' || (i % 100) END
+		FROM generate_series(1, 20000) i`).Error)
+	require.NoError(t, db.Exec(`INSERT INTO "user" ("id", "username", "usernameLower")
+		VALUES ('x1', 'a_b', 'a_b'), ('x2', 'a_bc', 'a_bc'), ('x3', 'a1b', 'a1b'), ('x4', 'a_c', 'a_c'), ('x5', 'a_', 'a_')`).Error)
+
+	var ids []string
+	sql, vars := recordSQL(t, db, func(s *gorm.DB) {
+		users, err := NewUserRepository(s).SearchByUsernameAndHost("a_b", nil, false, 10)
+		require.NoError(t, err)
+		for _, u := range users {
+			ids = append(ids, u.ID)
+		}
+	})
+	assert.ElementsMatch(t, []string{"x1", "x2"}, ids)
+	requireIndexPlan(t, db, "user", usernameIndex, "usernameLower.*~>=~.*usernameLower.*~<~", sql, vars)
 }
