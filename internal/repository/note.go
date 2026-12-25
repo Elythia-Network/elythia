@@ -146,6 +146,9 @@ type NoteRepository interface {
 	// specified 除外版を流用しないこと。post-fetch filter だとページ過少充填 +
 	// followers 判定 N+1 になるため (#1418 / #1452 と同 doctrine)。
 	ListRenotesOf(noteID, viewerID, untilID, sinceID string, limit int) ([]*model.Note, error)
+	// FindPureRenoteOf returns userID's newest pure renote of noteID, or
+	// ErrNotFound when there is none.
+	FindPureRenoteOf(userID, noteID string) (*model.Note, error)
 	// ListRenoteOrReplyRemoteUserIDs returns the ids of remote users who
 	// renoted or replied to noteID (#2995)。ノートを削除したとき、その相手の
 	// サーバーにも Delete を届けるために使う。
@@ -687,6 +690,21 @@ func (r *noteRepository) ListRenotesOf(noteID, viewerID, untilID, sinceID string
 		return nil, err
 	}
 	return r.hydrate(notes)
+}
+
+// FindPureRenoteOf returns userID's newest pure renote of noteID, or
+// ErrNotFound when there is none.
+func (r *noteRepository) FindPureRenoteOf(userID, noteID string) (*model.Note, error) {
+	if !storable(userID) || !storable(noteID) {
+		return nil, ErrNotFound
+	}
+	var note model.Note
+	if err := r.db.Where(`"renoteId" = ? AND "userId" = ?`, noteID, userID).
+		Where(pureRenoteCondSQL).
+		Order("id DESC").First(&note).Error; err != nil {
+		return nil, err
+	}
+	return &note, nil
 }
 
 // ListRenoteOrReplyRemoteUserIDs returns the distinct ids of remote users who

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strconv"
 	"testing"
 	"time"
@@ -1125,6 +1126,58 @@ func TestProcess_UndoAnnounceHappyPath(t *testing.T) {
 	assert.Equal(t, 0, renotes)
 }
 
+// 対象のリノートが何件あっても、取り消す本人の行を引く。
+func TestProcess_UndoAnnounceFindsOldRenoteAmongMany(t *testing.T) {
+	for _, tc := range []struct {
+		name, id string
+		want     []string // 残る alice のリノート
+	}{
+		{"by announce id", "https://remote.example/announces/a1", []string{"0000000002"}},
+		{"without an id", "", []string{"0000000001"}},
+		{"with an unknown id", "https://remote.example/announces/unknown", []string{"0000000001"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			env := newFullProcessor(t, aliceActor)
+			target := "n1"
+			aliceURI := "https://remote.example/users/alice"
+			env.userRepo.Users["alice-id"] = &model.User{ID: "alice-id", Username: "alice", URI: &aliceURI}
+			env.noteRepo.Notes[target] = &model.Note{ID: target, UserID: "bob", Visibility: model.NoteVisibilityPublic, RenoteCount: 62}
+			// alice の古いリノート2件の後に、他人のリノートを60件足す
+			for i := 1; i <= 62; i++ {
+				rid := fmt.Sprintf("%010d", i)
+				uri := fmt.Sprintf("https://remote.example/announces/a%d", i)
+				userID := "other"
+				if i <= 2 {
+					userID = "alice-id"
+				}
+				env.noteRepo.Notes[rid] = &model.Note{ID: rid, UserID: userID, URI: &uri, RenoteID: &target, Visibility: model.NoteVisibilityPublic}
+			}
+			body := fmt.Sprintf(`{"type":"Undo","actor":%q,"object":{"type":"Announce","id":%q,"object":"https://example.com/notes/n1"}}`, aliceURI, tc.id)
+			require.NoError(t, env.processor.Process([]byte(body)))
+
+			var left []string
+			for _, n := range env.noteRepo.Notes {
+				if n.UserID == "alice-id" {
+					left = append(left, n.ID)
+				}
+			}
+			assert.Equal(t, tc.want, left)
+			assert.Len(t, env.noteRepo.Notes, 62, "only one renote is removed")
+		})
+	}
+}
+
+// Announce の id が他人のリノートを指していても、本人の行だけを消す。
+func TestProcess_UndoAnnounceIgnoresForeignAnnounceID(t *testing.T) {
+	env := newFullProcessor(t, aliceActor)
+	target, uri := "n1", "https://other.example/announces/1"
+	env.noteRepo.Notes[target] = &model.Note{ID: target, UserID: "bob", Visibility: model.NoteVisibilityPublic}
+	env.noteRepo.Notes["r-other"] = &model.Note{ID: "r-other", UserID: "other", URI: &uri, RenoteID: &target, Visibility: model.NoteVisibilityPublic}
+	undo := `{"type":"Undo","actor":"https://remote.example/users/alice","object":{"type":"Announce","id":"` + uri + `","object":"https://example.com/notes/n1"}}`
+	require.NoError(t, env.processor.Process([]byte(undo)))
+	assert.Contains(t, env.noteRepo.Notes, "r-other")
+}
+
 func TestProcess_UndoAnnounceNoMatch(t *testing.T) {
 	env := newFullProcessor(t, aliceActor)
 	env.noteRepo.Notes["n1"] = &model.Note{ID: "n1", UserID: "bob", Visibility: model.NoteVisibilityPublic}
@@ -1608,13 +1661,24 @@ type noteCreateFailRepo struct {
 
 func (r *noteCreateFailRepo) Create(_ *model.Note) error { return errors.New("create failed") }
 
-// listRenotesFailRepo causes ListRenotesOf to fail (for handleUndoAnnounce).
-type listRenotesFailRepo struct {
+// findRenoteFailRepo fails the renote lookups of handleUndoAnnounce.
+type findRenoteFailRepo struct {
 	*testutil.MockNoteRepository
+	failURI bool
 }
 
-func (r *listRenotesFailRepo) ListRenotesOf(_, _, _, _ string, _ int) ([]*model.Note, error) {
-	return nil, errors.New("list failed")
+func (r *findRenoteFailRepo) FindByURI(uri string) (*model.Note, error) {
+	if r.failURI {
+		return nil, errors.New("find by uri failed")
+	}
+	return r.MockNoteRepository.FindByURI(uri)
+}
+
+func (r *findRenoteFailRepo) FindPureRenoteOf(userID, noteID string) (*model.Note, error) {
+	if r.failURI {
+		return r.MockNoteRepository.FindPureRenoteOf(userID, noteID)
+	}
+	return nil, errors.New("find failed")
 }
 
 // deleteFailNoteRepo causes Delete on noteRepo to fail (for handleUndoAnnounce).
@@ -1706,12 +1770,19 @@ func TestProcess_UndoLikeDeleteError(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// handleUndoAnnounce: ListRenotesOf returns error.
+// handleUndoAnnounce: a failed renote lookup is retried, not acked.
 func TestProcess_UndoAnnounceListError(t *testing.T) {
+	for name, failURI := range map[string]bool{"by uri": true, "by announcer": false} {
+		t.Run(name, func(t *testing.T) { testUndoAnnounceLookupError(t, failURI) })
+	}
+}
+
+func testUndoAnnounceLookupError(t *testing.T, failURI bool) {
+	t.Helper()
 	userRepo := testutil.NewMockUserRepository()
 	mockNoteRepo := testutil.NewMockNoteRepository()
 	mockNoteRepo.Notes["n1"] = &model.Note{ID: "n1", UserID: "bob", Visibility: model.NoteVisibilityPublic}
-	noteRepo := &listRenotesFailRepo{MockNoteRepository: mockNoteRepo}
+	noteRepo := &findRenoteFailRepo{MockNoteRepository: mockNoteRepo, failURI: failURI}
 	urls := activitypub.NewURLBuilder("https://example.com")
 	idGen, _ := id.NewGenerator("aidx")
 	resolver := federation.NewResolverNilDeps(userRepo, noteRepo, urls, &stubFetcher{body: []byte(aliceActor)}, idGen)
@@ -1721,7 +1792,7 @@ func TestProcess_UndoAnnounceListError(t *testing.T) {
 	undo := []byte(`{
 		"type": "Undo",
 		"actor": "https://remote.example/users/alice",
-		"object": {"type":"Announce","object":"https://example.com/notes/n1"}
+		"object": {"type":"Announce","id":"https://remote.example/announces/a1","object":"https://example.com/notes/n1"}
 	}`)
 	err := p.Process(undo)
 	assert.Error(t, err)

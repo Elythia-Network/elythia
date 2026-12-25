@@ -894,6 +894,9 @@ func (f *failingNoteRepo) FindManyByIDsWithKnownUsers(_ []string, _ map[string]*
 func (f *failingNoteRepo) FindManyLocalReferenceMetadataByIDs(_ []string) ([]*model.Note, error) {
 	return nil, nil
 }
+func (f *failingNoteRepo) FindPureRenoteOf(_, _ string) (*model.Note, error) {
+	return nil, gorm.ErrRecordNotFound
+}
 func (f *failingNoteRepo) ListRenotesOf(_, _, _, _ string, _ int) ([]*model.Note, error) {
 	return nil, nil
 }

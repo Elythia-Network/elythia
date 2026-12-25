@@ -289,6 +289,17 @@ func (m *MockNoteRepository) ListRenotesOf(noteID, viewerID, untilID, sinceID st
 	}, untilID, sinceID, limit), nil
 }
 
+// FindPureRenoteOf returns userID's newest pure renote of noteID.
+func (m *MockNoteRepository) FindPureRenoteOf(userID, noteID string) (*model.Note, error) {
+	found := m.listFiltered(func(n *model.Note) bool {
+		return n.UserID == userID && mockIsPureRenote(n) && *n.RenoteID == noteID
+	}, "", "", 1)
+	if len(found) == 0 {
+		return nil, gorm.ErrRecordNotFound
+	}
+	return found[0], nil
+}
+
 // ListRenoteOrReplyRemoteUserIDs returns the distinct ids of remote users who
 // renoted or replied to noteID (#2995)。`note.userHost` が非 NULL の行だけを見る
 // のは本物の SQL と同じ。
