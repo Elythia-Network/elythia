@@ -5,12 +5,19 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/plugin/dbresolver"
 
 	"github.com/elythia-network/elythia/internal/model"
 )
 
 // NoteQuoteRequestRepository stores the quote requests local notes sent to the
 // authors of the remote notes they quote, and their answers (#3234, FEP-044f).
+//
+// **行を引く読み取りは primary に固定する。** どれも書いた直後に読まれ、遅れた
+// レプリカの値では手続きが黙って抜ける: 記録の直後の読み直しと、承認を付けた
+// Update の描画 (FindByNoteID)、送った直後に届く答えの照合 (FindByRequestURI)、
+// 承認の直後の取り消し (ListByApprovalURI)。送り直しの対象の一覧は、遅れても次の
+// 回で拾い、取り分けは UPDATE で確かめるのでレプリカでよい。
 type NoteQuoteRequestRepository struct {
 	db *gorm.DB
 }
@@ -26,7 +33,7 @@ func (r *NoteQuoteRequestRepository) FindByNoteID(noteID string) (*model.NoteQuo
 		return nil, ErrNotFound
 	}
 	var q model.NoteQuoteRequest
-	if err := r.db.Where(`"noteId" = ?`, noteID).Take(&q).Error; err != nil {
+	if err := r.db.Clauses(dbresolver.Write).Where(`"noteId" = ?`, noteID).Take(&q).Error; err != nil {
 		return nil, err
 	}
 	return &q, nil
@@ -39,7 +46,7 @@ func (r *NoteQuoteRequestRepository) FindByRequestURI(requestURI string) (*model
 		return nil, ErrNotFound
 	}
 	var q model.NoteQuoteRequest
-	if err := r.db.Where(`"requestUri" = ?`, requestURI).Take(&q).Error; err != nil {
+	if err := r.db.Clauses(dbresolver.Write).Where(`"requestUri" = ?`, requestURI).Take(&q).Error; err != nil {
 		return nil, err
 	}
 	return &q, nil
@@ -98,7 +105,7 @@ func (r *NoteQuoteRequestRepository) ListByApprovalURI(approvalURI string, limit
 		return nil, nil
 	}
 	var rows []model.NoteQuoteRequest
-	if err := r.db.Where(`"approvalUri" = ?`, approvalURI).Order(`"noteId"`).Limit(limit).Find(&rows).Error; err != nil {
+	if err := r.db.Clauses(dbresolver.Write).Where(`"approvalUri" = ?`, approvalURI).Order(`"noteId"`).Limit(limit).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	return rows, nil
