@@ -495,11 +495,8 @@ func TestNoteRepoPacker_ResolvesFilesForSummary(t *testing.T) {
 // folder / user を埋めない。埋めると 1 件あたり約 300 B 増え、上限 (約 4 KB)
 // に近づくだけで push payload では使われない。
 //
-// **ここで固定できるのは結果の shape だけ。** packer は folder / owner の
-// lookup を渡していないので、深い方の ResolveFiles に変えても同じ結果になる
-// (等価変異)。両者の差は entity 側の
-// TestNoteFieldResolver_ResolveFilesShallow_OmitsFolderAndOwner が
-// lookup を配線した状態で固定している。
+// 行に folder / owner があっても出さないことは、entity 側の
+// TestNoteFieldResolver_ResolveFiles_OmitsFolderAndOwner が固定している。
 func TestNoteRepoPacker_FilesOmitFolderAndOwnerEmbeds(t *testing.T) {
 	idGen, _ := id.NewGenerator("aidx")
 	repo := testutil.NewMockNoteRepository()

@@ -11,18 +11,6 @@ type DriveFileLookup interface {
 	FindByIDs(ids []string) ([]*model.DriveFile, error)
 }
 
-// DriveFolderLookup fetches a single folder by ID. Used for embedding folder
-// metadata in DriveFile entities (#317)。
-type DriveFolderLookup interface {
-	FindByID(id string) (*model.DriveFolder, error)
-}
-
-// FileOwnerLookup fetches a single user by ID for embedding owner metadata
-// in DriveFile entities. UserLookup などと衝突しない命名にしている。
-type FileOwnerLookup interface {
-	FindByID(id string) (*model.User, error)
-}
-
 // NoteReactionLookup batch-fetches a viewer's reactions across multiple notes
 // to populate NoteEntity.MyReaction.
 type NoteReactionLookup interface {
@@ -56,8 +44,6 @@ type NoteFieldResolver struct {
 	// 渡さないと、添付ファイルだけ別の mediaURL を使いうる (#3790)。
 	packer       *Packer
 	driveFile    DriveFileLookup
-	driveFolder  DriveFolderLookup
-	fileOwner    FileOwnerLookup
 	noteReaction NoteReactionLookup
 	channel      ChannelLookup
 	pollVote     PollVoteLookup
@@ -70,12 +56,10 @@ type NoteFieldResolver struct {
 //
 // pk packs the embedded files. A nil pk leaves their URLs raw, so the caller
 // passes the Packer it packs the notes with.
-func NewNoteFieldResolver(pk *Packer, driveFile DriveFileLookup, driveFolder DriveFolderLookup, fileOwner FileOwnerLookup, noteReaction NoteReactionLookup, channel ChannelLookup, idGen id.Generator) *NoteFieldResolver {
+func NewNoteFieldResolver(pk *Packer, driveFile DriveFileLookup, noteReaction NoteReactionLookup, channel ChannelLookup, idGen id.Generator) *NoteFieldResolver {
 	return &NoteFieldResolver{
 		packer:       pk,
 		driveFile:    driveFile,
-		driveFolder:  driveFolder,
-		fileOwner:    fileOwner,
 		noteReaction: noteReaction,
 		channel:      channel,
 		idGen:        idGen,
@@ -104,7 +88,12 @@ func (r *NoteFieldResolver) Apply(notes []NoteEntity, viewer *model.User) {
 
 // ResolveFiles collects file IDs from the slice (including embedded Renote /
 // Reply targets), batch-fetches DriveFile rows, then populates each entity's
-// `Files` field with packed entities (folder / owner embed best-effort)。
+// `Files` field with packed entities.
+//
+// **folder と user は埋めない (どちらも null)。** ノートの添付は未認証の閲覧者
+// にも出るが、フォルダの名前と階層は本人だけのもの。本家もノートの添付は
+// オプション無しの packManyByIds で包み、folder と user を null にする
+// (folderId と userId は出す)。Web Push の payload を小さく保つ意味もある (#2737)。
 func (r *NoteFieldResolver) ResolveFiles(notes []NoteEntity) {
 	if r == nil || r.driveFile == nil {
 		return
@@ -113,41 +102,8 @@ func (r *NoteFieldResolver) ResolveFiles(notes []NoteEntity) {
 	if !ok {
 		return
 	}
-	files := make([]*model.DriveFile, 0, len(fileMap))
-	for _, f := range fileMap {
-		files = append(files, f)
-	}
-	folderCache, userCache := r.resolveFileOwners(files)
 	for i := range notes {
-		r.populateNoteFiles(&notes[i], fileMap, folderCache, userCache)
-	}
-}
-
-// ResolveFilesShallow is ResolveFiles without the folder / owner embeds: it
-// packs each file with PackDriveFile, leaving `folder` / `user` as null.
-//
-// **Web Push 用** (#2737)。upstream の push payload は
-// `driveFileEntityService.packManyByIds` (オプション無し) を通り、folder / user を
-// embed しない。**その 1 点で揃える**もので、shape 全体が upstream と同じに
-// なるわけではない — upstream は `withUser` falsy のとき `userId` も null に
-// するし、`webpublicUrl` は mk-go 拡張 (entity/drive.go の doc 参照)。
-//
-// 加えて payload が小さい。実測 (現実的な長さの URL / blurhash / 代替テキストを
-// 持つ画像) で 16 ファイルぶんの files 配列が 13.1 KB / 18.1 KB
-// (shallow / relations 込み)。note 全体はどちらも同額の overhead が乗るだけ
-// (この fixture では +569 B) なので、差は files 配列の差そのもの。Web Push の
-// 実質上限 (約 4 KB) に対してはどちらも超えるが、超えるまでの余裕が違う。
-// folder / owner の追加クエリ 2 本も省ける。
-func (r *NoteFieldResolver) ResolveFilesShallow(notes []NoteEntity) {
-	if r == nil || r.driveFile == nil {
-		return
-	}
-	fileMap, ok := r.fetchNoteFiles(notes)
-	if !ok {
-		return
-	}
-	for i := range notes {
-		r.populateNoteFilesShallow(&notes[i], fileMap)
+		r.populateNoteFiles(&notes[i], fileMap)
 	}
 }
 
@@ -172,8 +128,8 @@ func (r *NoteFieldResolver) fetchNoteFiles(notes []NoteEntity) (map[string]*mode
 	return fileMap, true
 }
 
-// populateNoteFilesShallow mirrors populateNoteFiles without folder / owner.
-func (r *NoteFieldResolver) populateNoteFilesShallow(n *NoteEntity, fileMap map[string]*model.DriveFile) {
+// populateNoteFiles packs the fetched files into n and its embeds.
+func (r *NoteFieldResolver) populateNoteFiles(n *NoteEntity, fileMap map[string]*model.DriveFile) {
 	if n == nil {
 		return
 	}
@@ -186,8 +142,8 @@ func (r *NoteFieldResolver) populateNoteFilesShallow(n *NoteEntity, fileMap map[
 		packed = append(packed, r.packer.PackDriveFile(f, r.idGen))
 	}
 	n.Files = packed
-	r.populateNoteFilesShallow(n.Renote, fileMap)
-	r.populateNoteFilesShallow(n.Reply, fileMap)
+	r.populateNoteFiles(n.Renote, fileMap)
+	r.populateNoteFiles(n.Reply, fileMap)
 }
 
 // ResolveViewerFields fills MyReaction (when viewer != nil) and Channel on
@@ -243,118 +199,6 @@ func (r *NoteFieldResolver) ResolveViewerFields(notes []NoteEntity, viewer *mode
 					applyChannel(&notes[i], chMap)
 				}
 			}
-		}
-	}
-}
-
-func (r *NoteFieldResolver) populateNoteFiles(n *NoteEntity, fileMap map[string]*model.DriveFile, folderCache map[string]*model.DriveFolder, userCache map[string]*model.User) {
-	if n == nil {
-		return
-	}
-	n.Files = r.packNoteFiles(n.FileIDs, fileMap, folderCache, userCache)
-	r.populateNoteFiles(n.Renote, fileMap, folderCache, userCache)
-	r.populateNoteFiles(n.Reply, fileMap, folderCache, userCache)
-}
-
-func (r *NoteFieldResolver) packNoteFiles(fileIDs []string, fileMap map[string]*model.DriveFile, folderCache map[string]*model.DriveFolder, userCache map[string]*model.User) []any {
-	packed := make([]any, 0, len(fileIDs))
-	for _, fid := range fileIDs {
-		f, ok := fileMap[fid]
-		if !ok {
-			continue
-		}
-		var folder *model.DriveFolder
-		if f.FolderID != nil {
-			folder = folderCache[*f.FolderID]
-		}
-		var user *model.User
-		if f.UserID != nil {
-			user = userCache[*f.UserID]
-		}
-		packed = append(packed, r.packer.PackDriveFileWithRelations(f, r.idGen, folder, user))
-	}
-	return packed
-}
-
-// batchDriveFolderLookup / batchFileOwnerLookup are optional capabilities. When
-// the wired lookup implements them, resolveFileOwners fetches all distinct
-// folder / owner IDs in a single query each instead of one FindByID per distinct
-// ID. これは media が多い timeline での distinct(folder)+distinct(owner) 個別
-// round-trip を畳む (#1389)。未実装なら従来の per-ID fetch に fall back する。
-type batchDriveFolderLookup interface {
-	FindByIDs(ids []string) ([]*model.DriveFolder, error)
-}
-
-type batchFileOwnerLookup interface {
-	FindManyByIDs(ids []string) ([]*model.User, error)
-}
-
-func (r *NoteFieldResolver) resolveFileOwners(files []*model.DriveFile) (map[string]*model.DriveFolder, map[string]*model.User) {
-	folderCache := map[string]*model.DriveFolder{}
-	userCache := map[string]*model.User{}
-
-	// distinct な folderID / userID を収集する。cache に nil を seed して「収集
-	// 済み」を兼ねる (fill 側で実体に上書き、見つからなければ nil のまま = 従来の
-	// 「FindByID 失敗時 nil」と同じ挙動)。
-	var folderIDs, userIDs []string
-	for _, f := range files {
-		if r.driveFolder != nil && f.FolderID != nil {
-			if _, seen := folderCache[*f.FolderID]; !seen {
-				folderCache[*f.FolderID] = nil
-				folderIDs = append(folderIDs, *f.FolderID)
-			}
-		}
-		if r.fileOwner != nil && f.UserID != nil {
-			if _, seen := userCache[*f.UserID]; !seen {
-				userCache[*f.UserID] = nil
-				userIDs = append(userIDs, *f.UserID)
-			}
-		}
-	}
-
-	r.fillFolderCache(folderIDs, folderCache)
-	r.fillUserCache(userIDs, userCache)
-	return folderCache, userCache
-}
-
-// fillFolderCache populates cache for the given distinct folder IDs, batching
-// via FindByIDs when the lookup supports it, else per-ID FindByID.
-func (r *NoteFieldResolver) fillFolderCache(ids []string, cache map[string]*model.DriveFolder) {
-	if r.driveFolder == nil || len(ids) == 0 {
-		return
-	}
-	if b, ok := r.driveFolder.(batchDriveFolderLookup); ok {
-		if rows, err := b.FindByIDs(ids); err == nil {
-			for _, f := range rows {
-				cache[f.ID] = f
-			}
-		}
-		return
-	}
-	for _, id := range ids {
-		if f, err := r.driveFolder.FindByID(id); err == nil {
-			cache[id] = f
-		}
-	}
-}
-
-// fillUserCache populates cache for the given distinct owner IDs, batching via
-// FindManyByIDs when the lookup supports it, else per-ID FindByID.
-func (r *NoteFieldResolver) fillUserCache(ids []string, cache map[string]*model.User) {
-	if r.fileOwner == nil || len(ids) == 0 {
-		return
-	}
-	if b, ok := r.fileOwner.(batchFileOwnerLookup); ok {
-		if rows, err := b.FindManyByIDs(ids); err == nil {
-			for _, u := range rows {
-				cache[u.ID] = u
-			}
-		}
-		return
-	}
-	for _, id := range ids {
-		if u, err := r.fileOwner.FindByID(id); err == nil {
-			cache[id] = u
 		}
 	}
 }

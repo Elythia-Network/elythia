@@ -108,7 +108,7 @@ func TestPacker_NilBehavesAsUnwired(t *testing.T) {
 // 以前は既定の Packer を読んでいたので、明示した Packer で投稿を包んでも、
 // 埋め込んだ投稿のファイルの URL だけ既定の Packer の mediaURL になった。既定の
 // Packer を空にして、渡した Packer の proxy が本体・renote・reply のすべての
-// ファイルに付くことを、深い経路と浅い経路の両方で確かめる。
+// ファイルに付くことを確かめる。
 func TestNoteFieldResolver_PacksFilesWithItsPacker(t *testing.T) {
 	isolateDefaultPacker(t)
 	remoteFile := func(id string) *model.DriveFile {
@@ -121,7 +121,7 @@ func TestNoteFieldResolver_PacksFilesWithItsPacker(t *testing.T) {
 		"f1": remoteFile("f1"), "f2": remoteFile("f2"), "f3": remoteFile("f3"),
 	}}
 	pk := NewPacker(internalCtx(), PackerDeps{})
-	r := NewNoteFieldResolver(pk, files, nil, nil, nil, nil, makeIDGen(t))
+	r := NewNoteFieldResolver(pk, files, nil, nil, makeIDGen(t))
 	notes := func() []NoteEntity {
 		return []NoteEntity{{
 			ID:      "n1",
@@ -151,16 +151,9 @@ func TestNoteFieldResolver_PacksFilesWithItsPacker(t *testing.T) {
 			}
 		}
 	}
-	t.Run("deep", func(t *testing.T) {
-		n := notes()
-		r.ResolveFiles(n)
-		check(t, n)
-	})
-	t.Run("shallow", func(t *testing.T) {
-		n := notes()
-		r.ResolveFilesShallow(n)
-		check(t, n)
-	})
+	n := notes()
+	r.ResolveFiles(n)
+	check(t, n)
 }
 
 // HasMediaURL は mediaURL を持つ Packer だけ true を返す。Packer を構築子で

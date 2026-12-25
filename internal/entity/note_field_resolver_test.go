@@ -1,6 +1,7 @@
 package entity
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -75,7 +76,7 @@ func TestNoteFieldResolver_ResolveFiles_EmbedsRenoteAndReply(t *testing.T) {
 		"f2": {ID: "f2", Name: "renote.png", Type: "image/png", URL: "https://example.com/f2"},
 		"f3": {ID: "f3", Name: "reply.png", Type: "image/png", URL: "https://example.com/f3"},
 	}}
-	r := NewNoteFieldResolver(currentPacker(), files, nil, nil, nil, nil, makeIDGen(t))
+	r := NewNoteFieldResolver(currentPacker(), files, nil, nil, makeIDGen(t))
 
 	notes := []NoteEntity{{
 		ID:      "n1",
@@ -102,7 +103,7 @@ func TestNoteFieldResolver_ResolveViewerFields_EmbedsRenoteAndReply(t *testing.T
 	channels := &stubChannelLookup{channels: map[string]*model.Channel{
 		chID: {ID: chID, Name: "general"},
 	}}
-	r := NewNoteFieldResolver(currentPacker(), nil, nil, nil, reactions, channels, makeIDGen(t))
+	r := NewNoteFieldResolver(currentPacker(), nil, reactions, channels, makeIDGen(t))
 
 	// #1641: myReaction は reactionCount>0 の note だけ fetch するので、
 	// reaction を持つ note には ReactionCount を立てる (reaction row があるのに
@@ -131,7 +132,7 @@ func TestNoteFieldResolver_MyReactionLegacyConverted(t *testing.T) {
 	reactions := &stubNoteReactionLookup{rows: map[string]*model.NoteReaction{
 		"n1": {NoteID: "n1", Reaction: "like"},
 	}}
-	r := NewNoteFieldResolver(currentPacker(), nil, nil, nil, reactions, nil, makeIDGen(t))
+	r := NewNoteFieldResolver(currentPacker(), nil, reactions, nil, makeIDGen(t))
 
 	notes := []NoteEntity{{ID: "n1", ReactionCount: 1}}
 	r.ResolveViewerFields(notes, &model.User{ID: "v1"})
@@ -147,7 +148,7 @@ func TestNoteFieldResolver_NilSafe(t *testing.T) {
 	r.ResolveFiles(nil)
 	r.ResolveViewerFields(nil, nil)
 
-	r2 := NewNoteFieldResolver(currentPacker(), nil, nil, nil, nil, nil, nil)
+	r2 := NewNoteFieldResolver(currentPacker(), nil, nil, nil, nil)
 	r2.Apply([]NoteEntity{{ID: "n1"}}, nil)
 
 	// 個別 helper も nil 入力で panic しない
@@ -156,161 +157,6 @@ func TestNoteFieldResolver_NilSafe(t *testing.T) {
 	assert.Equal(t, []string(nil), appendNoteIDs(nil, nil))
 	assert.Equal(t, []string(nil), appendNoteFileIDs(nil, nil))
 	assert.Equal(t, []string(nil), appendNoteChannelIDs(nil, nil))
-}
-
-type stubFolderLookup struct {
-	folders map[string]*model.DriveFolder
-	err     error
-}
-
-func (s *stubFolderLookup) FindByID(id string) (*model.DriveFolder, error) {
-	if s.err != nil {
-		return nil, s.err
-	}
-	if f, ok := s.folders[id]; ok {
-		return f, nil
-	}
-	return nil, assertError("not found")
-}
-
-type stubFileOwnerLookup struct {
-	users map[string]*model.User
-	err   error
-}
-
-func (s *stubFileOwnerLookup) FindByID(id string) (*model.User, error) {
-	if s.err != nil {
-		return nil, s.err
-	}
-	if u, ok := s.users[id]; ok {
-		return u, nil
-	}
-	return nil, assertError("not found")
-}
-
-// helper: build error with message (avoid repeated `errors.New`).
-type assertError string
-
-func (e assertError) Error() string { return string(e) }
-
-// 添付ファイルの folder / owner も embed されることを確認 (#317 経路の
-// resolver 統合)。folder lookup ヒット + owner lookup ヒット + 失敗 fallback
-// を 1 ノートで cover する。
-func TestNoteFieldResolver_ResolveFiles_EmbedsFolderAndOwner(t *testing.T) {
-	folderID := "folder-1"
-	owner := "user-1"
-	files := &stubDriveFileLookup{files: map[string]*model.DriveFile{
-		"f1": {ID: "f1", FolderID: &folderID, UserID: &owner, Name: "x.png", Type: "image/png", URL: "https://example.com/f1"},
-		"f2": {ID: "f2", Name: "lone.png", Type: "image/png", URL: "https://example.com/f2"}, // folderID / userID 共に nil
-	}}
-	folders := &stubFolderLookup{folders: map[string]*model.DriveFolder{
-		folderID: {ID: folderID, Name: "media"},
-	}}
-	owners := &stubFileOwnerLookup{users: map[string]*model.User{
-		owner: {ID: owner, Username: "alice"},
-	}}
-	r := NewNoteFieldResolver(currentPacker(), files, folders, owners, nil, nil, makeIDGen(t))
-
-	notes := []NoteEntity{{ID: "n1", FileIDs: model.StringArray{"f1", "f2"}}}
-	r.ResolveFiles(notes)
-	require.Len(t, notes[0].Files, 2)
-}
-
-// batchFolderStub / batchOwnerStub は optional batch interface
-// (FindByIDs / FindManyByIDs) を実装し、呼び出し回数と渡された ID を記録する。
-type batchFolderStub struct {
-	folders map[string]*model.DriveFolder
-	calls   int
-	lastIDs []string
-}
-
-func (s *batchFolderStub) FindByID(id string) (*model.DriveFolder, error) {
-	if f, ok := s.folders[id]; ok {
-		return f, nil
-	}
-	return nil, assertError("not found")
-}
-
-func (s *batchFolderStub) FindByIDs(ids []string) ([]*model.DriveFolder, error) {
-	s.calls++
-	s.lastIDs = ids
-	out := make([]*model.DriveFolder, 0, len(ids))
-	for _, id := range ids {
-		if f, ok := s.folders[id]; ok {
-			out = append(out, f)
-		}
-	}
-	return out, nil
-}
-
-type batchOwnerStub struct {
-	users map[string]*model.User
-	calls int
-}
-
-func (s *batchOwnerStub) FindByID(id string) (*model.User, error) {
-	if u, ok := s.users[id]; ok {
-		return u, nil
-	}
-	return nil, assertError("not found")
-}
-
-func (s *batchOwnerStub) FindManyByIDs(ids []string) ([]*model.User, error) {
-	s.calls++
-	out := make([]*model.User, 0, len(ids))
-	for _, id := range ids {
-		if u, ok := s.users[id]; ok {
-			out = append(out, u)
-		}
-	}
-	return out, nil
-}
-
-// lookup が batch interface を実装する場合、distinct folder / owner を 1 query
-// ずつで引く (= per-distinct-ID の FindByID を畳む N+1 解消、#1389)。
-func TestNoteFieldResolver_ResolveFiles_BatchesFolderAndOwner(t *testing.T) {
-	fA, fB := "folder-a", "folder-b"
-	uA, uB := "user-a", "user-b"
-	files := &stubDriveFileLookup{files: map[string]*model.DriveFile{
-		"f1": {ID: "f1", FolderID: &fA, UserID: &uA, Name: "1.png", Type: "image/png", URL: "https://e/1"},
-		"f2": {ID: "f2", FolderID: &fB, UserID: &uB, Name: "2.png", Type: "image/png", URL: "https://e/2"},
-		// f3 は f1 と同じ folder / owner → dedup されて batch ID には重複しない。
-		"f3": {ID: "f3", FolderID: &fA, UserID: &uA, Name: "3.png", Type: "image/png", URL: "https://e/3"},
-	}}
-	folders := &batchFolderStub{folders: map[string]*model.DriveFolder{
-		fA: {ID: fA, Name: "A"}, fB: {ID: fB, Name: "B"},
-	}}
-	owners := &batchOwnerStub{users: map[string]*model.User{
-		uA: {ID: uA, Username: "a"}, uB: {ID: uB, Username: "b"},
-	}}
-	r := NewNoteFieldResolver(currentPacker(), files, folders, owners, nil, nil, makeIDGen(t))
-
-	notes := []NoteEntity{{ID: "n1", FileIDs: model.StringArray{"f1", "f2", "f3"}}}
-	r.ResolveFiles(notes)
-
-	require.Len(t, notes[0].Files, 3)
-	// distinct folder / owner が 2 件あっても batch なら 1 query ずつ。
-	assert.Equal(t, 1, folders.calls, "FindByIDs は 1 回 (per-distinct-ID でない)")
-	assert.Equal(t, 1, owners.calls, "FindManyByIDs は 1 回")
-	// dedup 済み distinct ID が渡る (f1/f3 が共有する fA は 1 度だけ)。
-	assert.ElementsMatch(t, []string{fA, fB}, folders.lastIDs)
-}
-
-// folder / owner lookup が err を返してもパニックせず folder/user nil で
-// pack される。
-func TestNoteFieldResolver_ResolveFiles_LookupErrorsTolerated(t *testing.T) {
-	folderID := "folder-x"
-	owner := "user-x"
-	files := &stubDriveFileLookup{files: map[string]*model.DriveFile{
-		"f1": {ID: "f1", FolderID: &folderID, UserID: &owner, Name: "x.png", Type: "image/png", URL: "https://example.com/f1"},
-	}}
-	folders := &stubFolderLookup{err: assertError("db down")}
-	owners := &stubFileOwnerLookup{err: assertError("db down")}
-	r := NewNoteFieldResolver(currentPacker(), files, folders, owners, nil, nil, makeIDGen(t))
-
-	notes := []NoteEntity{{ID: "n1", FileIDs: model.StringArray{"f1"}}}
-	r.ResolveFiles(notes)
-	require.Len(t, notes[0].Files, 1)
 }
 
 // viewer == nil の時は MyReaction を埋めない (Channel は埋める)。
@@ -322,7 +168,7 @@ func TestNoteFieldResolver_NilViewerSkipsMyReaction(t *testing.T) {
 	channels := &stubChannelLookup{channels: map[string]*model.Channel{
 		chID: {ID: chID, Name: "general"},
 	}}
-	r := NewNoteFieldResolver(currentPacker(), nil, nil, nil, reactions, channels, makeIDGen(t))
+	r := NewNoteFieldResolver(currentPacker(), nil, reactions, channels, makeIDGen(t))
 
 	notes := []NoteEntity{{ID: "n1", ChannelID: &chID}}
 	r.ResolveViewerFields(notes, nil)
@@ -482,7 +328,7 @@ func TestNoteFieldResolver_MyReaction_SkipsZeroReactionNotes(t *testing.T) {
 	reactions := &countingReactionLookup{rows: map[string]*model.NoteReaction{
 		"hot": {NoteID: "hot", Reaction: "👍"},
 	}}
-	r := NewNoteFieldResolver(currentPacker(), nil, nil, nil, reactions, nil, makeIDGen(t))
+	r := NewNoteFieldResolver(currentPacker(), nil, reactions, nil, makeIDGen(t))
 
 	notes := []NoteEntity{
 		{ID: "hot", ReactionCount: 3},  // reaction あり → fetch 対象
@@ -511,7 +357,7 @@ func TestResolveViewerFields_UsesViewerIDOnly(t *testing.T) {
 		"n1": {NoteID: "n1", Reaction: "👍"},
 	}}
 	votes := &recordingPollVoteLookup{votes: map[string][]int{"n1": {1}}}
-	r := NewNoteFieldResolver(currentPacker(), nil, nil, nil, reactions, nil, makeIDGen(t))
+	r := NewNoteFieldResolver(currentPacker(), nil, reactions, nil, makeIDGen(t))
 	r.SetPollVoteLookup(votes)
 
 	// ID だけを持つ stub と、同じ ID で他フィールドが埋まった user の出力が
@@ -564,71 +410,46 @@ func (r *recordingPollVoteLookup) FindByUserAndNoteIDs(userID string, _ []string
 	return r.votes, nil
 }
 
-// ResolveFilesShallow は folder / owner の lookup が配線されていても embed しない
-// (#2737)。Web Push の payload は約 4 KB が上限で、embed は 1 件あたり 312-367 B を
-// 積み増すだけで使われないため。upstream の packManyByIds (オプション無し) が
-// folder / user を embed しないのと揃える (shape 全体が同じという意味ではない)。
-//
-// **folder / owner lookup を配線して比べること。** 配線しない状態では
-// ResolveFiles も folder / user を nil にするので、両者の差が出ない。
-func TestNoteFieldResolver_ResolveFilesShallow_OmitsFolderAndOwner(t *testing.T) {
-	folderID := "folder-1"
-	owner := "user-1"
-	newFiles := func() *stubDriveFileLookup {
-		return &stubDriveFileLookup{files: map[string]*model.DriveFile{
-			"f1": {ID: "f1", FolderID: &folderID, UserID: &owner, Name: "x.png", Type: "image/png", URL: "https://example.com/f1"},
-		}}
+// ノートの添付には、所有者のドライブのフォルダと所有者を埋めない。JSON では
+// null のまま、folderId と userId は本家と同じく出す。
+func TestNoteFieldResolver_ResolveFiles_OmitsFolderAndOwner(t *testing.T) {
+	folderID, owner := "folder-1", "user-1"
+	file := func(id string) *model.DriveFile {
+		return &model.DriveFile{ID: id, FolderID: &folderID, UserID: &owner, Name: "x.png", Type: "image/png", URL: "https://example.com/" + id,
+			// 行に関連が読み込まれていても出さない。
+			Folder: &model.DriveFolder{ID: folderID, Name: "private name"}, User: &model.User{ID: owner, Username: "alice"}}
 	}
-	folders := &stubFolderLookup{folders: map[string]*model.DriveFolder{folderID: {ID: folderID, Name: "media"}}}
-	owners := &stubFileOwnerLookup{users: map[string]*model.User{owner: {ID: owner, Username: "alice"}}}
-
-	deep := NewNoteFieldResolver(currentPacker(), newFiles(), folders, owners, nil, nil, makeIDGen(t))
-	deepNotes := []NoteEntity{{ID: "n1", FileIDs: model.StringArray{"f1"}}}
-	deep.ResolveFiles(deepNotes)
-	require.Len(t, deepNotes[0].Files, 1)
-	deepFile := deepNotes[0].Files[0].(DriveFileEntity)
-	require.NotNil(t, deepFile.Folder, "ResolveFiles は folder を embed する")
-	require.NotNil(t, deepFile.User, "ResolveFiles は owner を embed する")
-
-	shallow := NewNoteFieldResolver(currentPacker(), newFiles(), folders, owners, nil, nil, makeIDGen(t))
-	notes := []NoteEntity{{ID: "n1", FileIDs: model.StringArray{"f1"}}}
-	shallow.ResolveFilesShallow(notes)
-	require.Len(t, notes[0].Files, 1)
-	f := notes[0].Files[0].(DriveFileEntity)
-	assert.Nil(t, f.Folder, "shallow は folder を embed しない")
-	assert.Nil(t, f.User, "shallow は owner を embed しない")
-	require.NotNil(t, f.FolderID)
-	assert.Equal(t, folderID, *f.FolderID, "ID 自体は upstream と同じく出す")
-}
-
-// shallow でも embed (renote / reply) の files を埋める。push 本文の要約は
-// renote 通知で renote 側を、reply では "RE: ..." を見るため。
-func TestNoteFieldResolver_ResolveFilesShallow_EmbedsRenoteAndReply(t *testing.T) {
-	files := &stubDriveFileLookup{files: map[string]*model.DriveFile{
-		"f1": {ID: "f1", Name: "a.png", Type: "image/png", URL: "https://example.com/f1"},
-		"f2": {ID: "f2", Name: "b.png", Type: "image/png", URL: "https://example.com/f2"},
-		"f3": {ID: "f3", Name: "c.png", Type: "image/png", URL: "https://example.com/f3"},
-	}}
-	r := NewNoteFieldResolver(currentPacker(), files, nil, nil, nil, nil, makeIDGen(t))
+	files := &stubDriveFileLookup{files: map[string]*model.DriveFile{"f1": file("f1"), "f2": file("f2"), "f3": file("f3")}}
+	r := NewNoteFieldResolver(currentPacker(), files, nil, nil, makeIDGen(t))
 	notes := []NoteEntity{{
-		ID:      "n1",
-		FileIDs: model.StringArray{"f1"},
-		Renote:  &NoteEntity{ID: "n2", FileIDs: model.StringArray{"f2"}},
-		Reply:   &NoteEntity{ID: "n3", FileIDs: model.StringArray{"f3"}},
+		ID: "n1", FileIDs: model.StringArray{"f1"},
+		Renote: &NoteEntity{ID: "n2", FileIDs: model.StringArray{"f2"}},
+		Reply:  &NoteEntity{ID: "n3", FileIDs: model.StringArray{"f3"}},
 	}}
-	r.ResolveFilesShallow(notes)
-	assert.Len(t, notes[0].Files, 1)
-	assert.Len(t, notes[0].Renote.Files, 1)
-	assert.Len(t, notes[0].Reply.Files, 1)
+	r.ResolveFiles(notes)
+	for _, n := range []*NoteEntity{&notes[0], notes[0].Renote, notes[0].Reply} {
+		require.Len(t, n.Files, 1)
+		b, err := json.Marshal(n.Files[0])
+		require.NoError(t, err)
+		var got map[string]any
+		require.NoError(t, json.Unmarshal(b, &got))
+		for _, key := range []string{"folder", "user"} {
+			v, ok := got[key]
+			assert.True(t, ok, "%s must stay as a key", key)
+			assert.Nil(t, v, key)
+		}
+		assert.Equal(t, folderID, got["folderId"])
+		assert.Equal(t, owner, got["userId"])
+	}
 }
 
 // lookup 未配線 / nil レシーバは no-op。
-func TestNoteFieldResolver_ResolveFilesShallow_NoOp(t *testing.T) {
+func TestNoteFieldResolver_ResolveFiles_NoOp(t *testing.T) {
 	var nilResolver *NoteFieldResolver
-	nilResolver.ResolveFilesShallow([]NoteEntity{{ID: "n1"}})
+	nilResolver.ResolveFiles([]NoteEntity{{ID: "n1"}})
 
-	r := NewNoteFieldResolver(currentPacker(), nil, nil, nil, nil, nil, makeIDGen(t))
+	r := NewNoteFieldResolver(currentPacker(), nil, nil, nil, makeIDGen(t))
 	notes := []NoteEntity{{ID: "n1", FileIDs: model.StringArray{"f1"}}}
-	r.ResolveFilesShallow(notes)
+	r.ResolveFiles(notes)
 	assert.Empty(t, notes[0].Files)
 }
