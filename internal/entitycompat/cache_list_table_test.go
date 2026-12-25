@@ -203,7 +203,7 @@ var cacheEntries = map[string]cacheEntry{
 	"internal/core/relay.Service": {kindDropLocal, "",
 		[]string{"accepted", "baseURL", "cacheLoaded", "cacheMaxAge", "cacheMu", "cacheRelays", "clock", "deliver", "idGen", "invalidated", "keypairRepo", "ldSigner", "renderer", "repo", "sysAcct"}, nil},
 	"internal/core/role.Service": {kindDropLocal, "",
-		[]string{"allUserRoleEpoch", "assignmentRepo", "effectivePolicyProviderCacheEntries", "idGen", "invalidationHook", "metaRepo", "policyProviderMu", "policyProviders", "policyReplacementConflicts", "roleAssignNotifier", "roleRepo", "rolesListCache", "rolesListEpoch", "rolesListExpiresAt", "rolesListFlight", "rolesListMu", "serverMaxFileSizeMb", "userRepo", "userRoleCache", "userRoleCacheMu", "userRoleEpoch", "userRoleFlights"}, map[string]string{
+		[]string{"allUserRoleEpoch", "assignmentRepo", "effectivePolicyProviderCacheEntries", "idGen", "invalidationHook", "metaRepo", "policyProviderMu", "policyProviders", "policyReplacementConflicts", "roleAssignNotifier", "roleRepo", "rolesListCache", "rolesListEpoch", "rolesListExpiresAt", "rolesListFlight", "rolesListMu", "serverMaxFileSizeMb", "userRepo", "userRoleCache", "userRoleCacheMu", "userRoleCacheSweptAt", "userRoleEpoch", "userRoleFlights"}, map[string]string{
 			"policyProviders":            "プラグインが登録したpolicyの提供元(構築のときの登録)。結果のキャッシュはpolicyProviderRuntimeの側で捨てる",
 			"policyReplacementConflicts": "置き換えの衝突の数え(ログのため)",
 			"rolesListFlight":            "実行中の読み込み。世代の番号で、捨てる前に始まった結果を積まない",

@@ -73,6 +73,9 @@ type UserListMemberLookup interface {
 // isExplorable / visibility の gate は consumer (role_timeline.go) 側で行う。
 type UserRolesLookup interface {
 	GetUserRoles(userID string) ([]*model.Role, error)
+	// HasPublicRoleTimeline reports whether any role timeline can be read. If
+	// not, the author's roles are not looked up.
+	HasPublicRoleTimeline() bool
 }
 
 // ChannelFollowerLister abstracts cursor-paged "who follows this channel?" for
@@ -279,7 +282,9 @@ func (h *FanoutHook) OnNoteCreated(n *model.Note, author *model.User) {
 	//    visibility==public のみ emit するので、publish 自体も public note に
 	//    絞って無駄な fanout を避ける (isExplorable は runtime 可変なので gate は
 	//    consumer 側に置く、本家 RoleService.addNoteToRoleTimeline と同じ)。
-	if h.userRoles != nil && n.Visibility == model.NoteVisibilityPublic {
+	//    ただし、読めるロールタイムラインが 1 つも無ければ著者のロールを引かない。
+	//    受信したノートの著者ごとに DB を引き、キャッシュに積むため (#4557)。
+	if h.userRoles != nil && n.Visibility == model.NoteVisibilityPublic && h.userRoles.HasPublicRoleTimeline() {
 		if roles, err := h.userRoles.GetUserRoles(author.ID); err == nil {
 			for _, r := range roles {
 				h.publishNote("roleTimeline:"+r.ID, n, author)
