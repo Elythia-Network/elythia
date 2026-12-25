@@ -738,6 +738,22 @@ func (s *Service) fetchRemote(ctx context.Context, rawURL string, mode ProxyMode
 		return nil, ErrTooLarge
 	}
 
+	// Content-Type ヘッダーには `; charset=utf-8` 等のパラメータが付くことが
+	// あるので、media type だけを切り出してから allowlist と比較する
+	// (#418 Devin review)。`mime.ParseMediaType` 失敗時は元のヘッダ値を
+	// そのまま使い、後段の DetectContentType フォールバックに任せる。
+	rawCT := resp.Header.Get("Content-Type")
+	contentType := rawCT
+	if mt, _, err := mime.ParseMediaType(rawCT); err == nil {
+		contentType = mt
+	}
+	// generator が無ければ動画の中身は使わない (processAndReturn がダミーを返す)
+	// ので、本文を読まずに返す (#4557)。既定構成で、サムネイルの無いリモート動画を
+	// 表示するたびに通る。
+	if s.needsNoVideoBody(contentType, mode) {
+		return makeDummyPNG(), nil
+	}
+
 	// maxDownload+1バイト読み、実際にmaxDownloadを超えたらエラー
 	// Content-Lengthが嘘や未設定の場合でもサイレント切り捨てを防ぐ
 	data, err := io.ReadAll(io.LimitReader(resp.Body, maxDownload+1))
@@ -751,15 +767,6 @@ func (s *Service) fetchRemote(ctx context.Context, rawURL string, mode ProxyMode
 		return nil, ErrTooLarge
 	}
 
-	// Content-Type ヘッダーには `; charset=utf-8` 等のパラメータが付くことが
-	// あるので、media type だけを切り出してから allowlist と比較する
-	// (#418 Devin review)。`mime.ParseMediaType` 失敗時は元のヘッダ値を
-	// そのまま使い、後段の DetectContentType フォールバックに任せる。
-	rawCT := resp.Header.Get("Content-Type")
-	contentType := rawCT
-	if mt, _, err := mime.ParseMediaType(rawCT); err == nil {
-		contentType = mt
-	}
 	if isUnknownBinary(contentType) {
 		contentType = http.DetectContentType(data)
 	}
@@ -769,6 +776,12 @@ func (s *Service) fetchRemote(ctx context.Context, rawURL string, mode ProxyMode
 		return nil, fmt.Errorf("%w (%s)", ErrRemoteNotUsable, contentType)
 	}
 	return res, err
+}
+
+// needsNoVideoBody reports whether the source is a video whose thumbnail cannot
+// be made because no generator is wired, so its bytes are not needed.
+func (s *Service) needsNoVideoBody(contentType string, mode ProxyMode) bool {
+	return s.videoThumbClient == nil && isVideoMIME(contentType) && isResizeMode(mode)
 }
 
 // OutputFormat selects the encoder used by resize-class processing modes.
@@ -795,13 +808,14 @@ const (
 // path で扱える。
 func (s *Service) processAndReturn(ctx context.Context, data []byte, contentType string, mode ProxyMode, out OutputFormat, sourceURL string, animated bool) (*ProxyResult, error) {
 	if isVideoMIME(contentType) && isResizeMode(mode) {
-		if s.videoThumbClient == nil {
+		if s.needsNoVideoBody(contentType, mode) {
 			// **generator が配線されていないケースは既定 (長期) のまま。**
 			// 設定を見れば分かる事実で、generator の応答を分類できない
 			// ケースとは性質が違う。しかもここは既定構成の経路で、
 			// `mediaurl.go` が thumbnail 無しリモート動画を
 			// `/proxy/static.webp?url=<動画本体>` に回すため、キャッシュが
-			// 外れるたびに動画を最大 `maxDownload` (32MiB) 取り直す。
+			// 外れるたびに相手へ取りに行く (Content-Type が video/* なら本文は
+			// 読まない。octet-stream などは最大 `maxDownload` (32MiB) 読む)。
 			// mediaproxy に結果キャッシュは無く handler も `ETag` を出さない
 			// ので、再検証は必ずフルミスになる (#3035 レビュー 3 周目で実測)。
 			return makeDummyPNG(), nil
@@ -1274,7 +1288,7 @@ func DummyPNG() *ProxyResult {
 //
 // **generator が配線されていない**ケース (未設定 / GET モードでローカル
 // `/files/` を skip) はここに含めない。設定を見れば分かる事実で、しかも
-// 既定構成の経路なので、短くするとリモート動画 1 本あたり最大 32MiB の
+// 既定構成の経路なので、短くするとリモート動画の
 // 取り直しが増える (`processAndReturn` のコメント参照)。後から generator を
 // 設定したときに古いダミーが残るのは承知のうえの取引。
 //
