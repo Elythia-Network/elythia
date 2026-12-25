@@ -9,8 +9,9 @@ import (
 )
 
 const (
-	chatURIIndex  = "IDX_chat_message_uri"
-	chatRoomIndex = "IDX_chat_message_toRoomId_id"
+	chatURIIndex     = "IDX_chat_message_uri"
+	chatRoomIndex    = "IDX_chat_message_toRoomId_id"
+	driveFolderIndex = "IDX_bb90d1956dafc4068c28aa7560"
 )
 
 // requireIndexMigration checks that the up migration of version creates the
@@ -221,4 +222,46 @@ func TestRoomRead_StopsAtNewestReadMessage(t *testing.T) {
 		require.NoError(t, err)
 	})
 	requireIndexPlan(t, db, "chat_message", chatRoomIndex, "toRoomId", sql, vars)
+}
+
+func TestMigration207_DriveFileFolderIndex(t *testing.T) {
+	requireIndexMigration(t, "migrate207", 207, driveFolderIndex,
+		`.drive_file USING btree ("folderId") WHERE ("folderId" IS NOT NULL)`)
+}
+
+// On a DB carried over from TS, upstream's index on the same column has the
+// same name, so 000207 must leave it as it is.
+func TestMigration207_TSBorn(t *testing.T) {
+	db, m := openPerfIndexSchema(t, "migrate207ts")
+	require.NoError(t, runMigrate(func() error { return m.Migrate(206) }))
+	require.NoError(t, db.Exec(`CREATE INDEX "`+driveFolderIndex+`" ON "drive_file" ("folderId")`).Error)
+	require.NoError(t, runMigrate(func() error { return m.Migrate(207) }))
+	assert.EqualValues(t, 1, indexesLeadingWith(t, db, "drive_file", "folderId"))
+}
+
+// Counting a folder's files, and the foreign key that clears folderId when a
+// folder is deleted, look files up by folderId alone.
+func TestDriveFileByFolder_UsesIndex(t *testing.T) {
+	db, m := openPerfIndexSchema(t, "drivefolderplan")
+	require.NoError(t, runMigrate(m.Up))
+	for _, stmt := range []string{
+		`INSERT INTO "user" ("id", "username", "usernameLower")
+			SELECT 'u' || i, 'u' || i, 'u' || i FROM generate_series(1, 1000) i`,
+		`INSERT INTO "drive_folder" ("id", "name", "userId") SELECT 'f' || i, 'f', 'u1' FROM generate_series(1, 20) i`,
+		`INSERT INTO "drive_file" ("id", "userId", "folderId", "md5", "name", "type", "size", "url", "storedInternal")
+			SELECT 'd' || i, 'u' || (i % 1000 + 1), CASE WHEN i % 1000 = 0 THEN 'f' || (i / 1000) END,
+				'', 'n', 'image/png', 1, 'https://local.example/' || i, true
+			FROM generate_series(1, 20000) i`,
+	} {
+		require.NoError(t, db.Exec(stmt).Error, stmt)
+	}
+
+	sql, vars := recordSQL(t, db, func(s *gorm.DB) {
+		n, err := NewDriveFileRepository(s).CountByFolder("f3")
+		require.NoError(t, err)
+		require.EqualValues(t, 1, n)
+	})
+	requireIndexPlan(t, db, "drive_file", driveFolderIndex, "folderId", sql, vars)
+	requireIndexPlan(t, db, "drive_file", driveFolderIndex, "folderId",
+		`UPDATE ONLY "drive_file" SET "folderId" = NULL WHERE $1 OPERATOR(pg_catalog.=) "folderId"::text`, []any{"f3"})
 }
