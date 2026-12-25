@@ -68,13 +68,11 @@ func TestSystemWebhookRepository_ListActiveFiltersInactive(t *testing.T) {
 	}
 	inactive := &model.SystemWebhook{
 		ID: "sw_i", Name: "I", URL: "https://i", On: model.StringArray{"userCreated"},
-		IsActive: true, UpdatedAt: time.Now(),
+		IsActive: false, UpdatedAt: time.Now(),
 	}
 	require.NoError(t, repo.Create(active))
 	require.NoError(t, repo.Create(inactive))
 	defer testDB.Exec(`DELETE FROM "system_webhook" WHERE id IN (?, ?)`, "sw_a", "sw_i")
-	// default:true の壁を回避するため UPDATE で flip する。
-	require.NoError(t, testDB.Exec(`UPDATE "system_webhook" SET "isActive" = false WHERE id = ?`, "sw_i").Error)
 
 	list, err := repo.ListActive()
 	require.NoError(t, err)

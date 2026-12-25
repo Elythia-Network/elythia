@@ -65,3 +65,14 @@ func TestAbuseReportNotificationRecipientRepository_FindByIDNotFound(t *testing.
 	_, err := repo.FindByID("nonexistent-id-xxx")
 	assert.Error(t, err)
 }
+
+// A recipient created as inactive is stored as inactive.
+func TestAbuseReportNotificationRecipientRepository_CreateInactive(t *testing.T) {
+	repo := NewAbuseReportNotificationRecipientRepository(testDB)
+	require.NoError(t, repo.Create(&model.AbuseReportNotificationRecipient{ID: "arn_off", Name: "off", Method: "email"}))
+	defer cleanupRecipient(t, "arn_off")
+
+	found, err := repo.FindByID("arn_off")
+	require.NoError(t, err)
+	assert.False(t, found.IsActive)
+}
