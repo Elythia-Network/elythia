@@ -913,6 +913,7 @@ func (r *userRepository) ListUsers(filter model.UserListFilter) ([]*model.User, 
 // ListUserRecommendations returns explorable, unlocked, active local users the
 // viewer is not yet following. Misskey 本家互換: isExplorable AND NOT isLocked
 // AND host IS NULL AND updatedAt >= activeSince AND id NOT IN (自分のfollowee)。
+// 本家と違い、凍結・退会した利用者は除く (docs/divergence/security.md)。
 func (r *userRepository) ListUserRecommendations(viewerID string, activeSince time.Time, limit, offset int) ([]*model.User, error) {
 	if limit <= 0 {
 		limit = 10
@@ -923,6 +924,8 @@ func (r *userRepository) ListUserRecommendations(viewerID string, activeSince ti
 	var users []*model.User
 	err := r.db.Model(&model.User{}).
 		Where(`"isLocked" = FALSE AND "isExplorable" = TRUE AND host IS NULL AND "updatedAt" >= ? AND id <> ?`, activeSince, viewerID).
+		// 凍結・退会した利用者は、users の一覧と同じく勧めない。
+		Where(`"isSuspended" = FALSE AND "isDeleted" = FALSE`).
 		Where(`id NOT IN (SELECT "followeeId" FROM "following" WHERE "followerId" = ?)`, viewerID).
 		// upstream recommendation.ts:64-67 と同じく viewer が mute / block している
 		// user、および viewer を block している user を除外する (#1547)。

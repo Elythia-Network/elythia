@@ -1514,7 +1514,13 @@ func TestUserRepository_ListUserRecommendations(t *testing.T) {
 	r6 := &model.User{ID: "u_rec_r6", Username: "recr6", UsernameLower: "recr6",
 		IsExplorable: true, FollowersCount: 999, UpdatedAt: &old,
 		AvatarDecorations: datatypes.JSON([]byte("[]"))}
-	for _, u := range []*model.User{r1, r2, r3, r4, r5, r6} {
+	r7 := &model.User{ID: "u_rec_r7", Username: "recr7", UsernameLower: "recr7",
+		IsExplorable: true, IsSuspended: true, FollowersCount: 999, UpdatedAt: &recent,
+		AvatarDecorations: datatypes.JSON([]byte("[]"))}
+	r8 := &model.User{ID: "u_rec_r8", Username: "recr8", UsernameLower: "recr8",
+		IsExplorable: true, IsDeleted: true, FollowersCount: 999, UpdatedAt: &recent,
+		AvatarDecorations: datatypes.JSON([]byte("[]"))}
+	for _, u := range []*model.User{r1, r2, r3, r4, r5, r6, r7, r8} {
 		require.NoError(t, repo.Create(u))
 		defer cleanupUser(t, u.ID)
 	}
@@ -1538,6 +1544,8 @@ func TestUserRepository_ListUserRecommendations(t *testing.T) {
 	assert.NotContains(t, got, "u_rec_r4")
 	assert.NotContains(t, got, "u_rec_r5")
 	assert.NotContains(t, got, "u_rec_r6")
+	assert.NotContains(t, got, "u_rec_r7", "suspended")
+	assert.NotContains(t, got, "u_rec_r8", "deleted")
 	// followersCount DESC なので r1 が先に来る。
 	assert.Equal(t, "u_rec_r1", users[0].ID)
 
