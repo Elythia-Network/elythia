@@ -1,6 +1,7 @@
 package clips
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
@@ -422,5 +423,84 @@ func TestCreate_NameOrDescriptionWithNULRejected(t *testing.T) {
 		setUser(c, "alice")
 		require.NoError(t, h.Create(c))
 		assert.Equal(t, http.StatusBadRequest, rec.Code, body)
+	}
+}
+
+// seedClipSearch puts notes n000..n<count-1> into clip c1, every one matching
+// "needle". The notes hidden(i) selects belong to an author who hides old
+// notes, so only the author can read them.
+func seedClipSearch(repo *testutil.MockClipRepository, clipNotes *testutil.MockClipNoteRepository, notes *testutil.MockNoteRepository, count int, hidden func(int) bool) {
+	hideAll := 0
+	repo.Clips["c1"] = &model.Clip{ID: "c1", UserID: "alice", IsPublic: true}
+	for i := range count {
+		id := fmt.Sprintf("n%03d", i)
+		text := "needle " + id
+		author := &model.User{ID: "open"}
+		if hidden(i) {
+			author = &model.User{ID: "shy", MakeNotesHiddenBefore: &hideAll}
+		}
+		notes.Notes[id] = &model.Note{ID: id, UserID: author.ID, User: author, Text: &text, Visibility: model.NoteVisibilityPublic, Reactions: datatypes.JSON("{}")}
+		clipNotes.Entries["cn"+id] = &model.ClipNote{ID: "cn" + id, ClipID: "c1", NoteID: id}
+	}
+}
+
+func clipNoteIDs(t *testing.T, h *Handler, viewer, body string) []string {
+	t.Helper()
+	c, rec := newReq(t, body)
+	setUser(c, viewer)
+	require.NoError(t, h.Notes(c))
+	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	var out []struct {
+		ID string `json:"id"`
+	}
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	ids := make([]string, 0, len(out))
+	for _, n := range out {
+		ids = append(ids, n.ID)
+	}
+	return ids
+}
+
+func TestNotes_SearchDropsHiddenNotes(t *testing.T) {
+	h, repo, clipNotes, notes := newHandler(t)
+	// n003..n006 が隠れる。見えるのは n000-n002 と n007。
+	seedClipSearch(repo, clipNotes, notes, 8, func(i int) bool { return i >= 3 && i <= 6 })
+
+	for _, tt := range []struct {
+		name   string
+		viewer string
+		body   string
+		want   []string
+	}{
+		{"hidden notes do not match", "viewer", `{"clipId":"c1","search":"needle n004"}`, []string{}},
+		{"the author still finds them", "shy", `{"clipId":"c1","search":"needle n004"}`, []string{"n004"}},
+		{"a short page reads on", "viewer", `{"clipId":"c1","search":"needle","limit":2}`, []string{"n007", "n002"}},
+		{"a page is cut at the limit", "viewer", `{"clipId":"c1","search":"needle","limit":1,"untilId":"n007"}`, []string{"n002"}},
+		{"ascending", "viewer", `{"clipId":"c1","search":"needle","limit":2,"sinceId":"n001"}`, []string{"n002", "n007"}},
+		{"without search they stay as placeholders", "viewer", `{"clipId":"c1","limit":2}`, []string{"n007", "n006"}},
+		{"a blank search is no search", "viewer", `{"clipId":"c1","limit":2,"search":" "}`, []string{"n007", "n006"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, clipNoteIDs(t, h, tt.viewer, tt.body))
+		})
+	}
+}
+
+// The reads are enough to reach the end of a clip of the default size, and
+// stop at the cap beyond it.
+func TestNotes_SearchReadsToTheEndOfADefaultClip(t *testing.T) {
+	for _, tt := range []struct {
+		name  string
+		count int
+		want  []string
+	}{
+		{"default clip size", 200, []string{"n000"}},
+		{"beyond the cap", 1 + clipSearchMaxRefills*clipSearchRefillSize + 1, []string{}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h, repo, clipNotes, notes := newHandler(t)
+			seedClipSearch(repo, clipNotes, notes, tt.count, func(i int) bool { return i > 0 })
+			assert.Equal(t, tt.want, clipNoteIDs(t, h, "viewer", `{"clipId":"c1","search":"needle","limit":1}`))
+		})
 	}
 }

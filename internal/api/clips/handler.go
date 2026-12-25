@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
 
 	"github.com/elythia-network/elythia/internal/api/apierr"
 	"github.com/elythia-network/elythia/internal/api/jsnum"
@@ -494,6 +495,17 @@ type NotesRequest struct {
 // maxLength。minLength は 1 (空文字は 400)。
 const clipNotesSearchMaxLength = 100
 
+// clipSearchRefillSize and clipSearchMaxRefills bound how far clips/notes reads
+// on when a search page is short after its filters.
+//
+// ロールのポリシー noteEachClipsLimit の既定 (200 件) のクリップなら、終わりまで
+// 読み切れる量にしてある。途中で打ち切ると、後ろに残っている見えるノートを
+// 返せない。
+const (
+	clipSearchRefillSize = 100
+	clipSearchMaxRefills = 5
+)
+
 // Notes handles POST /api/clips/notes.
 func (h *Handler) Notes(c *echo.Context) error {
 	user := middleware.GetUser(c)
@@ -549,27 +561,72 @@ func (h *Handler) Notes(c *echo.Context) error {
 	if err != nil {
 		return apierr.JSONInternalError(c)
 	}
-	notes, err = notesfilter.ApplyMuteBlockChannel(notes, mbSets, h.noteRepo)
-	if err != nil {
-		return apierr.JSONInternalError(c)
-	}
 	blockedHosts, err := h.blockedHosts()
 	if err != nil {
 		return apierr.JSONInternalError(c)
+	}
+	// 本文の検索は、閲覧者が本文を読めるノートだけを対象にする (notes/search と
+	// 同じ)。除くのは LIMIT の後なので、足りない分は続きを取って
+	// 埋める。空のページを返すと、クライアントは続きを読むのをやめる。
+	// 空白だけの search は検索語が無いのと同じ (全件が返る) なので、除かない。
+	searching := strings.TrimSpace(search) != ""
+	ascending := sinceID != "" && untilID == ""
+	out := make([]any, 0, limit)
+	pageLimit := limit
+	for refill := 0; ; refill++ {
+		// 絞り込みは notes を詰め直しうるので、続きの起点は先に覚えておく。
+		fetched, lastID := len(notes), ""
+		if fetched > 0 {
+			lastID = notes[fetched-1].ID
+		}
+		entities, err := h.packClipNotes(c.Request().Context(), user, notes, mbSets, blockedHosts)
+		if err != nil {
+			return apierr.JSONInternalError(c)
+		}
+		for _, pn := range entities {
+			if searching && pn.IsHidden {
+				continue
+			}
+			if out = append(out, pn); len(out) == limit {
+				break
+			}
+		}
+		if !searching || len(out) == limit || fetched < pageLimit || refill == clipSearchMaxRefills {
+			break
+		}
+		if ascending {
+			sinceID = lastID
+		} else {
+			untilID = lastID
+		}
+		pageLimit = clipSearchRefillSize
+		if notes, err = h.svc.Notes(requesterID, req.ClipID, untilID, sinceID, pageLimit, search); err != nil {
+			if errors.Is(err, coreclip.ErrClipNotFound) {
+				// 読んでいる間にクリップが消えた。集めた分だけを返す。
+				break
+			}
+			return apierr.JSONInternalError(c)
+		}
+	}
+	return c.JSON(http.StatusOK, out)
+}
+
+// packClipNotes applies the post-fetch filters of clips/notes and packs the
+// notes that remain for the viewer.
+func (h *Handler) packClipNotes(ctx context.Context, viewer *model.User, notes []*model.Note, mbSets notesfilter.MuteBlockSets, blockedHosts []string) ([]entity.NoteEntity, error) {
+	notes, err := notesfilter.ApplyMuteBlockChannel(notes, mbSets, h.noteRepo)
+	if err != nil {
+		return nil, err
 	}
 	notes = notesfilter.ApplyBlockedHosts(notes, blockedHosts)
 	// 退会したローカルの利用者のノート (#3207 で行もノートも残る) は出さない。
 	// 物理削除なら clip_note ごと消えていた行なので、閲覧者を問わず落とす。
 	notes = notesfilter.ApplyDeletedLocalAuthors(notes)
-	notes = notesfilter.ApplyHardMute(h.userRepo, user, notes, h.idGen)
-	entities := h.entityPacker.PackNotes(c.Request().Context(), notes, h.idGen, h.instanceLookup(), h.emojiLookup(), h.reactionReader())
-	h.fieldRes.Apply(entities, user)
-	h.noteHider.HideEmbeds(user, entities)
-	out := make([]any, 0, len(entities))
-	for _, pn := range entities {
-		out = append(out, pn)
-	}
-	return c.JSON(http.StatusOK, out)
+	notes = notesfilter.ApplyHardMute(h.userRepo, viewer, notes, h.idGen)
+	entities := h.entityPacker.PackNotes(ctx, notes, h.idGen, h.instanceLookup(), h.emojiLookup(), h.reactionReader())
+	h.fieldRes.Apply(entities, viewer)
+	h.noteHider.HideEmbeds(viewer, entities)
+	return entities, nil
 }
 
 // clipToMap packs a clip into the misskey_dart-compatible shape via
