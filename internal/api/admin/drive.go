@@ -376,6 +376,17 @@ func rawJSONString(raw json.RawMessage) (s string, ok bool) {
 	return s, json.Unmarshal(raw, &s) == nil
 }
 
+// nullableJSONString decodes raw as a JSON string or null. v is nil when raw is
+// absent or null (len(raw) tells the two apart). ok is false when raw holds
+// another type.
+func nullableJSONString(raw json.RawMessage) (v *string, ok bool) {
+	if len(raw) == 0 {
+		return nil, true
+	}
+	err := json.Unmarshal(raw, &v)
+	return v, err == nil
+}
+
 // packAdminDriveShowFile builds the upstream-compatible admin/drive/show-file
 // response shape.
 //
