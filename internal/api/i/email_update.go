@@ -19,8 +19,8 @@ import (
 // generateVerifyCode returns a random 32-char hex code for email verification.
 //
 // 128 bit にする (登録の確認コードの generatePendingCode と同じ)。upstream は
-// secureRndstr(16) (約 83 bit)。verify-email は認証も回数の上限も無く、コードだけで
-// 照合する。
+// secureRndstr(16) (約 83 bit)。verify-email は認証が無く、コードだけで照合する
+// (回数の上限は IP ごとで、IP を変えれば外せる)。
 func generateVerifyCode() string {
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)

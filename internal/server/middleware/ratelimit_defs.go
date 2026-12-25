@@ -177,6 +177,9 @@ var DefaultEndpointLimits = map[string]*EndpointLimit{
 	// reset-password 自体 (トークン消費) は brute-force 対策で 1h あたり 30。
 	// 確認 link を踏んだ正当ユーザーが何度か失敗してもブロックされない程度。
 	"reset-password": {Duration: time.Hour, Max: 30},
+	// 確認コードを消費する点は reset-password と同じなので、同じ回数にする。
+	// 認証が要らないので、効くのは IP bucket だけ。
+	"verify-email": {Duration: time.Hour, Max: 30},
 
 	// ── Auth (signup / signin) ─────────────────────────
 	// signup spam (大量 user_pending row 作成 + 確認メール乱発) 対策。
