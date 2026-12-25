@@ -76,6 +76,11 @@ func (r *roleRepository) Delete(id string) error {
 type RoleAssignmentRepository interface {
 	Create(a *model.RoleAssignment) error
 	Delete(userID, roleID string) error
+	// DeleteExpiredOf removes the user's assignment of the role when its
+	// expiresAt has passed at now, leaving an active one in place. An expired
+	// row keeps occupying the (userId, roleId) unique index until it is
+	// removed, so the role cannot be assigned again before that.
+	DeleteExpiredOf(userID, roleID string, now time.Time) error
 	// FindActive returns the matching assignment when ExpiresAt is nil or
 	// strictly after at. Absence and expiry at the boundary return (nil, nil);
 	// persistence failures are returned unchanged.
@@ -114,6 +119,12 @@ func (r *roleAssignmentRepository) Create(a *model.RoleAssignment) error {
 
 func (r *roleAssignmentRepository) Delete(userID, roleID string) error {
 	return r.db.Where("\"userId\" = ? AND \"roleId\" = ?", userID, roleID).
+		Delete(&model.RoleAssignment{}).Error
+}
+
+func (r *roleAssignmentRepository) DeleteExpiredOf(userID, roleID string, now time.Time) error {
+	// 境界は Exists の否定に揃える (Exists は "expiresAt" > now を有効とみなす)。
+	return r.db.Where(`"userId" = ? AND "roleId" = ? AND "expiresAt" <= ?`, userID, roleID, now).
 		Delete(&model.RoleAssignment{}).Error
 }
 

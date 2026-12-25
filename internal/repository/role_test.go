@@ -159,6 +159,44 @@ func TestRoleAssignmentRepository_CRUD(t *testing.T) {
 	assert.False(t, exists)
 }
 
+// DeleteExpiredOf frees the (userId, roleId) unique index of an expired row and
+// touches neither an active one nor another user's.
+func TestRoleAssignmentRepository_DeleteExpiredOf(t *testing.T) {
+	roleRepo := NewRoleRepository(testDB)
+	repo := NewRoleAssignmentRepository(testDB)
+	now := time.Now()
+	role := &model.Role{
+		ID: "role_deo", UpdatedAt: now, LastUsedAt: now, Name: "deo",
+		Target: model.RoleTargetManual, Policies: datatypes.JSON([]byte("{}")),
+		CondFormula: datatypes.JSON([]byte("{}")),
+	}
+	require.NoError(t, roleRepo.Create(role))
+	defer cleanupRole(t, role.ID)
+	createTestUser(t, "deo_u1")
+	createTestUser(t, "deo_u2")
+
+	past, future := now.Add(-time.Minute), now.Add(time.Hour)
+	require.NoError(t, repo.Create(&model.RoleAssignment{ID: "deo_1", UserID: "deo_u1", RoleID: role.ID, ExpiresAt: &past}))
+	require.NoError(t, repo.Create(&model.RoleAssignment{ID: "deo_2", UserID: "deo_u2", RoleID: role.ID, ExpiresAt: &past}))
+	require.Error(t, repo.Create(&model.RoleAssignment{ID: "deo_3", UserID: "deo_u1", RoleID: role.ID}), "期限切れの行も一意制約を占める")
+
+	ids := func() []string {
+		var out []string
+		require.NoError(t, testDB.Model(&model.RoleAssignment{}).Where(`"roleId" = ?`, role.ID).Order("id").Pluck("id", &out).Error)
+		return out
+	}
+	require.NoError(t, repo.DeleteExpiredOf("deo_u1", role.ID, now))
+	assert.Equal(t, []string{"deo_2"}, ids())
+
+	// 期限内と無期限の行は消さない。
+	require.NoError(t, repo.Create(&model.RoleAssignment{ID: "deo_4", UserID: "deo_u1", RoleID: role.ID, ExpiresAt: &future}))
+	require.NoError(t, repo.DeleteExpiredOf("deo_u1", role.ID, now))
+	assert.Equal(t, []string{"deo_2", "deo_4"}, ids())
+	require.NoError(t, testDB.Exec(`UPDATE "role_assignment" SET "expiresAt" = NULL WHERE id = ?`, "deo_4").Error)
+	require.NoError(t, repo.DeleteExpiredOf("deo_u1", role.ID, now))
+	assert.Equal(t, []string{"deo_2", "deo_4"}, ids())
+}
+
 func TestRoleAssignmentRepository_FindActive(t *testing.T) {
 	roleRepo := NewRoleRepository(testDB)
 	assignRepo := NewRoleAssignmentRepository(testDB)

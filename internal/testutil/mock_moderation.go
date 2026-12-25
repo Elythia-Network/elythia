@@ -9,6 +9,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/model"
 	"gorm.io/datatypes"
+	"gorm.io/gorm"
 )
 
 // ---------------------------------------------------------------------------
@@ -461,13 +462,27 @@ func (m *MockRoleAssignmentRepository) key(userID, roleID string) string {
 	return userID + ":" + roleID
 }
 
+// Create rejects a second row of the same user and role, expired or not, like
+// the unique index of the table does.
 func (m *MockRoleAssignmentRepository) Create(a *model.RoleAssignment) error {
+	if _, ok := m.Assignments[m.key(a.UserID, a.RoleID)]; ok {
+		return gorm.ErrDuplicatedKey
+	}
 	m.Assignments[m.key(a.UserID, a.RoleID)] = a
 	return nil
 }
 
 func (m *MockRoleAssignmentRepository) Delete(userID, roleID string) error {
 	delete(m.Assignments, m.key(userID, roleID))
+	return nil
+}
+
+// DeleteExpiredOf removes the assignment of the user and role when it expired.
+func (m *MockRoleAssignmentRepository) DeleteExpiredOf(userID, roleID string, now time.Time) error {
+	k := m.key(userID, roleID)
+	if a := m.Assignments[k]; a != nil && a.ExpiresAt != nil && !a.ExpiresAt.After(now) {
+		delete(m.Assignments, k)
+	}
 	return nil
 }
 
