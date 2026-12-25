@@ -184,7 +184,7 @@ func (h *ssrMetaHandler) noteClientCtx(ctx context.Context, noteID string) strin
 //
 // **リモートの利用者には埋めない (本家と違う)。** users/show はリモートの利用者の
 // カウントを相手のサーバーから取り直す (#943、Elythia 独自)。HTML で同じ関数を通すと、
-// キャッシュに無いとき HTML の応答がその取得を最大 5 秒待ち、ログインしている人も
+// キャッシュに無いとき HTML の応答がその取得を最大 2 秒待ち、ログインしている人も
 // クローラも待たされる。クローラの取得でも相手への要求が出る。本家の pack は取りに
 // 行かないので、本家はリモートの利用者にも埋める。埋めなければ frontend は今までどおり
 // users/show を呼ぶので、表示は変わらない。除外の条件は、users の packSingle が

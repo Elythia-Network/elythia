@@ -40,12 +40,28 @@ const remoteStatsTTL = 1 * time.Hour
 // (#943 review)。
 const remoteStatsNegativeTTL = 5 * time.Minute
 
-// remoteCreatedAtHostDownTTL は、FetchAccountCreatedAt で時間切れか接続失敗に
-// なったホストへ取りに行かない期間 (#3465)。404 や別人の応答では止めない。
+// remoteCreatedAtHostDownTTL は、FetchAccountCreatedAt か Fetch で時間切れか接続
+// 失敗になったホストへ取りに行かない期間 (#3465、#4557)。404 や別人の応答では
+// 止めない。
 const remoteCreatedAtHostDownTTL = 5 * time.Minute
 
 // remoteStatsTimeout は remote /api/users/show の単一 fetch timeout。
 const remoteStatsTimeout = 5 * time.Second
+
+// remoteStatsFetchTimeout caps one whole fetch of the counts, which asks the
+// Misskey-compat and then the Mastodon-compat endpoint.
+const remoteStatsFetchTimeout = 2 * remoteStatsTimeout
+
+// maxRemoteStatsFetches caps the count fetches running at the same time.
+//
+// 取得は呼び出し側が待つのをやめた後も続ける (#4557) ので、要求の数では
+// 抑えられない。空きを待つのも remoteStatsFetchTimeout までで、待った時間は取得の
+// 期限に含めない (含めると、応答する相手まで時間切れと覚える)。
+const maxRemoteStatsFetches = 64
+
+// maxRemoteStatsFetchesPerHost caps the count fetches running against one host,
+// so that a host which answers slowly cannot take all of maxRemoteStatsFetches.
+const maxRemoteStatsFetchesPerHost = 4
 
 // remoteStatsCacheSize は LRU cache の最大 entry 数 (#945)。 unique
 // (host, username) 組み合わせがこれを超えると最古使用の entry から evict
@@ -79,11 +95,17 @@ type RemoteStatsFetcher struct {
 	// (統計は Mastodon 系へも fallback するが、作成日時は Misskey 系だけに
 	// 聞くので、片方の負キャッシュがもう片方を止めないようにする)。
 	createdCache *lru.Cache[string, cachedAccountCreatedAt]
-	// createdHostDown は FetchAccountCreatedAt で応答しなかった (時間切れ・
-	// 接続失敗) ホストと、その時刻 (#3465)。値のキャッシュではなく取得の間引きなので、
+	// createdHostDown は FetchAccountCreatedAt か Fetch で応答しなかった (時間切れ・
+	// 接続失敗) ホストと、その時刻 (#3465、#4557)。どちらも同じ API を叩くので、
+	// 1 つを両方が見る。値のキャッシュではなく取得の間引きなので、
 	// DropLocal でも捨てない (#3776)。
 	createdHostDown *lru.Cache[string, time.Time]
-	group           singleflight.Group
+	// fetchSlots は Fetch の取得の同時数 (#4557)。
+	fetchSlots chan struct{}
+	// hostSlots は Fetch の取得のホストごとの同時数 (#4557)。使っている間に LRU から
+	// 落ちると、そのホストの上限は一時的に緩むが、全体の上限は fetchSlots が守る。
+	hostSlots *lru.Cache[string, chan struct{}]
+	group     singleflight.Group
 	// dropMu は gen を守る。cache と createdCache は自前で排他するが、番号を比べる
 	// ことと積むことを 1 つのロックの中で行うために使う。
 	dropMu sync.Mutex
@@ -173,12 +195,17 @@ func newFetcherWithClient(client *http.Client, cacheSize int) *RemoteStatsFetche
 	cache, _ := lru.New[string, cachedRemoteStats](cacheSize)
 	createdCache, _ := lru.New[string, cachedAccountCreatedAt](cacheSize)
 	createdHostDown, _ := lru.New[string, time.Time](cacheSize)
-	return &RemoteStatsFetcher{client: client, cache: cache, createdCache: createdCache, createdHostDown: createdHostDown}
+	hostSlots, _ := lru.New[string, chan struct{}](cacheSize)
+	return &RemoteStatsFetcher{client: client, cache: cache, createdCache: createdCache, createdHostDown: createdHostDown, fetchSlots: make(chan struct{}, maxRemoteStatsFetches), hostSlots: hostSlots}
 }
 
 // Fetch returns cached stats if available and fresh, otherwise fetches from
 // the remote /api/users/show endpoint. Returns nil if the host or username is
 // empty / malformed, or if the remote call fails / returns malformed payload.
+//
+// It also returns nil once ctx is done, while the fetch goes on and fills the
+// cache for the next call. ctx で取得ごと打ち切ると、待ちきれなかった相手の値が
+// いつまでもキャッシュに入らず、閲覧者が離れただけでも失敗として覚えてしまう。
 func (f *RemoteStatsFetcher) Fetch(ctx context.Context, host, username string) *RemoteUserStats {
 	if f == nil || host == "" || username == "" {
 		return nil
@@ -207,11 +234,38 @@ func (f *RemoteStatsFetcher) Fetch(ctx context.Context, host, username string) *
 		// (Get で hot 化しないようにする)。
 		f.cache.Remove(key)
 	}
+	// 人ごとの負キャッシュだけだと、落ちているサーバーの利用者を開くたびに待つ。
+	if f.hostIsDown(host) {
+		return nil
+	}
 	// singleflight のキーに世代の番号を含める。捨てた後の呼び出しが、捨てる前に
 	// 始まった取得に相乗りしないようにする。
 	gen := f.currentGen()
-	v, _, _ := f.group.Do(strconv.FormatUint(gen, 10)+"|"+key, func() (any, error) {
-		stats := f.fetchRemote(ctx, host, username)
+	ch := f.group.DoChan(strconv.FormatUint(gen, 10)+"|"+key, func() (v any, err error) {
+		// 要求の goroutine の外で動くので、panic は自分で受ける (放すとプロセスが
+		// 落ちる)。
+		defer func() {
+			if r := recover(); r != nil {
+				slog.Error("remoteStats: fetch panicked", "host", host, "panic", r)
+				v, err = nil, nil
+			}
+		}()
+		release, ok := f.acquireFetchSlot(host)
+		if !ok {
+			// 相手に聞いていないので、失敗として覚えない。
+			return nil, nil
+		}
+		defer release()
+		// 空きを待つあいだに、同じホストの別の人の取得で応答しないと分かることがある。
+		if f.hostIsDown(host) {
+			return nil, nil
+		}
+		fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), remoteStatsFetchTimeout)
+		defer cancel()
+		stats, unreachable := f.fetchRemote(fetchCtx, host, username)
+		if unreachable {
+			f.createdHostDown.Add(host, time.Now())
+		}
 		ttl := remoteStatsTTL
 		if stats == nil {
 			ttl = remoteStatsNegativeTTL
@@ -221,10 +275,54 @@ func (f *RemoteStatsFetcher) Fetch(ctx context.Context, host, username string) *
 		})
 		return stats, nil
 	})
-	if stats, ok := v.(*RemoteUserStats); ok {
+	select {
+	case res := <-ch:
+		stats, _ := res.Val.(*RemoteUserStats)
 		return stats
+	case <-ctx.Done():
+		return nil
 	}
-	return nil
+}
+
+// acquireFetchSlot waits up to remoteStatsFetchTimeout for a slot of host and
+// one of the whole process. ok is false when none came free.
+//
+// ホストの枠を先に取る。逆にすると、遅いホストの空きを待つ取得が全体の枠を
+// 握ったまま並び、ホストごとの上限が効かない。
+func (f *RemoteStatsFetcher) acquireFetchSlot(host string) (release func(), ok bool) {
+	hostSlots := make(chan struct{}, maxRemoteStatsFetchesPerHost)
+	if prev, found, _ := f.hostSlots.PeekOrAdd(host, hostSlots); found {
+		hostSlots = prev
+		f.hostSlots.Get(host) // PeekOrAdd は使った順を更新しない
+	}
+	timer := time.NewTimer(remoteStatsFetchTimeout)
+	defer timer.Stop()
+	select {
+	case hostSlots <- struct{}{}:
+	case <-timer.C:
+		return nil, false
+	}
+	select {
+	case f.fetchSlots <- struct{}{}:
+		return func() { <-f.fetchSlots; <-hostSlots }, true
+	case <-timer.C:
+		<-hostSlots
+		return nil, false
+	}
+}
+
+// hostIsDown reports whether host failed to answer within the last
+// remoteCreatedAtHostDownTTL.
+func (f *RemoteStatsFetcher) hostIsDown(host string) bool {
+	downAt, ok := f.createdHostDown.Get(host)
+	if !ok {
+		return false
+	}
+	if time.Since(downAt) < remoteCreatedAtHostDownTTL {
+		return true
+	}
+	f.createdHostDown.Remove(host)
+	return false
 }
 
 // FetchAccountCreatedAt returns the account creation time (`createdAt`) of a
@@ -247,11 +345,8 @@ func (f *RemoteStatsFetcher) FetchAccountCreatedAt(ctx context.Context, host, us
 	// 応答しなかったホストへは、しばらく誰の分も取りに行かない。人ごとの
 	// 負キャッシュだけだと、Misskey を名乗る相手が知られている人の数だけ
 	// フォローの処理を 5 秒ずつ待たせられる。
-	if downAt, ok := f.createdHostDown.Get(host); ok {
-		if time.Since(downAt) < remoteCreatedAtHostDownTTL {
-			return nil
-		}
-		f.createdHostDown.Remove(host)
+	if f.hostIsDown(host) {
+		return nil
 	}
 	key := host + "|" + username
 	if entry, ok := f.createdCache.Get(key); ok {
@@ -263,7 +358,8 @@ func (f *RemoteStatsFetcher) FetchAccountCreatedAt(ctx context.Context, host, us
 	gen := f.currentGen()
 	v, _, _ := f.group.Do("createdAt|"+strconv.FormatUint(gen, 10)+"|"+key, func() (any, error) {
 		createdAt, unreachable := f.fetchMisskeyCreatedAt(ctx, host, username)
-		if unreachable {
+		// 呼び出し側が取り消しただけなら、相手が応答しなかったとは言えない。
+		if unreachable && !errors.Is(ctx.Err(), context.Canceled) {
 			// 応答しなかったことは、捨てた後でも覚える (取得の間引きで、値ではない)。
 			f.createdHostDown.Add(host, time.Now())
 		}
@@ -357,7 +453,8 @@ func isValidHost(host string) bool {
 //  2. Mastodon-compat: GET `/api/v1/accounts/lookup?acct=<username>`
 //
 // 各経路は 4xx/404/parse-fail で nil を返し、次の fallback に進む。全経路
-// 失敗時は nil で local 観測値 fallback (#1154)。本 fetcher は mk-go 独自
+// 失敗時は nil で local 観測値 fallback (#1154)。**接続できない・時間切れのときは
+// 次へ進まない** (#4557)。同じホストへの 2 本目も同じだけ待つことになる。本 fetcher は mk-go 独自
 // 拡張 (#943) なので upstream Misskey TS に対応 endpoint なく、
 // Mastodon 系 instance (= Mastodon / Pleroma / Akkoma / Iceshrimp 等)
 // との相互運用は本 chain で確保する。
@@ -366,14 +463,12 @@ func isValidHost(host string) bool {
 // `followers.totalItems` / `following.totalItems` を採用すれば、本 chain で
 // 拾えない fediverse 実装も覆える (= universal だが追加 3 round-trip 必要)。
 // 本 PR scope 外、需要が出たら別 issue で扱う。
-func (f *RemoteStatsFetcher) fetchRemote(ctx context.Context, host, username string) *RemoteUserStats {
-	if stats := f.fetchMisskey(ctx, host, username); stats != nil {
-		return stats
+func (f *RemoteStatsFetcher) fetchRemote(ctx context.Context, host, username string) (stats *RemoteUserStats, unreachable bool) {
+	stats, unreachable = f.fetchMisskey(ctx, host, username)
+	if stats != nil || unreachable {
+		return stats, unreachable
 	}
-	if stats := f.fetchMastodon(ctx, host, username); stats != nil {
-		return stats
-	}
-	return nil
+	return f.fetchMastodon(ctx, host, username), false
 }
 
 // postMisskeyUsersShow calls the Misskey-compat `/api/users/show` endpoint and
@@ -425,20 +520,20 @@ func isTimeout(err error) bool {
 }
 
 // fetchMisskey reads the public counts from the Misskey-compat
-// `/api/users/show` endpoint.
-func (f *RemoteStatsFetcher) fetchMisskey(ctx context.Context, host, username string) *RemoteUserStats {
+// `/api/users/show` endpoint. unreachable is as in postMisskeyUsersShow.
+func (f *RemoteStatsFetcher) fetchMisskey(ctx context.Context, host, username string) (stats *RemoteUserStats, unreachable bool) {
 	var payload struct {
 		NotesCount     *int `json:"notesCount"`
 		FollowersCount *int `json:"followersCount"`
 		FollowingCount *int `json:"followingCount"`
 	}
-	if ok, _ := f.postMisskeyUsersShow(ctx, host, username, &payload); !ok {
-		return nil
+	if ok, unreachable := f.postMisskeyUsersShow(ctx, host, username, &payload); !ok {
+		return nil, unreachable
 	}
 	if payload.NotesCount == nil && payload.FollowersCount == nil && payload.FollowingCount == nil {
-		return nil
+		return nil, false
 	}
-	stats := &RemoteUserStats{}
+	stats = &RemoteUserStats{}
 	if payload.NotesCount != nil {
 		stats.NotesCount = *payload.NotesCount
 	}
@@ -448,7 +543,7 @@ func (f *RemoteStatsFetcher) fetchMisskey(ctx context.Context, host, username st
 	if payload.FollowingCount != nil {
 		stats.FollowingCount = *payload.FollowingCount
 	}
-	return stats
+	return stats, false
 }
 
 // fetchMastodon calls the Mastodon-compat `/api/v1/accounts/lookup` endpoint.

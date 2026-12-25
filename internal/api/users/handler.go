@@ -730,7 +730,12 @@ func (h *Handler) packSingle(ctx context.Context, viewer *model.User, iAmModerat
 	// ShowForVisitor の結果を埋めない (#4271)。取得がローカルの利用者でも走るように
 	// なると、HTML がその取得を待つ。
 	if h.remoteStatsFetcher != nil && bundle.User.Host != nil && *bundle.User.Host != "" {
-		if stats := h.remoteStatsFetcher.Fetch(ctx, *bundle.User.Host, bundle.User.Username); stats != nil {
+		// 待つのは remoteStatsSingleTimeout まで。取得は裏で続いてキャッシュに入る
+		// ので、間に合わなかった値は次に開いたときに出る (#4557)。
+		statsCtx, cancel := context.WithTimeout(ctx, remoteStatsSingleTimeout)
+		stats := h.remoteStatsFetcher.Fetch(statsCtx, *bundle.User.Host, bundle.User.Username)
+		cancel()
+		if stats != nil {
 			detailed.NotesCount = stats.NotesCount
 			// **ゲートが入れ直す値も更新する。** 表示値だけ書くと、後で
 			// `GateCountVisibility` が元の値で上書きする。
@@ -1332,6 +1337,11 @@ func (h *Handler) overrideRemoteStats(ctx context.Context, viewer *model.User, u
 	}
 }
 
+// remoteStatsSingleTimeout caps the time users/show waits for the counts of
+// one remote user. それ以外の中身は DB にあるので、遅い相手のために画面を
+// 待たせない (#4557)。
+const remoteStatsSingleTimeout = 2 * time.Second
+
 // remoteStatsBatchTimeout caps the wall-clock time the list response will
 // wait for remote `/api/users/show` Fetches. fetcher が独自の HTTP timeout
 // (= safehttp 経由で 10-30s) を持つが、複数 remote host のうち 1 host が
@@ -1354,8 +1364,8 @@ const remoteStatsBatchTimeout = 5 * time.Second
 //
 // ctx propagation: 上位 request ctx に `remoteStatsBatchTimeout` の deadline
 // を被せた派生 ctx を全 goroutine に渡し、deadline 超過 / client abort
-// どちらでも fetcher 内部の HTTP client が ctx cancel を受けて即時 return
-// する (= 取りこぼした user は silent fallback で local count 維持)。
+// どちらでも Fetch は即時 return する。取得そのものは fetcher の中で続き、
+// キャッシュに入る (#4557) (= 取りこぼした user は silent fallback で local count 維持)。
 func (h *Handler) batchRemoteStatsOverride(ctx context.Context, users []*model.User) map[string]*RemoteUserStatsView {
 	if h.remoteStatsFetcher == nil || len(users) == 0 {
 		return nil

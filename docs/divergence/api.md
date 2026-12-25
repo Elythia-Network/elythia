@@ -321,7 +321,7 @@ Elythiaは、`canPurgeAccount`がfalseのロールの利用者が退会すると
 
 | 場面 | 本家 | Elythia |
 |---|---|---|
-| リモートの利用者のページ | 埋める | 埋めない。`users/show`はリモートの利用者のカウントを相手のサーバーから取り直す (`RemoteStatsFetcher`、#943。Elythia独自)。HTMLで同じ関数を通すと、キャッシュに無いときHTMLの応答がその取得を最大5秒待ち、クローラの取得でも相手への要求が出る。本家のpackは取りに行かない。作者がリモートのノートのページは埋める (`notes/show`は作者を`UserLite`で包み、この取得をしない) |
+| リモートの利用者のページ | 埋める | 埋めない。`users/show`はリモートの利用者のカウントを相手のサーバーから取り直す (`RemoteStatsFetcher`、#943。Elythia独自)。HTMLで同じ関数を通すと、キャッシュに無いときHTMLの応答がその取得を最大2秒待ち、クローラの取得でも相手への要求が出る。本家のpackは取りに行かない。作者がリモートのノートのページは埋める (`notes/show`は作者を`UserLite`で包み、この取得をしない) |
 | OGPを出さないノート | 公開範囲が`public`・`home`で、作者が`requireSigninToViewContents`でなく、`ugcVisibilityForVisitor`が許すなら埋める | OGPを出す分岐でだけ埋める。期間の設定 (`makeNotesHiddenBefore`など) で隠れるノートと、配送先を絞るプラグインの条件があるノート (#4203) には埋めない |
 
 - 閲覧数のチャートは、本家と同じくHTMLの組み立てでは数えない。frontendの利用者のページ (`pages/user/index.vue`) は埋めたものがあると`users/show`を呼ばず、タブの切り替えでも取り直さないので、未ログインの人が`/@acct`とそのタブ (`/@acct/notes`など) を開いた最初の表示は数えない。数えるのは、引っ張って更新したときと、`/@acct/following`・`/@acct/followers` (埋めたものを読まず、毎回`users/show`を呼ぶ) を開いたとき。#4271より前のElythiaは、最初の表示も`users/show`で数えていた

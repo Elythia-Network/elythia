@@ -3104,7 +3104,7 @@ setupRoutes()
   残る (以前からの挙動)。meta から作った値ではなく外から取った値なので、由来は `cacheFromExternal` にした
 - **キャッシュとして扱わず、捨てないもの。** リモート利用者の統計の `createdHostDown` (応答しなかった
   ホストを 5 分覚える) は取得の間引きで、`DropLocal()` でも残す。捨てると、応答しない相手にフォローの
-  処理が 5 秒ずつ待たされる守りが外れる。RSS の同時実行の上限 (`inflight`) と peer のレート制限
+  処理や `users/show` が数秒ずつ待たされる守りが外れる。RSS の同時実行の上限 (`inflight`) と peer のレート制限
   (`peerRateLimiter`) も値のキャッシュではない
 - peer のプラグイン一覧と twemoji のバッジは、interface のフィールドの中 (`pluginPeerDeps.remote`) と
   ルートの登録の引数の中で作っていたのを、一覧に登録するために変数 (`pluginPeers`・`twemojiBadge`) にした

@@ -96,6 +96,8 @@ upstream にも提案できるが、frontend 側 (TS) に対しても drop-in �
 ### Failure handling
 
 - HTTP 4xx/5xx / timeout / malformed JSON: silent fallback (= local 観測値を維持)
+- 接続できない・時間切れのホストには、Mastodon 互換の API も試さず、5 分間は誰の分も取りに行かない (#4557)
+- 単体の `users/show` が待つのは 2 秒まで。取得は呼び出し側が待つのをやめても続き、キャッシュに積む (同時に 64 件まで、同じホストへは 4 件まで、1 件 10 秒まで、#4557)
 - log は `slog.Debug` レベル (= 大量 remote から fetch 試行する性質上、production で noisy にならないよう抑制)
 
 ### Singleflight
