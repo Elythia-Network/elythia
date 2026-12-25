@@ -2,6 +2,7 @@ package repository
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -34,6 +35,20 @@ func TestLocalFederationRepository_ObserveExternalReferenceRecordsOnlyFirstObser
 	assert.True(t, firstAt.Equal(*second.FirstExternalReferenceAt))
 	assert.Equal(t, "actor", *second.FirstExternalReferenceReason)
 	assert.Equal(t, "peer.example", *second.FirstExternalReferenceHost)
+}
+
+// 列に入らないホストは捨てて、参照された事実だけを残す。
+func TestLocalFederationRepository_ObserveExternalReferenceDropsUnstorableHost(t *testing.T) {
+	repo := NewLocalFederationRepository(testDB)
+	for i, host := range []string{"\xff", strings.Repeat("a", 256)} {
+		user := insertTestUser(t, fmt.Sprintf("lfhost%d", i), fmt.Sprintf("lfhost%d", i))
+		defer cleanupUser(t, user.ID)
+		got, recorded, err := repo.ObserveExternalReference(user.ID, "actor", host, time.Now())
+		require.NoError(t, err)
+		assert.True(t, recorded)
+		assert.NotNil(t, got.FirstExternalReferenceAt)
+		assert.Empty(t, *got.FirstExternalReferenceHost)
+	}
 }
 
 func TestLocalFederationRepository_ChangeStatusOffConvertsNotesAndDeletesKeys(t *testing.T) {
