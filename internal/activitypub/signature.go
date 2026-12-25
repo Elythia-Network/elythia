@@ -138,10 +138,25 @@ func signWithKey(key *PrivateKey, signingInput []byte) ([]byte, error) {
 // の 2.3、#4438)。最初の値だけを使うと、相手がこの形で署名したときに検証に失敗する。
 func buildSigningString(req *http.Request, includeHeaders []string, parsed *ParsedSignature) (string, error) {
 	parts := make([]string, 0, len(includeHeaders))
+	// **つなぐ前に長さを数える。** 値の大きなヘッダーを署名対象に並べるだけで、
+	// 暗号の検証より前に大きな文字列を作らせられるため。
+	total := 0
+	// fits は、長さ n の行を足しても上限に収まるかを答え、収まるなら数に入れる。
+	fits := func(n int) bool {
+		if len(parts) > 0 {
+			n++ // 行の区切り
+		}
+		total += n
+		return total <= maxSigningStringBytes
+	}
 	for _, raw := range includeHeaders {
 		key := strings.ToLower(raw)
 		if key == "(request-target)" {
-			parts = append(parts, fmt.Sprintf("(request-target): %s %s", strings.ToLower(req.Method), req.URL.RequestURI()))
+			method, uri := strings.ToLower(req.Method), req.URL.RequestURI()
+			if !fits(len("(request-target): ") + len(method) + 1 + len(uri)) {
+				return "", ErrSigningStringTooLarge
+			}
+			parts = append(parts, "(request-target): "+method+" "+uri)
 			continue
 		}
 		// hs2019 の疑似ヘッダー。値は Signature ヘッダーのパラメータから作る (#4438)。
@@ -156,7 +171,11 @@ func buildSigningString(req *http.Request, includeHeaders []string, parsed *Pars
 			if !ok {
 				return "", fmt.Errorf("missing %s parameter for signature", strings.Trim(key, "()"))
 			}
-			parts = append(parts, fmt.Sprintf("%s: %d", key, n))
+			line := fmt.Sprintf("%s: %d", key, n)
+			if !fits(len(line)) {
+				return "", ErrSigningStringTooLarge
+			}
+			parts = append(parts, line)
 			continue
 		}
 		var value string
@@ -168,12 +187,19 @@ func buildSigningString(req *http.Request, includeHeaders []string, parsed *Pars
 				value = req.Host
 			}
 		} else {
-			value = strings.Join(req.Header.Values(key), ", ")
+			joined, ok := joinHeaderValues(req.Header.Values(key), maxSigningStringBytes)
+			if !ok {
+				return "", ErrSigningStringTooLarge
+			}
+			value = joined
 		}
 		if value == "" {
 			return "", fmt.Errorf("missing required header %q for signature", key)
 		}
-		parts = append(parts, fmt.Sprintf("%s: %s", key, value))
+		if !fits(len(key) + 2 + len(value)) {
+			return "", ErrSigningStringTooLarge
+		}
+		parts = append(parts, key+": "+value)
 	}
 	return strings.Join(parts, "\n"), nil
 }
@@ -236,7 +262,69 @@ func ParseSignatureHeader(header string) (*ParsedSignature, error) {
 		// RFC default = ["date"]
 		out.Headers = []string{"date"}
 	}
+	if err := checkSignedHeaderList(out.Headers); err != nil {
+		return nil, err
+	}
 	return out, nil
+}
+
+// maxSignedHeaders is the largest number of entries a headers= list may hold.
+// 正規の実装が署名に入れるのは数個 ((request-target) / host / date / digest と
+// content-type など)。
+const maxSignedHeaders = 32
+
+// maxSigningStringBytes is the largest signing string buildSigningString
+// puts together. 正規の署名対象は、要求の path と数個のヘッダーで数百バイト。
+// path の長さに余裕を取ってある。
+const maxSigningStringBytes = 64 << 10
+
+// ErrSigningStringTooLarge is returned when the headers a signature covers
+// add up to more than maxSigningStringBytes.
+var ErrSigningStringTooLarge = errors.New("signing string is too large")
+
+// joinHeaderValues joins the values of one header name with ", ", or reports
+// false without joining them when the result would be longer than limit.
+//
+// つなぐ前に見る (つないだ後では、もう確保している)。
+func joinHeaderValues(values []string, limit int) (string, bool) {
+	n := 0
+	for i, v := range values {
+		if i > 0 {
+			n += 2
+		}
+		n += len(v)
+		if n > limit {
+			return "", false
+		}
+	}
+	return strings.Join(values, ", "), true
+}
+
+// checkSignedHeaderList rejects a headers= list that is too long or names a
+// header more than once.
+//
+// **署名を確かめる前に、誰の要求でも通る場所で効かせる。** 署名対象の文字列は
+// 名前ごとにヘッダーの値を写して作るので、同じ名前を繰り返すだけで
+// 「要素の数 × 値の長さ」に膨らむ。同じ名前を 2 回署名する意味は無く、正規の
+// 実装は書かない (同じ名前のヘッダーが複数あるときは、1 回の名前で全部の値が
+// 入る)。
+//
+// 名前は、署名対象を作るときと同じ strings.ToLower で畳んで比べる (EqualFold は
+// 畳み方が違い、ToLower で同じ名前になる 2 つを別の名前と答えることがある)。
+// エラーの文に名前は入れない。送り手が決めた長さの文字列がログに出るため。
+func checkSignedHeaderList(headers []string) error {
+	if len(headers) > maxSignedHeaders {
+		return fmt.Errorf("invalid signature header: headers lists %d names (max %d)", len(headers), maxSignedHeaders)
+	}
+	seen := make(map[string]struct{}, len(headers))
+	for _, h := range headers {
+		name := strings.ToLower(h)
+		if _, dup := seen[name]; dup {
+			return errors.New("invalid signature header: headers lists a name more than once")
+		}
+		seen[name] = struct{}{}
+	}
+	return nil
 }
 
 // nextSignatureParam finds the leftmost name="value" pair in s, where name is

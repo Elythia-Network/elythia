@@ -1282,7 +1282,9 @@ func TestCaptureSignatureHeaders_BoundsExtraHeaders(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/inbox", nil)
 	req.Host = "example.com"
 	names := []string{"(request-target)", "(created)", "date"}
-	for i := 0; i < 40; i++ {
+	// 追加のヘッダーの上限 (16) は超え、headers= の名前の数の上限 (32) には収まる数。
+	// それを超える一覧は、Signature ヘッダーを読む段で断られる。
+	for i := 0; i < 28; i++ {
 		name := fmt.Sprintf("x-extra-%02d", i)
 		names = append(names, name)
 		req.Header.Set(name, "v")
