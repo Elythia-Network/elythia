@@ -1,0 +1,15 @@
+-- chat_messageの"uri"に、値のある行だけの部分索引を張る。
+--
+-- 連合で届くチャットは、1通ごとに"uri"で重複を確かめる(internal/repository/chat.goの
+-- FindMessageByURI)。新しいメッセージは一致しないのが普通なので、索引が無いと毎回
+-- chat_messageを最後まで読む。
+--
+-- ローカルのメッセージは"uri"がNULLなので、索引に入るのはリモートから届いた分だけ。
+-- "uri" = $1からNOT NULLが導けるので、この問い合わせで使える。列はvarchar(512)なので、
+-- btreeの1行の上限には届かない。
+--
+-- 本家は"uri"を常にNULLで書き、この索引も持たない。TS版から移したDBでも二重にならない。
+-- CONCURRENTLYで書き込みを止めずに作る(トランザクションの外でしか流せないので、
+-- 1ファイル1文にする)。失敗したときの回復はdocs/deployment.mdの
+-- 「大きな表にindexを足すmigration」にある。
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_chat_message_uri" ON "chat_message" ("uri") WHERE "uri" IS NOT NULL;
