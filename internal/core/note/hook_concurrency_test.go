@@ -306,3 +306,49 @@ func TestCreateService_RunsHooksWithinItsSlots(t *testing.T) {
 	}
 	assert.Equal(t, int64(1), hook.peak.Load(), "同時に走ったfanoutの数")
 }
+
+// blockingIndexHook holds every index call until release is closed.
+type blockingIndexHook struct{ entered, release chan struct{} }
+
+func (h blockingIndexHook) OnNoteCreated(*model.Note) { h.entered <- struct{}{}; <-h.release }
+func (h blockingIndexHook) OnNoteDeleted(*model.Note) {}
+
+// indexIsolationNotificationHook reports each call.
+type indexIsolationNotificationHook struct{ called chan struct{} }
+
+func (h indexIsolationNotificationHook) OnNoteCreated(*model.Note, *model.User, *model.Note, *model.Note) {
+	h.called <- struct{}{}
+}
+
+// A search server that does not answer must not take the slots of the
+// notifications and the federation (#4557).
+func TestCreate_IndexHookDoesNotStarveOtherHooks(t *testing.T) {
+	gen, err := id.NewGenerator("aidx")
+	require.NoError(t, err)
+	svc := NewCreateService(testutil.NewMockNoteRepository(), nil, gen, nil, nil, nil, nil, nil, nil, nil)
+	svc.SetHookConcurrency(1)
+	index := blockingIndexHook{entered: make(chan struct{}, 1), release: make(chan struct{})}
+	notify := indexIsolationNotificationHook{called: make(chan struct{}, 2)}
+	svc.SetIndexHook(index)
+	svc.SetNotificationHook(notify)
+	defer close(index.release)
+
+	text := "hi"
+	author := &model.User{ID: "u1", Username: "alice"}
+	wait := func(ch chan struct{}, msg string) {
+		t.Helper()
+		select {
+		case <-ch:
+		case <-time.After(5 * time.Second):
+			t.Fatal(msg)
+		}
+	}
+	for i := range 2 {
+		_, err := svc.Create(CreateInput{User: author, Text: &text, Visibility: model.NoteVisibilityPublic})
+		require.NoError(t, err)
+		if i == 0 {
+			wait(index.entered, "索引のフックが走らない")
+		}
+		wait(notify.called, "索引のフックが、通知のフックの枠を握ったままにした")
+	}
+}

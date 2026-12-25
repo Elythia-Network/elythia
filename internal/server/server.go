@@ -142,6 +142,8 @@ type Server struct {
 	// noteDeleteRunner runs the federation hook of note deletes; convert waits
 	// for it (WaitNoteDeletes).
 	noteDeleteRunner *asyncHookRunner
+	// noteIndexRunner は削除したノートを検索の索引から外す処理 (#4557)。同じく待つ。
+	noteIndexRunner *asyncHookRunner
 	// roleService は HTTP と queue が共有する process-local policy registry。
 	// 有効な plugin provider の登録は起動時だけ行い、enabled の変更には
 	// 再起動を要求する。

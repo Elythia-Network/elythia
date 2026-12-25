@@ -3,9 +3,38 @@ package search
 import (
 	"encoding/json"
 	"fmt"
+	"net"
+	"net/http"
+	"time"
 
 	meili "github.com/meilisearch/meilisearch-go"
 )
+
+// meilisearchTimeout bounds one attempt of a call to Meilisearch, including
+// reading the response.
+//
+// ここから呼ぶのは、検索、文書 1 件の登録と削除、id を並べた削除、索引の設定だけ。登録・削除・設定は
+// Meilisearch がタスクとして受け付けてすぐに返す (処理の完了は待たない) ので、長く
+// かかる呼び出しは無い。索引の作り直しのような大きな送信を足すときは、別のクライアント
+// を使う。ノートの検索は利用者が待つので、画面が諦める前に返せる長さにする。
+const meilisearchTimeout = 10 * time.Second
+
+// newMeilisearchTransport returns a transport with the values of the SDK's own
+// default one, which it does not export.
+//
+// http.DefaultTransport の Clone は使わない。HTTP/2 用の TLS の設定まで写るので、
+// SDK の既定 (HTTP/1.1 だけ) と変わる。
+func newMeilisearchTransport() *http.Transport {
+	return &http.Transport{
+		Proxy:                 http.ProxyFromEnvironment,
+		DialContext:           (&net.Dialer{Timeout: 30 * time.Second, KeepAlive: 30 * time.Second}).DialContext,
+		MaxIdleConns:          100,
+		MaxIdleConnsPerHost:   100,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: time.Second,
+	}
+}
 
 // MeilisearchClient adapts the upstream meilisearch-go SDK to the
 // MeilisearchIndex interface this package consumes.
@@ -21,11 +50,18 @@ type MeilisearchClient struct {
 // NewMeilisearchService dials the Meilisearch host and returns the underlying
 // SDK service manager.  Callers must hold on to the returned ServiceManager
 // (e.g. on `Server`) so that it survives for the process lifetime.
+//
+// The SDK's own client has no deadline, so one is set per attempt (#4557).
 func NewMeilisearchService(host, apiKey string) meili.ServiceManager {
-	if apiKey == "" {
-		return meili.New(host)
+	return newMeilisearchService(host, apiKey, newMeilisearchTransport())
+}
+
+func newMeilisearchService(host, apiKey string, transport http.RoundTripper) meili.ServiceManager {
+	opts := []meili.Option{meili.WithCustomClient(&http.Client{Timeout: meilisearchTimeout, Transport: transport})}
+	if apiKey != "" {
+		opts = append(opts, meili.WithAPIKey(apiKey))
 	}
-	return meili.New(host, meili.WithAPIKey(apiKey))
+	return meili.New(host, opts...)
 }
 
 // OpenIndex returns a MeilisearchIndex wrapper for the given index name on
