@@ -48,16 +48,25 @@ func NewChannelMutingRepositoryWithRelationCache(db *gorm.DB, rc *RelationCache)
 }
 
 func (r *channelMutingRepository) Create(m *model.ChannelMuting) error {
-	// channel_muting には UNIQUE("userId","channelId") があり (migration 000032)、
-	// 期限切れ (未prune) の行が残ったまま再muteすると plain INSERT が制約違反で
-	// 500 になる (#1603)。能動的muteは呼び出し側 Exists で 204 short-circuit され
-	// るため、ここに来るのは「行なし」か「期限切れ行」のみ。後者は expiresAt を
-	// 更新して mute を再活性化させる upsert にする。
-	if err := r.db.Clauses(clause.OnConflict{
-		Columns:   []clause.Column{{Name: "userId"}, {Name: "channelId"}},
-		DoUpdates: clause.AssignmentColumns([]string{"expiresAt"}),
-	}).Create(m).Error; err != nil {
-		return err
+	// 期限切れの行が掃除の前に残っていると再びミュートされるので (#1603)、同じ組の
+	// 行があれば期限だけを書き換え、無ければ足す。
+	//
+	// **ON CONFLICT に列を書かない。** (userId, channelId) の一意制約は Elythia が
+	// 作った DB にだけあり (migration 000032)、TS 版から移した DB には無い。列を書いた
+	// ON CONFLICT は、合う一意 index が無いと行の重複に関わらず 42P10 で落ちる。列を
+	// 書かない DO NOTHING はどちらの DB でも通り、制約がある DB で同時に足されたときの
+	// 違反も防ぐ。制約の無い DB では同時の 2 回で行が 2 つになりうるが、本家と同じで、
+	// 読み取りは組で見て、解除は組の行をすべて消す。
+	res := r.db.Model(&model.ChannelMuting{}).
+		Where(`"userId" = ? AND "channelId" = ?`, m.UserID, m.ChannelID).
+		Update("expiresAt", m.ExpiresAt)
+	if res.Error != nil {
+		return res.Error
+	}
+	if res.RowsAffected == 0 {
+		if err := r.db.Clauses(clause.OnConflict{DoNothing: true}).Create(m).Error; err != nil {
+			return err
+		}
 	}
 	r.rc.Invalidate(RelationChannelMuting, m.UserID)
 	return nil

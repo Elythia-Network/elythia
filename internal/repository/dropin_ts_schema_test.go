@@ -3,6 +3,7 @@ package repository
 import (
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/testutil"
@@ -59,6 +60,12 @@ func tsShapedDB(t *testing.T) *gorm.DB {
 				tsDBErr = err
 				return
 			}
+		}
+		// 本家の channel_muting の (userId, channelId) の index は一意ではない。一意に
+		// するのは Elythia の CREATE TABLE IF NOT EXISTS だけで、TS 製の表には足されない。
+		if err := db.Exec(`ALTER TABLE "channel_muting" DROP CONSTRAINT IF EXISTS "channel_muting_userId_channelId_key"`).Error; err != nil {
+			tsDBErr = err
+			return
 		}
 		tsDB = db
 	})
@@ -172,4 +179,40 @@ func TestDropIn_TSShapedSchema_Clip(t *testing.T) {
 	rows, err := clipRepo.ListByUser(user.ID, "", "", 10, 0)
 	require.NoError(t, err)
 	assert.Len(t, rows, 1, "clip SELECT must not reference notesCount")
+}
+
+// The upstream channel_muting table has no unique index on (userId, channelId),
+// so muting must not depend on one.
+func TestDropIn_TSShapedSchema_ChannelMuting(t *testing.T) {
+	db := tsShapedDB(t)
+	// 前提を確かめる。一意 index が残っていると、制約に頼った書き方でも通ってしまう。
+	var unique int64
+	require.NoError(t, db.Raw(`
+		SELECT count(*) FROM pg_index i
+		JOIN pg_class c ON c.oid = i.indrelid
+		JOIN pg_namespace n ON n.oid = c.relnamespace
+		WHERE n.nspname = current_schema() AND c.relname = 'channel_muting'
+			AND i.indisunique AND NOT i.indisprimary`).Scan(&unique).Error)
+	require.Zero(t, unique, "channel_muting に一意 index が残っている = TS 形状になっていない")
+
+	repo := NewChannelMutingRepository(db)
+	user := insertTSUser(t, db, "u_dropin_cm", "dropinchmute")
+	require.NoError(t, db.Exec(`INSERT INTO "channel" (id, "userId", name) VALUES (?, ?, 'c')`, "ch_dropin_chmute", user.ID).Error)
+	t.Cleanup(func() { db.Exec(`DELETE FROM "channel" WHERE id = ?`, "ch_dropin_chmute") })
+
+	past := time.Now().Add(-time.Hour)
+	require.NoError(t, repo.Create(&model.ChannelMuting{ID: "chm_dropin_1", UserID: user.ID, ChannelID: "ch_dropin_chmute", ExpiresAt: &past}))
+	ok, err := repo.Exists(user.ID, "ch_dropin_chmute")
+	require.NoError(t, err)
+	require.False(t, ok)
+
+	// 期限切れの行が残ったままの再ミュートは、行を増やさずに期限だけを書き換える。
+	require.NoError(t, repo.Create(&model.ChannelMuting{ID: "chm_dropin_2", UserID: user.ID, ChannelID: "ch_dropin_chmute"}))
+	list, err := repo.ListByUser(user.ID)
+	require.NoError(t, err)
+	require.Len(t, list, 1)
+	assert.Nil(t, list[0].ExpiresAt)
+	var rows int64
+	require.NoError(t, db.Model(&model.ChannelMuting{}).Where(`"userId" = ?`, user.ID).Count(&rows).Error)
+	assert.EqualValues(t, 1, rows)
 }
