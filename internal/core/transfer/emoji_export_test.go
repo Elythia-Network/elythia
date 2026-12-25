@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elythia-network/elythia/internal/core/drive"
 	"github.com/elythia-network/elythia/internal/core/notification"
 	"github.com/elythia-network/elythia/internal/core/transfer"
 	"github.com/elythia-network/elythia/internal/model"
@@ -28,11 +30,13 @@ type fakeEmojiSource struct {
 func (f *fakeEmojiSource) ListLocal() ([]*model.Emoji, error) { return f.emojis, f.err }
 
 type fakeEmojiFetcher struct {
+	calls  int
 	byURL  map[string][]byte
 	errURL map[string]bool
 }
 
 func (f *fakeEmojiFetcher) Fetch(_ context.Context, url string) ([]byte, error) {
+	f.calls++
 	if f.errURL[url] {
 		return nil, errors.New("fetch failed")
 	}
@@ -276,4 +280,49 @@ func TestHTTPEmojiImageFetcher_NilClient(t *testing.T) {
 	f := transfer.NewHTTPEmojiImageFetcher(nil, "", 0)
 	_, err := f.Fetch(context.Background(), "https://example.com/x.png")
 	require.Error(t, err)
+}
+
+// The export stops as soon as it is known that the drive would refuse the ZIP.
+func TestExport_CustomEmojis_StopsWhenTheResultCannotBeStored(t *testing.T) {
+	image := bytes.Repeat([]byte("x"), 10_000)
+	setup := func(t *testing.T) (*fakeDriveSaver, *fakeEmojiFetcher, transfer.ExporterDeps, *model.User) {
+		saver, _, deps, user := newExportDeps(t)
+		fetcher := &fakeEmojiFetcher{byURL: map[string][]byte{}}
+		src := &fakeEmojiSource{}
+		for i := range 10 {
+			url := fmt.Sprintf("https://x/e/%d.png", i)
+			fetcher.byURL[url] = image
+			src.emojis = append(src.emojis, &model.Emoji{ID: fmt.Sprint(i), Name: fmt.Sprintf("e%d", i), PublicURL: url, Type: strptr("image/png")})
+		}
+		deps.EmojiRepo, deps.EmojiImageFetcher = src, fetcher
+		return saver, fetcher, deps, user
+	}
+
+	t.Run("type refused", func(t *testing.T) {
+		saver, fetcher, deps, user := setup(t)
+		saver.typeErr = drive.ErrUnallowedFileType
+		_, err := transfer.NewExporter(deps).Export(context.Background(), user.ID, transfer.ExportCustomEmojis)
+		require.ErrorIs(t, err, drive.ErrUnallowedFileType)
+		assert.Zero(t, fetcher.calls)
+	})
+	t.Run("too large", func(t *testing.T) {
+		saver, fetcher, deps, user := setup(t)
+		saver.maxBytes = 35_000
+		_, err := transfer.NewExporter(deps).Export(context.Background(), user.ID, transfer.ExportCustomEmojis)
+		require.ErrorIs(t, err, drive.ErrMaxFileSizeExceeded)
+		assert.Equal(t, 4, fetcher.calls)
+		assert.Empty(t, saver.uploads)
+	})
+	t.Run("fits", func(t *testing.T) {
+		saver, _, deps, user := setup(t)
+		saver.maxBytes = 200_000
+		_, err := transfer.NewExporter(deps).Export(context.Background(), user.ID, transfer.ExportCustomEmojis)
+		require.NoError(t, err)
+		require.Len(t, saver.uploads, 1)
+		files := unzip(t, saver.uploads[0].Body)
+		assert.Len(t, files, 11)
+		assert.Equal(t, []string{user.ID + " application/zip", user.ID + " size"}, saver.checked)
+		assert.Equal(t, image, files["e0.png"])
+		assert.Greater(t, len(saver.uploads[0].Body), 100_000, "the images are stored without compression")
+	})
 }

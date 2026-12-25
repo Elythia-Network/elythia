@@ -165,6 +165,21 @@ func (s *Service) MaxUploadBytes(user *model.User) (int64, bool) {
 	return policyLimitBytes(policies["maxFileSizeMb"])
 }
 
+// CheckUploadType reports ErrUnallowedFileType when the user's role policies
+// refuse files of the given MIME type. Upload applies the same rule.
+//
+// 時間のかかる処理でファイルを作る前に、作っても保存できないことを知るためのもの。
+func (s *Service) CheckUploadType(user *model.User, mimeType string) error {
+	if user == nil || s.roleChecker == nil || s.roleChecker.IsModerator(user.ID) {
+		return nil
+	}
+	policies := s.roleChecker.GetUserPolicies(user.ID)
+	if policies != nil && !mimeAllowedByPolicy(mimeType, policies["uploadableFileTypes"]) {
+		return ErrUnallowedFileType
+	}
+	return nil
+}
+
 // ValidateFileName mirrors upstream DriveFileEntityService.validateFileName:
 // the trimmed name must be non-empty, at most 200 characters, and must not
 // contain a backslash, a slash, or "..".

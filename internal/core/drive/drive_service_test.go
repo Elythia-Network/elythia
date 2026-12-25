@@ -2180,3 +2180,24 @@ func avifWithoutMetadata(size int) []byte {
 	b = append(b, make([]byte, pad)...)
 	return b
 }
+
+// CheckUploadType follows the same rule as the gate in Upload.
+func TestCheckUploadType(t *testing.T) {
+	svc, _, _ := newSvc(t)
+	u := func(id string) *model.User { return &model.User{ID: id} }
+	require.NoError(t, svc.CheckUploadType(u("u1"), "application/zip"), "without a role checker nothing is refused")
+
+	svc.SetRoleCheckerForTest(&fakeMod{
+		moderators: map[string]bool{"mod": true},
+		policies: map[string]map[string]any{
+			"u1":  {"uploadableFileTypes": []string{"image/*"}},
+			"u2":  {"uploadableFileTypes": []string{"application/zip"}},
+			"mod": {"uploadableFileTypes": []string{"image/*"}},
+		},
+	})
+	require.ErrorIs(t, svc.CheckUploadType(u("u1"), "application/zip"), drive.ErrUnallowedFileType)
+	require.NoError(t, svc.CheckUploadType(u("u1"), "image/png"))
+	require.NoError(t, svc.CheckUploadType(u("u2"), "application/zip"))
+	require.NoError(t, svc.CheckUploadType(u("mod"), "application/zip"))
+	require.NoError(t, svc.CheckUploadType(nil, "application/zip"))
+}
