@@ -308,8 +308,8 @@ func (h *NoteDeliveryHook) deliverToDirectRecipients(author *model.User, note *m
 		}
 	}
 
-	// 3. quote renote target の作者 (pure renote は Announce で follower 配信
-	//    済なので対象外、quote renote だけ対象)。
+	// 3. quote renote target の作者 (pure renote は deliverAnnounce が Announce を
+	//    配るので、ここには来ない)。
 	if note.RenoteID != nil && *note.RenoteID != "" && !corenote.IsPureRenote(note) {
 		if u := h.findNoteAuthor(*note.RenoteID, note, "renote"); u != nil {
 			add(u)
@@ -365,7 +365,7 @@ func (h *NoteDeliveryHook) findNoteAuthor(noteID string, origin *model.Note, kin
 }
 
 // deliverAnnounce renders an Announce activity for a pure renote and ships it
-// to the renoter's followers.
+// to the renoter's followers and to the remote author of the renoted note.
 func (h *NoteDeliveryHook) deliverAnnounce(note *model.Note, author *model.User, rule notedelivery.Rule) {
 	// upstream renderAnnounce は specified visibility で throw し、federation 自体が
 	// 中止される (= specified pure renote は連合しない)。mk-go も specified renote を
@@ -387,9 +387,26 @@ func (h *NoteDeliveryHook) deliverAnnounce(note *model.Note, author *model.User,
 	}
 	announce := h.renderer.RenderAnnounce(author, note.ID, targetURI, note.Visibility, h.idGen)
 	body, _ := json.Marshal(announce)
-	if _, err := deliverToFollowersByRule(h.deliver, author.ID, body, rule); err != nil {
+	followerInboxes, err := deliverToFollowersByRule(h.deliver, author.ID, body, rule)
+	if err != nil {
 		slog.Warn("note delivery: announce failed",
 			"noteId", note.ID, "err", err)
+	}
+	// リノート元の作者がリモートなら、フォロワーでなくても直接配る。本家の
+	// NoteCreateService も、本文の有無を問わず renote 元の作者を direct recipe に足す。
+	// 配らないと、相手のサーバーにリノートの通知が出ず、リノート数も増えない。
+	renoted, err := h.userRepo.FindByID(target.UserID)
+	if err != nil {
+		slog.Warn("note delivery: renoted author not found",
+			"noteId", note.ID, "renoteId", target.ID, "authorId", target.UserID, "err", err)
+		return
+	}
+	if renoted.IsLocal() || !rule.Allows(hostOf(renoted)) || coveredByInboxes(renoted, followerInboxes) {
+		return
+	}
+	if err := h.deliver.DeliverToUser(author.ID, renoted, body); err != nil {
+		slog.Warn("note delivery: announce to renoted author failed",
+			"noteId", note.ID, "userId", renoted.ID, "err", err)
 	}
 }
 
