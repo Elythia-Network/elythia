@@ -73,6 +73,10 @@ Signature: keyId="https://example.com/users/abc#main-key",
 - 同じ名前のヘッダーが複数あれば、値を出てきた順に `, ` でつないで署名の対象にする (Cavage draft 12 の 2.3)。inbox は受付でつないだ値を worker へ運ぶ (キューは値を 1 つしか持たないため)。`Signature` ヘッダー自体はつながない。受付で中身を見るヘッダー (`Date`・`X-Date` の時刻のずれ、`Digest` と本文の照合) も、同じくつないだ値で見る (署名の対象と違う値を見ると、署名済みの `Date` を `, ` の位置で 2 行に分けて送り直すだけで、ずれの検査をすり抜けて再投函できる)
 - `hs2019` の疑似ヘッダー `(created)` / `(expires)` は、`Signature` ヘッダーの `created` / `expires` パラメータ (引用符の無い整数。引用符付きも読む) から組み立てる。受付 (inbox と署名付き GET) は、署名に `(created)` があればこちらの時計とのずれを `date` と同じ上限 (300 秒) で見て、`(expires)` があれば期限を過ぎたものを断る。署名に入っていない `created` / `expires` は、相手が書き換えられるので見ない。`date` の署名は今までどおり必須 (upstream の `parseRequest` と同じ)。どちらの失敗も、連合の失敗の記録では `date_skew`、パラメータが無いものは `signature_malformed` に分ける
 
+**受信の検証で、断るもの:**
+- `Signature` ヘッダーの `headers=` が、同じ名前を 2 回挙げている (大文字小文字は区別しない) か、32 個を超える名前を挙げている。受付で 401 にする
+- 署名の対象 (`headers=` の名前ごとの行をつないだ文字列) が 64KiB を超える。検証の失敗として扱う
+
 **RFC 9421 (HTTP Message Signatures) は確かめない。** `Signature-Input` だけで署名した受信は、今までどおり受付で 401 にする。そのうえで、`Signature-Input` の `keyid` から読んだホスト (確かめていない申告) で、連合の失敗の記録に理由 `http_message_signature` で残す。どれだけの相手がこの形で送ってくるかを、対応するかを決める材料として見るため。`Signature` ヘッダーを Cavage の形でも付けてくる相手は、今までどおりそちらで確かめて通す
 
 ### LD-Signature (RsaSignature2017)

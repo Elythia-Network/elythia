@@ -57,6 +57,8 @@ func FuzzParseSignatureHeader(f *testing.F) {
 		`hs2019 keyId="k",created=1,expires=2,signature="s"`,
 		`keyId="a\"b",signature="s"`,
 		`x="keyId="k",signature="s"`,
+		`keyId="k",headers="date Date",signature="s"`,
+		`keyId="k",headers="` + strings.Repeat("a ", 33) + `",signature="s"`,
 		"k\xc3\xa9yId=\"\xff\",keyId=\"k\",signature=\"s\"",
 		// 計算量の悪化の種。fuzzInputMax(64KiB)の種では、手元で開始3秒に約1万回に
 		// 達した後、新しい入力の実行が0回/秒のまま進まなかった(種なしでは30秒で約43万回)
@@ -87,10 +89,18 @@ func FuzzParseSignatureHeader(f *testing.F) {
 		if len(parsed.Headers) == 0 {
 			t.Fatalf("accepted without header names: %+v", parsed)
 		}
+		if len(parsed.Headers) > maxSignedHeaders {
+			t.Fatalf("accepted %d header names", len(parsed.Headers))
+		}
+		seen := map[string]bool{}
 		for _, h := range parsed.Headers {
 			if h == "" || strings.ContainsAny(h, " \t\r\n") {
 				t.Fatalf("header name %q in %+v", h, parsed)
 			}
+			if seen[strings.ToLower(h)] {
+				t.Fatalf("header name %q twice in %+v", h, parsed)
+			}
+			seen[strings.ToLower(h)] = true
 		}
 	})
 }

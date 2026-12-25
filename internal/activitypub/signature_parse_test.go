@@ -75,6 +75,13 @@ func assertSameAsReference(t testing.TB, in string) {
 	}
 	got, gotErr := ParseSignatureHeader(in)
 	want, wantErr := referenceParseSignatureHeader(in)
+	// 正規表現の実装は、headers= の一覧の検査 (数の上限と重複) より前のもの。
+	// その検査だけ、ここで上に重ねる。
+	if wantErr == nil {
+		if wantErr = checkSignedHeaderList(want.Headers); wantErr != nil {
+			want = nil
+		}
+	}
 	if (gotErr == nil) != (wantErr == nil) {
 		t.Fatalf("error of %q: got %v, want %v", in, gotErr, wantErr)
 	}
