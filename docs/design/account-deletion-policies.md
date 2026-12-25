@@ -111,7 +111,7 @@ SQL の `applyTimelineFilter` で同じ 3 author)。活動中の利用者が退�
 | `users/show` の `pinnedNotes` で、引用元・返信先が退会した利用者のノート | 埋め込みの本文を伏せる (`isHidden`) | 返す |
 | `users/reactions` | `NO_SUCH_USER` | 返す |
 | `ap/show` の自ホストの `/notes/<id>` | `NO_SUCH_OBJECT` | 返す |
-| ノートの一覧 (タイムライン、`notes/renotes` / `notes/replies` / `notes/children` / `notes/mentions`、アンテナ、チャンネル、ロール、検索など)。返信先・引用元が退会した利用者のノートも | 除く | 除く |
+| ノートの一覧 (`noteIds` 無しの `notes`、タイムライン、`notes/renotes` / `notes/replies` / `notes/children` / `notes/mentions`、アンテナ、チャンネル、ロール、検索など)。返信先・引用元が退会した利用者のノートも | 除く | 除く |
 | `notes/polls/recommendation` | 除く | 除く |
 | 引用の引用・リノート先の返信先 (2 段目の埋め込み) | 外す (ID だけ残る) | 外す (ID から `notes/show` で読める) |
 | `clips/notes` / `i/favorites` | 除く | 除く |
