@@ -357,6 +357,9 @@ func (h *Handler) packPinnedNotes(ctx context.Context, ch *model.Channel, viewer
 	// 同じ「ピン留めを展開する」経路である `users/show` と `antennas/notes` は
 	// 既に `FilterVisible` を通しており、ここだけが抜けていた。
 	notes = notesfilter.FilterVisible(viewer, notes, h.userFollowingRepo)
+	// 退会した作者のノートは、ノートの一覧と同じ条件 (返信先・引用元の作者も見る) で
+	// 除く。モデレーターにも出さない。
+	notes = notesfilter.ApplyDeletedLocalAuthors(notes)
 	if len(notes) == 0 {
 		return out
 	}

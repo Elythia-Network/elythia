@@ -312,6 +312,7 @@ func (h *Handler) DraftsUpdate(c *echo.Context) error {
 		}
 		draft.FileIDs = model.StringArray(req.FileIDs)
 	}
+	prevReplyID, prevRenoteID := draft.ReplyID, draft.RenoteID
 	if req.ReplyID != nil {
 		draft.ReplyID = req.ReplyID
 	}
@@ -331,6 +332,8 @@ func (h *Handler) DraftsUpdate(c *echo.Context) error {
 	// DraftsCreate 側のコメント参照。
 	if status, body := h.validateDraftReplyRenote(user, req.ReplyID, req.RenoteID, req.ChannelID, req.Visibility, draftReplyRenoteErrs{
 		noSuchRenote:   apierr.Error("NO_SUCH_RENOTE", "No such renote.", "64929870-2540-4d11-af41-3b484d78c956"),
+		keptReplyID:    prevReplyID,
+		keptRenoteID:   prevRenoteID,
 		noSuchReply:    apierr.Error("NO_SUCH_REPLY", "No such reply.", "c4721841-22fc-4bb7-ad3d-897ef1d375b5"),
 		pureRenote:     apierr.Error("CANNOT_RENOTE", "Cannot renote.", "76cc5583-5a14-4ad3-8717-0298507e32db"),
 		replySpecified: apierr.Error("CANNOT_REPLY_TO_SPECIFIED_NOTE_WITH_EXTENDED_VISIBILITY", "You cannot reply to a specified visibility note with extended visibility.", "ed940410-535c-4d5e-bfa3-af798671e93c"),
@@ -480,6 +483,17 @@ type draftReplyRenoteErrs struct {
 	noSuchReply    map[string]any
 	pureRenote     map[string]any // renote target が pure renote
 	replySpecified map[string]any
+	// keptReplyID / keptRenoteID は、更新の前から下書きが指していた対象。画面は本文だけを
+	// 直しても同じ ID を送るので、作者が退会していても、変えていない対象では断らない
+	// (投稿するときは notes/create が断る)。
+	keptReplyID  *string
+	keptRenoteID *string
+}
+
+// deletedDraftTarget reports whether t is left behind by a deleted local author
+// and is not the target the draft already had.
+func deletedDraftTarget(t *model.Note, kept *string) bool {
+	return notesfilter.IsDeletedLocalAuthor(t.User) && (kept == nil || *kept != t.ID)
 }
 
 // validateDraftReplyRenote validates the draft's reply/renote targets, mirroring
@@ -498,7 +512,8 @@ func (h *Handler) validateDraftReplyRenote(viewer *model.User, replyID, renoteID
 			// (status, body) を返すので 500 も同じ形で返す。
 			return http.StatusInternalServerError, apierr.InternalError()
 		}
-		if err != nil || t == nil {
+		// 退会して残っているノートは、notes/create と同じく無いものとして扱う。
+		if err != nil || t == nil || deletedDraftTarget(t, errs.keptRenoteID) {
 			return http.StatusBadRequest, errs.noSuchRenote
 		}
 		if corenote.IsPureRenote(t) {
@@ -526,7 +541,7 @@ func (h *Handler) validateDraftReplyRenote(viewer *model.User, replyID, renoteID
 			// (status, body) を返すので 500 も同じ形で返す。
 			return http.StatusInternalServerError, apierr.InternalError()
 		}
-		if err != nil || t == nil {
+		if err != nil || t == nil || deletedDraftTarget(t, errs.keptReplyID) {
 			return http.StatusBadRequest, errs.noSuchReply
 		}
 		// 可視性チェックを pure-renote より先に行う (mk-go の existence-oracle hardening
@@ -953,6 +968,10 @@ func (h *Handler) packDraftNote(ctx context.Context, viewer *model.User, noteID 
 	}
 	n, err := h.noteRepo.FindByIDWithUser(noteID)
 	if err != nil || n == nil {
+		return nil
+	}
+	// 退会した作者のノートは、notes/show と同じくモデレーターにだけ見せる。
+	if notesfilter.IsDeletedLocalAuthor(n.User) && !h.viewerIsModerator(viewer) {
 		return nil
 	}
 	// packMany は timeline 用 hard-mute drop を行い非可視 note を漏らすため使わない。
