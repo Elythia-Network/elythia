@@ -315,10 +315,8 @@ func packChatReactions(reactions []string) []map[string]any {
 // file field は upstream packedChatMessageSchema の `file: optional/nullable
 // (DriveFile)` に対応し、m.File が Preload で eager load されている場合のみ
 // pack する (#855 PR-C)。chat repository の主要 list/find query で
-// Preload("File") を行う前提。create-to-user 直後の response は CreateMessage
-// が file を eager load しないため、file field 不在となる現状制約あり (= TS
-// upstream とは差分、follow-up issue で create response も file を含めるよう
-// 修正予定)。
+// Preload("File") を行う前提。送信の直後の response は、core の
+// Service.attachMessageFile が添付を読み直して載せる (#4538)。
 func (h *Handler) packMessageWithCreatedAt(m *model.ChatMessage) map[string]any {
 	result := packMessage(h.entityPacker, m)
 	if h.idGen != nil {
@@ -1262,7 +1260,9 @@ func withSender(m *model.ChatMessage, sender *model.User) *model.ChatMessage {
 
 // reloadIfFilePending re-fetches the message via FindMessageByID (which
 // preloads File) when the message has a fileId but no eager-loaded File
-// yet. CreateMessage 経路は File を Preload しないので、create response の
+// yet. core の Service.attachMessageFile が添付を載せるので (#4538)、service
+// 経由では通常は素通りする。legacy の経路と、service の読み直しが失敗した
+// ときの予備。CreateMessage 経路は File を Preload しないので、create response の
 // `file` field を upstream packMessageDetailed と同 shape にするための
 // post-fetch helper (#860 PR-D)。reload に失敗した場合は元の msg をその
 // まま返す (= file 不在で fall-through)。

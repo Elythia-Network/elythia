@@ -31,6 +31,9 @@ type MockChatRepository struct {
 	Rooms map[string]*model.ChatRoom
 	// Messages keyed by message ID. Stored as cloned copies.
 	Messages map[string]*model.ChatMessage
+	// Files keyed by drive file ID. FindMessageByID attaches the one a message
+	// refers to, like the Preload of the real repository.
+	Files map[string]*model.DriveFile
 	// Memberships keyed by "<userID>:<roomID>".
 	Memberships map[string]*model.ChatRoomMembership
 	// Invitations keyed by invitation ID.
@@ -46,6 +49,8 @@ type MockChatRepository struct {
 
 	// CreateErr forces Create* to return this error without persisting.
 	CreateErr error
+	// FindMessageErr forces FindMessageByID to return this error.
+	FindMessageErr error
 	// UpdateErr forces UpdateMessage to return this error without persisting.
 	UpdateErr error
 	// DeleteErr forces DeleteMessage to return this error without removing.
@@ -248,8 +253,15 @@ func (m *MockChatRepository) CreateMessage(msg *model.ChatMessage) error {
 func (m *MockChatRepository) FindMessageByID(id string) (*model.ChatMessage, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.FindMessageErr != nil {
+		return nil, m.FindMessageErr
+	}
 	if msg, ok := m.Messages[id]; ok {
 		clone := *msg
+		// 実物は File を Preload する。Files に登録した添付だけ載せる。
+		if clone.FileID != nil && clone.File == nil {
+			clone.File = m.Files[*clone.FileID]
+		}
 		return &clone, nil
 	}
 	return nil, ErrNotFound

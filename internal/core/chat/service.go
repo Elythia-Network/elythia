@@ -358,7 +358,7 @@ func (s *Service) pushNewChatMessage(userID string, packed map[string]any, sende
 
 // packMessagePush builds the Web Push body of `newChatMessage` from the main
 // stream payload: the message fields as is, fromUser narrowed to what the
-// service worker reads, toRoom narrowed to {id, name}, and no toUser.
+// service worker reads, toRoom narrowed to {id, name}, and no toUser or file.
 //
 // **main stream の payload をそのまま送らない。** Web Push は本文が実質 3800 B
 // まで (webpush.maxPushBodyBytes) で、超えると送られずに消える。packMessageDetailed
@@ -366,14 +366,15 @@ func (s *Service) pushNewChatMessage(userID string, packed map[string]any, sende
 // room や description の長い room で上限を超える (#3438 のレビューで実測)。SW
 // (packages/sw の create-notification.ts / operations.ts) が読むのは fromUser の
 // name / username / avatarUrl、toRoom の name、text、fromUserId / toUserId /
-// toRoomId だけなので、それ以外を落とす。本家は packMessageDetailed をそのまま
+// toRoomId だけなので、それ以外を落とす。添付の file (DriveFile。URL と blurhash で
+// 1KB 前後になる) も SW は読まないので落とし、fileId だけを残す (#4538)。本家は packMessageDetailed をそのまま
 // 送る (docs/divergence/security.md の「`newChatMessage` の Web Push」の行)。本文が長すぎる分は webpush の fitChatPayload が
 // 切り詰める。
 func (s *Service) packMessagePush(packed map[string]any, sender *model.User, room *model.ChatRoom) map[string]any {
 	out := make(map[string]any, len(packed))
 	for k, v := range packed {
 		switch k {
-		case "fromUser", "toUser", "toRoom":
+		case "fromUser", "toUser", "toRoom", "file":
 			continue
 		}
 		out[k] = v
@@ -636,6 +637,7 @@ func (s *Service) CreateMessageToUser(ctx context.Context, fromUserID, toUserID,
 	if err := s.repo.CreateMessage(msg); err != nil {
 		return nil, fmt.Errorf("create user message: %w", err)
 	}
+	s.attachMessageFile(msg)
 	// upstream は送信後、自分が相手をまだ許可していなければ (iApprovedOther でなければ)
 	// 自分→相手の approval を挿入する (= 以降、相手は自分へ scope に依らず返信できる)。
 	// best-effort: 失敗してもメッセージ送信は成功扱い (#1748)。
@@ -1358,6 +1360,7 @@ func (s *Service) CreateMessageToRoom(ctx context.Context, fromUserID, roomID, t
 	if err := s.repo.CreateMessage(msg); err != nil {
 		return nil, fmt.Errorf("create room message: %w", err)
 	}
+	s.attachMessageFile(msg)
 	// 本家の room の message (ChatMessageLiteForRoom) は fromUser が必須。行は素で
 	// 組んだので、送信者を 1 回だけ引いて載せる。newChatMessage にも同じものを
 	// 使う (#3438)。
@@ -2169,16 +2172,47 @@ func packStreamReactions(reactions []string) []map[string]any {
 	return out
 }
 
-// packMessageStream is the service-level packer that adds createdAt + fromUser
-// on top of packMessage. WebSocket streaming や mainStream の `newChatMessage`
-// 配信に使う。createdAt 欠落だと FE 側の MkTime が NaN/NaN を表示する (#692)。
-func (s *Service) packMessageStream(msg *model.ChatMessage) map[string]any {
+// packMessageWithFile is packMessage plus createdAt and, when the message has
+// an attachment that is loaded, file (DriveFile).
+//
+// **file が無いと、届いたメッセージの添付が表示されない (#4538)。** 画面は
+// file があるときだけメディアを描くので、fileId だけを流すと、読み込み直して
+// 履歴から取り直すまで画像が出なかった。本家は配信にも file を入れる。
+func (s *Service) packMessageWithFile(msg *model.ChatMessage) map[string]any {
 	out := packMessage(msg)
 	if s.idGen != nil {
 		if t, err := s.idGen.ParseTime(msg.ID); err == nil {
 			out["createdAt"] = t.UTC().Format("2006-01-02T15:04:05.000Z")
 		}
 	}
+	if msg.File != nil && s.idGen != nil {
+		out["file"] = s.entityPacker.PackDriveFile(msg.File, s.idGen)
+	}
+	return out
+}
+
+// attachMessageFile loads the attachment of a message that was just created,
+// so that the stream events and the response of the send carry it.
+//
+// 保存した直後の行は、添付を id でしか持たない。添付のあるメッセージのときだけ
+// 1 回読み直す。読めなくても送信は成功のままにする (配信が fileId だけになる)。
+func (s *Service) attachMessageFile(msg *model.ChatMessage) {
+	if msg.FileID == nil || msg.File != nil {
+		return
+	}
+	stored, err := s.repo.FindMessageByID(msg.ID)
+	if err != nil {
+		slog.Warn("chat: cannot load the attachment of a new message", "messageId", msg.ID, "err", err)
+		return
+	}
+	msg.File = stored.File
+}
+
+// packMessageStream is the service-level packer that adds createdAt + fromUser
+// on top of packMessage. WebSocket streaming や mainStream の `newChatMessage`
+// 配信に使う。createdAt 欠落だと FE 側の MkTime が NaN/NaN を表示する (#692)。
+func (s *Service) packMessageStream(msg *model.ChatMessage) map[string]any {
+	out := s.packMessageWithFile(msg)
 	// fromUser と toUser は 1 回でまとめて埋める (利用者ごとに引かない)。
 	lites := s.packUsersStream(msg.FromUser, msg.ToUser)
 	if lites[0] != nil {
@@ -2201,12 +2235,7 @@ func (s *Service) packMessageStream(msg *model.ChatMessage) map[string]any {
 // 依らない固定値なので、ここでも false を出す。sender / toUser を引けなかった
 // ときは該当キーを落とす (push 側は sender が無ければ送らない)。
 func (s *Service) packMessageDetailedStream(msg *model.ChatMessage, sender, toUser *model.User, room *model.ChatRoom) map[string]any {
-	out := packMessage(msg)
-	if s.idGen != nil {
-		if t, err := s.idGen.ParseTime(msg.ID); err == nil {
-			out["createdAt"] = t.UTC().Format("2006-01-02T15:04:05.000Z")
-		}
-	}
+	out := s.packMessageWithFile(msg)
 	var owner *model.User
 	if room != nil {
 		owner = s.resolveUser(room.Owner, room.OwnerID)
