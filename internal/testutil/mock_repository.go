@@ -878,7 +878,7 @@ func (m *MockUserRepository) ListUserRecommendations(viewerID string, activeSinc
 		if u.Host != nil {
 			continue
 		}
-		if u.IsLocked || !u.IsExplorable {
+		if u.IsLocked || !u.IsExplorable || u.IsSuspended || u.IsDeleted {
 			continue
 		}
 		if u.UpdatedAt == nil || u.UpdatedAt.Before(activeSince) {
