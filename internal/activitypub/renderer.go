@@ -377,11 +377,18 @@ func (r *Renderer) SetQuoteApprovalResolver(fn func(n *model.Note) (string, erro
 	r.quoteApproval = fn
 }
 
-// IsQuote reports whether the note is rendered as a quote (a renote with text).
+// IsQuote reports whether the note is rendered as a quote: a renote that has
+// content of its own (text, CW, files, a poll or a reply target).
 // 引用として配る (`quote` / `_misskey_quote` を付ける) かどうかの唯一の判定で、
-// QuoteRequest を送るかどうかもこれに揃える。
+// QuoteRequest を送るかどうかもこれに揃える。Announce で配るかどうかの判定
+// (core/note の IsPureRenote) はこれの裏返しなので、Create で配る renote には
+// 必ず引用の印が付く。項目は本家の misc/is-renote.ts の isQuote と同じ。
 func IsQuote(n *model.Note) bool {
-	return n.RenoteID != nil && stringValue(n.Text) != ""
+	if n == nil || n.RenoteID == nil {
+		return false
+	}
+	return stringValue(n.Text) != "" || stringValue(n.CW) != "" ||
+		stringValue(n.ReplyID) != "" || n.HasPoll || len(n.FileIDs) > 0
 }
 
 // SetIDGenerator wires the ID generator used to derive a local actor's
@@ -824,8 +831,10 @@ func (r *Renderer) renderNote(n *model.Note, idGen id.Generator, approvalOf func
 	// ただし quote renote は upstream getNoteHtml が extraHtml(!=null) を渡して
 	// noMisskeyContent=false を強制するため、simple text でも必ず source/
 	// _misskey_content を出す (受信 Misskey が raw markdown を失わないように、#1948-11)。
+	// 本文の無い引用でも空の source を出す。無いと、受信側は content の
+	// 「RE: <URL>」を本文として取り込む。
 	hasExtraHTML := quoteURI != ""
-	if text != "" && (hasExtraHTML || !apmfm.IsSimple(nodes)) {
+	if hasExtraHTML || !apmfm.IsSimple(nodes) {
 		out.MisskeyContent = APLenientString(text)
 		out.Source = &Source{
 			Content:   text,
@@ -851,7 +860,7 @@ func (r *Renderer) renderNote(n *model.Note, idGen id.Generator, approvalOf func
 		out.InReplyTo = APLenientID(r.resolveNoteURI(*n.ReplyID))
 	}
 
-	// Quote renote: text付きrenoteは_misskey_quote + quoteUrlを付ける
+	// 引用には _misskey_quote + quoteUrl を付ける
 	if quoteURI != "" {
 		out.MisskeyQuote = APLenientID(quoteURI)
 		out.QuoteURL = APLenientID(quoteURI)

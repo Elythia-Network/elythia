@@ -139,8 +139,10 @@ func newQREnv(t *testing.T) *qrEnv {
 			"dm":     {ID: "dm", UserID: "alice", Text: &text, Visibility: model.NoteVisibilitySpecified},
 			"lonly":  {ID: "lonly", UserID: "alice", Text: &text, Visibility: model.NoteVisibilityPublic, LocalOnly: true},
 			"renote": {ID: "renote", UserID: "alice", RenoteID: strp("pub"), Visibility: model.NoteVisibilityPublic},
-			"remote": {ID: "remote", UserID: "carol", UserHost: &host, Text: &text, Visibility: model.NoteVisibilityPublic},
-			"gone":   {ID: "gone", UserID: "ghost", Text: &text, Visibility: model.NoteVisibilityPublic},
+			// 本文が無くても、返信を兼ねたリノートは引用と同じに数える。
+			"rereply": {ID: "rereply", UserID: "alice", RenoteID: strp("pub"), ReplyID: strp("home"), Visibility: model.NoteVisibilityPublic},
+			"remote":  {ID: "remote", UserID: "carol", UserHost: &host, Text: &text, Visibility: model.NoteVisibilityPublic},
+			"gone":    {ID: "gone", UserID: "ghost", Text: &text, Visibility: model.NoteVisibilityPublic},
 		},
 		users:   &qrUsers{users: map[string]*model.User{"alice": {ID: "alice"}}},
 		blocks:  &qrPairs{set: map[[2]string]bool{}},
@@ -191,7 +193,7 @@ func (e *qrEnv) handle(t *testing.T, raw json.RawMessage) error {
 }
 
 func TestQuoteRequest_AcceptsPublicAndHome(t *testing.T) {
-	for _, noteID := range []string{"pub", "home"} {
+	for _, noteID := range []string{"pub", "home", "rereply"} {
 		t.Run(noteID, func(t *testing.T) {
 			e := newQREnv(t)
 			target := qrBase + "/notes/" + noteID

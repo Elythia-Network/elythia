@@ -178,9 +178,39 @@ func TestRenderNote_QuoteAndAuthorization(t *testing.T) {
 func TestIsQuote(t *testing.T) {
 	text, empty, target := "t", "", "n1"
 	assert.True(t, IsQuote(&model.Note{RenoteID: &target, Text: &text}))
+	assert.True(t, IsQuote(&model.Note{RenoteID: &target, CW: &text}))
+	assert.True(t, IsQuote(&model.Note{RenoteID: &target, ReplyID: &text}))
+	assert.True(t, IsQuote(&model.Note{RenoteID: &target, HasPoll: true}))
+	assert.True(t, IsQuote(&model.Note{RenoteID: &target, FileIDs: model.StringArray{"f1"}}))
+	assert.False(t, IsQuote(nil))
 	assert.False(t, IsQuote(&model.Note{RenoteID: &target}))
-	assert.False(t, IsQuote(&model.Note{RenoteID: &target, Text: &empty}))
+	assert.False(t, IsQuote(&model.Note{RenoteID: &target, Text: &empty, CW: &empty, ReplyID: &empty}))
 	assert.False(t, IsQuote(&model.Note{Text: &text}))
+}
+
+// 本文の無い引用も、本家と同じく `_misskey_quote` / `quoteUrl` と空の `source` を
+// 付ける。source が無いと、受信側は content の「RE: <URL>」を本文として取り込む。
+func TestRenderNote_QuoteWithoutText(t *testing.T) {
+	idGen := newIDGen(t)
+	target, cw := "target1", "cw"
+	const targetURI = "https://example.com/notes/target1"
+	for name, n := range map[string]*model.Note{
+		"files": {FileIDs: model.StringArray{"f1"}},
+		"cw":    {CW: &cw},
+		"poll":  {HasPoll: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			n.ID, n.UserID, n.RenoteID, n.Visibility = idGen.Generate(time.Now()), "alice", &target, model.NoteVisibilityPublic
+			raw, err := json.Marshal(newRenderer().RenderNote(n, idGen))
+			require.NoError(t, err)
+			var m map[string]any
+			require.NoError(t, json.Unmarshal(raw, &m))
+			assert.Equal(t, targetURI, m["_misskey_quote"])
+			assert.Equal(t, targetURI, m["quoteUrl"])
+			assert.Contains(t, m["content"], `<span class="quote-inline">RE: `)
+			assert.Equal(t, map[string]any{"content": "", "mediaType": "text/x.misskeymarkdown"}, m["source"])
+		})
+	}
 }
 
 func TestRenderQuoteRequest(t *testing.T) {

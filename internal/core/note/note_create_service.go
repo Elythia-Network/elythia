@@ -1389,29 +1389,12 @@ func ExtractMentionStructs(text string) []Mention {
 }
 
 // IsPureRenote reports whether the persisted note is a pure renote (no text,
-// no cw, no poll, no files). 連合先で Create と Announce を切り替える際に使う。
+// no cw, no poll, no files, no reply target). 連合先で Create と Announce を切り替える際に使う。
 func IsPureRenote(n *model.Note) bool {
-	if n == nil || n.RenoteID == nil {
-		return false
-	}
-	if n.Text != nil && *n.Text != "" {
-		return false
-	}
-	if n.CW != nil && *n.CW != "" {
-		return false
-	}
-	if len(n.FileIDs) > 0 {
-		return false
-	}
-	if n.HasPoll {
-		return false
-	}
-	// renote + reply は quote 扱い (upstream isQuote は replyId != null も quote)
-	// なので pure renote ではない。Announce ではなく Create で配信される (#1882)。
-	if n.ReplyID != nil && *n.ReplyID != "" {
-		return false
-	}
-	return true
+	// Create に引用の印を付ける条件 (activitypub.IsQuote) と食い違うと、引用が
+	// ただの投稿として連合に出るので、判定を1つにする。renote + reply は本家の
+	// isQuote と同じく引用に数える (#1882)。
+	return n != nil && n.RenoteID != nil && !activitypub.IsQuote(n)
 }
 
 // sameChannel reports whether two optional channel IDs refer to the same channel.

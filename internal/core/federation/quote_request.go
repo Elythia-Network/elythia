@@ -345,7 +345,7 @@ func (h *QuoteRequestHandler) localNoteID(uri string) (string, bool) {
 }
 
 func isPureRenote(n *model.Note) bool {
-	return n.RenoteID != nil && (n.Text == nil || *n.Text == "") && n.CW == nil && len(n.FileIDs) == 0 && !n.HasPoll
+	return n.RenoteID != nil && !activitypub.IsQuote(n)
 }
 
 // refID reads an AP reference that is either a string or an object with id.
