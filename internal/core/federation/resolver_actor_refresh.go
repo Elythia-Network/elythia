@@ -87,6 +87,7 @@ func (r *Resolver) refreshActorInMove(existing *model.User, uri string, skipFeat
 	}
 	// background refresh は federation-loop 扱いで Strict (request host binding 有効)。
 	actor, err := r.fetchActor(uri, false)
+	r.actorRefreshFailures.record(existing, r.clock(), err)
 	if err != nil {
 		// **document が恒久的に不正なら lastFetchedAt だけ進める。**
 		// 進めないと shouldRefreshActor が永久に true のままで、その actor から
@@ -97,6 +98,7 @@ func (r *Resolver) refreshActorInMove(existing *model.User, uri string, skipFeat
 		//
 		// 対象は **document の内容起因**のエラーだけ。ネットワーク断や 5xx で
 		// 進めると、一時的な障害の間に TTL を空振りさせて更新が遅れる。
+		// そちらは actorRefreshFailures で短い間だけ間を空ける (#4557)。
 		// `ErrObjectHostMismatch` (inbox / publicKey.id の host 不一致など) も
 		// 相手が document を直さない限り変わらないので同じ扱いにする。
 		//

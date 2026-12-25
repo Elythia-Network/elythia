@@ -165,11 +165,11 @@ func (r *Resolver) resolveActorOnceWithID(uri string, allowCrossHost bool, preas
 	}
 	switch {
 	case ferr == nil:
-		if r.shouldRefreshActor(existing) {
+		if r.shouldRefreshActor(existing) && !r.actorRefreshFailures.active(existing, r.clock()) {
 			// 失敗しても既存値を返す (best-effort)。
 			_ = r.refreshActor(existing, uri, skipFeatured, chain)
 		} else if r.lacksPublicKey(existing.ID) {
-			// TTL 内であっても、公開鍵がメモリにも DB にも無ければ取り直す。
+			// TTL 内 (か、取り直しに失敗した直後) であっても、公開鍵がメモリにも DB にも無ければ取り直す。
 			r.refreshPublicKey(existing.ID, uri)
 		}
 		return existing, nil
