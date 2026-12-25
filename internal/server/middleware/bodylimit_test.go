@@ -237,3 +237,150 @@ func TestBodyLimitByPath_AppliesToUnregisteredPaths(t *testing.T) {
 	// 1MiB 未満は従来どおり通る (404/405 は返るが、body 上限では止まらない)。
 	assert.NotEqual(t, http.StatusRequestEntityTooLarge, post("/definitely-not-a-route", 512*1024))
 }
+
+// The large limits of the upload routes belong to multipart POSTs. Whatever
+// else is sent to those paths gets the 1MiB of /api, because the middlewares
+// ahead of the authentication read a JSON body in full.
+func TestBodyLimitByPath_UploadLimitIsForMultipartPostOnly(t *testing.T) {
+	const mb = 1024 * 1024
+	e := echo.New()
+	e.Use(BodyLimitByPath(4*mb, nil))
+	h := func(c *echo.Context) error {
+		if _, err := io.ReadAll(c.Request().Body); err != nil {
+			if he := apierr.HTTPStatusError(err); he != nil {
+				return he
+			}
+			return c.NoContent(http.StatusBadRequest)
+		}
+		return c.NoContent(http.StatusOK)
+	}
+	paths := []string{"/api/drive/files/create", "/api/drive/files/create-chunked/append"}
+	for _, p := range paths {
+		e.POST(p, h)
+		e.PUT(p, h)
+	}
+
+	send := func(method, path, ct string, n int, chunked bool) int {
+		req := httptest.NewRequest(method, path, bytes.NewReader(bytes.Repeat([]byte("a"), n)))
+		if ct != "" {
+			req.Header.Set(echo.HeaderContentType, ct)
+		}
+		if chunked {
+			req.ContentLength = -1
+		}
+		rec := httptest.NewRecorder()
+		e.ServeHTTP(rec, req)
+		return rec.Code
+	}
+
+	const multipart = "multipart/form-data; boundary=x"
+	for _, p := range paths {
+		for _, ct := range []string{"application/json", "application/json; charset=utf-8", "text/plain", "application/x-www-form-urlencoded", "application/octet-stream", "multipart/mixed; boundary=x", ""} {
+			for _, chunked := range []bool{false, true} {
+				assert.Equal(t, http.StatusRequestEntityTooLarge, send(http.MethodPost, p, ct, mb+1, chunked), "%s %q chunked=%v", p, ct, chunked)
+				assert.Equal(t, http.StatusOK, send(http.MethodPost, p, ct, mb, chunked), "%s %q chunked=%v", p, ct, chunked)
+			}
+		}
+		// POST 以外は、multipart を名乗っても大きい上限にしない。
+		assert.Equal(t, http.StatusRequestEntityTooLarge, send(http.MethodPut, p, multipart, mb+1, false), p)
+		assert.Equal(t, http.StatusRequestEntityTooLarge, send(http.MethodPut, p, multipart, mb+1, true), p)
+		// multipart の POST は、型の大文字小文字を問わず大きい上限のまま。
+		assert.Equal(t, http.StatusOK, send(http.MethodPost, p, multipart, 2*mb, false), p)
+		assert.Equal(t, http.StatusOK, send(http.MethodPost, p, "Multipart/Form-Data; boundary=x", 2*mb, true), p)
+	}
+}
+
+// countingBody counts the bytes read from the request body.
+type countingBody struct {
+	r io.Reader
+	n *atomic.Int64
+}
+
+func (b countingBody) Read(p []byte) (int, error) {
+	n, err := b.r.Read(p)
+	b.n.Add(int64(n))
+	return n, err
+}
+
+func (countingBody) Close() error { return nil }
+
+// With the middlewares in the order the server installs them, a JSON body
+// sent to the upload route without a token is cut off at 1MiB: neither
+// RequireMultipartFile nor the token extraction reads more than that.
+func TestBodyLimitByPath_UnauthenticatedJSONToUploadRouteIsCutAtAPILimit(t *testing.T) {
+	const mb = 1024 * 1024
+	for _, path := range []string{"/api/drive/files/create", "/api/drive/files/create-chunked/append"} {
+		for _, chunked := range []bool{false, true} {
+			e := echo.New()
+			e.Use(BodyLimitByPath(64*mb, nil))
+			e.Use(RequireMultipartFile("/api/drive/files/create"))
+			e.Use(func(next echo.HandlerFunc) echo.HandlerFunc {
+				return func(c *echo.Context) error {
+					// auth.Authenticate が token を取り出すときと同じ読み方。
+					_ = extractToken(c)
+					return next(c)
+				}
+			})
+			e.POST(path, func(c *echo.Context) error { return c.NoContent(http.StatusOK) })
+
+			var read atomic.Int64
+			// JSON として不正な本文。RequireMultipartFile は読んだ後で次へ渡す。
+			req := httptest.NewRequest(http.MethodPost, path, nil)
+			req.Body = countingBody{r: bytes.NewReader(bytes.Repeat([]byte("a"), 8*mb)), n: &read}
+			req.ContentLength = 8 * mb
+			if chunked {
+				req.ContentLength = -1
+			}
+			req.Header.Set(echo.HeaderContentType, "application/json")
+			rec := httptest.NewRecorder()
+			e.ServeHTTP(rec, req)
+
+			if !chunked {
+				assert.Equal(t, http.StatusRequestEntityTooLarge, rec.Code, path)
+				assert.Zero(t, read.Load(), "%s: Content-Length で断るので、本文は読まない", path)
+				continue
+			}
+			// 上限を超えたかを見るための 1 バイトだけ、上限より多く読む。
+			assert.LessOrEqual(t, read.Load(), int64(mb+1), "%s: 認証の前に読む量は /api の上限まで", path)
+			if path == "/api/drive/files/create" {
+				assert.Equal(t, http.StatusRequestEntityTooLarge, rec.Code, path)
+			}
+		}
+	}
+}
+
+// The large limit is safe only while no content type is taken both as
+// multipart (which gets the limit) and as JSON (which is read in full ahead
+// of the authentication).
+func TestContentTypeIsNeverBothMultipartAndJSON(t *testing.T) {
+	multipart, jsonCT := 0, 0
+	for _, ct := range []string{
+		"multipart/form-data; boundary=x",
+		"multipart/form-data; boundary=x; boundary=y",
+		"Multipart/Form-Data ;x",
+		" multipart/form-data ",
+		"multipart/form-data, application/json",
+		"multipart/form-data; application/json",
+		"application/json",
+		"application/json; charset",
+		"application/json; boundary=x",
+		"APPLICATION/JSON;charset=utf-8;charset=utf-8",
+		"application/json, multipart/form-data; boundary=x",
+		"application/json; multipart/form-data",
+		"multipart/form-data+json",
+		"application/json+multipart/form-data",
+		"",
+	} {
+		m, j := isMultipartFormData(ct), IsJSONContentType(ct)
+		assert.False(t, m && j, "%q is taken as both", ct)
+		if m {
+			multipart++
+		}
+		if j {
+			jsonCT++
+		}
+	}
+	// 表が両方の判定を実際に通っていること。
+	assert.GreaterOrEqual(t, multipart, 4)
+	assert.GreaterOrEqual(t, jsonCT, 4)
+}
