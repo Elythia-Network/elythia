@@ -56,6 +56,16 @@ func (c *MeilisearchClient) DeleteDocument(id string) error {
 	return err
 }
 
+// DeleteDocuments removes the documents with the given ids in one request. Ids
+// the index does not hold are ignored.
+func (c *MeilisearchClient) DeleteDocuments(ids []string) error {
+	if c == nil || c.index == nil || len(ids) == 0 {
+		return nil
+	}
+	_, err := c.index.DeleteDocuments(ids, nil)
+	return err
+}
+
 // Search runs a search query and returns the trimmed-down hit list this
 // package needs (id + createdAt only).
 func (c *MeilisearchClient) Search(query string, req IndexSearchRequest) (*IndexSearchResponse, error) {

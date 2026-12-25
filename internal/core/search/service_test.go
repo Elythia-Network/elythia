@@ -13,6 +13,7 @@ import (
 type recordingProvider struct {
 	indexCalls   int
 	unindexCalls int
+	unindexedIDs []string
 	searchCalls  int
 	indexErr     error
 	unindexErr   error
@@ -30,6 +31,11 @@ func (p *recordingProvider) IndexNote(_ *model.Note) error {
 
 func (p *recordingProvider) UnindexNote(_ *model.Note) error {
 	p.unindexCalls++
+	return p.unindexErr
+}
+
+func (p *recordingProvider) UnindexNotes(ids []string) error {
+	p.unindexedIDs = append(p.unindexedIDs, ids...)
 	return p.unindexErr
 }
 

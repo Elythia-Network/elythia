@@ -75,6 +75,20 @@ type CleanRemoteNotesProcessor struct {
 	// cursor はジョブをまたいで走査位置を持つ (#17957)。nil なら 1 回の実行の
 	// 中だけで前に進む。
 	cursor CursorStore
+	// index は、消したノートを検索の索引から外す。nil なら何もしない。
+	index NoteIndexRemover
+}
+
+// NoteIndexRemover drops deleted notes from the full-text search index.
+type NoteIndexRemover interface {
+	OnNotesDeleted(ids []string)
+}
+
+// SetNoteIndexRemover makes the processor remove the notes it deletes from the
+// search index. 本家の掃除は索引に触らず、消したノートの文書が残る。残ると、
+// 検索が消えたノートの id を引いて、1 ページの件数を減らす。
+func (p *CleanRemoteNotesProcessor) SetNoteIndexRemover(r NoteIndexRemover) {
+	p.index = r
 }
 
 // SetCursorStore makes the processor resume from where the previous run
@@ -176,12 +190,16 @@ func (p *CleanRemoteNotesProcessor) Handle(ctx context.Context, _ driver.Task) e
 			slog.Error("clean-remote-notes: cannot make a cutoff id in the past, stopping", "expiryDays", expiryDays)
 			break
 		}
-		deleted, scanned, lastRootID, err := p.noteRepo.DeleteExpiredRemoteNotesAfter(cutoff, batchSize, cursor)
+		deletedIDs, scanned, lastRootID, err := p.noteRepo.DeleteExpiredRemoteNotesAfter(cutoff, batchSize, cursor)
 		if err != nil {
 			slog.Error("clean-remote-notes: batch delete failed", "error", err)
 			return err
 		}
+		deleted := int64(len(deletedIDs))
 		totalDeleted += deleted
+		if p.index != nil && deleted > 0 {
+			p.index.OnNotesDeleted(deletedIDs)
+		}
 		// 件数は実際に消した行 (子を含む)。upstream は同じ文で、削除の候補に
 		// した行の数 (消せなかった行を含む) を書く。何も見なかったバッチでは
 		// 書かない (upstream も空のバッチでは「No more notes」だけを書く)。

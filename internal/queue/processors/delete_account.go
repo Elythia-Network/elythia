@@ -46,6 +46,8 @@ type DeleteAccountProcessor struct {
 	// 消す。行だけを消すと実体が残り、public-read のバケットでは公開 URL から取れ続ける。
 	// nil なら従来どおり行だけを消す (テストと、ドライブを持たない組み立て)。
 	driveObjects DriveFileObjectDeleter
+	// index は、消したノートを検索の索引から外す。nil なら何もしない。
+	index NoteIndexRemover
 }
 
 // DriveFileObjectDeleter removes the stored objects of drive files without
@@ -220,6 +222,12 @@ func NewDeleteAccountProcessor(noteRepo repository.NoteRepository, driveFileRepo
 	}
 }
 
+// SetNoteIndexRemover makes the processor remove the notes it deletes from the
+// search index.
+func (p *DeleteAccountProcessor) SetNoteIndexRemover(r NoteIndexRemover) {
+	p.index = r
+}
+
 // deleteAccountNoteBatchSize controls how many notes are deleted per loop
 // iteration. Kept small enough that one batch finishes well within the
 // driver's default per-task timeout and the processor can check
@@ -363,14 +371,18 @@ func (p *DeleteAccountProcessor) deleteNotes(ctx context.Context, userID string)
 				"userId", userID, "deleted", total, "err", err)
 			return err
 		}
-		deleted, err := p.noteRepo.DeleteByUserBatch(userID, deleteAccountNoteBatchSize)
+		deletedIDs, err := p.noteRepo.DeleteByUserBatch(userID, deleteAccountNoteBatchSize)
 		if err != nil {
 			slog.Error("delete-account: note purge failed",
 				"userId", userID, "err", err)
 			return err
 		}
-		total += deleted
-		if deleted < int64(deleteAccountNoteBatchSize) {
+		// 検索の索引からも外す (本家も消したノートごとに unindexNote を呼ぶ)。
+		if p.index != nil && len(deletedIDs) > 0 {
+			p.index.OnNotesDeleted(deletedIDs)
+		}
+		total += int64(len(deletedIDs))
+		if len(deletedIDs) < deleteAccountNoteBatchSize {
 			break
 		}
 		// I/O 平準化の短い sleep。ctx が切れたら cancel error を返して retry 扱い。

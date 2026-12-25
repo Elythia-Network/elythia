@@ -1,6 +1,10 @@
 package search
 
-import "github.com/elythia-network/elythia/internal/model"
+import (
+	"log/slog"
+
+	"github.com/elythia-network/elythia/internal/model"
+)
 
 // NoteIndexHook adapts core/search.Service to the note.IndexHook interface
 // expected by core/note.CreateService and core/note.DeleteService. It
@@ -33,4 +37,18 @@ func (h *NoteIndexHook) OnNoteDeleted(n *model.Note) {
 		return
 	}
 	_ = h.svc.UnindexNote(n)
+}
+
+// OnNotesDeleted removes the notes with the given ids from the index. It is
+// for the jobs that delete rows in bulk without going through DeleteService.
+//
+// 失敗してもジョブは止めない。行はもう無く、再試行しても同じ id は二度と
+// 渡ってこないので、索引に残ったことが分かるようログに書く。
+func (h *NoteIndexHook) OnNotesDeleted(ids []string) {
+	if h == nil || h.svc == nil || len(ids) == 0 {
+		return
+	}
+	if err := h.svc.UnindexNotes(ids); err != nil {
+		slog.Warn("search: cannot remove deleted notes from the index", "count", len(ids), "firstId", ids[0], "err", err)
+	}
 }

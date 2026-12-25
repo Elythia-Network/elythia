@@ -532,3 +532,38 @@ func TestNoteRepository_DeleteExpiredRemoteNotesAfter_Ordered(t *testing.T) {
 	_, ferr := nr.FindByID("00000000_ord_a000")
 	assert.Error(t, ferr, "最初のページで最も若い id の根を見ている")
 }
+
+// The ids returned are the rows that went away: replies in the removed trees
+// are included, protected trees are not.
+func TestNoteRepository_DeleteExpiredRemoteNotesAfter_ReturnsDeletedIDs(t *testing.T) {
+	nr := NewNoteRepository(testDB)
+	host := "rid.example"
+	remoteUser := &model.User{
+		ID: "rid_remote", Username: "rid_remote", UsernameLower: "rid_remote",
+		Host: &host, AvatarDecorations: datatypes.JSON([]byte("[]")),
+	}
+	require.NoError(t, testDB.Create(remoteUser).Error)
+	defer cleanupUser(t, remoteUser.ID)
+
+	const root, reply, kept = "00000000rid_root", "00000000rid_rply", "00000000rid_kept"
+	for _, n := range []*model.Note{
+		{ID: root},
+		{ID: reply, ReplyID: new(root)},
+		{ID: kept, ClippedCount: 1},
+	} {
+		n.UserID, n.UserHost = remoteUser.ID, &host
+		n.Visibility, n.Reactions = model.NoteVisibilityPublic, datatypes.JSON([]byte("{}"))
+		require.NoError(t, nr.Create(n))
+		defer cleanupNote(t, n.ID)
+	}
+
+	ids, _, _, err := nr.DeleteExpiredRemoteNotesAfter(remoteNotesCutoffDaysAgo(1), 100, "")
+	require.NoError(t, err)
+	assert.Contains(t, ids, root)
+	assert.Contains(t, ids, reply)
+	assert.NotContains(t, ids, kept)
+
+	ids, _, _, err = nr.DeleteExpiredRemoteNotesAfter(remoteNotesCutoffDaysAgo(1), 100, root)
+	require.NoError(t, err)
+	assert.Empty(t, ids)
+}

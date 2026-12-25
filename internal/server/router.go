@@ -1421,6 +1421,12 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// public-read のバケットでは消したアカウントのファイルが公開 URL から取れ続ける。
 	deleteAccountProcessor.SetDriveFileObjectDeleter(driveService)
 
+	// ノートの行をまとめて消すジョブは DeleteService を通らないので、消した id を
+	// 検索の索引へ別に伝える。
+	bulkNoteIndexHook := coresearch.NewNoteIndexHook(searchService)
+	deleteAccountProcessor.SetNoteIndexRemover(bulkNoteIndexHook)
+	cleanProcessor.SetNoteIndexRemover(bulkNoteIndexHook)
+
 	// Health check
 	s.echo.GET("/healthz", func(c *echo.Context) error {
 		return c.JSON(http.StatusOK, map[string]string{"status": "ok"})
@@ -3014,6 +3020,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 		peer: s.peerDeps,
 
 		deleteAccountProcessor:     deleteAccountProcessor,
+		cleanProcessor:             cleanProcessor,
 		postScheduledNoteProcessor: postScheduledNoteProcessor,
 		deliverProcessor:           deliverProcessor,
 		inboxProcessor:             inboxProcessor,

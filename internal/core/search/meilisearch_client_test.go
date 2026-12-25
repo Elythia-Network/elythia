@@ -22,8 +22,10 @@ type fakeMeiliServer struct {
 	// last requests for assertion in tests
 	lastAddBody    []byte
 	lastDeletePath string
-	lastSearchBody []byte
-	lastSettings   []byte
+	// body of the last /documents/delete-batch request
+	lastDeleteBatch string
+	lastSearchBody  []byte
+	lastSettings    []byte
 
 	// configurable error injection
 	failAdd      bool
@@ -49,6 +51,14 @@ func newFakeMeiliServer() *fakeMeiliServer {
 		_, _ = w.Write([]byte(`{"taskUid":1,"indexUid":"notes","status":"enqueued","type":"documentAdditionOrUpdate"}`))
 	})
 	mux.HandleFunc("/indexes/notes/documents/", func(w http.ResponseWriter, r *http.Request) {
+		// /indexes/notes/documents/delete-batch → POST
+		if r.Method == http.MethodPost && r.URL.Path == "/indexes/notes/documents/delete-batch" && !f.failDelete {
+			body, _ := io.ReadAll(r.Body)
+			f.lastDeleteBatch = string(body)
+			w.WriteHeader(http.StatusAccepted)
+			_, _ = w.Write([]byte(`{"taskUid":4,"indexUid":"notes","status":"enqueued","type":"documentDeletion"}`))
+			return
+		}
 		// /indexes/notes/documents/{id} → DELETE
 		if r.Method != http.MethodDelete {
 			http.NotFound(w, r)
@@ -150,6 +160,24 @@ func TestMeilisearchClient_DeleteDocumentNilSafe(t *testing.T) {
 	var c *MeilisearchClient
 	require.NoError(t, c.DeleteDocument("n1"))
 	require.NoError(t, (&MeilisearchClient{}).DeleteDocument("n1"))
+}
+
+func TestMeilisearchClient_DeleteDocuments(t *testing.T) {
+	srv := newFakeMeiliServer()
+	defer srv.close()
+	require.NoError(t, srv.client().DeleteDocuments([]string{"n1", "n2"}))
+	assert.JSONEq(t, `["n1","n2"]`, srv.lastDeleteBatch)
+
+	srv.lastDeleteBatch = ""
+	require.NoError(t, srv.client().DeleteDocuments(nil))
+	assert.Empty(t, srv.lastDeleteBatch)
+
+	srv.failDelete = true
+	require.Error(t, srv.client().DeleteDocuments([]string{"n1"}))
+
+	var c *MeilisearchClient
+	require.NoError(t, c.DeleteDocuments([]string{"n1"}))
+	require.NoError(t, (&MeilisearchClient{}).DeleteDocuments([]string{"n1"}))
 }
 
 func TestMeilisearchClient_SearchHappyPath(t *testing.T) {

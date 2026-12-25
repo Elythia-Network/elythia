@@ -25,6 +25,7 @@ type fakeMeilisearchIndex struct {
 	lastSearchReq  IndexSearchRequest
 	lastSearchTerm string
 	hits           []IndexSearchHit
+	bulkDeletes    int
 }
 
 func newFakeIndex() *fakeMeilisearchIndex {
@@ -46,6 +47,17 @@ func (f *fakeMeilisearchIndex) DeleteDocument(id string) error {
 		return f.deleteErr
 	}
 	delete(f.docs, id)
+	return nil
+}
+
+func (f *fakeMeilisearchIndex) DeleteDocuments(ids []string) error {
+	f.bulkDeletes++
+	if f.deleteErr != nil {
+		return f.deleteErr
+	}
+	for _, id := range ids {
+		delete(f.docs, id)
+	}
 	return nil
 }
 
@@ -200,6 +212,24 @@ func TestMeilisearchProvider_UnindexNoteHappyPath(t *testing.T) {
 	idx.docs[noteID] = NoteDocument{ID: noteID}
 	require.NoError(t, p.UnindexNote(&model.Note{ID: noteID, Visibility: model.NoteVisibilityPublic}))
 	assert.Empty(t, idx.docs)
+}
+
+func TestMeilisearchProvider_UnindexNotes(t *testing.T) {
+	idx := newFakeIndex()
+	for _, id := range []string{"n1", "n2", "n3"} {
+		idx.docs[id] = NoteDocument{ID: id}
+	}
+	p := NewMeilisearchProvider(idx, nil, nil, nil, IndexScopeLocal)
+
+	require.NoError(t, p.UnindexNotes([]string{"n1", "n3", "never-indexed"}))
+	assert.Len(t, idx.docs, 1)
+	assert.Contains(t, idx.docs, "n2")
+
+	require.NoError(t, p.UnindexNotes(nil))
+	assert.Equal(t, 1, idx.bulkDeletes, "空のときは問い合わせない")
+
+	idx.deleteErr = errors.New("down")
+	require.Error(t, p.UnindexNotes([]string{"n2"}))
 }
 
 func TestMeilisearchProvider_UnindexNoteSkipsNil(t *testing.T) {
