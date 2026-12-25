@@ -141,6 +141,15 @@ const (
 	userCacheURIMaxLen = 512
 )
 
+// bulkWarmLagAllowance is how long after an invalidation a bulk read must not
+// refill the entry.
+//
+// FindManyByIDs / FindProfilesByUserIDs は毎回 DB を引くのでレプリカへ振られる。
+// 複製が遅れていると、無効化の後に始めた読み込みでも更新の前の行が返るので、直近に
+// 無効化した利用者の行は積まない。その利用者の行は、次の単発の読み込み (primary を
+// 読む) が積む。長さは、ふつうの複製の遅れ (秒の単位) より十分に長くしてある。
+const bulkWarmLagAllowance = time.Minute
+
 // NewCachedUserRepository wraps inner with the default TTL.
 func NewCachedUserRepository(inner UserRepository) *CachedUserRepository {
 	return NewCachedUserRepositoryWithTTL(inner, userCacheTTL)
@@ -817,7 +826,7 @@ func (c *CachedUserRepository) FindManyByIDs(ids []string) ([]*model.User, error
 		c.evictExpiredUsersLocked()
 		expiry := time.Now().Add(c.ttl)
 		for _, u := range users {
-			if u != nil && u.ID != "" && !c.staleLocked(u.ID, readStart) {
+			if u != nil && u.ID != "" && !c.staleLocked(u.ID, readStart.Add(-bulkWarmLagAllowance)) {
 				c.users[u.ID] = userCacheEntry{user: u, expiresAt: expiry}
 			}
 		}
@@ -842,7 +851,7 @@ func (c *CachedUserRepository) FindProfilesByUserIDs(userIDs []string) ([]*model
 		c.evictExpiredProfilesLocked()
 		expiry := time.Now().Add(c.ttl)
 		for _, p := range profiles {
-			if p != nil && p.UserID != "" && !c.staleLocked(p.UserID, readStart) {
+			if p != nil && p.UserID != "" && !c.staleLocked(p.UserID, readStart.Add(-bulkWarmLagAllowance)) {
 				c.profiles[p.UserID] = profileCacheEntry{profile: p, expiresAt: expiry}
 			}
 		}

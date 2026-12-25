@@ -5,6 +5,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/model"
 	"gorm.io/gorm"
+	"gorm.io/plugin/dbresolver"
 )
 
 // AntennaRepository provides data access for the `antenna` table.
@@ -102,7 +103,8 @@ func (r *antennaRepository) DeactivateUnusedSince(cutoff time.Time) (int64, erro
 // キャッシュを迂回することになる点に注意する (router は wrapper を配線する)。
 func (r *antennaRepository) ListAllActive() ([]*model.Antenna, error) {
 	var rows []*model.Antenna
-	if err := r.db.Where("\"isActive\" = ?", true).
+	// レプリカから読まない。CachedAntennaRepository が、変更の後の読み直しを TTL の間持つ (userRepository.FindByID と同じ)。
+	if err := r.db.Clauses(dbresolver.Write).Where("\"isActive\" = ?", true).
 		Find(&rows).Error; err != nil {
 		return nil, err
 	}

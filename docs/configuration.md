@@ -70,7 +70,7 @@ cp .config/docker.yml.example .config/docker.yml
 | `db.extra.connectionTimeoutMillis` | int (ミリ秒) | `10000` | 1 回の接続の確立 (TCP / UNIX ソケットの接続、TLS、認証) を待つ上限。`0` は待ち続ける。負の値・数でない値・`2147483647` を超える値は起動エラー。詳細は下記 |
 | `db.jit` | bool | `false` | **Elythia独自**。`false`(既定)では、Elythiaの接続でPostgreSQLのJITを切る(接続の開始時に`options=-c jit=off`を送る)。`true`にすると何も送らず、PostgreSQLの設定に任せる。詳細は下記 |
 
-`dbReplications: true`とすると`dbSlaves`設定でリードレプリカを使用可能。レプリカは primary の `db.extra` の TLS 設定と接続の待ち時間 (`connectionTimeoutMillis`) を引き継ぐ (ホスト名の検証はレプリカ自身の `host` で行う)。
+`dbReplications: true`とすると`dbSlaves`設定でリードレプリカを使用可能。レプリカは primary の `db.extra` の TLS 設定と接続の待ち時間 (`connectionTimeoutMillis`) を引き継ぐ (ホスト名の検証はレプリカ自身の `host` で行う)。次の値をプロセスの中のキャッシュに積むための読み込みは、複製の遅れで古い行を持ち続けないよう、レプリカではなくprimaryを読む: 利用者とプロフィール (1人ずつ引くとき)、アクセストークン、ロールとその割り当て、リモートの利用者の公開鍵、連合先のサーバー、有効なアンテナ、絵文字、サーバー設定、ミュート・ブロック・フォローの一覧、有効なWebhook。広告など、ここに無い値のキャッシュはレプリカから読むことがあり、複製が遅れていると、キャッシュの期限まで古い値を使う。
 
 #### PostgreSQLのJIT (`db.jit`)
 

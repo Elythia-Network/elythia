@@ -4,6 +4,7 @@ import (
 	"github.com/elythia-network/elythia/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/plugin/dbresolver"
 )
 
 // UserPublickeyExtraRepository provides data access for the `user_publickey_extra`
@@ -51,7 +52,8 @@ func (r *userPublickeyExtraRepository) FindByUserAndKeyID(userID, keyID string) 
 		return nil, ErrNotFound
 	}
 	var pk model.UserPublickeyExtra
-	if err := r.db.Where(`"userId" = ? AND "keyId" = ?`, userID, keyID).First(&pk).Error; err != nil {
+	// 「無い」という答えも呼び出し側が覚えるので、レプリカから読まない。
+	if err := r.db.Clauses(dbresolver.Write).Where(`"userId" = ? AND "keyId" = ?`, userID, keyID).First(&pk).Error; err != nil {
 		return nil, err
 	}
 	return &pk, nil
