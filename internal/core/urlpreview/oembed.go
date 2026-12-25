@@ -70,11 +70,12 @@ func (f *Fetcher) fetchOEmbed(ctx context.Context, oembedURL string) (PlayerResu
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return zero, fmt.Errorf("%w: status %d", ErrFetchFailed, resp.StatusCode)
 	}
-	// oEmbed JSON はサイズ的に小さい (< 4 KiB が多い) が念のため body 上限を
-	// 適用 (preview fetch と同じ MaxContentLength)。
+	// **ページの上限 (MaxContentLength) と maxOEmbedBytes の、小さいほうまでしか
+	// 読まない。** oEmbed の JSON は小さく (4KiB 未満が多い)、使うのは iframe の
+	// src と大きさだけなので、ページの本文 (既定 10MiB) と同じ量を読む理由が無い。
 	limit := f.cfg.MaxContentLength
-	if limit <= 0 {
-		limit = 1 << 20 // 1 MiB safety default
+	if limit <= 0 || limit > maxOEmbedBytes {
+		limit = maxOEmbedBytes
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, limit))
 	if err != nil {
@@ -94,6 +95,9 @@ func (f *Fetcher) fetchOEmbed(ctx context.Context, oembedURL string) (PlayerResu
 	return parseOEmbedPlayer(doc), nil
 }
 
+// maxOEmbedBytes is the most of an oEmbed response that is read.
+const maxOEmbedBytes = 1 << 20
+
 // parseOEmbedPlayer extracts the iframe src + size + sandbox-safe `allow`
 // attributes from an oEmbed JSON. Returns the zero (Allow=[]) PlayerResult
 // when the document is not iframe-shaped.
@@ -107,6 +111,12 @@ func parseOEmbedPlayer(doc oembedResponse) PlayerResult {
 	}
 	src, allow := extractIframe(doc.HTML)
 	if src == "" {
+		return zero
+	}
+	// **長すぎる src は出さない。** ほかの URL の欄 (clipURL) と同じ扱い。ここだけ
+	// 上限が無いと、応答とキャッシュの 1 件の大きさが oEmbed の本文の上限で
+	// 決まってしまう。
+	if clipURL(src) == "" {
 		return zero
 	}
 	if !isHTTPSURL(src) {

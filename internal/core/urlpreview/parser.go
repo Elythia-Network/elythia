@@ -23,7 +23,7 @@ func ParseHTML(r io.Reader, pageURL string) *Result {
 	base, _ := url.Parse(pageURL) // base は err でも nil なら resolveURL no-op
 
 	// **取得元が決める文字列は長さを切る。** ここに来る値は攻撃者のページが
-	// 自由に決められ、結果は 24 時間 Redis に載る (fetcher.go)。上限が無いと
+	// 自由に決められ、結果はプロセス内のキャッシュに 1 時間載る (fetcher.go)。上限が無いと
 	// `urlPreviewMaximumContentLength` (既定 10MiB) いっぱいの title を
 	// そのまま保存でき、クエリ文字列を変えれば URL は無限に作れる。
 	// 値は upstream (summaly の `clip(title, 100)` / `clip(description, 300)`)
@@ -200,12 +200,11 @@ const (
 	// 揃えて切る (意図的な乖離。`docs/divergence/operations.md` の URL preview の行)。
 	maxSitenameRunes = 100
 	// maxURLBytes bounds the URL-ish fields (`url` / `thumbnail` / `icon` /
-	// `activityPub`)。
+	// `activityPub` / `player.url`)。
 	//
 	// **これらも取得元が決める文字列。** upstream (summaly) は clip しないが、
-	// upstream は 1 時間 / 100 件のメモリキャッシュなのに対し mk-go は
-	// **24 時間 Redis に載せ**、クエリ文字列を変えれば URL は無限に作れる。
-	// その前提の差が title / description を切っている理由そのものなので、
+	// 結果はキャッシュ (1 時間 / 1000 件) に載り、クエリ文字列を変えれば URL は
+	// いくらでも作れる。それが title / description を切っている理由そのものなので、
 	// 同じ entry に載る URL 側も揃える (実測: 上限が無いと 1 本あたり
 	// `urlPreviewMaximumContentLength` (既定 10MiB) までリニアに伸びる)。
 	//

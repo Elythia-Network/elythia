@@ -35,7 +35,7 @@ var (
 
 // Cache bounds.
 //
-// **件数に上限のあるプロセス内のキャッシュにする。** 以前は Redis に URL ごとの
+// **件数と 1 件の大きさに上限のあるプロセス内のキャッシュにする。** 以前は Redis に URL ごとの
 // キーを 24 時間置いており、`/url` は認証も rate limit も無いので、クエリを
 // 変えた URL を投げ続けるだけで Redis (キュー・rate limit・タイムラインと同居)
 // のメモリを無制限に増やせた。upstream も MemoryKVCache (1 時間) のプロセス内
@@ -189,10 +189,16 @@ func (c *previewCache) get(key string) (data []byte, gen uint64, ok bool) {
 func (c *previewCache) add(key string, data []byte, gen uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.gen == gen {
+	// **大きい 1 件は積まない。** 欄ごとの上限 (ParseHTML / clipProxyResult) が
+	// あるので普通は届かない。欄が増えたときに上限を付け忘れても、キャッシュの
+	// 大きさが件数 × この値で頭打ちになるようにしてある。
+	if c.gen == gen && len(data) <= maxCachedPreviewBytes {
 		c.lru.Add(key, data)
 	}
 }
+
+// maxCachedPreviewBytes is the largest encoded preview the cache keeps.
+const maxCachedPreviewBytes = 64 << 10
 
 // DropLocal drops the previews held by this process (#3776). 他のプロセスへは
 // 伝えない。
@@ -489,6 +495,19 @@ func clipProxyResult(r *Result, rawURL string) {
 			*field = nil
 		}
 	}
+	// 空の URL も、長すぎる URL と同じく player なしにする (ほかの URL の欄と同じ)。
+	if r.Player.URL != nil && clipURL(*r.Player.URL) == "" {
+		r.Player = PlayerResult{Allow: []string{}}
+	}
+	// allow は、直接の取得 (extractAllow) と同じ語だけを、重複なしで通す。
+	// proxy の応答の中身までは信頼しない。
+	allow := []string{}
+	for _, name := range r.Player.Allow {
+		if _, ok := playerAllowlist[strings.ToLower(name)]; ok {
+			allow = appendUnique(allow, strings.ToLower(name))
+		}
+	}
+	r.Player.Allow = allow
 }
 
 func hashURL(u string) string {
