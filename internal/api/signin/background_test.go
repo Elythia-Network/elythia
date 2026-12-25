@@ -65,11 +65,13 @@ func TestSignin_WorkAfterTheResponseRunsInTheBackgroundGroup(t *testing.T) {
 		assert.EqualValues(t, 1, g.Dropped())
 	})
 	t.Run("passkey", func(t *testing.T) {
-		h, signins, _, _, g := stoppedBackgroundHandler(t)
+		h, signins, notifier, mails, g := stoppedBackgroundHandler(t)
 		tok := "Tk-1"
 		require.NoError(t, h.finishPasskeySignin(newCtx(), &model.User{ID: "u1", Token: &tok}, nil))
 		time.Sleep(100 * time.Millisecond)
 		assert.Zero(t, signins.Len(), "世代を止めた後にパスキーのサインインを記録した")
-		assert.EqualValues(t, 1, g.Dropped())
+		assert.Zero(t, notifier.n.Load(), "世代を止めた後にパスキーのログインを通知した")
+		assert.Zero(t, mails.Load(), "世代を止めた後にパスキーのログインのメールを送った")
+		assert.EqualValues(t, 3, g.Dropped())
 	})
 }

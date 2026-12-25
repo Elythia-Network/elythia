@@ -88,7 +88,6 @@ func TestIPRecordCallSitesAreAllowlisted(t *testing.T) {
 // と同じ形)。
 var mustDetectRecordSites = []string{
 	"internal/api/signin/handler.go#RecordSuccessfulSignin",
-	"internal/api/signin/passkey.go#finishPasskeySignin",
 	"internal/core/deliveryhealth/service.go#RecordDelivery",
 	"internal/server/middleware/client_ip.go#RecordClientIP",
 	"internal/entitycompat/recordfixture/sample.go#CallTwoArgs",
@@ -99,14 +98,9 @@ var mustDetectRecordSites = []string{
 // ipRecordAllowlist は 2 引数の `.Record(` を許す場所と、その理由。
 var ipRecordAllowlist = map[string]string{
 	"internal/api/signin/handler.go#RecordSuccessfulSignin": "" +
-		"password / TOTP / backup code / WebAuthn(2FA) が通る成功側の共通入口。" +
+		"password / TOTP / backup code / WebAuthn(2FA) / パスキーが通る成功側の共通入口。" +
 		"失敗経路 `fail()` からは呼ばれない — `fail()` が触るのは `signins` テーブル (`recordSignin`) " +
 		"だけで、IP recorder にも `RecordSuccessfulSignin` にも届かない。",
-	"internal/api/signin/passkey.go#finishPasskeySignin": "" +
-		"パスキーの成功経路。`RecordSuccessfulSignin` を経由せず直接呼ぶ — あちらと違って " +
-		"レスポンスを `{signinResponse: ...}` で包み、`loginNotifier` と新規ログイン通知メールを " +
-		"発火しない (この非対称は #3135 の範囲外の既存挙動)。**passwordless 無効の `fail()` より " +
-		"後ろにあること**を下の順序テストが固定する。",
 	"internal/server/middleware/client_ip.go#RecordClientIP": "" +
 		"認証済みリクエストの IP を記録する middleware。**認証を通った後でしか動かない** " +
 		"(未認証は `TestRecordClientIP_SkipsAnonymous` が固定)。",
@@ -156,6 +150,9 @@ func TestRecordSuccessfulSigninCallSitesAreAllowlisted(t *testing.T) {
 var recordSuccessfulSigninCallSites = map[string]string{
 	"internal/api/signin/handler.go#ok": "" +
 		"サインイン成功のレスポンスを組む関数。ここに来る時点で認証は通っている。",
+	"internal/api/signin/passkey.go#finishPasskeySignin": "" +
+		"パスキーの成功経路。`{signinResponse: ...}` で包むので `ok` を通らない。**passwordless " +
+		"無効の `fail()` より後ろにあること**を下の順序テストが固定する。",
 	"internal/api/signup/handler.go#fireSigninSideEffects": "" +
 		"新規登録直後の自動サインイン。作ったばかりの本人なので成功と同じ扱いでよい。",
 }
@@ -205,9 +202,9 @@ func TestPasskeyIPRecordComesAfterFailures(t *testing.T) {
 			if call.Pos() > lastFail {
 				lastFail = call.Pos()
 			}
-		case "Record":
+		case "Record", "RecordSuccessfulSignin":
 			called[sel] = true
-			if len(call.Args) == 2 {
+			if sel.Sel.Name != "Record" || len(call.Args) == 2 {
 				noteRecord(call.Pos())
 			}
 		}
@@ -217,14 +214,14 @@ func TestPasskeyIPRecordComesAfterFailures(t *testing.T) {
 	// と書いて前に置く変異が素通りする (実測)。
 	skip := nonValueSelectors(fn.Body)
 	ast.Inspect(fn.Body, func(n ast.Node) bool {
-		if sel, ok := n.(*ast.SelectorExpr); ok && sel.Sel.Name == "Record" && !called[sel] && !skip[sel] {
+		if sel, ok := n.(*ast.SelectorExpr); ok && (sel.Sel.Name == "Record" || sel.Sel.Name == "RecordSuccessfulSignin") && !called[sel] && !skip[sel] {
 			noteRecord(sel.Pos())
 		}
 		return true
 	})
 
 	require.NotEqual(t, token.NoPos, lastFail, "`fail(` を 1 つも拾えていない (検査が空振りしている)")
-	require.NotEqual(t, token.NoPos, firstRecord, "IP を記録する `Record(` を拾えていない")
+	require.NotEqual(t, token.NoPos, firstRecord, "IP を記録する `Record(` / `RecordSuccessfulSignin(` を拾えていない")
 	assert.Greaterf(t, int(firstRecord), int(lastFail),
 		"IP の記録 (%s) と `fail(` (%s) の順序が逆。**失敗を返し切ってから記録すること** — "+
 			"記録を前へ動かしたか、記録より後ろに失敗分岐を足したかのどちらか。",
