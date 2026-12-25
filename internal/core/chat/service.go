@@ -1884,10 +1884,18 @@ func (s *Service) React(ctx context.Context, messageID string, reactor *model.Us
 	if len(msg.Reactions) >= maxReactionsPerMessage {
 		return ErrTooManyReactions
 	}
-	if err := s.repo.AddReaction(messageID, reactor.ID+"/"+reaction); err != nil {
+	added, err := s.repo.AddReaction(messageID, reactor.ID+"/"+reaction)
+	if err != nil {
 		return fmt.Errorf("add reaction: %w", err)
 	}
-	s.publishReaction(ctx, msg, EventReact, reactor, reaction)
+	// **実際に足したときだけ publish する (#4537)。** 既に付けているリアクションを
+	// もう一度送っても行は変わらないのに、毎回 react を流していたので、画面には
+	// 送った回数だけ同じリアクションが並んだ (読み込み直すと 1 つに戻る)。
+	// Unreact と対称。応答は成功のまま (本家も重ねて送った要求を断らない)。
+	// 上限に達したメッセージでは、重ねて送った要求も上の検査で本家どおりエラーになる。
+	if added {
+		s.publishReaction(ctx, msg, EventReact, reactor, reaction)
+	}
 	return nil
 }
 

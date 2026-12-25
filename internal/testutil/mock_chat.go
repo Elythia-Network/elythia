@@ -731,19 +731,19 @@ func (m *MockChatRepository) ListRoomHistory(_ string, _ int, _ string) ([]*mode
 // `React` → `Unreact` を通すテストで unreact が一度も publish されなくなる。
 // それでもテストが緑になる形があり (最後のイベントが react なので同じ
 // アサーションを満たす)、**有効だった検査が黙って空虚になっていた**。
-func (m *MockChatRepository) AddReaction(messageID, key string) error {
+func (m *MockChatRepository) AddReaction(messageID, key string) (bool, error) {
 	m.AddedReactions = append(m.AddedReactions, key)
 	msg := m.Messages[messageID]
 	if msg == nil {
-		return nil
+		return false, nil
 	}
 	for _, r := range msg.Reactions {
 		if r == key {
-			return nil // 重複は足さない (本番の重複ガードと同じ)
+			return false, nil // 重複は足さない (本番の重複ガードと同じ)
 		}
 	}
 	msg.Reactions = append(msg.Reactions, key)
-	return nil
+	return true, nil
 }
 
 func (m *MockChatRepository) RemoveReaction(messageID, key string) (bool, error) {
