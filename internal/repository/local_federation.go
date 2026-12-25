@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/elythia-network/elythia/internal/misc/colfit"
 	"github.com/elythia-network/elythia/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -86,6 +87,10 @@ func (r *localFederationRepository) IsSystemAccount(userID string) (bool, error)
 func (r *localFederationRepository) ObserveExternalReference(userID, reason, host string, at time.Time) (*model.User, bool, error) {
 	if !storable(userID) {
 		return nil, false, ErrNotFound
+	}
+	// 列に入らないホストは捨て、参照された事実だけを残す。
+	if !colfit.Fits(host, 255) {
+		host = ""
 	}
 	var user model.User
 	recorded := false
