@@ -2125,6 +2125,13 @@ func (h *Handler) RoomsJoin(c *echo.Context) error {
 	}
 	// upstream は join 成功時に invitation を消費する。
 	_ = h.repo.DeleteInvitation(inv.ID)
+	// リモートのルームなら、invitations/accept と同じく Accept を owner へ配送する。
+	// 画面からの承諾はこの口だけを通る。届かないと、相手のサーバーではメンバーに
+	// ならず、以後ここから送るメッセージが捨てられる。ローカルのルームでは
+	// service 側で no-op。
+	if h.svc != nil {
+		h.svc.FederateInvitationResponse(req.RoomID, user.ID, true)
+	}
 	return c.NoContent(http.StatusNoContent)
 }
 
