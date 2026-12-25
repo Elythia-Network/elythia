@@ -33,3 +33,14 @@ func EmojiKeyByIDCount(c *CachedEmojiRepository) int {
 func SetEmojiInvalidationDrainTimeout(q *EmojiInvalidationQueue, d time.Duration) {
 	q.drainTimeout = d
 }
+
+// UserCacheSizes returns the number of entries of the users, profiles and
+// byURI maps and of the URI index of a CachedUserRepository.
+func UserCacheSizes(c *CachedUserRepository) (users, profiles, uris, uriIndex int) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	for _, list := range c.urisByID {
+		uriIndex += len(list)
+	}
+	return len(c.users), len(c.profiles), len(c.byURI), uriIndex
+}
