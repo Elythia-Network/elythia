@@ -3,6 +3,7 @@ package repository
 import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/plugin/dbresolver"
 
 	"github.com/elythia-network/elythia/internal/model"
 )
@@ -25,7 +26,7 @@ func (r *NoteQuoteAuthorizationRepository) FindByIDAndNoteID(id, noteID string) 
 		return nil, ErrNotFound
 	}
 	var a model.NoteQuoteAuthorization
-	if err := r.db.Where(`"id" = ? AND "noteId" = ?`, id, noteID).Take(&a).Error; err != nil {
+	if err := r.db.Clauses(dbresolver.Write).Where(`"id" = ? AND "noteId" = ?`, id, noteID).Take(&a).Error; err != nil {
 		return nil, err
 	}
 	return &a, nil
@@ -38,7 +39,7 @@ func (r *NoteQuoteAuthorizationRepository) FindByNoteIDAndQuotingURI(noteID, quo
 		return nil, ErrNotFound
 	}
 	var a model.NoteQuoteAuthorization
-	if err := r.db.Where(`"noteId" = ? AND "quotingUri" = ?`, noteID, quotingURI).Take(&a).Error; err != nil {
+	if err := r.db.Clauses(dbresolver.Write).Where(`"noteId" = ? AND "quotingUri" = ?`, noteID, quotingURI).Take(&a).Error; err != nil {
 		return nil, err
 	}
 	return &a, nil
