@@ -20,6 +20,11 @@ type EnqueueOptions struct {
 	UniqueTTL time.Duration
 	ProcessIn time.Duration
 
+	// UniqueUntilFinished suppresses duplicates for as long as the earlier
+	// task is waiting, running or due for a retry, instead of for a fixed
+	// time (see WithUniqueUntilFinished). It takes precedence over UniqueTTL.
+	UniqueUntilFinished bool
+
 	// KeepFailed bounds the size of the failed ZSET for this task's
 	// queue. mkq translates this to `mkq.WithKeepFailed(n)`.
 	//
@@ -114,6 +119,16 @@ func WithMaxRetry(n int) EnqueueOption {
 // enqueues with the same task type + payload within the window.
 func WithUnique(ttl time.Duration) EnqueueOption {
 	return func(o *EnqueueOptions) { o.UniqueTTL = ttl }
+}
+
+// WithUniqueUntilFinished suppresses duplicate enqueues with the same task
+// type + payload until the earlier task completes or fails for good (its
+// retries used up).
+//
+// WithUnique の期間は、ジョブが終わっても残る。終わった後はすぐ積み直せる必要が
+// あるもの (失敗したら操作した人がもう一度実行するジョブ) は、こちらを使う。
+func WithUniqueUntilFinished() EnqueueOption {
+	return func(o *EnqueueOptions) { o.UniqueUntilFinished = true }
 }
 
 // WithProcessIn delays processing of the task by the given duration.

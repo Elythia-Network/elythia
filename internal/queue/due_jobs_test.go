@@ -174,3 +174,18 @@ func TestRequeueQuoteRequestResend_NotBlockedByDedupOnRedis(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, int64(2), n)
 }
+
+// The cascade retries with a growing delay, and a duplicate is only dropped
+// while the earlier job is unfinished.
+func TestEnqueueDeleteAccount_Options(t *testing.T) {
+	c, rc := newRecordingClient(nil)
+	require.NoError(t, c.EnqueueDeleteAccount(queue.DeleteAccountPayload{UserID: "u1"}))
+	require.Len(t, rc.enqueued, 1)
+	got := rc.enqueued[0].opts
+	assert.True(t, got.MaxRetrySet)
+	assert.Equal(t, 8, got.MaxRetry)
+	assert.Equal(t, driver.BackoffExponential, got.BackoffType)
+	assert.Equal(t, time.Minute, got.BackoffDelay)
+	assert.True(t, got.UniqueUntilFinished)
+	assert.Zero(t, got.UniqueTTL)
+}

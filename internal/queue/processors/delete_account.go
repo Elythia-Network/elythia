@@ -242,9 +242,9 @@ const deleteAccountBatchSleep = 250 * time.Millisecond
 // Handle implements driver.HandlerFunc.
 //
 // 部分実行 (notes だけ消えた等) の状態で nil を返すと driver は task 成功扱い
-// で MaxRetry が効かず、さらに Unique(24h) によって admin も 24 時間再エンキュー
-// できない。操作はすべて冪等 (既に消えた行は 0 件影響) なので、ctx 切れ / repo
-// エラーはそのまま返して driver の retry に任せる。
+// で MaxRetry が効かず、残りのデータが消えないまま終わる。操作はすべて冪等
+// (既に消えた行は 0 件影響) なので、ctx 切れ / repo エラーはそのまま返して
+// driver の retry に任せる。
 func (p *DeleteAccountProcessor) Handle(ctx context.Context, t driver.Task) error {
 	payload, err := queue.DecodeDeleteAccountPayload(t.Payload())
 	if err != nil {
