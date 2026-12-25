@@ -21,6 +21,7 @@ import (
 	"github.com/elythia-network/elythia/internal/misc/hashtag"
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/misc/jsstr"
+	"github.com/elythia-network/elythia/internal/misc/strlimit"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/elythia-network/elythia/internal/server/middleware"
@@ -900,6 +901,9 @@ func (h *Handler) translateHiddenByAuthorPrefs(viewer *model.User, n *model.Note
 	return hidden, nil
 }
 
+// showPartialBulkMaxIDs is the upstream paramDef's maxItems of noteIds.
+const showPartialBulkMaxIDs = 100
+
 // ShowPartialBulk handles POST /api/notes/show-partial-bulk.
 func (h *Handler) ShowPartialBulk(c *echo.Context) error {
 	var req struct {
@@ -911,6 +915,12 @@ func (h *Handler) ShowPartialBulk(c *echo.Context) error {
 	if len(req.NoteIDs) == 0 {
 		return c.JSON(http.StatusOK, []any{})
 	}
+	// 大きい body は paramDef の検証を受けずに届くので、件数はここでも見る。
+	if len(req.NoteIDs) > showPartialBulkMaxIDs {
+		return apierr.JSONInvalidParam(c)
+	}
+	// 本家は `id IN (...)` で引くので、同じ ID を重ねても 1 件しか返さない。
+	req.NoteIDs = strlimit.UniqueFirst(req.NoteIDs, showPartialBulkMaxIDs)
 	viewer := middleware.GetUser(c)
 	// upstream fetchDiffs は ugcVisibilityForVisitor=none の未ログインの閲覧者に
 	// ノートを引く前に [] を返す。`local` は upstream も絞らない (TODO のまま)。

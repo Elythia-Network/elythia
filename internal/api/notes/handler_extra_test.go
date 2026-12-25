@@ -1211,6 +1211,43 @@ func TestShowPartialBulk_Success(t *testing.T) {
 		"public note must be returned when queryService is wired")
 }
 
+// A body too large for the paramDef check still meets the upstream maxItems,
+// and a repeated ID costs one note.
+func TestShowPartialBulk_BoundsNoteIDs(t *testing.T) {
+	ids := func(n int) string {
+		out := make([]string, n)
+		for i := range out {
+			out[i] = fmt.Sprintf("%q", fmt.Sprintf("n%03d", i))
+		}
+		return strings.Join(out, ",")
+	}
+	for _, tt := range []struct {
+		name     string
+		ids      string
+		wantCode int
+		want     []string
+	}{
+		{"at the limit", ids(100), http.StatusOK, []string{"n000", "n001"}},
+		{"over the limit", ids(101), http.StatusBadRequest, nil},
+		{"over the limit with one repeated ID", strings.TrimSuffix(strings.Repeat(`"n001",`, 101), ","), http.StatusBadRequest, nil},
+		{"repeated ID", `"n001","n000","n001"`, http.StatusOK, []string{"n001", "n000"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h, repo := newTestHandler(t)
+			seedPublicNote(repo, "n000")
+			seedPublicNote(repo, "n001")
+			c, rec := newJSONRequest(t, "/api/notes/show-partial-bulk", `{"noteIds":[`+tt.ids+`]}`)
+			require.NoError(t, h.ShowPartialBulk(c))
+			require.Equal(t, tt.wantCode, rec.Code, rec.Body.String())
+			if tt.wantCode == http.StatusOK {
+				assert.Equal(t, tt.want, responseIDs(t, rec.Body.Bytes()))
+			} else {
+				assert.Contains(t, rec.Body.String(), "INVALID_PARAM")
+			}
+		})
+	}
+}
+
 // #1538: レスポンスは本家 fetchDiffs と同じ {id, reactions, reactionEmojis} の
 // 軽量 diff で、full note フィールド (text/visibility/user 等) を含まない。
 func TestShowPartialBulk_DiffShape(t *testing.T) {
