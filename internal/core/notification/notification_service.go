@@ -729,28 +729,29 @@ func (s *Service) List(ctx context.Context, userID, sinceID, untilID string, lim
 	// upstream は Redis stream id を notification id から導出して COUNT=limit の
 	// 範囲取得をループするが、mk-go の stream id は `<ms>-<redis採番seq>` で
 	// notification id とは別軸のため、id での精密な範囲指定ができない。代わりに
-	// MaxPerUser=300 cap 内で全件を向き付きで取得し、cursor(n.ID)/type で in-app
-	// filter して limit 件を取る。stream は実質 300 件上限なので、これは upstream の
-	// refetch loop と観測上等価 (返る通知集合と並び順が一致する)。なお XADD MAXLEN は
-	// approximate trim (`~`) のため stream が一時的に 300 を僅かに超えうるが、その分は
-	// 最古 tail 側であり、深い type-filter ページネーションでの取りこぼしは実害無視可能。
+	// stream の全件を向き付きで取得し、cursor(n.ID)/type で in-app filter して
+	// limit 件を取る。これは upstream の refetch loop と観測上等価 (返る通知集合と
+	// 並び順が一致する)。
+	//
+	// **MaxPerUser 件で切らない。** XADD の MAXLEN は近似 (`~`) で、stream は
+	// 300 件を超えたまま残る (消えるのは node 単位)。昇順 (sinceId だけの、新着を
+	// 取りに行く読み方) を 300 件で切ると、落ちるのは最も新しい側で、sinceId より
+	// 後の通知が返らなくなる。超えるのは node 1 つ分までなので、全件でも上限は変わらない。
 	ascending := sinceID != "" && untilID == ""
-	// cursor も type filter も無ければ post-filter で行が落ちないので、newest limit
-	// 件だけ取れば足りる (= 旧実装と同コスト、first-page load の hot path)。それ以外
-	// は post-filter で limit 未満に減りうるため MaxPerUser cap まで取得してから絞る。
-	fetchN := int64(MaxPerUser)
-	if sinceID == "" && untilID == "" && len(includeTypes) == 0 && len(excludeTypes) == 0 {
-		fetchN = int64(limit)
-	}
 	key := s.streamKey(userID)
 	var (
 		res []redis.XMessage
 		err error
 	)
-	if ascending {
-		res, err = s.client.XRangeN(ctx, key, "-", "+", fetchN).Result()
-	} else {
-		res, err = s.client.XRevRangeN(ctx, key, "+", "-", fetchN).Result()
+	switch {
+	case ascending:
+		res, err = s.client.XRange(ctx, key, "-", "+").Result()
+	case untilID == "" && len(includeTypes) == 0 && len(excludeTypes) == 0:
+		// cursor も type filter も無ければ post-filter で行が落ちないので、newest limit
+		// 件だけ取れば足りる (first-page load の hot path)。
+		res, err = s.client.XRevRangeN(ctx, key, "+", "-", int64(limit)).Result()
+	default:
+		res, err = s.client.XRevRange(ctx, key, "+", "-").Result()
 	}
 	if err != nil {
 		return nil, err

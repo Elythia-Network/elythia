@@ -1286,7 +1286,7 @@ func TestGrouped_EmptyPageDoesNotMarkAsRead(t *testing.T) {
 
 // excludeTypes が実在する type を全て覆っても同じ (#2833)。こちらも svc.List に
 // 到達する経路で、in-app の type filter で全行が落ちて 0 件になる形
-// (mk-go の svc.List に refetch loop は無く、MaxPerUser=300 を 1 回取って絞る)。
+// (mk-go の svc.List に refetch loop は無く、stream を 1 回取って絞る)。
 func TestGrouped_ExcludeAllTypesDoesNotMarkAsRead(t *testing.T) {
 	h, svc, userRepo, _ := groupedHandler(t)
 	userRepo.Users["bob"] = &model.User{ID: "bob", Username: "bob"}
