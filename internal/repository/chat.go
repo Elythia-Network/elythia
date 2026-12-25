@@ -613,25 +613,15 @@ func (r *chatRepository) CountUnread(userID string) (int64, error) {
 // HasUnreadFromUser mirrors MarkAllReadFromUser's WHERE clause: a 1-on-1
 // message from otherID to readerID that readerID has not read yet.
 func (r *chatRepository) HasUnreadFromUser(readerID, otherID string) (bool, error) {
-	var count int64
-	if err := r.db.Model(&model.ChatMessage{}).
-		Where(`"fromUserId" = ? AND "toUserId" = ? AND NOT ("reads" @> ARRAY[?]::varchar[])`, otherID, readerID, readerID).
-		Limit(1).Count(&count).Error; err != nil {
-		return false, err
-	}
-	return count > 0, nil
+	unread, err := r.UnreadFromUsers(readerID, []string{otherID})
+	return unread[otherID], err
 }
 
 // HasUnreadInRoom mirrors MarkAllReadInRoom's WHERE clause: a room message
 // authored by someone other than readerID that readerID has not read yet.
 func (r *chatRepository) HasUnreadInRoom(readerID, roomID string) (bool, error) {
-	var count int64
-	if err := r.db.Model(&model.ChatMessage{}).
-		Where(`"toRoomId" = ? AND "fromUserId" <> ? AND NOT ("reads" @> ARRAY[?]::varchar[])`, roomID, readerID, readerID).
-		Limit(1).Count(&count).Error; err != nil {
-		return false, err
-	}
-	return count > 0, nil
+	unread, err := r.UnreadInRooms(readerID, []string{roomID})
+	return unread[roomID], err
 }
 
 // UnreadFromUsers returns the subset of otherIDs from which readerID has an
@@ -640,19 +630,11 @@ func (r *chatRepository) UnreadFromUsers(readerID string, otherIDs []string) (ma
 	if len(otherIDs) == 0 {
 		return map[string]bool{}, nil
 	}
-	// 条件は HasUnreadFromUser と同じ。相手ごとに LIMIT 1 で引き、
-	// (fromUserId, toUserId) の複合 index を 1 件見つけた所で止める。EXISTS に
-	// すると、準備済みの文の汎用の計画が hash semi join を選び、自分宛ての DM を
-	// 全部読む (3 万通の利用者で 5ms。LATERAL + LIMIT 1 は 0.3ms、#3990)。
 	var ids []string
 	if err := r.db.Raw(`
-		SELECT o.id FROM unnest(?::varchar[]) AS o(id)
-		CROSS JOIN LATERAL (
-			SELECT 1 FROM "chat_message"
-			WHERE "fromUserId" = o.id AND "toUserId" = ? AND NOT ("reads" @> ARRAY[?]::varchar[])
-			LIMIT 1
-		) unread
-	`, pgarray.StringArray(otherIDs), readerID, readerID).Scan(&ids).Error; err != nil {
+		SELECT DISTINCT "fromUserId" FROM "chat_message"
+		WHERE `+unreadDMFromSQL+` ANY(?::varchar[])
+	`, readerID, pgarray.StringArray(otherIDs)).Pluck("fromUserId", &ids).Error; err != nil {
 		return nil, err
 	}
 	return chatIDSet(ids), nil
@@ -664,20 +646,35 @@ func (r *chatRepository) UnreadInRooms(readerID string, roomIDs []string) (map[s
 	if len(roomIDs) == 0 {
 		return map[string]bool{}, nil
 	}
-	// UnreadFromUsers と同じく、部屋ごとに LIMIT 1 で引く。
+	// 部屋ごとに、他人が書いた最新の 1 件だけを見る (#4557)。ルームの既読は
+	// MarkAllReadInRoom でまとめて付くので、最新の 1 件が既読なら、それより古い
+	// ものも既読になっている。未読を探す形にすると、すべて既読 (普段の状態) の
+	// ルームで全部のメッセージを読む。
 	var ids []string
 	if err := r.db.Raw(`
 		SELECT o.id FROM unnest(?::varchar[]) AS o(id)
 		CROSS JOIN LATERAL (
-			SELECT 1 FROM "chat_message"
-			WHERE "toRoomId" = o.id AND "fromUserId" <> ? AND NOT ("reads" @> ARRAY[?]::varchar[])
+			SELECT cm."reads" FROM "chat_message" cm
+			WHERE `+chatRoomRangeSQL("cm", "o.id")+` AND cm."fromUserId" <> ?
+			ORDER BY cm."toRoomId" DESC, cm.id DESC
 			LIMIT 1
-		) unread
-	`, pgarray.StringArray(roomIDs), readerID, readerID).Scan(&ids).Error; err != nil {
+		) newest
+		WHERE NOT (newest."reads" @> ARRAY[?]::varchar[])
+	`, pgarray.StringArray(roomIDs), readerID, readerID).Pluck("id", &ids).Error; err != nil {
 		return nil, err
 	}
 	return chatIDSet(ids), nil
 }
+
+// unreadDMFromSQL selects the unread 1-on-1 messages to the reader (the first
+// placeholder) whose sender equals the expression that follows it.
+//
+// 述語を 000156 の部分 index と同じ式にして、未読の行だけを読む (#4557)。送り主に
+// 空文字を足すのは、(fromUserId, toUserId) の index を選ばせないため。planner は
+// 会話 1 つを平均の長さで見積もるので、そちらを選ぶと、長い会話ではすべて既読
+// (普段の状態) でも全部のメッセージを読む。裏返しに、未読が大量にある人では、相手が
+// 誰でもその人宛ての未読を全部読む (TS 版から移して既読を移し替えていない DB など)。
+const unreadDMFromSQL = `"toUserId" = ? AND NOT ("reads" @> ARRAY["toUserId"]::varchar[]) AND ("fromUserId" || '') =`
 
 func chatIDSet(ids []string) map[string]bool {
 	set := make(map[string]bool, len(ids))
@@ -907,17 +904,30 @@ func (r *chatRepository) MarkAllRead(userID string) error {
 // where fromUserID -> readerID. Idempotent via NOT (reads @> ...) guard.
 func (r *chatRepository) MarkAllReadFromUser(readerID, fromUserID string) error {
 	return r.db.Exec(
-		`UPDATE "chat_message" SET "reads" = array_append("reads", ?) WHERE "fromUserId" = ? AND "toUserId" = ? AND NOT ("reads" @> ARRAY[?]::varchar[])`,
-		readerID, fromUserID, readerID, readerID,
+		`UPDATE "chat_message" SET "reads" = array_append("reads", ?) WHERE `+unreadDMFromSQL+` ?`,
+		readerID, readerID, fromUserID,
 	).Error
 }
 
 // MarkAllReadInRoom appends readerID to `reads` for every unread room
 // message in roomID, except messages authored by readerID itself.
+//
+// 読み手が既に読んだ最新のメッセージより後だけを書き換える (#4557)。既読はここで
+// まとめて付くので、それより古いものは既読になっている。ルームの全部を読んで
+// 確かめると、開いているルームに 1 通届くたびに、見ている人数ぶんそれが走る。
+// 例外は、id の小さいメッセージが、大きいものを既読にした後に commit されたとき
+// (ほぼ同時の投稿)。その 1 通には既読が付かないまま残るが、受け入れる。
 func (r *chatRepository) MarkAllReadInRoom(readerID, roomID string) error {
 	return r.db.Exec(
-		`UPDATE "chat_message" SET "reads" = array_append("reads", ?) WHERE "toRoomId" = ? AND "fromUserId" <> ? AND NOT ("reads" @> ARRAY[?]::varchar[])`,
-		readerID, roomID, readerID, readerID,
+		`UPDATE "chat_message" SET "reads" = array_append("reads", ?)
+		WHERE "toRoomId" = ? AND "fromUserId" <> ? AND NOT ("reads" @> ARRAY[?]::varchar[])
+		AND id > COALESCE((
+			SELECT cm.id FROM "chat_message" cm
+			WHERE `+chatRoomRangeSQL("cm", "?")+` AND cm."reads" @> ARRAY[?]::varchar[]
+			ORDER BY cm."toRoomId" DESC, cm.id DESC
+			LIMIT 1
+		), '')`,
+		readerID, roomID, readerID, readerID, roomID, roomID, readerID,
 	).Error
 }
 
