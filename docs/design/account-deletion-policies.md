@@ -117,6 +117,9 @@ SQL の `applyTimelineFilter` で同じ 3 author)。活動中の利用者が退�
 | `clips/notes` / `i/favorites` | 除く | 除く |
 | リアクション・お気に入り・クリップへの追加・投票・スレッドのミュート | `NO_SUCH_NOTE` | `NO_SUCH_NOTE` |
 | `notes/create` のリノート・返信の対象 | `NO_SUCH_RENOTE_TARGET` / `NO_SUCH_REPLY_TARGET` | 同じ |
+| `notes/drafts/create` / `update` で新しく指す返信・引用の対象 | 対象が無いときと同じエラー | 同じ |
+| `notes/drafts/*` の応答の `reply` / `renote` | `null` | 返す |
+| `channels/show` の `pinnedNotes` (返信先・引用元が退会した利用者のノートも) | 除く | 除く |
 | 投票の終了の通知 (`pollEnded`) | 送らない | 送らない |
 | 返信先・引用元が退会した利用者のノートの通知 (返信・引用・メンションなど) | 出さない | 出さない |
 | ストリーミングでのノートの購読 (`subNote`) | 購読させない | 購読させない |

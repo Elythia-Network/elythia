@@ -233,6 +233,8 @@ func TestDraftsCreate_ReplyRenoteValidation(t *testing.T) {
 	}
 	noteRepo.Notes["visible"] = mk("visible", "public")
 	noteRepo.Notes["followers"] = mk("followers", "followers")
+	noteRepo.Notes["gone"] = mk("gone", "public")
+	noteRepo.Notes["gone"].User.IsDeleted = true
 	h.noteRepo = noteRepo
 	h.queryService = corenote.NewQueryService(noteRepo, testutil.NewMockFollowingRepository())
 	u := &model.User{ID: "u1"}
@@ -244,6 +246,8 @@ func TestDraftsCreate_ReplyRenoteValidation(t *testing.T) {
 		{"no such reply", `{"text":"x","replyId":"missing"}`, "NO_SUCH_REPLY_TARGET", http.StatusBadRequest},
 		{"invisible reply", `{"text":"x","replyId":"followers"}`, "CANNOT_REPLY_TO_AN_INVISIBLE_NOTE", http.StatusBadRequest},
 		{"no such renote", `{"text":"x","renoteId":"missing"}`, "NO_SUCH_RENOTE_TARGET", http.StatusBadRequest},
+		{"reply to a deleted author", `{"text":"x","replyId":"gone"}`, "NO_SUCH_REPLY_TARGET", http.StatusBadRequest},
+		{"renote of a deleted author", `{"text":"x","renoteId":"gone"}`, "NO_SUCH_RENOTE_TARGET", http.StatusBadRequest},
 		{"renote of others followers", `{"text":"x","renoteId":"followers"}`, "CANNOT_RENOTE_DUE_TO_VISIBILITY", http.StatusBadRequest},
 	}
 	for _, tc := range cases {
@@ -289,6 +293,21 @@ func TestDraftsUpdate_ReplyRenoteValidation(t *testing.T) {
 	repo.drafts["d2"] = &model.NoteDraft{ID: "d2", UserID: "u1", Visibility: "public", ReplyID: &replyID}
 	rec = postDraft(h.DraftsUpdate, `{"draftId":"d2","text":"new"}`, u)
 	assert.Equal(t, http.StatusOK, rec.Code, "replyId 未指定の update は既存値を再検証しない (#2017 HIGH-2)")
+
+	// 退会した作者のノートは、新しく指すと断り、既に指しているものは変えなければ通す。
+	for _, id := range []string{"gone", "gone2"} {
+		noteRepo.Notes[id] = &model.Note{ID: id, UserID: "left", Visibility: model.NoteVisibilityPublic, Text: &secret,
+			Reactions: datatypes.JSON([]byte("{}")), User: &model.User{ID: "left", IsDeleted: true, AvatarDecorations: datatypes.JSON([]byte("[]"))}}
+	}
+	for _, key := range []string{"replyId", "renoteId"} {
+		kept := "gone"
+		repo.drafts["d3"] = &model.NoteDraft{ID: "d3", UserID: "u1", Visibility: "public", ReplyID: &kept, RenoteID: &kept}
+		rec = postDraft(h.DraftsUpdate, `{"draftId":"d3","text":"new","`+key+`":"gone"}`, u)
+		assert.Equal(t, http.StatusOK, rec.Code, "unchanged "+key)
+		rec = postDraft(h.DraftsUpdate, `{"draftId":"d3","`+key+`":"gone2"}`, u)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, "new "+key)
+		assert.Contains(t, rec.Body.String(), "NO_SUCH_RE")
+	}
 }
 
 // #2039: DraftsCreate は reply/renote 作者の block / channel renote-external /
@@ -400,6 +419,26 @@ func TestPackDraft_ReplyToInvisibleNote_Hidden(t *testing.T) {
 	reply := resp[0]["reply"].(map[string]any)
 	assert.Equal(t, true, reply["isHidden"], "非可視 reply は isHidden:true で stub (#1948-19)")
 	assert.Nil(t, reply["text"], "stub は text を消す")
+}
+
+// 退会して残っているノートは、既にある下書きからも読めない。
+func TestPackDraft_HidesNoteOfDeletedAuthor(t *testing.T) {
+	h, repo := newDraftHandlerWithRepo()
+	noteRepo := testutil.NewMockNoteRepository()
+	body := "LEFT BEHIND"
+	noteRepo.Notes["gone"] = &model.Note{ID: "gone", UserID: "author", Visibility: "public", Text: &body, Reactions: datatypes.JSON([]byte("{}")),
+		User: &model.User{ID: "author", IsDeleted: true, AvatarDecorations: datatypes.JSON([]byte("[]"))}}
+	h.noteRepo = noteRepo
+	h.queryService = corenote.NewQueryService(noteRepo, testutil.NewMockFollowingRepository())
+	noteID := "gone"
+	repo.drafts["d1"] = &model.NoteDraft{ID: "d1", UserID: "u1", Visibility: "public", ReplyID: &noteID, RenoteID: &noteID}
+	rec := postDraft(h.DraftsList, `{}`, &model.User{ID: "u1"})
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.NotContains(t, rec.Body.String(), body)
+
+	// モデレーターには見せる (notes/show と同じ)。
+	h.SetModeratorChecker(moderatorSet{"u1": true})
+	assert.Contains(t, postDraft(h.DraftsList, `{}`, &model.User{ID: "u1"}).Body.String(), body)
 }
 
 // #1948-19: replyId/renoteId/channelId 未設定なら reply/renote/channel key を省略する。

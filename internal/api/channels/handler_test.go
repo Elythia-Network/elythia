@@ -195,6 +195,19 @@ func TestShow_DetailedPinnedNotes(t *testing.T) {
 	shapetest.Assert(t, "Channel", resp) // L3: detailed Channel (pinnedNotes 込み)
 }
 
+// 退会して残っているノートは、ピン留めからも読めない。
+func TestShow_PinnedNotesHideDeletedAuthor(t *testing.T) {
+	h, repo, _, noteRepo := newHandler(t)
+	h.SetPinnedNoteRepo(noteRepo)
+	noteRepo.Notes["n1"] = &model.Note{ID: "n1", UserID: "gone", Visibility: model.NoteVisibilityPublic, User: &model.User{ID: "gone", IsDeleted: true}}
+	repo.Channels["c1"] = &model.Channel{ID: "c1", Name: "alpha", PinnedNoteIDs: []string{"n1"}}
+	c, rec := newReq(t, `{"channelId":"c1"}`)
+	require.NoError(t, h.Show(c))
+	var resp map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+	assert.Empty(t, resp["pinnedNotes"])
+}
+
 // pinnedNotes は detailed では常に存在し、ピン無しでも空配列を返す。
 func TestShow_PinnedNotesEmptyArray(t *testing.T) {
 	h, repo, _, noteRepo := newHandler(t)
