@@ -110,8 +110,10 @@ var cacheEntries = map[string]cacheEntry{
 			"signerGroup":         "実行中の読み込みをまとめるsingleflight。鍵に世代の番号を含める(4.4)",
 		}},
 	"internal/core/federation.RemoteStatsFetcher": {kindDropLocal, "",
-		[]string{"cache", "client", "createdCache", "createdHostDown", "dropMu", "gen", "group", "hostAllowed", "userAgent"}, map[string]string{
+		[]string{"cache", "client", "createdCache", "createdHostDown", "dropMu", "fetchSlots", "gen", "group", "hostAllowed", "hostSlots", "userAgent"}, map[string]string{
 			"createdHostDown": "応答しなかったホストを5分覚える取得の間引き。捨てると、応答しない相手に処理が待たされる守りが外れる(4.4)",
+			"fetchSlots":      "統計の取得の同時数。実行中の取得が終われば何も残さない",
+			"hostSlots":       "統計の取得のホストごとの同時数。値は空き枠だけで、取得した内容は持たない",
 			"group":           "実行中の取得をまとめるsingleflight。鍵に世代の番号を含める(4.4)",
 		}},
 	"internal/core/federation.RemoteUserResolver": {kindNotCache, "groupは同じacctへの並行な解決を1回にまとめるsingleflightで、呼び出しが終われば何も残さない",

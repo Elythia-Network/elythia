@@ -2699,3 +2699,38 @@ func TestPopulateUserEmojis_LimitsOldRows(t *testing.T) {
 	assert.Len(t, lite.Emojis, model.MaxUserEmojis)
 	assert.NotContains(t, lite.Emojis, fmt.Sprintf("e%d", model.MaxUserEmojis))
 }
+
+// slowRemoteStatsFetcher returns only when the caller gives up.
+type slowRemoteStatsFetcher struct{ deadline time.Time }
+
+func (f *slowRemoteStatsFetcher) Fetch(ctx context.Context, _, _ string) *RemoteUserStatsView {
+	f.deadline, _ = ctx.Deadline()
+	select {
+	case <-ctx.Done():
+	case <-time.After(10 * time.Second):
+	}
+	return nil
+}
+
+// Everything but the counts is in the database, so users/show answers with the
+// locally observed counts when the remote host is slow.
+func TestShow_DoesNotWaitForSlowRemoteStats(t *testing.T) {
+	h, repo := newTestHandler(t)
+	host := "slow.example"
+	repo.Users["remote-slow"] = &model.User{
+		ID: "remote-slow", Username: "slow", UsernameLower: "slow", Host: &host, NotesCount: 5,
+		AvatarDecorations: datatypes.JSON([]byte("[]")),
+	}
+	repo.Profiles["remote-slow"] = &model.UserProfile{UserID: "remote-slow"}
+	fetcher := &slowRemoteStatsFetcher{}
+	h.SetRemoteStatsFetcher(fetcher)
+
+	start := time.Now()
+	rec := post(h.Show, `{"userId":"remote-slow"}`)
+	assert.Less(t, time.Since(start), 8*time.Second)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.WithinDuration(t, start.Add(remoteStatsSingleTimeout), fetcher.deadline, time.Second)
+	var out map[string]any
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
+	assert.Equal(t, float64(5), out["notesCount"])
+}
