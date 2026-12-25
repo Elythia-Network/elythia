@@ -488,6 +488,8 @@ _bootErrors:
 _serverSetupWizard:
   installCompleted: "Elythiaのインストールが完了しました！"
   howWillYouUseMisskey: "Elythiaをどのように使いますか？"
+_elythiaUpload:
+  imageTooLargeToProcess: "画像の縦横のサイズが大きすぎるため、アップロードできません。縮小してからもう一度お試しください。"
 _chunkedUpload:
   notAllowed: "分割アップロードの利用が許可されていません。"
   tooManySessions: "進行中のアップロードが多すぎます。完了または中断してから再試行してください。"

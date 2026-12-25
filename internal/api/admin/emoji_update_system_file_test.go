@@ -229,6 +229,14 @@ func TestEmojiUpdate_FileIDCopyFailureMapping(t *testing.T) {
 			id:      "6b1d5f0a-3c9e-4f27-9a4d-7e2b8c1f0d64",
 		},
 		{
+			// drive が受け取らない寸法の画像 (#4551)。別の画像を選べば済む。
+			name:    "dimensions over the decode budget",
+			copyErr: fmt.Errorf("upload copy to drive: %w", coredrive.ErrImageExceedsDecodeBudget),
+			status:  http.StatusBadRequest,
+			code:    "EMOJI_IMAGE_TOO_LARGE",
+			id:      "6b1d5f0a-3c9e-4f27-9a4d-7e2b8c1f0d64",
+		},
+		{
 			name:    "storage failure",
 			copyErr: assert.AnError,
 			status:  http.StatusInternalServerError,

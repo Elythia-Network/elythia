@@ -335,6 +335,13 @@ func emojiCopyFailureResponse(c *echo.Context, err error, noSuchFileID string) e
 		// 消えた)。別のファイルを選べば済むので 400。
 		return c.JSON(http.StatusBadRequest, apierr.Error(
 			"NO_SUCH_FILE", "No such file.", noSuchFileID))
+	case errors.Is(err, coredrive.ErrImageExceedsDecodeBudget):
+		// 縦横の寸法が大きすぎて、drive が受け取らない画像 (#4551)。それより前に
+		// 保存されたファイルを選ぶと、複製の段で断られる。別の画像を選べば済むので
+		// 400。寸法も「絵文字にするには大きすぎる」なので、下と同じコードで返す。
+		return c.JSON(http.StatusBadRequest, apierr.Error(
+			"EMOJI_IMAGE_TOO_LARGE", "The image is too large to register as an emoji.",
+			"6b1d5f0a-3c9e-4f27-9a4d-7e2b8c1f0d64"))
 	case errors.Is(err, safehttp.ErrResponseTooLarge):
 		// 複製の上限 (32 MiB) を超えている。drive が受け取る上限 (role policy の
 		// `maxFileSizeMb`) はこれより上へ設定できるので、**upload はできたのに

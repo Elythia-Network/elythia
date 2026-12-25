@@ -71,6 +71,15 @@ var (
 	// 同じもの。しかも同じ理由で `NormalizeImageForDetection` も失敗するので、
 	// センシティブ判定が fail-open で `false` を返す。作れないなら受け取らない。
 	ErrUndecodableImage = errors.New("image cannot be decoded, so its metadata cannot be stripped")
+
+	// ErrImageExceedsDecodeBudget is returned when the header of an uploaded
+	// image declares more memory to decode it than the budget allows (#4551).
+	//
+	// **保存してから「代替画像なし」にしない。** サムネイルも webpublic も
+	// 作れない画像は、EXIF (GPS を含む) の付いた原本がそのまま公開側と連合へ
+	// 出る。予算を超えると宣言から分かるものは、受け取らない。本家は受け取る
+	// (docs/divergence/security.md の「画像デコードの上限」)。
+	ErrImageExceedsDecodeBudget = errors.New("image needs more memory to decode than the budget allows")
 	// ErrNoFreeSpace is returned when the user's current drive usage plus the
 	// new file size exceeds `driveCapacityMb` (#1029 PR-2). Handler maps this
 	// to upstream's `NO_FREE_SPACE` 400 response. remote user の場合 upstream
@@ -323,8 +332,8 @@ func (s *Service) SetUploaderProfiles(p UploaderProfileLookup) { s.uploaderProfi
 // **1 枠あたりの最悪値は 1GB 級 (#3037 レビュー 2 周目で実測)。**
 // drive が渡すのは `imagedecode.MaxPixels` (64MP) ではなく
 // `UpstreamMaxPixels` (0x3FFF^2 = 268MP) — upstream に揃える判断で、
-// 厳しくすると 102MP の実写真が webpublic を失い EXIF の GPS が公開側へ
-// 出るため (`imagedecode.go` 参照)。16383x16383 の全画素ゼロ PNG は
+// 厳しくすると 102MP の実写真をアップロードできなくなるため
+// (`imagedecode.go` 参照)。16383x16383 の全画素ゼロ PNG は
 // 数 MB 以下 (#3037 の計測では **764 KiB**。圧縮の設定で変わる) で作れて
 // `UpstreamMaxPixels` にちょうど一致するので上限を通り抜ける。16383x16383 の入力 1 本の最大 RSS は、RGBA 8bit の全画素ゼロ
 // PNG で、4 段がそれぞれデコードしていたころ **2.2〜3.0 GiB** (GC の時機で
@@ -1076,6 +1085,21 @@ func (s *Service) Upload(ctx context.Context, in UploadInput) (*model.DriveFile,
 		(hasStrippableMetadata(info.Body, info.MimeType) || info.MimeType == "image/avif") {
 		return nil, ErrUndecodableImage
 	}
+	// **デコードに必要な量が予算を超える画像も受け取らない (#4551)。** 上と同じ
+	// 理由で、`backend.Put` より前に置く。判定は宣言 (ヘッダ) だけを読み、上限は
+	// decodeImage と同じ。
+	//
+	// 落とすメタデータの有無には関わらない (上の判定と違う): 受け取っても
+	// サムネイルも webpublic も作れず、センシティブの判定も通らない。
+	if isMimeImage(info.MimeType) {
+		over, err := s.exceedsDecodeBudget(ctx, info.Body)
+		if err != nil {
+			return nil, err
+		}
+		if over {
+			return nil, ErrImageExceedsDecodeBudget
+		}
+	}
 
 	backend := ResolveStorage(s.storage)
 	storedInternal := StorageIsLocal(backend)
@@ -1396,7 +1420,7 @@ func (s *Service) detectSensitiveOfficialImage(ctx context.Context, body []byte,
 
 	if normalized == nil {
 		// **ここも枠を取る (#3037)。** `NormalizeImageForDetection` は
-		// `decodeImage` (= `DecodeUpload(body, UpstreamMaxPixels)`) +
+		// `decodeImage` (= `DecodeWithPixelCap(body, UpstreamMaxPixels)`) +
 		// `imaging.Fill` で、`processImage` と**同じ cap・同じ大きさ**の中間
 		// バッファを確保する。枠の外に置くと、並行アップロードのぶんだけ
 		// 無制限に積み上がって「同時にデコードする本数を縛る」という枠の不変条件が
@@ -1485,6 +1509,36 @@ func (s *Service) generateAlts(ctx context.Context, body []byte, mimeType string
 	}
 	defer release()
 	return s.processImage(body, mimeType, withDetection)
+}
+
+// exceedsDecodeBudget reports whether the header of an uploaded image declares
+// more than the decode budget of drive (imagedecode.ExceedsDecodeBudget with
+// the cap that decodeImage uses). The error is the context's: the request went
+// away while an AVIF waited for a media processing slot.
+//
+// **ふつうはメディア処理の枠を取らない。** 取ると、原本の書き込みが枠の空きを
+// 待つことになり、書き込みと代替画像の生成を並行に進める形 (#3996) が崩れる。
+// ヘッダを読むだけで、ラスタは確保しない。
+//
+// **AVIF だけは枠を取る。** デコーダが、寸法を読むだけでも入力を丸ごと 2 回写す
+// (imagedecode.HeaderReadCopiesInput。drive が画像として扱う形式で当たるのは
+// AVIF だけ)。枠の外に置くと、入力を写す本数が「同時にアップロードしている数」に
+// なる。代わりに、AVIF ではストレージが落ちていても先に枠を待つ (#3996 が
+// 避けた形。害は待ち時間だけ)。WebP の wasm デコーダは、起動はするがヘッダの
+// 分しか読まないので枠の外に残す。
+//
+// **枠を待つ間に ctx が切れたら、判定せずにエラーで戻る。** false を返して
+// 先へ進めると、この後ろには ctx を見る段が無いので、予算を超える AVIF が
+// 代替画像なしで保存されて確定する (断るはずの形がそのまま残る)。
+func (s *Service) exceedsDecodeBudget(ctx context.Context, body []byte) (bool, error) {
+	if imagedecode.HeaderReadCopiesInput(body) {
+		release, ok := s.acquireMediaSlot(ctx)
+		if !ok {
+			return false, fmt.Errorf("wait for a media processing slot: %w", context.Cause(ctx))
+		}
+		defer release()
+	}
+	return imagedecode.ExceedsDecodeBudget(body, imagedecode.UpstreamMaxPixels), nil
 }
 
 // acquireMediaSlot takes one processing slot, returning the release func.

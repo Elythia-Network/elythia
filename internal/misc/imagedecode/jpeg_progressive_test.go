@@ -139,11 +139,9 @@ func TestDecode_ProgressiveJPEGCoefficientsCountAgainstTheBudget(t *testing.T) {
 	_, err = DecodeWithPixelCap(data, fits-1)
 	require.ErrorIs(t, err, ErrTooManyPixels)
 
-	// drive の経路は係数を数えないので、画素数の上限まで通る。
-	_, err = DecodeUpload(data, px)
-	require.NoError(t, err)
-	_, err = DecodeUpload(data, px-1)
-	require.ErrorIs(t, err, ErrTooManyPixels)
+	// 保存の前に断るための述語 (drive が使う) も、同じ境目で切り替わる。
+	assert.False(t, ExceedsDecodeBudget(data, fits))
+	assert.True(t, ExceedsDecodeBudget(data, fits-1))
 
 	// 逐次の JPEG は、同じ寸法でも画素数の上限まで通る。
 	_, err = DecodeWithPixelCap(readFixture(t, "baseline-444.jpg"), px)
@@ -204,8 +202,7 @@ func TestDecode_JPEGWithInflatedRasterIsRefused(t *testing.T) {
 			assert.True(t, inspectJPEGFrame(data).rasterInflated, "%s %x", name, hv)
 			_, err := DecodeWithPixelCap(data, MaxPixels)
 			require.ErrorIs(t, err, ErrTooManyPixels, "%s %x", name, hv)
-			_, err = DecodeUpload(data, UpstreamMaxPixels)
-			require.ErrorIs(t, err, ErrTooManyPixels, "%s %x", name, hv)
+			assert.True(t, ExceedsDecodeBudget(data, UpstreamMaxPixels), "%s %x", name, hv)
 		}
 		// 最初の成分が最大なら、普通の形。
 		for _, hv := range [][3]byte{{0x11, 0x11, 0x11}, {0x22, 0x11, 0x11}, {0x21, 0x11, 0x11}, {0x22, 0x21, 0x12}, {0x41, 0x11, 0x11}} {

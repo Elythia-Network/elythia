@@ -493,6 +493,8 @@ _bootErrors:
 _serverSetupWizard:
   installCompleted: "Elythia installation is now complete!"
   howWillYouUseMisskey: "How will you use Elythia?"
+_elythiaUpload:
+  imageTooLargeToProcess: "This image cannot be uploaded because its dimensions are too large. Please scale it down and try again."
 _chunkedUpload:
   notAllowed: "You are not allowed to use chunked uploads."
   tooManySessions: "Too many uploads in progress. Finish or cancel them and try again."

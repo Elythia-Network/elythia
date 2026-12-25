@@ -748,6 +748,16 @@ func TestCreateFromRemoteApplicationMapsFetchFailure(t *testing.T) {
 	require.ErrorIs(t, err, emojiapplication.ErrRemoteFetchFailed)
 }
 
+// **寸法が大きすぎて drive が受け取らない画像は、取得の失敗と分ける (#4551)。**
+// 待っても直らないので、5xx の「取得に失敗」にしない。
+func TestCreateFromRemoteApplicationMapsImageOverTheDecodeBudget(t *testing.T) {
+	h := newCreatorHandler(t, newRemoteEmojiRepo(t), newDriveRepoWith(pngFile()))
+	h.SetEmojiImageFetcherForTest(&stubFetcher{err: fmt.Errorf("upload to drive: %w", drive.ErrImageExceedsDecodeBudget)})
+
+	_, err := h.CreateFromApplication(context.Background(), remoteApplication())
+	require.ErrorIs(t, err, emojiapplication.ErrImageTooLarge)
+}
+
 func TestEmojiApplicationApproveMapsFetchFailure(t *testing.T) {
 	rev := &stubEmojiReviewer{err: emojiapplication.ErrRemoteFetchFailed}
 	rec := doPost(newEmojiReviewerHandler(t, rev).EmojiApplicationApprove, `{"applicationId":"a1"}`, adminUser)
@@ -1411,6 +1421,7 @@ func TestCreateFromApplicationCopyErrorKinds(t *testing.T) {
 		want    error
 	}{
 		{"上限を超えた", safehttp.ErrResponseTooLarge, emojiapplication.ErrImageTooLarge},
+		{"寸法が大きすぎて drive が受け取らない", drive.ErrImageExceedsDecodeBudget, emojiapplication.ErrImageTooLarge},
 		{"実体がもう無い", drive.ErrObjectNotFound, emojiapplication.ErrFileGone},
 		{"ストレージ障害", errors.New("storage down"), emojiapplication.ErrImageCopyFailed},
 	}

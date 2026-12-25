@@ -341,8 +341,8 @@ func TestProcessAll_DecodesOnceThroughPixelCap(t *testing.T) {
 // The single-decode path uses the upstream pixel cap (0x3FFF^2), not the
 // media proxy's 64MP one.
 //
-// **cap の値まで固定する。** 64MP の cap を当てると 64〜268MP の実写真が
-// webpublic を失い、EXIF の GPS が公開側へ出る (`decodeImage` のコメント)。
+// **cap の値まで固定する。** 64MP の cap を当てると 64〜268MP の実写真を
+// アップロードできなくなる (`decodeImage` のコメント。#4551)。
 // IDAT の無い PNG (IHDR + IEND だけ) を使うので、ヘッダの判定を通っても
 // ラスタは確保されずにデコードが失敗する。
 func TestProcessAll_UsesUpstreamPixelCap(t *testing.T) {

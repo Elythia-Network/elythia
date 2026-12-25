@@ -461,7 +461,9 @@ func (h *Handler) CreateFromApplication(ctx context.Context, app *model.EmojiApp
 			// すると 400「そんなファイルは無い」になり、ストレージや DB の障害が
 			// **client error に化けて監視でも 5xx が立たない** (#2792)。しかも
 			// モデレーターには却下すべき申請に見える。
-			if errors.Is(cerr, safehttp.ErrResponseTooLarge) {
+			// 寸法が大きすぎて drive が受け取らない画像 (#4551) も、待っても直らない
+			// ので同じ扱いにする (却下するか、別の画像で申請し直してもらう)。
+			if errors.Is(cerr, safehttp.ErrResponseTooLarge) || errors.Is(cerr, drive.ErrImageExceedsDecodeBudget) {
 				return emojiapplication.CreatedEmoji{}, emojiapplication.ErrImageTooLarge
 			}
 			// **逆に潰しすぎない (2 周目レビュー M1)。** #2792 が禁じているのは
@@ -662,6 +664,11 @@ func (h *Handler) createFromRemoteApplication(ctx context.Context, app *model.Em
 		if ferr != nil {
 			slog.WarnContext(ctx, "emoji application: drive fetch failed",
 				"applicationId", app.ID, "url", src.OriginalURL, "err", ferr)
+			// 相手の画像の寸法が大きすぎて drive が受け取らない (#4551)。待っても
+			// 直らないので、取得の失敗 (5xx) と分ける。
+			if errors.Is(ferr, drive.ErrImageExceedsDecodeBudget) {
+				return emojiapplication.CreatedEmoji{}, emojiapplication.ErrImageTooLarge
+			}
 			// **取得できなかったことを伝える (レビュー Low 2)。** 生の err を
 			// 返すと汎用 500 になり、審査画面では「何か問題が」としか出ない。
 			return emojiapplication.CreatedEmoji{}, emojiapplication.ErrRemoteFetchFailed

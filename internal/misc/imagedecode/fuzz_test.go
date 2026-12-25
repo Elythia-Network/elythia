@@ -225,9 +225,7 @@ func fuzzPixelCap() int64 {
 	return MaxPixels
 }
 
-// FuzzDecodeWithPixelCap fuzzes the decode pipeline behind every entry point
-// (drive's DecodeUpload runs the same pipeline without the budget for the
-// coefficients of a progressive JPEG).
+// FuzzDecodeWithPixelCap fuzzes the decode pipeline behind every entry point.
 func FuzzDecodeWithPixelCap(f *testing.F) {
 	f.Add([]byte{})
 	f.Add([]byte("\x89PNG\r\n\x1a\n"))
@@ -235,8 +233,13 @@ func FuzzDecodeWithPixelCap(f *testing.F) {
 	pixelCap := fuzzPixelCap()
 	f.Fuzz(func(t *testing.T, data []byte) {
 		start := time.Now()
-		_, _ = DecodeWithPixelCap(data, pixelCap)
+		_, err := DecodeWithPixelCap(data, pixelCap)
 		checkDecodeTime(t, start, "decode", len(data))
+		// 保存の前に断るための述語が「予算を超える」と言った入力を、デコードが
+		// 受け付けてはいけない (drive は述語だけを見て断る。#4551)。
+		if ExceedsDecodeBudget(data, pixelCap) && err == nil {
+			t.Fatalf("decoded an input that ExceedsDecodeBudget reports as over the budget (%d bytes)", len(data))
+		}
 	})
 }
 

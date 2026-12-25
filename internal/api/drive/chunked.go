@@ -277,6 +277,8 @@ func (h *Handler) chunkedError(c *echo.Context, err error) error {
 		return c.JSON(http.StatusRequestEntityTooLarge, apierr.Error("MAX_FILE_SIZE_EXCEEDED", "Max file size exceeded.", "b9d8c348-33f0-4673-b9a9-5d4da058977a"))
 	case errors.Is(err, coredrive.ErrNoFreeSpace):
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_FREE_SPACE", "No free space.", "d08dbc37-a6a9-463a-8c47-96c32ab5f064"))
+	case errors.Is(err, coredrive.ErrImageExceedsDecodeBudget):
+		return c.JSON(http.StatusBadRequest, imageTooLargeToProcessError())
 	case errors.Is(err, coredrive.ErrAccessDenied):
 		return c.JSON(http.StatusBadRequest, apierr.Error("ACCESS_DENIED", "Access denied.", "fe8d7103-0ea8-4ec3-814d-f8b401dc69e9"))
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	coredrive "github.com/elythia-network/elythia/internal/core/drive"
 	corerole "github.com/elythia-network/elythia/internal/core/role"
 	"github.com/elythia-network/elythia/internal/core/signup"
 	"github.com/elythia-network/elythia/internal/misc/id"
@@ -693,6 +694,26 @@ func TestEmojiCopy_FetcherErrorReturns500(t *testing.T) {
 	// 元 src が 1 件だけ残っており、host=nil の copy が増えていないことを
 	// repo の内部 map から直接確認する。
 	assert.Len(t, repo.Emojis, 1, "no new emoji row should have been created on fetch failure")
+}
+
+// An image whose dimensions drive refuses (#4551) is a permanent failure of
+// that image, not an outage: 400, and no row.
+func TestEmojiCopy_ImageOverTheDecodeBudgetReturns400(t *testing.T) {
+	remoteHost := "remote.example"
+	h, repo := setupEmojiHandler(t,
+		&model.Emoji{
+			ID: "src1", Name: "happy", Host: &remoteHost,
+			OriginalURL: "https://remote.example/emoji/happy.png",
+		},
+	)
+	h.SetEmojiImageFetcherForTest(&fakeEmojiImageFetcher{
+		returnErr: fmt.Errorf("upload to drive: %w", coredrive.ErrImageExceedsDecodeBudget),
+	})
+
+	rec := doPost(h.EmojiCopy, `{"emojiId":"src1"}`, adminUser)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "EMOJI_IMAGE_TOO_LARGE")
+	assert.Len(t, repo.Emojis, 1)
 }
 
 // TestEmojiCopy_FetcherUnsetUsesLegacyURL keeps the pre-#670 behaviour for

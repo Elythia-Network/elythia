@@ -56,8 +56,8 @@ var ErrEncodedTooLarge = errors.New("imagedecode: encoded input is too large for
 //
 // 32MiB は media proxy のダウンロード上限と同じ。実写真はこれをはるかに
 // 下回る (iPhone の HEIC が 1-5MB、AVIF はさらに小さい) ので、**通る画像の
-// 集合は実質変わらない**。超えたものはデコードしないだけで、アップロード
-// 自体は従来どおり通る。
+// 集合は実質変わらない**。超えたものをアップロードで受け取るかは drive が
+// 決める (落とすメタデータを持つ画像と AVIF は断る。`ErrUndecodableImage`)。
 const SandboxedDecoderMaxBytes = 32 << 20
 
 // MaxPixels caps width*height as declared by the image header.
@@ -73,9 +73,8 @@ const SandboxedDecoderMaxBytes = 32 << 20
 //
 // **drive は別の cap を使う (`DecodeWithPixelCap`)。** あちらは develop の時点で
 // cap が無かったので、この値をそのまま当てると**今まで通っていた 64MP 超の
-// 実写真 (102MP の中判、パノラマ合成、高解像度スキャン) がサムネイル・
-// blurhash・寸法・webpublic を全部失う**。webpublic が作られないと
-// `GetPublicURL` が原本を指すので、EXIF の GPS が公開側へ出る側に倒れる。
+// 実写真 (102MP の中判、パノラマ合成、高解像度スキャン) をアップロードできなく
+// なる** (drive は、予算を超える画像を受け取らない。#4551)。
 var MaxPixels int64 = 8192 * 8192
 
 // UpstreamMaxPixels mirrors sharp's default `limitInputPixels` (0x3FFF^2)。
@@ -101,23 +100,9 @@ func Decode(data []byte) (image.Image, error) {
 // **呼び出し側で上限が違う。** media proxy はリモートの任意 URL を未認証で
 // 引く経路なので厳しく (64MP)、drive は認証済みのアップロードで
 // `maxFileSize` と同時実行枠にも縛られるので upstream と同じ値にする。
+// 予算の数え方 (declaredBudgetError) はどちらも同じ。drive は、予算を超える
+// 画像をアップロードの時点で断る (ExceedsDecodeBudget、#4551)。
 func DecodeWithPixelCap(data []byte, maxPixels int64) (image.Image, error) {
-	return decodeWithPixelCap(data, maxPixels, true)
-}
-
-// DecodeUpload is DecodeWithPixelCap for an authenticated upload: the
-// coefficients of a progressive JPEG are not counted against the budget.
-//
-// **drive だけが使う。** drive でデコードを断ると、サムネイルと webpublic が
-// 作られず、EXIF (GPS を含む) の付いた原本が公開側へ出る。プログレッシブ JPEG の
-// 係数を予算に数えると、3 成分・間引きなしなら約 67MP から上がその状態になる。
-// 認証済みで、同時実行の枠と maxFileSize にも縛られる経路なので、こちらは
-// 画素数とラスタの予算だけで判定する (残る確保量は docs/divergence/security.md)。
-func DecodeUpload(data []byte, maxPixels int64) (image.Image, error) {
-	return decodeWithPixelCap(data, maxPixels, false)
-}
-
-func decodeWithPixelCap(data []byte, maxPixels int64, countCoefficients bool) (image.Image, error) {
 	// **wasm のデコーダへ渡す前に入力の大きさを見る (#3037)。**
 	// 下の `image.DecodeConfig` は**ヘッダを読むためだけでも wasm を起動して
 	// 入力を丸ごと linear memory へ写す**ので、この判定はその前に置く。
@@ -129,48 +114,8 @@ func decodeWithPixelCap(data []byte, maxPixels int64, countCoefficients bool) (i
 	if err := checkEmbeddedMetadata(data); err != nil {
 		return nil, err
 	}
-	// **標本化の比が、ラスタを宣言の寸法より大きくする JPEG は断る。** 下の
-	// 見積もりは「ラスタは宣言の寸法どおり」を前提にしている (jpegFrame の doc)。
-	// 普通のエンコーダが作らない形なので、drive の経路でも断る。
-	frame := inspectJPEGFrame(data)
-	if frame.rasterInflated {
-		return nil, fmt.Errorf("%w: JPEG whose first component is not the most densely sampled", ErrTooManyPixels)
-	}
-	// **ラスタを確保する前にヘッダの寸法を見る。** `image.DecodeConfig` は
-	// 登録済みデコーダのヘッダだけを読むので、ここで弾けば巨大な確保が起きない。
-	//
-	// **読めなかったら通す。** TGA のように magic bytes を持たない形式や、
-	// `image.RegisterFormat` されていない形式はここで判定できない。判定できない
-	// ことを理由に拒否すると、これまで読めていた画像が読めなくなる (この変更は
-	// 通る集合を変えないという前提で入れている)。その場合は従来どおり
-	// デコード後の cap が受け止める。
-	if cfg, _, err := image.DecodeConfig(bytes.NewReader(data)); err == nil {
-		px := int64(cfg.Width) * int64(cfg.Height)
-		if px > maxPixels {
-			return nil, fmt.Errorf("%w: %dx%d", ErrTooManyPixels, cfg.Width, cfg.Height)
-		}
-		// **画素数だけでは確保量が決まらない (#3037)。** 16bit の PNG は
-		// `image.NRGBA64` へ展開されるので**1 画素 8 バイト**、8bit の倍を
-		// 食う。cap ちょうどの 64MP なら 512MB で、同時実行枠 (既定
-		// `GOMAXPROCS/2`) が 4 あれば 2GB を超える。cap を通っているので
-		// 今までは何も止めなかった。
-		//
-		// 予算は「cap ちょうどの 8bit 画像」= `maxPixels * 4` バイト。
-		// 8bit の画像にとっては従来と同じ判定で、**通る集合は変わらない**。
-		bpp := decodedBytesPerPixelFor(data, cfg.ColorModel)
-		if px*bpp > maxPixels*rasterBytesPerPixelBaseline {
-			return nil, fmt.Errorf("%w: %dx%d at %d bytes/pixel",
-				ErrTooManyPixels, cfg.Width, cfg.Height, bpp)
-		}
-		// **プログレッシブ JPEG の係数も同じ予算に数える。** ラスタとは別に、
-		// 成分ごとに 1 画素あたり最大 4 バイトを確保する (jpegFrame)。逐次の JPEG と
-		// ほかの形式は 0 なので、判定は変わらない。drive は数えない (DecodeUpload)。
-		if countCoefficients {
-			if coeff := frame.coefficientBytes; px*bpp+coeff > maxPixels*rasterBytesPerPixelBaseline {
-				return nil, fmt.Errorf("%w: %dx%d progressive JPEG with %d bytes of coefficients",
-					ErrTooManyPixels, cfg.Width, cfg.Height, coeff)
-			}
-		}
+	if err := declaredBudgetError(data, maxPixels); err != nil {
+		return nil, err
 	}
 	// **アニメーションは 1 コマだけ読む。** `imaging.Decode` は内部で
 	// `DecodeAll` を呼び、GIF なら `gif.DecodeAll`、APNG なら
@@ -223,6 +168,86 @@ func decodeWithPixelCap(data []byte, maxPixels int64, countCoefficients bool) (i
 		return decodeWebP(data, maxPixels)
 	}
 	return imaging.Decode(bytes.NewReader(data), imaging.AutoOrientation(true))
+}
+
+// ExceedsDecodeBudget reports whether DecodeWithPixelCap would refuse data
+// because its header declares more than the budget for maxPixels: too many
+// pixels, too many bytes per pixel, the coefficients of a progressive JPEG, or
+// a JPEG whose sampling factors inflate the raster.
+//
+// **「デコードに必要な量が予算を超える」と宣言から分かるものだけ (#4551)。**
+// drive は、これが true の画像を保存の前に断る。保存してしまうと、サムネイルも
+// webpublic も作れず、EXIF (GPS を含む) の付いた原本が公開側へ出る。
+//
+// 壊れた画像、登録されていない形式、ヘッダを読めない形式は false (従来どおり
+// 保存され、代替画像が無いだけになる)。入力の大きさで断る形
+// (ExceedsSandboxedDecoderSize) も false — ヘッダを読むだけでも wasm が入力を
+// 丸ごと写すので、ここでは読まない。そちらは呼び出し側が別に見る。
+func ExceedsDecodeBudget(data []byte, maxPixels int64) bool {
+	if ExceedsSandboxedDecoderSize(data) {
+		return false
+	}
+	return errors.Is(declaredBudgetError(data, maxPixels), ErrTooManyPixels)
+}
+
+// HeaderReadCopiesInput reports whether reading only the header of data (as
+// ExceedsDecodeBudget does) still makes the decoder copy the whole input.
+//
+// AVIF / HEIC のデコーダは、寸法を読むだけでも wasm を起動し、入力を Go の
+// ヒープへ読み切ってから linear memory へ写す (入力の 2 倍ぶんが一時的に乗る)。
+// WebP はヘッダの分しか読まず、JPEG / PNG / GIF / BMP / TIFF は標準のデコーダが
+// ヘッダだけを読む。呼び出し側は、これが true の入力だけ、同時に読む本数を縛る。
+// drive が画像として扱う形式 (isMimeImage) で true になるのは AVIF だけ。
+func HeaderReadCopiesInput(data []byte) bool {
+	return isISOBMFFImage(data) || isJPEGXL(data)
+}
+
+// declaredBudgetError returns an ErrTooManyPixels error when the header of
+// data declares more than the budget for maxPixels, and nil otherwise
+// (including when the header cannot be read).
+func declaredBudgetError(data []byte, maxPixels int64) error {
+	// **標本化の比が、ラスタを宣言の寸法より大きくする JPEG は断る。** 下の
+	// 見積もりは「ラスタは宣言の寸法どおり」を前提にしている (jpegFrame の doc)。
+	// 普通のエンコーダが作らない形。
+	frame := inspectJPEGFrame(data)
+	if frame.rasterInflated {
+		return fmt.Errorf("%w: JPEG whose first component is not the most densely sampled", ErrTooManyPixels)
+	}
+	// **ラスタを確保する前にヘッダの寸法を見る。** `image.DecodeConfig` は
+	// 登録済みデコーダのヘッダだけを読むので、ここで弾けば巨大な確保が起きない。
+	//
+	// **読めなかったら通す。** TGA のように magic bytes を持たない形式や、
+	// `image.RegisterFormat` されていない形式はここで判定できない。判定できない
+	// ことを理由に拒否すると、これまで読めていた画像が読めなくなる。その場合は
+	// 従来どおりデコード後の cap が受け止める。
+	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+	if err != nil {
+		return nil
+	}
+	px := int64(cfg.Width) * int64(cfg.Height)
+	if px > maxPixels {
+		return fmt.Errorf("%w: %dx%d", ErrTooManyPixels, cfg.Width, cfg.Height)
+	}
+	// **画素数だけでは確保量が決まらない (#3037)。** 16bit の PNG は
+	// `image.NRGBA64` へ展開されるので**1 画素 8 バイト**、8bit の倍を
+	// 食う。cap ちょうどの 64MP なら 512MB で、同時実行枠 (既定
+	// `GOMAXPROCS/2`) が 4 あれば 2GB を超える。
+	//
+	// 予算は「cap ちょうどの 8bit 画像」= `maxPixels * 4` バイト。
+	// 8bit の画像にとっては画素数の判定と同じで、**通る集合は変わらない**。
+	bpp := decodedBytesPerPixelFor(data, cfg.ColorModel)
+	if px*bpp > maxPixels*rasterBytesPerPixelBaseline {
+		return fmt.Errorf("%w: %dx%d at %d bytes/pixel",
+			ErrTooManyPixels, cfg.Width, cfg.Height, bpp)
+	}
+	// **プログレッシブ JPEG の係数も同じ予算に数える。** ラスタとは別に、
+	// 成分ごとに 1 画素あたり最大 4 バイトを確保する (jpegFrame)。逐次の JPEG と
+	// ほかの形式は 0 なので、判定は変わらない。
+	if coeff := frame.coefficientBytes; px*bpp+coeff > maxPixels*rasterBytesPerPixelBaseline {
+		return fmt.Errorf("%w: %dx%d progressive JPEG with %d bytes of coefficients",
+			ErrTooManyPixels, cfg.Width, cfg.Height, coeff)
+	}
+	return nil
 }
 
 // usesSandboxedDecoder reports whether data would be decoded by one of the
