@@ -133,9 +133,9 @@ HTTP Signature からは言えない。これを埋めるのが LD-Signature。
 `resolver.go` / `resolver_*.go`がリモートのアクターとノートを取得し、ローカルDBに永続化する。
 
 **公開鍵キャッシュ:**
-1. インメモリ (`map[userID]publicKeyEntry`, TTL 24h)
+1. インメモリ (`map[userID]publicKeyEntry`, TTL 24h、1万件まで。溢れたら任意の1件を落とし、次はDBから読む。列に入らない長さのPEMは積まない)
 2. DB (`user_publickey`テーブル)
-3. HTTPフェッチ (キャッシュミス時。`fetcher.go` 経由なので既定は署名付き GET)
+3. HTTPフェッチ (メモリにもDBにも無いとき。`fetcher.go` 経由なので既定は署名付き GET)
 
 リモートユーザー作成時にはインスタンス情報の登録とチャートメトリクスの記録も行う。
 
