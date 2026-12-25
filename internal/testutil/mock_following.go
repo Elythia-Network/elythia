@@ -243,6 +243,18 @@ func (m *MockFollowingRepository) ListFolloweeIDs(followerID string) ([]string, 
 	return ids, nil
 }
 
+// ListFolloweeReplyFlags mirrors the production repo: the newest limit follows.
+func (m *MockFollowingRepository) ListFolloweeReplyFlags(followerID string, limit int) (map[string]bool, error) {
+	if followerID == "" {
+		return nil, nil
+	}
+	flags := map[string]bool{}
+	for _, f := range paginate(sortFollowingsByIDDesc(m.followingsWhere(followerID, false)), limit, 0) {
+		flags[f.FolloweeID] = f.WithReplies
+	}
+	return flags, nil
+}
+
 func (m *MockFollowingRepository) ListFollowing(userID string, limit, offset int) ([]*model.Following, error) {
 	return paginate(sortFollowingsByIDDesc(m.followingsWhere(userID, false)), limit, offset), nil
 }

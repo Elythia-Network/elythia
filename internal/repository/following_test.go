@@ -76,6 +76,36 @@ func TestFollowingRepository_ListFolloweeIDs(t *testing.T) {
 	assert.Nil(t, ids)
 }
 
+// The stream snapshot is taken with one query and keeps the newest follows
+// when there are more than the limit.
+func TestFollowingRepository_ListFolloweeReplyFlags(t *testing.T) {
+	follower := insertTestUser(t, "u_lfr_1", "lfrFollower")
+	defer cleanupUser(t, follower.ID)
+	for i, withReplies := range []bool{true, false, true} {
+		followee := insertTestUser(t, fmt.Sprintf("u_lfr_f%d", i), fmt.Sprintf("lfrF%d", i))
+		defer cleanupUser(t, followee.ID)
+		id := fmt.Sprintf("lfr_%d", i)
+		require.NoError(t, testDB.Create(&model.Following{ID: id, FollowerID: follower.ID, FolloweeID: followee.ID, WithReplies: withReplies}).Error)
+		defer testDB.Exec(`DELETE FROM "following" WHERE id = ?`, id)
+		// 逆向きのフォローは含めない。
+		require.NoError(t, testDB.Create(&model.Following{ID: "lfr_r" + id, FollowerID: followee.ID, FolloweeID: follower.ID}).Error)
+		defer testDB.Exec(`DELETE FROM "following" WHERE id = ?`, "lfr_r"+id)
+	}
+	repo := NewFollowingRepository(testDB)
+
+	flags, err := repo.ListFolloweeReplyFlags(follower.ID, 10)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]bool{"u_lfr_f0": true, "u_lfr_f1": false, "u_lfr_f2": true}, flags)
+
+	flags, err = repo.ListFolloweeReplyFlags(follower.ID, 2)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]bool{"u_lfr_f1": false, "u_lfr_f2": true}, flags)
+
+	flags, err = repo.ListFolloweeReplyFlags("", 10)
+	require.NoError(t, err)
+	assert.Nil(t, flags)
+}
+
 func TestFollowingRepository_FindByPair_NotFound(t *testing.T) {
 	repo := NewFollowingRepository(testDB)
 	_, err := repo.FindByPair("ghost1", "ghost2")

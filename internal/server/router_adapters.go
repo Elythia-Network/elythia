@@ -119,16 +119,12 @@ func (a *hardMuteLookupAdapter) HardMutedWordsForUser(userID string) []byte {
 // viewer's followee list at connection setup (#1063). 戻り値は followeeID →
 // withReplies の map で、home/hybrid/local timeline の reply gate に使う。
 //
-// 依存: `repository.FollowingRepository.ListFollowing(userID, limit, offset)`
-// (`internal/repository/following.go`)。既存 method なので追加配線は不要。
-//
-// fetch は ListFollowing をページネーションで全件読みだす。フォロー数 N が
-// 巨大な場合 (10K+) のメモリ / DB 負荷はあるが、upstream Misskey TS も同等
-// な map を connection ごとに保持しているので drop-in 互換性回復のためには
-// 必要なコスト。pageSize は upstream の channel-following-service と同じく
-// 200 / 上限は 10000 で cap し、それ以上 follow している power user は
-// snapshot から外れて escape hatch のみ動作する degrade に倒す (= 旧来の
-// "全 reply drop" よりは upstream 寄り)。
+// フォロー数が巨大な場合 (10K+) のメモリ / DB 負荷はあるが、upstream Misskey TS も
+// 同等な map を connection ごとに保持しているので drop-in 互換性回復のためには
+// 必要なコスト。上限は 10000 で、それ以上 follow している power user は古いものから
+// snapshot を外れて escape hatch のみ動作する degrade に倒す (= 旧来の
+// "全 reply drop" よりは upstream 寄り)。接続のほか、接続中の利用者のフォローが
+// 変わるたびにも呼ばれるので、1 本のクエリで読む (#4557)。
 //
 // 改善案 (本 PR scope outside): 同一 user の WebSocket 再接続ごとに毎回
 // 全 followee を fetch するので、tab 多重・短期再接続の多い production
@@ -143,29 +139,13 @@ func (a *followingSnapshotAdapter) FollowingSnapshotForUser(userID string) map[s
 	if a.repo == nil || userID == "" {
 		return nil
 	}
-	const pageSize = 200
 	const maxEntries = 10000
-	snap := make(map[string]bool)
-	offset := 0
-	for {
-		rows, err := a.repo.ListFollowing(userID, pageSize, offset)
-		if err != nil {
-			return snap
-		}
-		if len(rows) == 0 {
-			return snap
-		}
-		for _, r := range rows {
-			snap[r.FolloweeID] = r.WithReplies
-			if len(snap) >= maxEntries {
-				return snap
-			}
-		}
-		if len(rows) < pageSize {
-			return snap
-		}
-		offset += pageSize
+	snap, err := a.repo.ListFolloweeReplyFlags(userID, maxEntries)
+	if err != nil {
+		slog.Warn("stream: following snapshot failed", "userId", userID, "err", err)
+		return map[string]bool{}
 	}
+	return snap
 }
 
 // muteBlockSnapshotAdapter bridges the muting / blocking / renote-muting /
