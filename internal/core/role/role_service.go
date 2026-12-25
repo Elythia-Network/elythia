@@ -255,6 +255,11 @@ const conditionalRoleErrorCacheTTL = time.Second
 // when admitting new conditional-error entries. Successful snapshots keep their policy.
 const maxConditionalRoleErrorCacheEntries = 1024
 
+// maxUserRoleCacheEntries caps the per-user role cache. 5 分 (roleCacheTTL) の間に
+// 権限を見る利用者の数より十分に大きく取る。あふれても、捨てた利用者のロールを次に
+// 引き直すだけ。
+const maxUserRoleCacheEntries = 20000
+
 // roleCacheEntry は per-user の roles snapshot + 失効時刻。
 type roleCacheEntry struct {
 	// snapshot は roles と activeAssignments の組。**1 回の ListByUser から共に
@@ -355,11 +360,13 @@ type Service struct {
 	// 通り続ける。配線は internal/server の wiring_cache_invalidation.go (`internal:rolesUpdated`)。
 	invalidationHook func()
 
-	userRoleCacheMu  sync.RWMutex
-	userRoleCache    map[string]*roleCacheEntry
-	userRoleEpoch    map[string]uint64
-	userRoleFlights  map[string]int
-	allUserRoleEpoch uint64
+	userRoleCacheMu sync.RWMutex
+	userRoleCache   map[string]*roleCacheEntry
+	// userRoleCacheSweptAt は、期限切れの entry を最後に掃いた時刻。
+	userRoleCacheSweptAt time.Time
+	userRoleEpoch        map[string]uint64
+	userRoleFlights      map[string]int
+	allUserRoleEpoch     uint64
 
 	// rolesListCache は roleRepo.List() 結果の TTL キャッシュ (#1030)。
 	// evaluateConditionalRoles から呼ばれて全 role を fetch する経路で、cache
@@ -631,11 +638,38 @@ func (s *Service) resolveUserRoleSnapshot(userID string) (userRoleSnapshot, erro
 			}
 		}
 		if mayPublish {
+			s.trimUserRoleCacheLocked(userID, now)
 			s.userRoleCache[userID] = &roleCacheEntry{snapshot: snapshot.clone(), expiresAt: cacheExpiry}
 		}
 	}
 	s.userRoleCacheMu.Unlock()
 	return snapshot.clone(), nil
+}
+
+// trimUserRoleCacheLocked makes room for the entry of userID: it drops the
+// expired entries at most once per roleCacheTTL, and an arbitrary entry when
+// the cache is full. The caller holds userRoleCacheMu.
+//
+// 期限切れの entry は、同じ利用者をもう一度引くまで残る。受信したノートの著者の
+// ように、二度と引かない利用者も引くので、掃かないと増え続ける (#4557)。
+func (s *Service) trimUserRoleCacheLocked(userID string, now time.Time) {
+	if now.Sub(s.userRoleCacheSweptAt) >= roleCacheTTL {
+		s.userRoleCacheSweptAt = now
+		for id, e := range s.userRoleCache {
+			if !now.Before(e.expiresAt) {
+				delete(s.userRoleCache, id)
+			}
+		}
+	}
+	if _, ok := s.userRoleCache[userID]; ok {
+		return
+	}
+	for id := range s.userRoleCache {
+		if len(s.userRoleCache) < maxUserRoleCacheEntries {
+			return
+		}
+		delete(s.userRoleCache, id)
+	}
 }
 
 // GetUserRoles returns all active roles applied to the user. The returned
@@ -920,6 +954,20 @@ func (s *Service) IsPublicExplorable(roleID string) bool {
 		}
 	}
 	return false
+}
+
+// HasPublicRoleTimeline reports whether any role has a timeline that can be
+// streamed (IsPublicExplorable). It returns true when the roles cannot be read.
+//
+// 1 つも無ければ、ノートをロールのタイムラインへ配るために著者のロールを引かなくて
+// よい (#4557)。IsPublicExplorable と同じロールの一覧を見るので、配る側と読む側の
+// 判断がずれるのは、ロールの変更が他のプロセスへ伝わるまでの間だけ。
+func (s *Service) HasPublicRoleTimeline() bool {
+	roles, err := s.listRolesCached()
+	if err != nil {
+		return true
+	}
+	return slices.ContainsFunc(roles, func(r *model.Role) bool { return r != nil && r.IsPublic && r.IsExplorable })
 }
 
 // IsSilenced reports whether the user's merged role policies deny

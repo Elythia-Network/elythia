@@ -746,9 +746,39 @@ func TestFanoutHook_NoChannelTopicWithoutChannel(t *testing.T) {
 	}
 }
 
-type stubUserRoles struct{ roles []*model.Role }
+type stubUserRoles struct {
+	roles []*model.Role
+	// noTimeline is set when no role timeline can be read.
+	noTimeline bool
+	lookups    *int
+}
 
-func (s stubUserRoles) GetUserRoles(_ string) ([]*model.Role, error) { return s.roles, nil }
+func (s stubUserRoles) GetUserRoles(_ string) ([]*model.Role, error) {
+	if s.lookups != nil {
+		*s.lookups++
+	}
+	return s.roles, nil
+}
+
+func (s stubUserRoles) HasPublicRoleTimeline() bool { return !s.noTimeline }
+
+// Without a role timeline anyone can read, the author's roles are not looked
+// up: every received public note would read them (#4557).
+func TestFanoutHook_SkipsRoleLookupWithoutRoleTimeline(t *testing.T) {
+	for _, noTimeline := range []bool{true, false} {
+		h, _, _ := newTestHook(t)
+		h.SetStreamingPublisher(&stubStreamingPublisher{})
+		lookups := 0
+		h.SetUserRolesLookup(stubUserRoles{noTimeline: noTimeline, lookups: &lookups})
+		n := &model.Note{ID: idGen.Generate(time.Now()), UserID: "author", Visibility: model.NoteVisibilityPublic}
+		h.OnNoteCreated(n, &model.User{ID: "author"})
+		if noTimeline {
+			assert.Zero(t, lookups)
+		} else {
+			assert.Equal(t, 1, lookups)
+		}
+	}
+}
 
 func TestFanoutHook_PublishesRoleTimelines(t *testing.T) {
 	h, _, _ := newTestHook(t)
