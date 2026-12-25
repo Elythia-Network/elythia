@@ -172,7 +172,8 @@ func (r *Resolver) ResolveSigner(uri string) (*model.User, error) {
 func (r *Resolver) resolveSignerWith(uri string, resolve func(string) (*model.User, error)) (*model.User, error) {
 	known := r.knownSigner(uri)
 	noKey := known != nil && r.lacksPublicKey(known.ID)
-	if known != nil && !noKey && !r.shouldRefreshActor(known) {
+	// 取り直しに失敗した直後の相手も、ResolveActor が取りに行かないので枠を使わない。
+	if known != nil && !noKey && (!r.shouldRefreshActor(known) || r.actorRefreshFailures.active(known, r.clock())) {
 		return known, nil
 	}
 	release, ok := r.signerFetches.acquire(signerFetchDomain(uri))

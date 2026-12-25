@@ -404,6 +404,8 @@ type Resolver struct {
 	// keyFetchFailures は refreshPublicKey が失敗した時刻 (userID → 時刻)。
 	// keysMu で保護する。keyFetchBackoff の説明を参照。
 	keyFetchFailures map[string]time.Time
+	// actorRefreshFailures は、期限切れの actor の取り直しに失敗した時刻 (#4557)。
+	actorRefreshFailures actorRefreshBackoff
 	// keyRefetch は、署名の検証に失敗したときの鍵の取り直しの間引き (#4437)。
 	keyRefetch keyRefetchGuard
 	// signerFetches は、署名を確かめるための取得の同時数をドメインごとに抑える。

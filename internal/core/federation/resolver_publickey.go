@@ -595,7 +595,7 @@ func (m *missingExtraKeys) deleteLocked(userID, keyID string) {
 // missing Ed25519 keys in this process (#3732). It is what the cache list of
 // internal/server calls (docs/architecture.md 4.4). It tells no other process.
 //
-// 取得の失敗の backoff (keyFetchFailures) と mentionFetch は捨てない (#3729 と
+// 取得の失敗の backoff (keyFetchFailures、actorRefreshFailures) と mentionFetch は捨てない (#3729 と
 // 同じ判断。値のキャッシュではなく、捨てると backoff が外れるだけ)。捨てた
 // 鍵は DB から読み直す。相手から取り直すのは、DB にも鍵が無い actor だけ
 // (lacksPublicKey)。
