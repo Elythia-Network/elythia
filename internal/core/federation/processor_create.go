@@ -293,6 +293,17 @@ func (p *Processor) handleCreate(act genericActivity, signer *model.User) error 
 	if err != nil {
 		return err
 	}
+	// **取り込み済みのノートは、送り主が著者のときだけ流す。** 既存の行が返る経路は、
+	// 著者と送り主の一致 (ErrNoteAttributionMismatch) を通らない。下の hook は送り主を
+	// 著者として扱うので、そのまま流すと他人のノートが送り主のフォロワーに届く。本家は
+	// 取り込み済みなら何もしない (ApInboxService.createNote)。リレー経由の actor は
+	// 転送したリレーではなく元の著者なので、転送された投稿も同じ条件でよい。ephemeral の
+	// 著者は期限切れの後に ID が変わりうるが、そのノートは取り込んだときに流してある。
+	if note != nil && !created && note.UserID != actor.ID {
+		slog.Info("federation: skipping Create of a known note by another author",
+			"actor", act.Actor, "noteId", note.ID)
+		return nil
+	}
 	if note != nil {
 		// IngestNoteが既存ノートを返した場合 (重複) でもfanout自体は
 		// べき等なので呼んで問題ない (通知フックは冪等でないので下で created
