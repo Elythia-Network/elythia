@@ -41,7 +41,7 @@ func (c *ChatUserChannel) Init(params json.RawMessage) error {
 	var p struct {
 		OtherID string `json:"otherId"`
 	}
-	if err := json.Unmarshal(params, &p); err != nil || p.OtherID == "" {
+	if err := json.Unmarshal(params, &p); err != nil || p.OtherID == "" || !possibleID(p.OtherID) {
 		return stream.ErrInvalidParams
 	}
 	user, ok := c.ctx.User().(*model.User)

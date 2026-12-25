@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/elythia-network/elythia/internal/core/ugcvisibility"
 	"github.com/elythia-network/elythia/internal/model"
@@ -85,6 +86,20 @@ const maxTopicsPerConnection = 128
 // フロントエンドは画面に出したノートを購読するので、流れて見えなくなった
 // ものから外れるだけで、表示中のノートの更新は届き続ける。
 const maxNoteSubsPerConnection = 128
+
+// maxChannelIDLen is the longest channel id, in bytes, a client may choose.
+//
+// id はクライアントが決め、つないでいる間は保持する (同じ id を応答にも載せる)。
+// misskey-js は連番、UUID なら 36 文字なので、接頭辞を付けても収まる長さにしてある。
+const maxChannelIDLen = 128
+
+// maxTopicLen is the longest pubsub topic name, in bytes, a channel may
+// subscribe to: "hashtag:" and a tag of 128 characters.
+//
+// トピック名には connect の params の値が入り、購読している間はプロセスの中の表の
+// キーになる。最も長くなるのはハッシュタグで、ノートの側のタグは正規化した後で 128
+// 文字まで (hashtag.MaxTagLength)。それより長いトピックに流れるものは無い。
+const maxTopicLen = len("hashtag:") + 128*utf8.UTFMax
 
 // 1 つの Connection に対して 1 つの Dispatcher がぶら下がり、複数の Channel
 // を保持する。pubsub の global subscription 管理は Manager の Router (K-4)
@@ -200,6 +215,9 @@ func (d *Dispatcher) handleConnect(body json.RawMessage) {
 		Pong    bool            `json:"pong"`
 	}
 	if err := json.Unmarshal(body, &req); err != nil || req.ID == "" || req.Channel == "" {
+		return
+	}
+	if len(req.ID) > maxChannelIDLen {
 		return
 	}
 	if d.registry == nil {
@@ -451,6 +469,9 @@ func (p *pendingCancel) take() func() {
 
 // subscribe registers a topic for a channel id and ensures the bus is listening.
 func (d *Dispatcher) subscribe(channelID, topic string) {
+	if len(topic) > maxTopicLen {
+		return
+	}
 	d.mu.Lock()
 	entry, ok := d.channels[channelID]
 	if !ok {

@@ -41,6 +41,8 @@
 
 Elythia 独自の 3 つを足して Elythia は 22 チャンネル。
 
+**`connect` の `id` は 128 バイトまで。** upstream に長さの上限は無い。超えたものは、チャンネル数の上限を超えたときと同じく何も返さずに無視する (misskey-js の`id`は連番)。
+
 upstream の 19 チャンネルは**すべて実装済み**で、名前も upstream に揃えてある (`clip` は 2026.10.1 で増えた、#3809)。
 以下は wire 上のチャンネル名 (`connect` の `channel` に渡す値 = upstream の `chName`)。
 **ソースのファイル名は kebab-case だが、チャンネル名は camelCase** なので取り違えないこと
