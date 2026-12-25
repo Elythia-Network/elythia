@@ -27,7 +27,8 @@ func (c *ChannelTimelineChannel) Init(params json.RawMessage) error {
 		_ = json.Unmarshal(params, &p)
 	}
 	// TS本家のchannel.tsはchannelId欠如時にreturn (init自体は成功) するためerrorは返さない
-	if p.ChannelID == "" {
+	// どのチャンネルでもありえない長さの値も、流れるものが無いので同じに扱い、保持しない。
+	if p.ChannelID == "" || !possibleID(p.ChannelID) {
 		return nil
 	}
 	c.filter = parseNoteFilter(params)

@@ -49,7 +49,8 @@ func (c *ReversiGameChannel) Init(params json.RawMessage) error {
 		GameID string `json:"gameId"`
 	}
 	// TS本家のreversi-game.tsはgameId欠如時にreturn (init自体は成功) するためerrorは返さない
-	if err := json.Unmarshal(params, &p); err != nil || p.GameID == "" {
+	// どの対局でもありえない長さの値も、同じに扱って保持しない。
+	if err := json.Unmarshal(params, &p); err != nil || p.GameID == "" || !possibleID(p.GameID) {
 		return nil
 	}
 	c.gameID = p.GameID

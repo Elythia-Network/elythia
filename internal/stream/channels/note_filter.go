@@ -10,6 +10,7 @@ import (
 	"github.com/elythia-network/elythia/internal/core/ugcvisibility"
 	"github.com/elythia-network/elythia/internal/core/wordmute"
 	"github.com/elythia-network/elythia/internal/entity"
+	"github.com/elythia-network/elythia/internal/misc/colfit"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/stream"
 )
@@ -593,6 +594,12 @@ func defaultNoteFilter() noteFilter {
 		WithFiles:   false,
 	}
 }
+
+// maxIDRunes is the width of the id columns (varchar(32)).
+const maxIDRunes = 32
+
+// possibleID reports whether id fits the id columns. DB で確かめずに保持する id に使う。
+func possibleID(id string) bool { return colfit.Fits(id, maxIDRunes) }
 
 // parseNoteFilter parses filter parameters from the connect params JSON.
 func parseNoteFilter(params json.RawMessage) noteFilter {
