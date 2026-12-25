@@ -159,7 +159,10 @@ func (r *Resolver) resolveActorOnceWithID(uri string, allowCrossHost bool, preas
 	if r.isSelfHostURI(uri) {
 		return nil, ErrLocalActor
 	}
-	existing, ferr := r.userRepo.FindByURI(uri)
+	existing, knownURI, ferr := r.findKnownActor(uri)
+	if ferr == nil {
+		uri = knownURI
+	}
 	switch {
 	case ferr == nil:
 		if r.shouldRefreshActor(existing) {
@@ -189,6 +192,18 @@ func (r *Resolver) resolveActorOnceWithID(uri string, allowCrossHost bool, preas
 	}
 
 	actor, err := r.fetchActor(uri, allowCrossHost)
+	// 鍵の URL から始まる解決では、文書が指す actor を引き直す (keyURLStubError)。
+	if stub := (*keyURLStubError)(nil); errors.As(err, &stub) {
+		known, kerr := r.userRepo.FindByURI(stub.actorURI)
+		switch {
+		case kerr == nil && known != nil:
+			return known, nil
+		case kerr != nil && !repository.IsNotFound(kerr):
+			return nil, fmt.Errorf("%w: actor %q: %v", ErrLookupUnavailable, truncateRunes(stub.actorURI, userURIMaxRunes), kerr)
+		}
+		uri = stub.actorURI
+		actor, err = r.fetchActor(uri, false)
+	}
 	if err != nil {
 		return nil, err
 	}

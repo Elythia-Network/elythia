@@ -12,7 +12,6 @@ import (
 	"golang.org/x/net/publicsuffix"
 
 	"github.com/elythia-network/elythia/internal/model"
-	"github.com/elythia-network/elythia/internal/repository"
 )
 
 const (
@@ -201,21 +200,8 @@ func (r *Resolver) knownSigner(uri string) *model.User {
 	if strings.Contains(uri, "#") || r.isSelfHostURI(uri) {
 		return nil
 	}
-	u, err := r.userRepo.FindByURI(uri)
-	if err == nil {
-		return u
-	}
-	if !repository.IsNotFound(err) || r.publickeyRepo == nil {
-		return nil
-	}
-	// fragment の無い keyId (`…/main-key` の形) は、actor の URI ではなく鍵の URL
-	// なので、保存した鍵の keyId で引く。keyId のホストは、保存するときに持ち主の
-	// actor のホストに縛ってある (UserPublickeyRepository.FindByKeyID)。
-	pk, err := r.publickeyRepo.FindByKeyID(uri)
+	u, _, err := r.findKnownActor(uri)
 	if err != nil {
-		return nil
-	}
-	if u, err = r.userRepo.FindByID(pk.UserID); err != nil {
 		return nil
 	}
 	return u
