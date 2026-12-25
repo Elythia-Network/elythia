@@ -321,7 +321,7 @@ func (p *InboxProcessor) SetSignatureCapabilityRecorder(r SignatureCapabilityRec
 //
 // **認可に使ってはいけない。** 署名検証を通る前の値なので、送信者が自由に
 // 名乗れる。ここで使うのは「どの host からの受信を数えるか」の宛先だけで、
-// 誤っていても集計が汚れるに留まる (#2471)。
+// 誤っていても集計が汚れるに留まる (#2471)。長さと件数は deliveryhealth の側が抑える。
 func hostFromSignatureKeyID(sig string) string {
 	if sig == "" {
 		return ""
@@ -334,7 +334,8 @@ func hostFromSignatureKeyID(sig string) string {
 	if err != nil {
 		return ""
 	}
-	return u.Host
+	// 大文字と小文字の違いで別のホストとして数えない。
+	return strings.ToLower(u.Host)
 }
 
 // recordInboxTelemetry forwards one inbox outcome to the health recorder

@@ -1,6 +1,7 @@
 package deliveryhealth
 
 import (
+	"strings"
 	"sync"
 	"time"
 
@@ -113,9 +114,15 @@ func (a *Aggregator) SetClockForTest(fn func() time.Time) {
 	a.clock = fn
 }
 
+// maxHostLen is the longest host Record accepts: a DNS name (253) and a port.
+const maxHostLen = 253 + len(":65535")
+
 // Record adds one attempt. 空 host は捨てる (inbox URL の parse 失敗時に来る)。
+//
+// ホスト名になりえない host も捨てる。受信の host は署名を確かめる前の値を含み、
+// そのまま Redis のフィールド名になる。fieldSep を含むものは、読む側が分けられない。
 func (a *Aggregator) Record(host string, o Outcome) {
-	if host == "" {
+	if host == "" || len(host) > maxHostLen || strings.Contains(host, fieldSep) {
 		return
 	}
 	a.mu.Lock()
