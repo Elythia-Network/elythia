@@ -18,6 +18,7 @@ Elythia 独自の additive API field がある UserLite については、期待
 | `tests/upstream-e2e/harness/extend-user-lite-dto.mjs` | コピー済みの本家 `test/e2e/users.ts` を形確認付きで更新し、ローカル UserLite の期待 DTO に Elythia 固有の `federationStatus: 'on'` を、MeDetailed の期待 DTO に `speakAsCat` (#4499) を加える |
 | `tests/upstream-e2e/harness/send-token-before-file.mjs` | コピー済みの本家 `test/utils.ts` を形確認付きで更新し、`uploadFile` が認証のトークン (`i`) をファイルより前に送るようにする。本家の次の版と同じ形で、取り込んだ後は何もしない |
 | `tests/upstream-e2e/harness/serve-images-locally.mjs` | コピー済みの本家`test/e2e/`のテストが外部から取り込ませる画像のURLを、手元の画像サーバー(`test-server-mkgo/entry.ts`)へ向け直す。知らない画像があるか、書き換える対象が無ければ落とす(#4565) |
+| `tests/upstream-e2e/harness/wait-for-stream.mjs` | コピー済みの本家`test/utils.ts`と`test/e2e/drive.ts`を形確認付きで更新し、URLからの取り込みを、完了の通知を受け取るストリームの接続を待ってから頼むようにする。画像を手元から配ると、接続より先に取り込みが終わることがあるため(#4565) |
 | `tests/upstream-e2e/compose.yml` | ローカル実行用の PostgreSQL / Redis |
 | `tests/upstream-e2e/mkgo.yml` | 本家 `.github/misskey/test.yml` の Elythia 版 |
 | `tests/upstream-e2e/known-divergences.json` | 『通らないことが正しい』テストの一覧 |
