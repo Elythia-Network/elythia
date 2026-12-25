@@ -31,9 +31,8 @@ type FollowingRepository interface {
 	// instead of offset alone (users/followers)。
 	//
 	// **offset 版と分けてある。** fanout (`core/timeline`) / CSV export
-	// (`core/transfer`) / admin (`api/admin`) / stream の followee snapshot
-	// (`server/router.go`) は全件を順に舐めるので offset のままでよく、カーソルを
-	// 足すと呼び出しが空文字だらけになる。**上限も違う** (fanout 200 / CSV 500)
+	// (`core/transfer`) / admin (`api/admin`) は全件を順に舐めるので offset の
+	// ままでよく、カーソルを足すと呼び出しが空文字だらけになる。**上限も違う** (fanout 200 / CSV 500)
 	// ので、cursor 版の clamp を共有 body に置いてはいけない。
 	ListFollowersWithCursor(followeeID, sinceID, untilID string, limit, offset int) ([]*model.Following, error)
 	// ListHomeTimelineFollowers is ListFollowers narrowed to the followers whose
@@ -79,6 +78,9 @@ type FollowingRepository interface {
 	// HTL の「返信先が followers 限定の投稿」ガードで集合として使うため、
 	// ページングせず全件返す。
 	ListFolloweeIDs(followerID string) ([]string, error)
+	// ListFolloweeReplyFlags returns followeeID -> withReplies for the newest
+	// limit follows of followerID. The streaming server keeps it per connection.
+	ListFolloweeReplyFlags(followerID string, limit int) (map[string]bool, error)
 	// ListFollowingForList returns Following rows where followerID matches,
 	// optionally filtered by `notify IS NOT NULL` (= notification=true) and
 	// cursor-paginated by sinceID / untilID. Used by /api/following/list
@@ -383,6 +385,33 @@ func (r *followingRepository) ListFolloweeIDs(followerID string) ([]string, erro
 		return nil, err
 	}
 	return ids, nil
+}
+
+// ListFolloweeReplyFlags reads only the two columns it returns, in one query.
+//
+// ("followerId", id) の索引は無いので、並べるにはその利用者のフォローを全部読む。
+// ページに分けると、ページごとに全部を読んで並べ直す (#4557)。
+func (r *followingRepository) ListFolloweeReplyFlags(followerID string, limit int) (map[string]bool, error) {
+	if followerID == "" {
+		return nil, nil
+	}
+	var rows []struct {
+		FolloweeID  string `gorm:"column:followeeId"`
+		WithReplies bool   `gorm:"column:withReplies"`
+	}
+	if err := r.db.Model(&model.Following{}).
+		Select(`"followeeId", "withReplies"`).
+		Where(`"followerId" = ?`, followerID).
+		Order("id DESC").
+		Limit(limit).
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	flags := make(map[string]bool, len(rows))
+	for _, row := range rows {
+		flags[row.FolloweeID] = row.WithReplies
+	}
+	return flags, nil
 }
 
 // ListFollowersWithCursor returns followers paginated by sinceId/untilId.
