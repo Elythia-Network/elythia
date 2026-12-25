@@ -13678,7 +13678,7 @@ export interface Locale extends ILocale {
      */
     "enableRelayOrphanUserCleanup": string;
     /**
-     * リレー経由でしか見かけなかったユーザーのうち、投稿もリアクションもフォロー関係も残っていないものを毎日削除します。再び見かければ自動的に取得し直すので、表示に影響はありません。
+     * リレー経由でしか見かけなかったユーザーのうち、投稿もリアクションもフォロー関係も残っていないものを毎日削除します。凍結や通報、リスト、チャットなどの記録があるユーザーは残します。再び見かければ自動的に取得し直すので、表示に影響はありません。
      */
     "enableRelayOrphanUserCleanupDescription": string;
     /**
