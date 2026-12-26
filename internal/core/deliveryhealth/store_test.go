@@ -11,6 +11,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elythia-network/elythia/internal/misc/jsdate"
+	"github.com/elythia-network/elythia/internal/testutil"
 )
 
 func newTestStore(t *testing.T) (*Store, *miniredis.Miniredis) {
@@ -250,4 +251,34 @@ func TestStore_InboundSuccessClassification(t *testing.T) {
 	require.Len(t, got, 1)
 	assert.Equal(t, int64(12), got[0].Success, "accepted + unsupported")
 	assert.Equal(t, int64(5), got[0].Failure, "blocked は失敗側")
+}
+
+// 見る期間が長くても、往復は 1 回で済む (#4589)。
+func TestStore_QueryRoundTripsDoNotGrow(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	require.NoError(t, s.Flush(ctx, []Delta{{Host: "a.example", ByClass: map[OutcomeClass]int64{ClassSuccess: 1}}}))
+	trips := testutil.CountRedisRoundTrips(s.rdb)
+	for _, window := range []time.Duration{time.Minute, time.Hour} {
+		assert.EqualValues(t, 1, trips.During(func() {
+			got, err := s.Query(ctx, window)
+			require.NoError(t, err)
+			require.Len(t, got, 1)
+		}), window)
+	}
+}
+
+func TestStore_QueryReportsAnUnreadableBucketButNotTheLastErrors(t *testing.T) {
+	s, mr := newTestStore(t)
+	ctx := context.Background()
+	require.NoError(t, s.Flush(ctx, []Delta{{Host: "a.example", ByClass: map[OutcomeClass]int64{ClassSuccess: 1}}}))
+	require.NoError(t, mr.Set(s.lastErrorKey(), "not a hash"))
+	got, err := s.Query(ctx, time.Hour)
+	require.NoError(t, err)
+	require.Len(t, got, 1)
+	assert.Nil(t, got[0].LastError)
+
+	require.NoError(t, mr.Set(s.bucketKey(s.clock().UTC().Add(-30*time.Minute)), "not a hash"))
+	_, err = s.Query(ctx, time.Hour)
+	assert.Error(t, err)
 }

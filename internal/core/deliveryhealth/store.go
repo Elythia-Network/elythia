@@ -232,9 +232,17 @@ func (s *Store) Query(ctx context.Context, window time.Duration) ([]HostHealth, 
 	byHost := map[string]*HostHealth{}
 	latency := map[string]*[latencyBucketCount]int64{}
 
-	for i := 0; i < minutes; i++ {
-		key := s.bucketKey(now.Add(-time.Duration(i) * time.Minute))
-		fields, err := s.rdb.HGetAll(ctx, key).Result()
+	// 1 分ごとの集計と直近のエラーを、1 往復で読む (#4589)。
+	pipe := s.rdb.Pipeline()
+	buckets := make([]*redis.MapStringStringCmd, minutes)
+	for i := range buckets {
+		buckets[i] = pipe.HGetAll(ctx, s.bucketKey(now.Add(-time.Duration(i)*time.Minute)))
+	}
+	lastErrorsCmd := pipe.HGetAll(ctx, s.lastErrorKey())
+	_, _ = pipe.Exec(ctx) // 失敗はコマンドごとに見る
+
+	for _, bucket := range buckets {
+		fields, err := bucket.Result()
 		if err != nil {
 			return nil, fmt.Errorf("deliveryhealth: query bucket: %w", err)
 		}
@@ -269,7 +277,7 @@ func (s *Store) Query(ctx context.Context, window time.Duration) ([]HostHealth, 
 		return nil, nil
 	}
 
-	lastErrors, err := s.rdb.HGetAll(ctx, s.lastErrorKey()).Result()
+	lastErrors, err := lastErrorsCmd.Result()
 	if err != nil {
 		// 直近エラーが読めなくても件数は返せる。観測を全部落とさない。
 		lastErrors = nil

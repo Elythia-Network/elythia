@@ -682,3 +682,35 @@ func TestBreaker_IndexIsTrimmedOnWrites(t *testing.T) {
 		})
 	}
 }
+
+// 止めているホストが増えても、一覧の往復は増えない (#4589)。
+func TestBreaker_ListRoundTripsDoNotGrow(t *testing.T) {
+	b, _, _ := newTestBreaker(t)
+	trips := testutil.CountRedisRoundTrips(b.rdb)
+	ctx := context.Background()
+	list := func(want int) int64 {
+		return trips.During(func() {
+			got, err := b.List(ctx)
+			require.NoError(t, err)
+			require.Len(t, got, want)
+		})
+	}
+	failN(b, "h0.example", BreakerThreshold)
+	one := list(1)
+	for i := 1; i < 20; i++ {
+		failN(b, fmt.Sprintf("h%d.example", i), BreakerThreshold)
+	}
+	b.Throttle(ctx, "slow.example", time.Minute)
+	assert.Equal(t, one, list(21))
+}
+
+// 1 ホストぶんだけ読めないときも、読めたことにしない。
+func TestBreaker_ListReportsOneUnreadableHost(t *testing.T) {
+	b, _, mr := newTestBreaker(t)
+	failN(b, "a.example", BreakerThreshold)
+	failN(b, "b.example", BreakerThreshold)
+	mr.Del(breakerKey("a.example"))
+	require.NoError(t, mr.Set(breakerKey("a.example"), "not a hash"))
+	_, err := b.List(context.Background())
+	assert.ErrorContains(t, err, "a.example")
+}
