@@ -341,7 +341,7 @@ Elythiaは1人ずつ書き、移行先への行が既にある人では、2つ�
 
 ## `fetch-rss`のフィードの読み方
 
-フィードは、HTMLを木として解析せずに読む (`internal/api/fetchrss`)。以前は`github.com/mmcdole/gofeed`で読んでいたが、gofeedは本文のHTMLを木として解析する箇所を持つため、外から来るHTMLを木にせずに読むようにしたとき (`internal/misc/htmlstream`、[security.md](security.md)) にやめた。応答の値はgofeedのときと同じにしてあり、`testdata/feeds`の各フィードについて、gofeedが返した応答 (gofeedをやめる前のコミットで作ったgolden) と突き合わせている (`TestParseFeed_MatchesGofeed`)。違うのは、gofeedがHTMLを解析して作っていた次の値と、下の箇条書きの名前空間の宣言の有効範囲の扱いだけで、表の上の2つは本家 (`rss-parser`) の応答に近づく向き。
+フィードは、HTMLを木として解析せずに読む (`internal/api/fetchrss`)。以前は`github.com/mmcdole/gofeed`で読んでいたが、gofeedは本文のHTMLを木として解析する箇所を持つため、外から来るHTMLを木にせずに読むようにしたとき (`internal/misc/htmlstream`、[security.md](security.md)) にやめた。応答の値はgofeedのときと同じにしてあり、`testdata/feeds`の各フィードについて、gofeedが返した応答 (gofeedをやめる前のコミットで作ったgolden) と突き合わせている (`TestParseFeed_MatchesGofeed`)。違うのは、gofeedがHTMLを解析して作っていた次の値と、下の箇条書きの日付の形・名前空間の宣言の有効範囲の扱いだけで、表の上の2つは本家 (`rss-parser`) の応答に近づく向き。
 
 | 項目 | 本家 (rss-parser) | gofeedのとき | 今 |
 |---|---|---|---|
@@ -349,6 +349,7 @@ Elythiaは1人ずつ書き、移行先への行が既にある人では、2つ�
 | Atomの本文 (`content`・`summary`・`title`) の中の相対URL | 解決しない | `xml:base`があると、HTMLの中の`href`・`src`などを解決し、HTMLとして書き直していた | 解決しない。HTMLは元の文字列のまま |
 | Atomの`type="xhtml"`の本文と、タグをエスケープせずに書いた`type="html"`の本文 | XMLとして書き直す (xml2jsの`Builder`) | 外側の`div`を外し、HTMLとして書き直していた | 外側の`div`を外し、中身は元のXMLのまま返す。属性だけは、gofeedのときと同じく二重引用符で書き直し、属性の値の中の実体参照 (`&nbsp;`など) も同じく解く。接頭辞の付いた`div` (`xhtml:div`) は、gofeedと同じく外さない。gofeedと違うのは、中身の文字 (gofeedはHTMLとして書き直していたので、`'`を`&#39;`に、`"`を`&#34;`にし、`&#65;`・`&#160;`などの文字参照を解き、タグ名と属性名を小文字にし、`<p/>`を閉じない`<p>`として後ろの要素をその中に入れていた。今は元のXMLのまま)、値の無い属性 (gofeedは空の値、今は名前と同じ値)、HTMLでは`head`へ移る要素 (`link`など) が`div`の前にあるとき (gofeedは`div`を外し、今は外さない) |
 
+- 日付は本家と同じ形で返す (#4581)。`isoDate`はミリ秒を必ず3桁付けたUTC (`2026-05-01T12:00:00.000Z`)、Atomの`pubDate`も同じ形、RSSの`pubDate`はフィードに書かれた文字列のまま。gofeedのときは、`isoDate`のミリ秒を省き、Atomの`pubDate`も書かれた文字列のままだった。Atomの日付が読めないとき、本家はフィード全体を失敗にするが、Elythiaは書かれた文字列のまま返す
 - `xml:base`による`link`・`logo`・`icon`・`id`などのURLの解決は、gofeedと同じく行う (HTMLの中ではないため)
 - 名前空間の宣言は、XMLの宣言の有効範囲どおりに扱う。gofeedは、読み飛ばした要素 (応答に使わない要素など) で宣言した接頭辞と、読み飛ばした要素を中に持つ要素で宣言した接頭辞を、その要素の後ろにも持ち越していたので、同じURIを別の接頭辞で宣言し直した後ろの要素 (RSSの`atom:link rel="self"`など) の読み方が変わり、`feedUrl`などが違う値になることがある
 - JSON Feedは、gofeedのときと同じく読む (本家は読まない)。応答に使わない項目も、gofeedと同じく型の誤りで失敗する

@@ -719,11 +719,11 @@ func packItem(it *feedItem) map[string]any {
 		out["pubDate"] = it.Published
 	}
 	if t := it.PublishedParsed; t != nil {
-		out["isoDate"] = t.UTC().Format(time.RFC3339Nano)
+		out["isoDate"] = isoDateString(*t)
 	} else if t := it.UpdatedParsed; t != nil {
 		// Atom feed では published より updated しか持たないことが多い。
 		// rss-parser も isoDate fallback として updated を使う。
-		out["isoDate"] = t.UTC().Format(time.RFC3339Nano)
+		out["isoDate"] = isoDateString(*t)
 	}
 	if creator := itemCreator(it); creator != "" {
 		out["creator"] = creator
@@ -744,6 +744,14 @@ func packItem(it *feedItem) map[string]any {
 		out["enclosure"] = encl
 	}
 	return out
+}
+
+// isoDateString formats t like JavaScript's Date.prototype.toISOString, which
+// rss-parser uses for isoDate and for the pubDate of Atom entries.
+//
+// ミリ秒は 0 でも省かず、必ず 3 桁で出す。RFC3339Nano は末尾の 0 を省くので使わない。
+func isoDateString(t time.Time) string {
+	return t.UTC().Format("2006-01-02T15:04:05.000Z")
 }
 
 func itemCreator(it *feedItem) string {

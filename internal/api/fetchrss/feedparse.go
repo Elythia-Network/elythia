@@ -900,8 +900,16 @@ func (e *atomEntry) translate() *feedItem {
 		PublishedParsed: e.publishedParsed,
 		UpdatedParsed:   e.updatedParsed,
 	}
+	parsed := e.publishedParsed
 	if it.Published == "" {
 		it.Published = e.updated
+		parsed = e.updatedParsed
+	}
+	// rss-parser は Atom の pubDate だけ toISOString の形に直して返す (RSS は書かれた
+	// 文字列のまま)。読めない日付は、本家ではフィード全体の失敗になるが、ここでは
+	// 書かれた文字列のまま返す。
+	if parsed != nil {
+		it.Published = isoDateString(*parsed)
 	}
 	if it.PublishedParsed == nil {
 		it.PublishedParsed = e.updatedParsed
