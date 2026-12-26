@@ -62,6 +62,7 @@ type federationRoutesDeps struct {
 	userMemoRepo            repository.UserMemoRepository
 	galleryRepo             repository.GalleryRepository
 	accessTokenRepo         repository.AccessTokenRepository
+	webhookRepo             repository.WebhookRepository
 	chartHooks              *charthook.Hooks
 	roleService             *corerole.Service
 	entityPacker            *entity.Packer
@@ -121,6 +122,7 @@ func (s *Server) wireFederationRoutes(d federationRoutesDeps) (*ssrMetaHandler, 
 	userMemoRepo := d.userMemoRepo
 	galleryRepo := d.galleryRepo
 	accessTokenRepo := d.accessTokenRepo
+	webhookRepo := d.webhookRepo
 	chartHooks := d.chartHooks
 	roleService := d.roleService
 	entityPacker := d.entityPacker
@@ -356,6 +358,8 @@ func (s *Server) wireFederationRoutes(d federationRoutesDeps) (*ssrMetaHandler, 
 		// 失効させた token で張られた WebSocket も閉じる。revoke publisher は buildStream
 		// で作る。構築子の必須の引数 (#3827)。
 		streamRevokePublisher,
+		// 失効させた token で作られた webhook も無効にする。
+		webhookRepo,
 	)
 	// 匿名で外部への取得と Redis への保存を起こせるので、接続元ごとに絞る。
 	s.echo.GET("/oauth/authorize", oauthHandler.Authorize, middleware.RequireIPRateLimit(rateLimiter, middleware.OAuthAuthorizeRateLimitKey))

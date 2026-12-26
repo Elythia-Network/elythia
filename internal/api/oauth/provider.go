@@ -77,6 +77,14 @@ type Handler struct {
 	// 無いと、盗んだ code から得た token の WebSocket が失効後も開いたまま残る
 	// ので、構築子の必須の引数で受ける (#3827)。
 	streamRevoker StreamRevoker
+	// webhookRevoker は失効させた token で作られた webhook を無効にする。
+	webhookRevoker WebhookRevoker
+}
+
+// WebhookRevoker turns off the webhooks an app created with its access token.
+// repository.WebhookRepository satisfies it.
+type WebhookRevoker interface {
+	DeactivateByAccessToken(userID, tokenID string) error
 }
 
 // StreamRevoker closes the /streaming connections authenticated with an app
@@ -97,8 +105,9 @@ type StreamRevoker interface {
 //
 // streamRevoker closes the /streaming connections of the token a code replay
 // revokes. 無いと、その token で張られた WebSocket が失効後も開いたまま残るので、
-// authInvalidator と同じく構築子の必須の引数で受ける (#3827)。
-func NewHandler(store Store, httpClient *http.Client, userRepo UserResolver, tokenRepo TokenStore, idGen IDGenerator, issuer string, allowHTTP bool, renderConsent ConsentRenderer, authInvalidator TokenInvalidator, streamRevoker StreamRevoker) *Handler {
+// authInvalidator と同じく構築子の必須の引数で受ける (#3827)。webhookRevoker turns off
+// the webhooks created with that token.
+func NewHandler(store Store, httpClient *http.Client, userRepo UserResolver, tokenRepo TokenStore, idGen IDGenerator, issuer string, allowHTTP bool, renderConsent ConsentRenderer, authInvalidator TokenInvalidator, streamRevoker StreamRevoker, webhookRevoker WebhookRevoker) *Handler {
 	return &Handler{
 		store:           store,
 		httpClient:      httpClient,
@@ -110,6 +119,7 @@ func NewHandler(store Store, httpClient *http.Client, userRepo UserResolver, tok
 		renderConsent:   renderConsent,
 		authInvalidator: authInvalidator,
 		streamRevoker:   streamRevoker,
+		webhookRevoker:  webhookRevoker,
 	}
 }
 
@@ -325,11 +335,22 @@ func (h *Handler) Token(c *echo.Context) error {
 			if row, ferr := h.tokenRepo.FindByID(tid); ferr == nil && row != nil {
 				raw = row.Token
 			}
+			if h.webhookRevoker != nil {
+				if werr := h.webhookRevoker.DeactivateByAccessToken(g.UserID, tid); werr != nil {
+					slog.Warn("oauth: failed to turn off webhooks on code replay", "tokenId", tid, "err", werr)
+				}
+			}
 			if derr := h.tokenRepo.DeleteByID(tid); derr != nil {
 				slog.Warn("oauth: failed to revoke token on code replay", "tokenId", tid, "err", derr)
 			} else {
 				if raw != "" && h.authInvalidator != nil {
 					h.authInvalidator.InvalidateUserToken(g.UserID, raw)
+				}
+				// 消し終わるまでの間に作られた分も無効にする。
+				if h.webhookRevoker != nil {
+					if werr := h.webhookRevoker.DeactivateByAccessToken(g.UserID, tid); werr != nil {
+						slog.Warn("oauth: failed to turn off webhooks after code replay", "tokenId", tid, "err", werr)
+					}
 				}
 				// その token で既に張られた WebSocket も閉じる (mk-go 独自)。
 				if h.streamRevoker != nil {

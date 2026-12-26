@@ -134,6 +134,12 @@ type Handler struct {
 	// /streaming の接続を閉じる。tokenCache を落としても WebSocket は接続時に
 	// 1 度しか認証しないので、失効後も通知・DM を受け取り続ける。
 	streamRevoker StreamRevoker
+	// webhookRevoker は失効させたアクセストークンで作られた webhook を無効にする。
+	webhookRevoker WebhookRevoker
+	// swRepo / pushCache は i/regenerate-token で、旧 token で登録された
+	// プッシュ通知の購読を消すために使う。
+	swRepo    PushSubscriptionStore
+	pushCache PushSubscriptionCache
 	// totpReplayGuard は i/2fa/done / 2fa-gated 操作で同一 TOTP コードの
 	// 二度使いを refuse する (RFC 6238 §5.2 / mk-go 独自 hardening、upstream
 	// Misskey TS は持たない)。nil なら無保護 (= unit test / dev fallback)。
@@ -697,6 +703,33 @@ func (h *Handler) SetPageRepo(r repository.PageRepository) {
 // decoration ids without checking the catalog.
 func (h *Handler) SetAvatarDecorationRepo(r repository.AvatarDecorationRepository) {
 	h.avatarDecorationRepo = r
+}
+
+// WebhookRevoker turns off the webhooks an app created with its access token.
+// repository.WebhookRepository satisfies it.
+type WebhookRevoker interface {
+	DeactivateByAccessToken(userID, tokenID string) error
+}
+
+// PushSubscriptionStore deletes the push subscriptions of an account.
+// repository.SwSubscriptionRepository satisfies it.
+type PushSubscriptionStore interface {
+	DeleteByUserID(userID string) error
+}
+
+// PushSubscriptionCache drops the cached push subscriptions of an account.
+// *webpush.SubscriptionCache satisfies it.
+type PushSubscriptionCache interface {
+	Invalidate(ctx context.Context, userID string)
+}
+
+// SetCredentialRevocation attaches what outlives a revoked credential: the
+// webhooks created with an access token, and the push subscriptions registered
+// with the native token.
+func (h *Handler) SetCredentialRevocation(webhooks WebhookRevoker, subs PushSubscriptionStore, cache PushSubscriptionCache) {
+	h.webhookRevoker = webhooks
+	h.swRepo = subs
+	h.pushCache = cache
 }
 
 // NewHandler creates a new account Handler.

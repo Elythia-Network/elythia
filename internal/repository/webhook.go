@@ -21,6 +21,9 @@ type WebhookRepository interface {
 	Update(webhook *model.Webhook) error
 	UpdateLatestStatus(id string, sentAt time.Time, status int) error
 	Delete(id, userID string) error
+	// DeactivateByAccessToken turns off the webhooks userID created with the
+	// access token tokenID.
+	DeactivateByAccessToken(userID, tokenID string) error
 }
 
 type webhookRepository struct {
@@ -116,4 +119,10 @@ func (r *webhookRepository) UpdateLatestStatus(id string, sentAt time.Time, stat
 
 func (r *webhookRepository) Delete(id, userID string) error {
 	return r.db.Where(`"id" = ? AND "userId" = ?`, id, userID).Delete(&model.Webhook{}).Error
+}
+
+func (r *webhookRepository) DeactivateByAccessToken(userID, tokenID string) error {
+	return r.db.Model(&model.Webhook{}).
+		Where(`"userId" = ? AND "accessTokenId" = ?`, userID, tokenID).
+		Update("active", false).Error
 }

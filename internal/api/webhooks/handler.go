@@ -146,6 +146,9 @@ func (h *Handler) Create(c *echo.Context) error {
 		On:     req.On,
 		Active: true,
 	}
+	if sc := middleware.GetAuthScope(c); sc != nil && sc.IsApp && sc.TokenID != "" {
+		webhook.AccessTokenID = &sc.TokenID
+	}
 	if err := h.repo.Create(webhook); err != nil {
 		return c.JSON(http.StatusInternalServerError, apierr.Error("INTERNAL_ERROR", "Internal error.", "5d37dbcb-891e-41ca-a3d6-e690c97775ac"))
 	}

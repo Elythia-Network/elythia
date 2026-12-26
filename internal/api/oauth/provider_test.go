@@ -3,6 +3,7 @@ package oauth
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -155,7 +156,7 @@ func newHarness(t *testing.T) *testHarness {
 	hn.h = NewHandler(store, srv.Client(), users, tokens, &fakeIDGen{}, "https://mk.example", true, func(c *echo.Context, m ConsentMeta) error {
 		hn.consent = &m
 		return c.HTML(http.StatusOK, "<html>consent</html>")
-	}, nil, nil)
+	}, nil, nil, nil)
 
 	return hn
 }
@@ -575,7 +576,7 @@ func TestAuthorize_DiscoveryFailure(t *testing.T) {
 		w.WriteHeader(http.StatusNotFound)
 	}))
 	defer srv.Close()
-	h := NewHandler(newFakeStore(), srv.Client(), &fakeUserRepo{}, &fakeTokenStore{}, &fakeIDGen{}, "https://mk.example", true, func(c *echo.Context, _ ConsentMeta) error { return c.HTML(http.StatusOK, "x") }, nil, nil)
+	h := NewHandler(newFakeStore(), srv.Client(), &fakeUserRepo{}, &fakeTokenStore{}, &fakeIDGen{}, "https://mk.example", true, func(c *echo.Context, _ ConsentMeta) error { return c.HTML(http.StatusOK, "x") }, nil, nil, nil)
 
 	e := echo.New()
 	q := url.Values{
@@ -703,4 +704,31 @@ func TestDecision_TransactionErrors(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
 	assert.Equal(t, "access_denied", body["error"])
 	assert.Empty(t, rec.Header().Get("Location"))
+}
+
+type fakeWebhookRevoker struct {
+	calls [][2]string
+	err   error
+}
+
+func (f *fakeWebhookRevoker) DeactivateByAccessToken(userID, tokenID string) error {
+	f.calls = append(f.calls, [2]string{userID, tokenID})
+	return f.err
+}
+
+// replay で失効させた token で作られた webhook も無効にする。できなくても、token は
+// 失効させる。
+func TestToken_ReplayTurnsOffWebhooks(t *testing.T) {
+	for _, werr := range []error{nil, errors.New("connection reset")} {
+		hn := newHarness(t)
+		hooks := &fakeWebhookRevoker{err: werr}
+		hn.h.webhookRevoker = hooks
+		seedGrant(hn, "code1")
+		require.Equal(t, http.StatusOK, hn.post(t, hn.h.Token, validTokenForm(hn, "code1")).Code)
+		assert.Empty(t, hooks.calls, "正常な発行では触れない")
+		issuedID := hn.tokens.created[0].ID
+		assert.Equal(t, http.StatusBadRequest, hn.post(t, hn.h.Token, validTokenForm(hn, "code1")).Code)
+		assert.Equal(t, [][2]string{{"u1", issuedID}, {"u1", issuedID}}, hooks.calls, "token を消す前と後")
+		assert.Contains(t, hn.tokens.deleted, issuedID)
+	}
 }

@@ -96,6 +96,9 @@ func (r *stubUserWebhookRepo) UpdateLatestStatus(id string, _ time.Time, status 
 	return nil
 }
 func (r *stubUserWebhookRepo) Delete(_, _ string) error { return nil }
+func (r *stubUserWebhookRepo) DeactivateByAccessToken(_, _ string) error {
+	return nil
+}
 
 type stubSystemWebhookRepo struct {
 	hooks        map[string]*model.SystemWebhook

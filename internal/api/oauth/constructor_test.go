@@ -12,7 +12,9 @@ import (
 func TestNewHandlerKeepsDependencies(t *testing.T) {
 	inv := &fakeInvalidator{}
 	rev := &fakeStreamRevoker{}
-	h := NewHandler(nil, nil, nil, nil, nil, "", false, nil, inv, rev)
+	hooks := &fakeWebhookRevoker{}
+	h := NewHandler(nil, nil, nil, nil, nil, "", false, nil, inv, rev, hooks)
 	assert.Same(t, inv, h.authInvalidator)
 	assert.Same(t, rev, h.streamRevoker)
+	assert.Same(t, hooks, h.webhookRevoker)
 }

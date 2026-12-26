@@ -204,3 +204,49 @@ func TestCachedWebhookRepository_RejectsUnstorableIDs(t *testing.T) {
 	_, err = repo.FindByIDAndUserID("w", "u\x00")
 	assert.ErrorIs(t, err, ErrNotFound)
 }
+
+type brokenWebhookRepo struct{ WebhookRepository }
+
+func (brokenWebhookRepo) DeactivateByAccessToken(_, _ string) error {
+	return errors.New("connection reset")
+}
+
+// 失効させたトークンで作られたものだけを無効にし、キャッシュを捨てて知らせる。
+func TestCachedWebhookRepository_DeactivateByAccessToken(t *testing.T) {
+	user, other := insertTestUser(t, "u_whc_t1", "whtokenuser1"), insertTestUser(t, "u_whc_t2", "whtokenuser2")
+	defer cleanupUser(t, user.ID)
+	defer cleanupUser(t, other.ID)
+	repo := NewCachedWebhookRepositoryFromDB(testDB)
+	tok, tok2 := "tok1", "tok2"
+	for _, w := range []*model.Webhook{
+		{ID: "whc_t1", UserID: user.ID, AccessTokenID: &tok},
+		{ID: "whc_t2", UserID: user.ID, AccessTokenID: &tok2},
+		{ID: "whc_t3", UserID: user.ID},
+		{ID: "whc_t4", UserID: other.ID, AccessTokenID: &tok},
+	} {
+		w.Name, w.URL, w.On, w.Active = "h", "https://example.com/hook", model.StringArray{"note"}, true
+		require.NoError(t, repo.Create(w))
+		defer testDB.Exec(`DELETE FROM "webhook" WHERE id = ?`, w.ID)
+	}
+	_, err := repo.ListActiveByUserID(user.ID)
+	require.NoError(t, err)
+	changes := 0
+	repo.SetInvalidationHook(func() { changes++ })
+
+	require.NoError(t, repo.DeactivateByAccessToken(user.ID, tok))
+	got, err := repo.ListActiveByUserID(user.ID)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"whc_t2", "whc_t3"}, webhookIDs(got))
+	got, err = repo.ListActiveByUserID(other.ID)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"whc_t4"}, webhookIDs(got))
+	assert.Equal(t, 1, changes)
+	// 行は残るので、利用者は設定から有効に戻せる。
+	row, err := repo.FindByID("whc_t1")
+	require.NoError(t, err)
+	assert.False(t, row.Active)
+
+	broken := NewCachedWebhookRepository(brokenWebhookRepo{}, nil)
+	broken.SetInvalidationHook(func() { t.Error("失敗したのに知らせた") })
+	require.Error(t, broken.DeactivateByAccessToken(user.ID, tok))
+}

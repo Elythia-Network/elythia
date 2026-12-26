@@ -106,6 +106,11 @@ func TestPasswordChecksAreFailureLimited(t *testing.T) {
 	}
 }
 
+func TestCredentialRevocationIsWired(t *testing.T) {
+	assertWired(t, serverPkg, "iHandler.SetCredentialRevocation(webhookRepo, swSubRepo, webPushCache)",
+		"失効させた資格情報で作られた webhook と、プッシュ通知の購読が残る。エラーもログも出ない。")
+}
+
 // guard が nil だと beginPasswordCheck は素通しにするので、配線を落としても
 // build もテストも通る。
 func TestPasswordFailureGuardIsWired(t *testing.T) {

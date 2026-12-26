@@ -70,6 +70,7 @@ func (f *fakeSwRepo) FindByEndpointAuthKey(_ *string, _, _, _ string) ([]*model.
 }
 func (f *fakeSwRepo) DeleteByIDs(_ []string) error                     { return nil }
 func (f *fakeSwRepo) DeleteByUserAndEndpoint(_ string, _ string) error { return nil }
+func (f *fakeSwRepo) DeleteByUserID(_ string) error                    { return nil }
 
 func TestCache_GetFetchesFromRepo(t *testing.T) {
 	repo := &fakeSwRepo{data: map[string][]*model.SwSubscription{

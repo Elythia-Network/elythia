@@ -24,6 +24,8 @@ type SwSubscriptionRepository interface {
 	FindByEndpointAuthKey(userID *string, endpoint, auth, publicKey string) ([]*model.SwSubscription, error)
 	DeleteByIDs(ids []string) error
 	DeleteByUserAndEndpoint(userID, endpoint string) error
+	// DeleteByUserID deletes every subscription of userID.
+	DeleteByUserID(userID string) error
 }
 
 type swSubscriptionRepository struct {
@@ -99,4 +101,8 @@ func (r *swSubscriptionRepository) DeleteByIDs(ids []string) error {
 
 func (r *swSubscriptionRepository) DeleteByUserAndEndpoint(userID, endpoint string) error {
 	return r.db.Where(`"userId" = ? AND "endpoint" = ?`, userID, endpoint).Delete(&model.SwSubscription{}).Error
+}
+
+func (r *swSubscriptionRepository) DeleteByUserID(userID string) error {
+	return r.db.Where(`"userId" = ?`, userID).Delete(&model.SwSubscription{}).Error
 }

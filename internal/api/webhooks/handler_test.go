@@ -116,6 +116,8 @@ func (m *mockWebhookRepo) Delete(id, userID string) error {
 	return nil
 }
 
+func (m *mockWebhookRepo) DeactivateByAccessToken(_, _ string) error { return nil }
+
 func newTestHandler() (*Handler, *mockWebhookRepo) {
 	return newTestHandlerWithPolicy(nil)
 }
@@ -586,4 +588,32 @@ func TestCreateAndUpdate_FieldLimits(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	rec = post(h.Update, `{"webhookId":"`+id+`","secret":"s\u0000"}`, &model.User{ID: "u1"})
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+// アプリのトークンで作った webhook には、そのトークンの ID を残す。ログインのトークンで
+// 作ったものには残さない。
+func TestCreate_RecordsAccessToken(t *testing.T) {
+	const body = `{"name":"h","url":"https://example.com","secret":"","on":["note"]}`
+	for _, tt := range []struct {
+		scope *middleware.AuthScope
+		want  *string
+	}{
+		{nil, nil},
+		{&middleware.AuthScope{}, nil},
+		{&middleware.AuthScope{IsApp: true, TokenID: "tok1"}, func() *string { s := "tok1"; return &s }()},
+	} {
+		h, repo := newTestHandler()
+		rec := post(func(c *echo.Context) error {
+			if tt.scope != nil {
+				c.Set(string(middleware.AuthScopeContextKey), tt.scope)
+			}
+			return h.Create(c)
+		}, body, &model.User{ID: "u1"})
+		require.Equal(t, http.StatusOK, rec.Code)
+		assert.NotContains(t, rec.Body.String(), "tok1")
+		require.Len(t, repo.webhooks, 1)
+		for _, w := range repo.webhooks {
+			assert.Equal(t, tt.want, w.AccessTokenID)
+		}
+	}
 }

@@ -694,3 +694,5 @@ func TestEmptyStringsAreNotRejected(t *testing.T) {
 		assert.Equal(t, "NO_SUCH_REGISTRATION", errCode(t, rec))
 	})
 }
+
+func (m *mockSwRepo) DeleteByUserID(_ string) error { return nil }
