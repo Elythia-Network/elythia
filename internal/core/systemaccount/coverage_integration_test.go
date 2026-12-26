@@ -187,7 +187,7 @@ func TestFetch_FailsClosedWhenFederationMetadataRepairFailsWithPostgres(t *testi
 	fetched, err := service.Fetch(kind)
 	require.Error(t, err)
 	assert.Nil(t, fetched)
-	assert.Contains(t, err.Error(), "set federation state")
+	assert.Contains(t, err.Error(), "repair account state")
 
 	persisted, err := users.UserRepository.FindByID(user.ID)
 	require.NoError(t, err)
@@ -205,7 +205,7 @@ func TestFetch_FailsClosedWhenFederationMetadataRepairFailsWithPostgres(t *testi
 	orphanFetched, err := service.Fetch(orphanKind)
 	require.Error(t, err)
 	assert.Nil(t, orphanFetched)
-	assert.Contains(t, err.Error(), "set federation state")
+	assert.Contains(t, err.Error(), "repair account state")
 	orphanPersisted, err := users.UserRepository.FindByID(orphan.ID)
 	require.NoError(t, err)
 	assert.Equal(t, model.FederationStatusOff, orphanPersisted.FederationStatus)
