@@ -168,3 +168,39 @@ func TestInstanceResolver_NilReceiverResolveReturnsNil(t *testing.T) {
 func TestInstanceLiteFromModel_NilSafe(t *testing.T) {
 	assert.Nil(t, instanceLiteFromModel(nil))
 }
+
+type stubInstanceInfoLookup struct {
+	stubInstanceLookup
+	infoCalls [][]string
+	infoErr   error
+}
+
+func (s *stubInstanceInfoLookup) FindInfoByHosts(hosts []string) ([]*model.Instance, error) {
+	s.infoCalls = append(s.infoCalls, append([]string(nil), hosts...))
+	var out []*model.Instance
+	for _, h := range hosts {
+		if inst, ok := s.data[h]; ok {
+			out = append(out, inst)
+		}
+	}
+	return out, s.infoErr
+}
+
+// A lookup with FindInfoByHosts is asked through it, and the rows it returns
+// next to an error are used.
+func TestNewInstanceResolver_UsesInfoLookup(t *testing.T) {
+	name := "A"
+	for _, err := range []error{nil, errors.New("db down")} {
+		lookup := &stubInstanceInfoLookup{infoErr: err}
+		lookup.data = map[string]*model.Instance{"a.example": {Host: "a.example", Name: &name}}
+
+		r := NewInstanceResolver(lookup, remoteUser("u1", "a.example"), remoteUser("u2", "b.example"), remoteUser("u3", "a.example"))
+
+		require.Len(t, lookup.infoCalls, 1)
+		assert.ElementsMatch(t, []string{"a.example", "b.example"}, lookup.infoCalls[0])
+		assert.Empty(t, lookup.calls)
+		require.NotNil(t, r.Resolve("a.example"))
+		assert.Equal(t, "A", *r.Resolve("a.example").Name)
+		assert.Nil(t, r.Resolve("b.example"))
+	}
+}

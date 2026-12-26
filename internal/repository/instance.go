@@ -83,7 +83,8 @@ func (r *instanceRepository) FindManyByHosts(hosts []string) ([]*model.Instance,
 		return nil, nil
 	}
 	var rows []*model.Instance
-	if err := r.db.Where("host IN ?", hosts).Find(&rows).Error; err != nil {
+	// レプリカから読まない。CachedInstanceRepository が TTL の間持つ (FindByHost と同じ)。
+	if err := r.db.Clauses(dbresolver.Write).Where("host IN ?", hosts).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	return rows, nil

@@ -53,6 +53,7 @@ type cacheInvalidationDeps struct {
 	roleService              *corerole.Service
 	avatarDecorationResolver *avatardecoration.Resolver
 	instanceService          *coreinstance.Service
+	instanceRepo             *repository.CachedInstanceRepository
 	dbHealth                 *dbhealth.Service
 	driveUsage               *driveusage.Service
 	deliverService           *corefederation.DeliverService
@@ -100,6 +101,7 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 	roleService := d.roleService
 	avatarDecorationResolver := d.avatarDecorationResolver
 	instanceService := d.instanceService
+	instanceRepo := d.instanceRepo
 	dbHealth := d.dbHealth
 	driveUsage := d.driveUsage
 	deliverService := d.deliverService
@@ -420,6 +422,9 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 	// DB を直接読み、meta は判定のたびに cachedMeta から読むだけで持たないので、ほかの
 	// 系統との間に捨てる順の制約は無い。
 	s.addCache("instances", cacheFromDB, instanceService)
+	// 投稿と利用者に添えるインスタンスの表示用の値。DB を直接読む。pack の元になるので、
+	// 投稿の系統より前に置く。
+	s.addCache("instanceInfo", cacheFromDB, instanceRepo)
 	s.addCache("relays", cacheFromDB, relaySvc)
 	s.addCache("fedRules", cacheFromDB, fedRuleService)
 	// 連合の系統の残り (#3732)。instance actor の秘密鍵は system account の利用者を
@@ -460,7 +465,7 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 	// まとめて送る (理由と量は cachebus.userQueue)。停止時は溜まっている分を
 	// 最大 2 秒かけて送ってから止まる (絵文字と同じ)。
 	s.crossProcessCaches = crossProcessCaches{
-		instances: instanceService, relays: relaySvc, decorations: avatarDecorationResolver,
+		instances: instanceService, instanceInfo: instanceRepo, relays: relaySvc, decorations: avatarDecorationResolver,
 		emojiDecorations: emojiDecorationResolver, emojis: emojiRepo, fedRules: fedRuleService,
 		deliver: deliverService, resolver: federationResolver, deliverProcessor: deliverProcessor,
 		instanceSigner: instanceSigner, fetcherSigner: apFetcher.SignerProvider(),
