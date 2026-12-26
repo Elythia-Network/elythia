@@ -208,7 +208,7 @@ func TestPostScheduledNote_LockTakenOnlyAtPublish(t *testing.T) {
 		p.lock = lock
 
 		require.NoError(t, p.Handle(context.Background(), taskFor("d1")))
-		assert.Equal(t, 1, lock.calls, "publish の手前で取っていない")
+		assert.Equal(t, 2, lock.calls, "publish の手前で、予約と下書きの分を取っていない")
 		require.Len(t, pub.calls, 1)
 	})
 
@@ -304,6 +304,8 @@ func (s *stubLock) TryAcquire(_ context.Context, _ string) (bool, error) {
 	return s.acquired, s.err
 }
 
+func (s *stubLock) Release(context.Context, string) error { return nil }
+
 func TestPostScheduledNote_LockAcquired_PublishesOnce(t *testing.T) {
 	scheduledAt := timeFromMs(1234)
 	drafts := map[string]*model.NoteDraft{
@@ -318,7 +320,7 @@ func TestPostScheduledNote_LockAcquired_PublishesOnce(t *testing.T) {
 	p.lock = lock
 
 	require.NoError(t, p.Handle(context.Background(), taskFor("d1")))
-	assert.Equal(t, 1, lock.calls, "lock は 1 度だけ取得試行")
+	assert.Equal(t, 2, lock.calls, "予約と下書きの lock を 1 度ずつ取得試行")
 	require.Len(t, pub.calls, 1, "占有成功なら publish")
 }
 
@@ -332,6 +334,57 @@ func (l keyedLock) TryAcquire(_ context.Context, key string) (bool, error) {
 	}
 	l[key] = true
 	return true, nil
+}
+
+func (l keyedLock) Release(_ context.Context, key string) error {
+	delete(l, key)
+	return nil
+}
+
+// failSecondLock fails the second TryAcquire once.
+type failSecondLock struct {
+	keyedLock
+	calls int
+}
+
+func (l *failSecondLock) TryAcquire(ctx context.Context, key string) (bool, error) {
+	if l.calls++; l.calls == 2 {
+		return false, errors.New("redis down")
+	}
+	return l.keyedLock.TryAcquire(ctx, key)
+}
+
+// 2 つ目の lock だけ取れなかった job は、retry で publish できる。
+func TestPostScheduledNote_SecondLockErrorIsRetriable(t *testing.T) {
+	at := time.Now().Add(-time.Minute)
+	draft := &model.NoteDraft{ID: "d1", UserID: "u1", Visibility: "public", IsActuallyScheduled: true, ScheduledAt: &at}
+	p, _, pub := newProcessor(map[string]*model.NoteDraft{"d1": draft}, map[string]*model.User{"u1": {ID: "u1"}})
+	p.lock = &failSecondLock{keyedLock: keyedLock{}}
+
+	require.Error(t, p.Handle(context.Background(), taskFor("d1")))
+	require.Empty(t, pub.calls)
+	require.NoError(t, p.Handle(context.Background(), taskFor("d1")))
+	assert.Len(t, pub.calls, 1)
+}
+
+// publish の途中や、出した後に消せなかった下書きの予約の時刻を変えても、2 件目を出さない。
+func TestPostScheduledNote_RescheduledWhilePublishingIsNotPublishedTwice(t *testing.T) {
+	first := time.Now().Add(-2 * time.Minute)
+	draft := &model.NoteDraft{ID: "d1", UserID: "u1", Visibility: "public", IsActuallyScheduled: true, ScheduledAt: &first}
+	lock := keyedLock{}
+	// 先の job が publish に入った状態。
+	held, _, _ := newProcessor(nil, nil)
+	held.lock = lock
+	ok, err := held.acquireLocks(context.Background(), draft)
+	require.NoError(t, err)
+	require.True(t, ok)
+
+	second := first.Add(time.Minute)
+	draft.ScheduledAt = &second
+	p, _, pub := newProcessor(map[string]*model.NoteDraft{"d1": draft}, map[string]*model.User{"u1": {ID: "u1"}})
+	p.lock = lock
+	require.NoError(t, p.Handle(context.Background(), taskFor("d1")))
+	assert.Empty(t, pub.calls)
 }
 
 // 投稿に失敗した下書きを、lock が残っている間に予約し直しても、もう一度投稿を試みる。

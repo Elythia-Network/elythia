@@ -40,6 +40,12 @@ func TestRedisScheduledNoteLock_TryAcquireOncePerDraft(t *testing.T) {
 	ok, err = lock.TryAcquire(context.Background(), "draft-B")
 	require.NoError(t, err)
 	assert.True(t, ok)
+
+	// 外した draft は、また acquire できる。
+	require.NoError(t, lock.Release(context.Background(), "draft-A"))
+	ok, err = lock.TryAcquire(context.Background(), "draft-A")
+	require.NoError(t, err)
+	assert.True(t, ok)
 }
 
 // ttl<=0 を渡したときの default fallback を確認する (= keyPrefix 設定と TTL
