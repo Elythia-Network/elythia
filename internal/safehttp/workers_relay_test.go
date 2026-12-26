@@ -421,11 +421,12 @@ func TestRouteFailover_StopsTheRelayForTheDayOnCloudflareQuota(t *testing.T) {
 	a := newTestProxy(t, nil)
 	w := newFakeRelay(t, "s1")
 	w.setReply(platformError(relayQuotaErrorCode))
-	r := newRelayRig(t, w, relayRigOptions{entries: []string{RelayRouteName, a.srv.URL}})
+	r := newRelayRig(t, w, relayRigOptions{entries: []string{RelayRouteName, a.srv.URL}, limit: 100})
 	c := r.client(PurposeDeliver)
 
 	_, _ = postDelivery(t, c, "https://remote.example/inbox")
 	assert.Equal(t, int32(1), a.hits.Load(), "次の経路で送り直す")
+	assert.Contains(t, r.logs.String(), "sent=1\n", "自分が送った件数を記録に出す")
 
 	r.clock.Advance(time.Hour)
 	_, _ = postDelivery(t, c, "https://remote.example/inbox")
@@ -1045,4 +1046,21 @@ func TestRouteFailover_PreferForNeedsThePurpose(t *testing.T) {
 	getNote(t, r.client(PurposeFetch), "https://remote.example/note")
 	assert.Equal(t, int32(0), w.hits.Load())
 	assert.Equal(t, int32(1), a.hits.Load())
+}
+
+// 数え損ねた日の警告に、前の日の件数を出さない。
+func TestRouteFailover_QuotaWarningDoesNotCarryYesterdaysCount(t *testing.T) {
+	a := newTestProxy(t, nil)
+	w := newFakeRelay(t, "s1")
+	r := newRelayRig(t, w, relayRigOptions{entries: []string{RelayRouteName, a.srv.URL}, limit: 100})
+	c := r.client(PurposeDeliver)
+	_, _ = postDelivery(t, c, "https://remote.example/inbox")
+
+	r.clock.Advance(24 * time.Hour)
+	r.counter.mu.Lock()
+	r.counter.err = errors.New("redis down")
+	r.counter.mu.Unlock()
+	w.setReply(platformError(relayQuotaErrorCode))
+	_, _ = postDelivery(t, c, "https://remote.example/inbox")
+	assert.Contains(t, r.logs.String(), "sent=0\n")
 }

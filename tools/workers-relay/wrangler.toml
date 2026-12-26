@@ -1,4 +1,4 @@
-# 中継 Worker の設定の例 (#4304)。name は自分のものに変える。
+# 中継 Worker の設定の例 (#4304)。name は推測できないものに変える (README.md)。
 # シークレットはここに書かず、`npx wrangler secret put RELAY_SECRET` で入れる (手順は README.md)。
 name = "elythia-relay"
 main = "src/index.ts"

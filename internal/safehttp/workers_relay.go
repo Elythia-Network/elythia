@@ -144,6 +144,9 @@ type WorkersRelay struct {
 	retryAt time.Time
 	// quotaDay は当日の件数を使い切った UTC の日付。その日の間は使わない。
 	quotaDay string
+	// sent は sentDay (UTC の日付) に数えた、このサーバー群が送った件数。
+	sent    int64
+	sentDay string
 	// counterWarnedAt は件数を数え損ねたときの warn を出した時刻 (1 分に 1 行)。
 	counterWarnedAt time.Time
 }
@@ -357,15 +360,22 @@ func (r *WorkersRelay) markUp(startedAt time.Time) {
 }
 
 // markQuotaUsed stops the relay until the next UTC day.
+//
+// 自分が数えた件数 (sent) も記録に出す。数え損ねていないのに上限よりずっと少なければ、
+// 件数は Elythia の外で使われている。
 func (r *WorkersRelay) markQuotaUsed(reason string) {
 	r.mu.Lock()
 	day := relayDay(r.now())
 	was := r.quotaDay == day
+	sent := int64(0)
+	if r.sentDay == day {
+		sent = r.sent
+	}
 	r.quotaDay = day
 	r.mu.Unlock()
 	if !was {
 		r.logger.Warn("safehttp: relay worker reached the daily limit; not using it until 00:00 UTC",
-			"endpoint", r.endpoint.Host, "reason", reason, "dailyLimit", r.dailyLimit)
+			"endpoint", r.endpoint.Host, "reason", reason, "dailyLimit", r.dailyLimit, "sent", sent)
 	}
 }
 
@@ -485,7 +495,8 @@ func (r *WorkersRelay) overDailyLimit(ctx context.Context) bool {
 	if r.counter == nil || r.dailyLimit <= 0 {
 		return false
 	}
-	n, err := r.counter.Incr(ctx, relayDay(r.now()))
+	day := relayDay(r.now())
+	n, err := r.counter.Incr(ctx, day)
 	if err != nil {
 		r.mu.Lock()
 		now := r.now()
@@ -499,6 +510,11 @@ func (r *WorkersRelay) overDailyLimit(ctx context.Context) bool {
 		}
 		return false
 	}
+	r.mu.Lock()
+	if day > r.sentDay || (day == r.sentDay && n > r.sent) {
+		r.sent, r.sentDay = n, day
+	}
+	r.mu.Unlock()
 	if n > r.dailyLimit {
 		r.markQuotaUsed("dailyLimit")
 		return true
