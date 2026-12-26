@@ -392,7 +392,11 @@ var cacheEntries = map[string]cacheEntry{
 	"internal/stream.Manager": {kindPerConnection, "今ある接続の一覧と、接続ごとの購読の解除",
 		[]string{"bus", "busCancelMu", "busCancels", "closing", "conns", "followingLookup", "hardMute", "lastActive", "lastActiveEvery", "mu", "muteBlockLookup", "nextID", "noteVisibility", "notifReader", "policyProvider", "registry", "revokeMu", "revokeObservers", "revokeRecheck", "revokeSettle", "ugcVisibility"}, nil},
 	"internal/stream.NotePublisher": {kindDropLocal, "",
-		[]string{"cachedBody", "cachedID", "emojiLookup", "entityPacker", "fieldResolver", "idGen", "instanceLookup", "mu", "pub", "reactionPairReader", "reactionReader"}, nil},
+		[]string{"emojiLookup", "entityPacker", "fieldResolver", "idGen", "instanceLookup", "packed", "pub", "reactionPairReader", "reactionReader"}, nil},
+	"internal/stream.packedNoteCache": {kindDroppedByOwner, "配っているノートのpack済みのJSON。NotePublisher.DropLocalがlruを捨て、genを進める",
+		[]string{"flights", "gen", "lru", "mu", "now"}, map[string]string{
+			"flights": "実行中のpack。鍵にgenを入れるので、捨てる前に始まったpackに相乗りしない",
+		}},
 	"internal/stream.QueueStatsPublisher": {kindNotCache, "queueの統計の直近の記録(前回の処理数の累計を含む)。queueを観測した値で、DBから読んだ値ではない",
 		[]string{"inspector", "interval", "logBuf", "mu", "prevProcessed", "pub", "started", "stopCh", "wg"}, nil},
 	"internal/server.proxyAccountNames": {kindDropLocal, "",
