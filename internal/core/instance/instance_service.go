@@ -771,7 +771,12 @@ func (s *Service) shouldSkipBySuspend(host string) bool {
 	gen := s.suspendGen
 	s.mu.Unlock()
 
-	skip := s.lookupSuspended(host)
+	skip, ok := s.lookupSuspended(host)
+	if !ok {
+		// DB を読めなかった結果は残さない。残すと、DB が戻った後も cacheTTL の間、
+		// 停止した相手へ配送を続ける。
+		return skip
+	}
 
 	s.mu.Lock()
 	if s.suspendGen != gen {
@@ -882,8 +887,9 @@ func (s *Service) SuspendCacheLen() int {
 }
 
 // lookupSuspended resolves the suspend decision for host directly from the
-// repository. A missing row or lookup error is fail-open (not skipped), matching
-// the previous inline behaviour.
+// repository. A missing row or lookup error is fail-open (not skipped). ok is
+// false when a lookup error left the decision unknown; the caller must not
+// cache it.
 //
 // **モデレーターが止めたインスタンスは、同じホスト名の別ポートにも効かせる。**
 // instance 行は host 完全一致で引くので、`evil.example` を停止しても actor を
@@ -892,20 +898,24 @@ func (s *Service) SuspendCacheLen() int {
 // 値で、同じホスト名の別ポートは同じ運営者の管理下にある。**自動停止
 // (応答なし / gone) は広げない** — そちらは「その authority のサーバーが応答
 // しない」という観測で、同じホストの別ポートで動く別プロセスには当てはまらない。
-func (s *Service) lookupSuspended(host string) bool {
-	if inst, err := s.repo.FindByHost(host); err == nil &&
-		inst.SuspensionState != "" && inst.SuspensionState != model.SuspensionStateNone {
-		return true
+func (s *Service) lookupSuspended(host string) (skip, ok bool) {
+	inst, err := s.repo.FindByHost(host)
+	if err == nil && inst.SuspensionState != "" && inst.SuspensionState != model.SuspensionStateNone {
+		return true, true
 	}
+	ok = err == nil || repository.IsNotFound(err)
 	bare := idnhost.BareHost(host)
 	if bare == "" || bare == host {
-		return false
+		return false, ok
 	}
-	inst, err := s.repo.FindByHost(bare)
+	inst, err = s.repo.FindByHost(bare)
 	if err != nil {
-		return false
+		return false, ok && repository.IsNotFound(err)
 	}
-	return inst.SuspensionState == model.SuspensionStateManuallySuspended
+	if inst.SuspensionState == model.SuspensionStateManuallySuspended {
+		return true, true
+	}
+	return false, ok
 }
 
 // warnMetaFetchFailed logs a meta-fetch failure at most once per metaWarnEvery
