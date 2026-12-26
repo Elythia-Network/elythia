@@ -58,12 +58,19 @@ func (h *Handler) FavoritesCreate(c *echo.Context) error {
 		target, err = h.queryService.RequireVisible(user, req.NoteID)
 	}
 	if err != nil {
+		if !errors.Is(err, corenote.ErrNoteNotFound) {
+			// **DBの障害をnot-foundに丸めない** (#4577)。
+			return apierr.JSONInternalError(c)
+		}
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_NOTE", "No such note.", "6dd26674-e060-4816-909a-45ba3f4da458"))
 	}
 	if h.favoriteRepo == nil {
 		return c.JSON(http.StatusInternalServerError, apierr.Error("INTERNAL_ERROR", "Internal error.", "5d37dbcb-891e-41ca-a3d6-e690c97775ac"))
 	}
-	exists, _ := h.favoriteRepo.Exists(user.ID, req.NoteID)
+	exists, err := h.favoriteRepo.Exists(user.ID, req.NoteID)
+	if err != nil {
+		return apierr.JSONInternalError(c)
+	}
 	if exists {
 		// upstream notes/favorites/create.ts の alreadyFavorited は httpStatusCode を
 		// 持たないので、kind client の既定どおり400で、messageも本家と揃える (#4122)。
@@ -114,7 +121,12 @@ func (h *Handler) FavoritesDelete(c *echo.Context) error {
 		}
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_NOTE", "No such note.", "80848a2c-398f-4343-baa9-df1d57696c56"))
 	}
-	if exists, _ := h.favoriteRepo.Exists(user.ID, req.NoteID); !exists {
+	exists, err := h.favoriteRepo.Exists(user.ID, req.NoteID)
+	if err != nil {
+		// **DBの障害を「お気に入りにしていない」にしない** (#4577)。
+		return apierr.JSONInternalError(c)
+	}
+	if !exists {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NOT_FAVORITED", "You have not favorited that note.", "b625fc69-635e-45e9-86f4-dbefbef35af5"))
 	}
 	if err := h.favoriteRepo.Delete(user.ID, req.NoteID); err != nil {

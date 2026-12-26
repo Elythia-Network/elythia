@@ -132,3 +132,19 @@ func TestShowForAPIOnPrimary_MissingEverywhere(t *testing.T) {
 	_, err := svc.ShowForAPIOnPrimary("missing")
 	require.ErrorIs(t, err, note.ErrNoteNotFound)
 }
+
+// DBの障害では、Redisのノートでも「無い」でもなく、障害をそのまま返す (#4577)。
+func TestShowForAPI_DBFailureIsNotNotFound(t *testing.T) {
+	svc, repo, _ := newQueryService(t)
+	repo.FindErr = errors.New("connection refused")
+	svc.SetEphemeralReader(&stubEphemeralReader{notes: map[string]*model.Note{"eph1": {ID: "eph1"}}})
+
+	for name, show := range map[string]func(string) (*model.Note, error){
+		"replica": svc.ShowForAPI,
+		"primary": svc.ShowForAPIOnPrimary,
+	} {
+		_, err := show("eph1")
+		require.ErrorIs(t, err, repo.FindErr, name)
+		assert.NotErrorIs(t, err, note.ErrNoteNotFound, name)
+	}
+}
