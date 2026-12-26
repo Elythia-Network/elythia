@@ -400,11 +400,5 @@ func viewerIDOf(viewer *model.User) string {
 
 // filterVisible drops notes the viewer cannot see.
 func (s *QueryService) filterVisible(viewer *model.User, rows []*model.Note) []*model.Note {
-	out := make([]*model.Note, 0, len(rows))
-	for _, n := range rows {
-		if CanSeeNote(viewer, n, s.followingRepo) {
-			out = append(out, n)
-		}
-	}
-	return out
+	return FilterVisibleNotes(viewer, rows, s.followingRepo)
 }

@@ -17,11 +17,5 @@ func FilterVisible(viewer *model.User, notes []*model.Note, followingRepo reposi
 	if len(notes) == 0 {
 		return notes
 	}
-	out := make([]*model.Note, 0, len(notes))
-	for _, n := range notes {
-		if corenote.CanSeeNote(viewer, n, followingRepo) {
-			out = append(out, n)
-		}
-	}
-	return out
+	return corenote.FilterVisibleNotes(viewer, notes, followingRepo)
 }

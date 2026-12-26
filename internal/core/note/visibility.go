@@ -79,6 +79,52 @@ func CanSeeNoteFunc(viewer *model.User, n *model.Note, follows func(viewerID, au
 	return false
 }
 
+// FilterVisibleNotes returns the notes of rows viewer may see, in order. It
+// makes the same decisions as CanSeeNote for every note, but resolves the
+// follow relations of the whole list with one query.
+//
+// **判定はCanSeeNoteFuncだけが持つ。** 1回目の判定でフォローを聞かれた著者を集め、
+// まとめて引いてから、聞かれたノートだけを判定し直す。フォローを引けなかったときは
+// CanSeeNoteと同じく見せない側に倒す。
+func FilterVisibleNotes(viewer *model.User, rows []*model.Note, followingRepo repository.FollowingRepository) []*model.Note {
+	if followingRepo == nil {
+		return keepNotes(rows, func(n *model.Note) bool { return CanSeeNoteFunc(viewer, n, nil) })
+	}
+	var authors []string
+	seen := map[string]struct{}{}
+	collect := func(_, authorID string) bool {
+		if _, dup := seen[authorID]; !dup {
+			seen[authorID] = struct{}{}
+			authors = append(authors, authorID)
+		}
+		return false
+	}
+	for _, n := range rows {
+		CanSeeNoteFunc(viewer, n, collect)
+	}
+	followed := map[string]bool{}
+	if len(authors) > 0 {
+		if ids, err := followingRepo.FilterFollowingsFromAnchor(viewer.ID, authors); err == nil {
+			for _, id := range ids {
+				followed[id] = true
+			}
+		}
+	}
+	follows := func(_, authorID string) bool { return followed[authorID] }
+	return keepNotes(rows, func(n *model.Note) bool { return CanSeeNoteFunc(viewer, n, follows) })
+}
+
+// keepNotes returns the notes keep accepts, in order, as a new slice.
+func keepNotes(rows []*model.Note, keep func(*model.Note) bool) []*model.Note {
+	out := make([]*model.Note, 0, len(rows))
+	for _, n := range rows {
+		if keep(n) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
 // canSeeNoteForStream is the strict main-stream realtime-push visibility gate
 // (#1472). Unlike CanSeeNote (#2106 N27 で read 経路を upstream に緩和) it does NOT
 // grant visibility via mentions / replyUserId, so a followers note's body/CW is
