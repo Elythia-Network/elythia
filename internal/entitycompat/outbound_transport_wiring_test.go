@@ -48,6 +48,9 @@ func TestDeliverAPClientIsSeparate(t *testing.T) {
 	assertWired(t, serverPkg,
 		"apClient, deliverAPClient := s.apClients()",
 		"配送と取得の AP の client を分けて作っていない。配送の件数が取得に紛れる (#4303)")
+	assertWired(t, serverPkg,
+		"deliver = activitypub.NewClient(s.outboundClient(safehttp.PurposeDeliver, apDeliverTimeout), s.config.UserAgent)",
+		"配送の client が取得と同じ長い期限を使い、応答の遅い相手が配送の worker を長く塞ぐ (#4585)")
 }
 
 // 外向きの要求の数を、/metrics とログの両方へ渡す (#4303)。どちらも渡し忘れても build も

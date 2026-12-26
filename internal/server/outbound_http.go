@@ -302,8 +302,14 @@ func (s *Server) diagnosticOutboundClient(timeout time.Duration) *http.Client {
 	}
 }
 
-// apHTTPTimeout is the timeout of the ActivityPub clients (apClients).
+// apHTTPTimeout is the timeout of the ActivityPub fetches (apClients).
 const apHTTPTimeout = 30 * time.Second
+
+// apDeliverTimeout is the timeout of one ActivityPub delivery (apClients).
+//
+// 応答の遅い相手が deliver の worker を塞ぐ時間の上限になる (#4585)。本家は 5 秒。
+// 5〜10 秒かかっても届いている相手を失敗に変えないように、それより長くしている。
+const apDeliverTimeout = 10 * time.Second
 
 // apClients builds the ActivityPub client of the fetches and the one of the
 // deliveries (#4303).
@@ -313,6 +319,6 @@ const apHTTPTimeout = 30 * time.Second
 // 渡す。Transport は共有のものなので、接続のプールは今と同じく両方で使い回す。
 func (s *Server) apClients() (fetch, deliver *activitypub.Client) {
 	fetch = activitypub.NewClient(s.outboundClient(safehttp.PurposeFetch, apHTTPTimeout), s.config.UserAgent)
-	deliver = activitypub.NewClient(s.outboundClient(safehttp.PurposeDeliver, apHTTPTimeout), s.config.UserAgent)
+	deliver = activitypub.NewClient(s.outboundClient(safehttp.PurposeDeliver, apDeliverTimeout), s.config.UserAgent)
 	return fetch, deliver
 }
