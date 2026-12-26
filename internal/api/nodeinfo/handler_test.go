@@ -375,6 +375,49 @@ func TestNodeinfo_PartialDocumentIsNotKept(t *testing.T) {
 	}
 }
 
+// Documents that stay partial are rebuilt less and less often, so a COUNT that
+// always times out does not run every few seconds (#4581).
+func TestNodeinfo_PartialDocumentBacksOff(t *testing.T) {
+	now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+	h, users, _ := newCountingHandler(t, now)
+	h.clock = func() time.Time { return now }
+	get := func() string {
+		rec := httptest.NewRecorder()
+		c := echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/nodeinfo/2.1", nil), rec)
+		require.NoError(t, h.Version2_1(c))
+		return rec.Header().Get("Cache-Control")
+	}
+	// assertHeldFor は、今ちょうど組み直され、それが d の間だけ持たれることを確かめ、
+	// 期限が切れた時刻まで進める。
+	assertHeldFor := func(d time.Duration, cacheControl string) {
+		t.Helper()
+		before := users.calls.Load()
+		assert.Equal(t, cacheControl, get())
+		require.Equal(t, before+1, users.calls.Load(), "the document must be rebuilt")
+		now = now.Add(d - time.Nanosecond)
+		assert.Equal(t, cacheControl, get())
+		require.Equal(t, before+1, users.calls.Load(), "the document must be kept for %s", d)
+		now = now.Add(time.Nanosecond)
+	}
+
+	users.err = errForTest
+	for _, d := range []time.Duration{5, 10, 20, 40, 80, 160, 320, 600, 600} {
+		assertHeldFor(d*time.Second, "no-store")
+	}
+
+	// 1 度でも読めたら、次の失敗は最初の長さから数え直す。
+	users.err = nil
+	assertHeldFor(CacheTTL, "public, max-age=600")
+	users.err = errForTest
+	assertHeldFor(partialCacheTTL, "no-store")
+	assertHeldFor(2*partialCacheTTL, "no-store")
+
+	// 捨てたときも同じ。
+	h.DropLocal()
+	assertHeldFor(partialCacheTTL, "no-store")
+	assertHeldFor(2*partialCacheTTL, "no-store")
+}
+
 // partialDeps are the reads TestNodeinfo_PartialDocumentIsNotKept breaks.
 type partialDeps struct {
 	users    *countingUserRepo

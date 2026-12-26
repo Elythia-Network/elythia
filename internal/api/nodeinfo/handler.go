@@ -31,12 +31,15 @@ const maxNoteTextLength = 3000
 // それは中継キャッシュ任せで origin には効かない。
 const CacheTTL = 10 * time.Minute
 
-// partialCacheTTL is how long a document missing a value that could not be
-// read is kept (#4581).
+// partialCacheTTL is how long the first document missing a value that could
+// not be read is kept (#4581). Every further one in a row is kept twice as long
+// as the one before, up to CacheTTL.
 //
 // 読めなかった値を既定値・0 件のまま CacheTTL の間配ると、DB の一時的な失敗が
 // 10 分残る。まったく積まないと、DB の調子が悪いあいだだけ未認証の要求ごとに
-// 全表 COUNT が走るので、短く積む。
+// 全表 COUNT が走るので、短く積む。COUNT が statement_timeout で毎回失敗する環境で
+// 同じ間隔のまま引き直すと、終わらない COUNT が 5 秒おきに走り続けるので、続けて
+// 失敗したら間隔を延ばす。
 const partialCacheTTL = 5 * time.Second
 
 // defaultThemeColor mirrors upstream NodeinfoServerService の
@@ -86,6 +89,9 @@ type document struct {
 type cacheEntry struct {
 	doc     document
 	expires time.Time
+	// hold は読めない値のある document を持つ長さ。期限が切れた後も残し、次も
+	// 読めなかったときに倍にする。すべて読めた document では 0。
+	hold time.Duration
 }
 
 // NewHandler constructs a Handler.
@@ -140,8 +146,8 @@ func (h *Handler) cacheGet(version string) (document, uint64, bool) {
 }
 
 // cachePut stores the document for version, unless the cache was dropped after
-// generation gen was read. A partial document is kept for partialCacheTTL at
-// most.
+// generation gen was read. Partial documents built in a row are kept for
+// partialCacheTTL, then twice as long each time, up to the normal TTL.
 //
 // **捨てた後に積まない。** 捨てる前の meta で組み立てた document を、捨てた
 // 直後に積むと、そこから TTL (10 分) の間古いままになる。
@@ -154,11 +160,12 @@ func (h *Handler) cachePut(version string, doc document, gen uint64) {
 	if h.cache == nil {
 		h.cache = make(map[string]cacheEntry)
 	}
-	ttl := h.cacheTTL
+	ttl, hold := h.cacheTTL, time.Duration(0)
 	if doc.partial {
-		ttl = min(ttl, partialCacheTTL)
+		hold = min(h.cacheTTL, max(partialCacheTTL, 2*h.cache[version].hold))
+		ttl = hold
 	}
-	h.cache[version] = cacheEntry{doc: doc, expires: h.now().Add(ttl)}
+	h.cache[version] = cacheEntry{doc: doc, expires: h.now().Add(ttl), hold: hold}
 }
 
 // invalidateCache drops every cached version. 配線 setter (SetMetaRepo /
