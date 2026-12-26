@@ -568,3 +568,39 @@ func TestRoleRepository_ListByLastUsed(t *testing.T) {
 	assert.Less(t, pos["rlu_new"], pos["rlu_mid"], "new は mid より前 (#2061)")
 	assert.Less(t, pos["rlu_mid"], pos["rlu_old"], "mid は old より前 (#2061)")
 }
+
+// 複数のロールの所属を 1 回で引く (#4588)。期限切れは除き、両方に居る人も 1 度だけ返す。
+func TestRoleAssignmentRepository_ListActiveUserIDsByRoles(t *testing.T) {
+	roleRepo := NewRoleRepository(testDB)
+	repo := NewRoleAssignmentRepository(testDB)
+	now := time.Now()
+	for _, id := range []string{"role_lau_1", "role_lau_2", "role_lau_3"} {
+		require.NoError(t, roleRepo.Create(&model.Role{
+			ID: id, UpdatedAt: now, LastUsedAt: now, Name: id,
+			Target: model.RoleTargetManual, Policies: datatypes.JSON([]byte("{}")),
+			CondFormula: datatypes.JSON([]byte("{}")),
+		}))
+		defer cleanupRole(t, id)
+	}
+	past, future := now.Add(-time.Hour), now.Add(time.Hour)
+	for _, a := range []model.RoleAssignment{
+		{ID: "lau_a1", UserID: "lau_u1", RoleID: "role_lau_1"},
+		{ID: "lau_a2", UserID: "lau_u1", RoleID: "role_lau_2"},
+		{ID: "lau_a3", UserID: "lau_u2", RoleID: "role_lau_2", ExpiresAt: &future},
+		{ID: "lau_a4", UserID: "lau_u3", RoleID: "role_lau_2", ExpiresAt: &past},
+		{ID: "lau_a5", UserID: "lau_u4", RoleID: "role_lau_3"},
+	} {
+		createTestUser(t, a.UserID)
+		require.NoError(t, repo.Create(&a))
+	}
+
+	ids, err := repo.ListActiveUserIDsByRoles([]string{"role_lau_1", "role_lau_2"})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"lau_u1", "lau_u2"}, ids)
+
+	ids, err = repo.ListActiveUserIDsByRoles(nil)
+	require.NoError(t, err)
+	assert.Empty(t, ids)
+	_, err = NewRoleAssignmentRepository(cancelledDB(t)).ListActiveUserIDsByRoles([]string{"role_lau_1"})
+	require.Error(t, err)
+}

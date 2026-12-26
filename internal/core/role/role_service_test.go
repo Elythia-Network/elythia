@@ -2104,6 +2104,7 @@ func TestService_GetModerators(t *testing.T) {
 
 	// moderator role + 通常 role を用意。
 	roleRepo.Roles["modrole"] = &model.Role{ID: "modrole", IsModerator: true}
+	roleRepo.Roles["adminrole"] = &model.Role{ID: "adminrole", IsAdministrator: true}
 	roleRepo.Roles["normalrole"] = &model.Role{ID: "normalrole"}
 	require.NoError(t, assignRepo.Create(&model.RoleAssignment{ID: "ga1", UserID: "mod1", RoleID: "modrole"}))
 	require.NoError(t, assignRepo.Create(&model.RoleAssignment{ID: "ga2", UserID: "normal1", RoleID: "normalrole"}))
@@ -2122,6 +2123,7 @@ func TestService_GetModerators(t *testing.T) {
 	assert.True(t, ids["mod1"], "moderator role を持つ user が含まれる")
 	assert.True(t, ids["root1"], "root user が含まれる")
 	assert.False(t, ids["normal1"], "通常 user は含まれない")
+	assert.Equal(t, 1, assignRepo.ListActiveUserIDsByRolesCalls, "ロールの数によらず 1 回で引く (#4588)")
 }
 
 func TestService_GetModerators_NilUserRepo(t *testing.T) {

@@ -1060,22 +1060,15 @@ func (s *Service) GetModerators() ([]*model.User, error) {
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now()
-	idSet := make(map[string]struct{})
+	var roleIDs []string
 	for _, r := range roles {
-		if !(r.IsModerator || r.IsAdministrator) {
-			continue
+		if r.IsModerator || r.IsAdministrator {
+			roleIDs = append(roleIDs, r.ID)
 		}
-		// moderator/admin role は通常少数なので大きい limit で 1 query 全件取得。
-		assigns, err := s.assignmentRepo.ListByRole(r.ID, "", "", 100000)
-		if err != nil {
-			return nil, err
-		}
-		for _, a := range assigns {
-			if a.ExpiresAt == nil || a.ExpiresAt.After(now) {
-				idSet[a.UserID] = struct{}{}
-			}
-		}
+	}
+	idSet, err := s.activeAssignees(roleIDs)
+	if err != nil {
+		return nil, err
 	}
 	// includeRoot=true: meta.rootUserId を含める。
 	if meta, err := s.metaRepo.Fetch(); err == nil && meta.RootUserID != nil && *meta.RootUserID != "" {
@@ -1089,6 +1082,20 @@ func (s *Service) GetModerators() ([]*model.User, error) {
 		ids = append(ids, id)
 	}
 	return s.userRepo.FindManyByIDs(ids)
+}
+
+// activeAssignees returns the ids of the users with a non-expired assignment
+// of any of the roles, as a set the caller may add to.
+func (s *Service) activeAssignees(roleIDs []string) (map[string]struct{}, error) {
+	ids, err := s.assignmentRepo.ListActiveUserIDsByRoles(roleIDs)
+	if err != nil {
+		return nil, err
+	}
+	set := make(map[string]struct{}, len(ids)+1)
+	for _, id := range ids {
+		set[id] = struct{}{}
+	}
+	return set, nil
 }
 
 // GetUsersWithPolicy returns the users who may perform an action gated by
@@ -1114,23 +1121,17 @@ func (s *Service) GetUsersWithPolicy(policyKey string) ([]*model.User, error) {
 	if err != nil {
 		return nil, err
 	}
-	now := time.Now()
-	idSet := make(map[string]struct{})
+	var roleIDs []string
 	for _, r := range roles {
 		// 管理者ロールは policy を見ずに通る (HasRolePolicy が短絡する)。
 		// **モデレーターは短絡しない**ので、ここでも特別扱いしない。
-		if !r.IsAdministrator && !roleMentionsPolicy(r, policyKey) {
-			continue
+		if r.IsAdministrator || roleMentionsPolicy(r, policyKey) {
+			roleIDs = append(roleIDs, r.ID)
 		}
-		assigns, err := s.assignmentRepo.ListByRole(r.ID, "", "", 100000)
-		if err != nil {
-			return nil, err
-		}
-		for _, a := range assigns {
-			if a.ExpiresAt == nil || a.ExpiresAt.After(now) {
-				idSet[a.UserID] = struct{}{}
-			}
-		}
+	}
+	idSet, err := s.activeAssignees(roleIDs)
+	if err != nil {
+		return nil, err
 	}
 	// root は常に通る (IsAdministrator が内部で root を含む)。
 	if meta, err := s.metaRepo.Fetch(); err == nil && meta != nil && meta.RootUserID != nil && *meta.RootUserID != "" {
