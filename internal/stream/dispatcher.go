@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"sync"
 	"time"
 	"unicode/utf8"
@@ -657,15 +658,12 @@ func channelEnvelope(id, msgType string, body EncodedJSON) []byte {
 	// 文字列の Marshal は失敗しない。
 	encodedID, _ := json.Marshal(id)
 	encodedType, _ := json.Marshal(msgType)
-	const overhead = len(`{"body":{"body":,"id":,"type":},"type":"channel"}`)
-	out := make([]byte, 0, overhead+len(body)+len(encodedID)+len(encodedType))
-	out = append(out, `{"body":{"body":`...)
-	out = append(out, body...)
-	out = append(out, `,"id":`...)
-	out = append(out, encodedID...)
-	out = append(out, `,"type":`...)
-	out = append(out, encodedType...)
-	return append(out, `},"type":"channel"}`...)
+	return slices.Concat(
+		[]byte(`{"body":{"body":`), body,
+		[]byte(`,"id":`), encodedID,
+		[]byte(`,"type":`), encodedType,
+		[]byte(`},"type":"channel"}`),
+	)
 }
 
 func (c *channelContext) Subscribe(topic string)   { c.dispatcher.subscribe(c.id, topic) }
