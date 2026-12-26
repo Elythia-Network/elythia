@@ -221,3 +221,28 @@ func TestDriveReader_Fetch_WithoutLocalStorageUsesPrimary(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []byte("x"), body)
 }
+
+// 実体が行の size より大きくても、上限より先は読まない。
+func TestDriveReader_Fetch_RefusesOversizedBody(t *testing.T) {
+	key := "k"
+	repo := &fakeDriveFileRepo{files: map[string]*model.DriveFile{"f": {ID: "f", AccessKey: &key, Size: 1}}}
+	const limit = 32 * 1024 * 1024
+	for size, ok := range map[int]bool{limit: true, limit + 1: false} {
+		r := transfer.NewRepoBackedDriveReader(repo, &fakeStorage{blobs: map[string][]byte{key: make([]byte, size)}})
+		_, body, err := r.Fetch("f")
+		if ok {
+			require.NoError(t, err)
+			assert.Len(t, body, size)
+		} else {
+			require.Error(t, err)
+			assert.Nil(t, body)
+		}
+	}
+	// 上限を引き上げた reader は、元の reader の上限を変えない。
+	r := transfer.NewRepoBackedDriveReader(repo, &fakeStorage{blobs: map[string][]byte{key: make([]byte, limit+1)}})
+	_, body, err := r.WithMaxBytes(limit + 1).Fetch("f")
+	require.NoError(t, err)
+	assert.Len(t, body, limit+1)
+	_, _, err = r.Fetch("f")
+	require.Error(t, err)
+}

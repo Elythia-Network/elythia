@@ -981,9 +981,10 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	emojiImporter := coreemojiimport.NewImporter(coreemojiimport.Deps{
 		UserRepo:  userRepo,
 		EmojiRepo: emojiRepo,
-		Drive:     driveReader,
-		Uploader:  driveService,
-		IDGen:     idGen,
+		// zip の大きさは、アップロードの上限までを受け付ける。
+		Drive:    driveReader.WithMaxBytes(s.config.MaxFileSize),
+		Uploader: driveService,
+		IDGen:    idGen,
 		// zip インポートは publishEmoji* を通らないので、絵文字由来の
 		// アバターデコレーション (#2975) のキャッシュはここで捨てる。
 		DecorationCache: emojiDecorationResolver,

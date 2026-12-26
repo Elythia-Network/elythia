@@ -339,8 +339,23 @@ func TestImport_TooBigFileRejected(t *testing.T) {
 	}
 }
 
-// import-antennas は upstream に tooBigFile が無いので 64KB 超でも通る。
-func TestImport_Antennas_NoTooBigCheck(t *testing.T) {
+// import-antennas は、件数を数えるために全体を読むので、読む前に大きさで断る (8MB)。
+func TestImport_Antennas_RefusesHugeFileBeforeReading(t *testing.T) {
+	uid := ownerID
+	for size, want := range map[int]int{8 * 1024 * 1024: http.StatusNoContent, 8*1024*1024 + 1: http.StatusBadRequest} {
+		h, enq, driveRepo := newTransferHandlerWithDrive()
+		driveRepo.Files["big"] = &model.DriveFile{ID: "big", UserID: &uid, Size: size}
+		rec := post(h.ImportAntennas, `{"fileId":"big"}`, &model.User{ID: ownerID})
+		assert.Equal(t, want, rec.Code)
+		if want == http.StatusBadRequest {
+			assert.Contains(t, rec.Body.String(), "TOO_BIG_FILE")
+			assert.Empty(t, enq.importCalls)
+		}
+	}
+}
+
+// import-antennas は、ほかの import-* の 64KB を超えても通る。
+func TestImport_Antennas_AllowsMoreThanOtherImports(t *testing.T) {
 	h, enq, driveRepo := newTransferHandlerWithDrive()
 	uid := ownerID
 	driveRepo.Files["big"] = &model.DriveFile{ID: "big", UserID: &uid, Size: 64*1024 + 1}
