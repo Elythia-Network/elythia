@@ -546,8 +546,10 @@ func (r *Resolver) ingestNoteWithCreated(body []byte, deliveringActorURI string,
 		// AttachedFileTypes は MIME type の配列 (TS との互換性)。
 		note.AttachedFileTypes = r.collectAttachedFileTypes(note.FileIDs)
 	}
-	// Question（投票）の場合はhasPollフラグをCreate前に設定
-	if len(apNote.OneOf) > 0 || len(apNote.AnyOf) > 0 {
+	// Question（投票）の場合はhasPollフラグをCreate前に設定。リレー由来の投稿は投票として
+	// 扱わない: 選択肢を置く poll 行は note の行が無いと作れず、立てると、DB へ昇格させた
+	// ときに選択肢の無い投票が残る。
+	if !ephemeral && (len(apNote.OneOf) > 0 || len(apNote.AnyOf) > 0) {
 		note.HasPoll = true
 	}
 	if ephemeral {
@@ -559,7 +561,7 @@ func (r *Resolver) ingestNoteWithCreated(body []byte, deliveringActorURI string,
 		}
 		// repliesCount / renoteCount の増分と poll 行の作成は行わない。前者は
 		// 対象が DB に無い可能性があり、後者は poll.noteId が note への FK を
-		// 持つため行を作れない。hashtag 集計も DB 書き込みなので行わない。
+		// 持つため行を作れない (HasPoll も立てていない)。hashtag 集計も DB 書き込みなので行わない。
 		//
 		// chart は数える。以前 processor が呼んでいたときも ephemeral の投稿を
 		// 数えていたので、その挙動を変えない。
