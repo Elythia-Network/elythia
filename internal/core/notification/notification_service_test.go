@@ -2,6 +2,7 @@ package notification
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"os"
 	"strconv"
@@ -92,6 +93,42 @@ func TestService_KeyPrefix(t *testing.T) {
 	got, err := testRedis.Client.Exists(ctx, readKey).Result()
 	require.NoError(t, err)
 	assert.Equal(t, int64(1), got, "prefixed read key should exist after MarkAllAsRead")
+}
+
+// streamの末尾が今の時刻より後でも (同時の作成の前後、時計のずれ)、通知を失わない。
+func TestService_Create_StreamAheadOfClock(t *testing.T) {
+	svc := newTestSvc(t)
+	ctx := context.Background()
+	key := "notificationTimeline:u1"
+	ahead := fmt.Sprintf("%d-5", time.Now().Add(time.Hour).UnixMilli())
+	require.NoError(t, testRedis.Client.XAdd(ctx, &redis.XAddArgs{
+		Stream: key, ID: ahead, Values: map[string]any{"data": "{}"},
+	}).Err())
+
+	pub := &stubMainPublisher{}
+	svc.SetMainStreamPublisher(pub)
+	n, err := svc.Create(ctx, CreateInput{NotifieeID: "u1", NotifierID: "u2", Type: TypeFollow})
+	require.NoError(t, err)
+	require.NotNil(t, n)
+
+	entries, err := testRedis.Client.XRange(ctx, key, "("+ahead, "+").Result()
+	require.NoError(t, err)
+	require.Len(t, entries, 1, "the notification is stored after the entry that was ahead")
+	assert.Contains(t, entries[0].Values["data"], n.ID)
+	calls := pub.snapshot()
+	require.Len(t, calls, 1)
+	assert.Equal(t, "unreadNotification", calls[0].eventType)
+}
+
+// 時刻の前後ではない失敗は、IDを変えてやり直さずに返す。
+func TestService_Create_OtherXAddErrorIsReturned(t *testing.T) {
+	svc := newTestSvc(t)
+	ctx := context.Background()
+	require.NoError(t, testRedis.Client.Set(ctx, "notificationTimeline:u1", "not a stream", 0).Err())
+	_, err := svc.Create(ctx, CreateInput{NotifieeID: "u1", NotifierID: "u2", Type: TypeFollow})
+	require.ErrorContains(t, err, "WRONGTYPE")
+	assert.False(t, isStaleStreamID(err))
+	assert.False(t, isStaleStreamID(nil))
 }
 
 func TestService_Create_SelfNotificationRejected(t *testing.T) {

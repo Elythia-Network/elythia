@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/elythia-network/elythia/internal/bgwork"
@@ -648,14 +649,21 @@ func (s *Service) createWithPush(ctx context.Context, in CreateInput, pushFn fun
 	// ンのままだと '*' (ASCII 42) < '0' (ASCII 48) で常に true になり既読
 	// 判定が壊れるため、`Result()` で実際の `<ms>-<seq>` を取り直す
 	// (#420 Devin review)。
-	requestedID := toXAddID(n.ID, now)
-	streamID, err := s.client.XAdd(ctx, &redis.XAddArgs{
+	args := &redis.XAddArgs{
 		Stream: s.streamKey(in.NotifieeID),
 		MaxLen: MaxPerUser,
 		Approx: true,
-		ID:     requestedID,
+		ID:     toXAddID(n.ID, now),
 		Values: map[string]any{"data": string(payload)},
-	}).Result()
+	}
+	streamID, err := s.client.XAdd(ctx, args).Result()
+	if isStaleStreamID(err) {
+		// 時刻を決めてからXADDが届くまでの間に、後の時刻の通知が先に入った
+		// (同時の作成、プロセス間の時計のずれ)。Redisに末尾より後のIDを振らせる。
+		// 本家は時刻を取り直して数回試すが、時計が戻った幅が大きいと全部失敗する。
+		args.ID = "*"
+		streamID, err = s.client.XAdd(ctx, args).Result()
+	}
 	if err != nil {
 		return nil, fmt.Errorf("notification xadd: %w", err)
 	}
@@ -1250,10 +1258,18 @@ func (s *Service) Flush(ctx context.Context, userID string) error {
 	return nil
 }
 
+// isStaleStreamID reports whether XADD refused an explicit id because the
+// stream already has a newer entry.
+//
+// Redisはこの失敗に専用のコードを付けず、どれも`ERR`で返すので、文言で見分ける。
+func isStaleStreamID(err error) bool {
+	return err != nil && strings.Contains(err.Error(), "equal or smaller than the target stream top item")
+}
+
 // toXAddID returns a Redis stream id derived from the notification id.
 // Redis Streamsは "ms-seq" 形式を期待する。idGenが生成するIDからのタイム
-// スタンプ部分を使い、シーケンスは0固定で十分(MAXLENで管理されるため
-// 競合はリトライ不要)。
+// スタンプ部分を使い、シーケンスはRedisに採番させる。streamの末尾の方が新しい
+// 時刻だとXADDが失敗するので、呼び出し側がやり直す (isStaleStreamID)。
 //
 // upstream Misskey #17358 (= 2026.5.1 fix) は ULID 環境下で notification id の
 // `additional` 部 (80-bit) をそのまま Redis Stream sequence (uint64) に渡して
