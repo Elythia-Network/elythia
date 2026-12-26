@@ -45,7 +45,8 @@ export function maybeMakeRelative(urlStr: string, baseStr: string): string {
 		 * instance's public URL, which can't have path components, so the
 		 * relative URL will always have the whole path from the urlStr
 		*/
-		if (urlObj.origin === baseObj.origin) {
+		// `//` で始まるパスは、相対 URL にすると別のホストを指す。絶対 URL のまま返す。
+		if (urlObj.origin === baseObj.origin && !urlObj.pathname.startsWith('//')) {
 			return urlObj.pathname + urlObj.search + urlObj.hash;
 		}
 		return urlStr;
