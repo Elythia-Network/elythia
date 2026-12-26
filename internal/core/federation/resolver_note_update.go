@@ -209,6 +209,11 @@ func (r *Resolver) UpdateRemoteNote(body []byte, actorURI string, inboundSourceH
 			// Question 側と同じ理由 (#3037 レビュー)。
 			slog.Warn("federation: cannot verify note update attribution",
 				"id", apNote.ID, "actor", actorURI, "err", aerr)
+			// 反映はしないが、DB の障害なら ack もしない。ack すると再試行されず、
+			// 編集が失われる。行が無いときは再試行しても変わらないので ack する。
+			if !repository.IsNotFound(aerr) {
+				return nil, fmt.Errorf("update remote note: verify attribution: %w", aerr)
+			}
 			return existing, nil
 		}
 		if author == nil || author.URI == nil || *author.URI != actorURI {
