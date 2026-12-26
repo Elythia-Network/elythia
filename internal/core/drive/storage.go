@@ -43,6 +43,7 @@ func (s *LocalStorage) path(accessKey string) string {
 
 // Put writes body to disk and returns the public URL. When it fails, no part of
 // body is left on disk and an object already stored under accessKey is kept.
+// If the process dies during Put, the temporary file (".put-*.tmp") may remain.
 //
 // 同じディレクトリの一時ファイルへ書き切ってから改名する。accessKey のファイルへ
 // 直接書くと、途中で失敗したときに書きかけが残り、同じ key への書き直し
