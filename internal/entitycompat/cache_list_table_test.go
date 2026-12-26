@@ -174,7 +174,7 @@ var cacheEntries = map[string]cacheEntry{
 			"set": "DropLocalは古いことにするだけで、次の評価で読み直すまで(失敗したら30秒)前のスナップショットで評価する(4.4)",
 		}},
 	"internal/core/fedrule.compiledRule": {kindDroppedByOwner, "連合のルールの集合(set)の中身。fedrule.Service.DropLocalが集合を古いことにし、次の評価で読み直した集合に置き換わる(4.4)",
-		[]string{"patterns", "rule", "tags", "types"}, nil},
+		[]string{"hosts", "patterns", "rule", "tags", "types"}, nil},
 	"internal/core/federrlog.Buffer": {kindWriteBuffer, "連合の失敗(#4419)を溜めてDBへまとめて書く。DBから読んだ値は持たない。メンテナンスでは世代を止めるときのCloseが書き出す(#3802)",
 		[]string{"clock", "closeOnce", "closed", "doneCh", "dropped", "flushIn", "idGen", "inboundActors", "keys", "mu", "pending", "started", "stopCh", "target"}, nil},
 	"internal/core/gonecleanup.Service": {kindNotCache, "片付け中のホストの印。同じホストを並行して片付けないための排他",
@@ -188,9 +188,11 @@ var cacheEntries = map[string]cacheEntry{
 	"internal/core/instance.MetadataRefresher": {kindThrottle, "nextCheckはDBのinfoUpdatedAtから計算した取り直しの時刻で、その間はDBも見ない。dropAllだけで捨てて同じ世代のままDBを戻すと最大24時間取り直さない。メンテナンスでは世代ごと作り直すので一覧に入れない(4.4、#3729、#3802)。inflightは実行中の印",
 		[]string{"checkOrder", "clock", "closed", "fetcher", "inflight", "lastWarn", "lock", "mu", "nextCheck", "repo", "suppressedWarns", "warnf", "wg"}, nil},
 	"internal/core/instance.Service": {kindDropLocal, "",
-		[]string{"blocked", "cacheTTL", "clock", "dropGen", "goneRecorder", "healthGen", "idGen", "lastMetaWarn", "metaRepo", "metaWarnEvery", "metadataFetcher", "mu", "repo", "requestReceivedCache", "requestReceivedWindow", "responseHealthyCache", "responseHealthyTTL", "suspendCache", "suspendGen", "suspendInvalidated"}, map[string]string{
-			"blocked":      "metaから読んだblockedHostsを正規化した集合。使うたびに作った元の一覧の写しと比べ、違えば作り直すので、捨てなくても古い一覧で照合しない(#4221)",
-			"lastMetaWarn": "警告の間引き(ログのためだけ)(4.4)",
+		[]string{"blocked", "cacheTTL", "clock", "dropGen", "goneRecorder", "healthGen", "idGen", "lastMetaWarn", "mediaSilenced", "metaRepo", "metaWarnEvery", "metadataFetcher", "mu", "repo", "requestReceivedCache", "requestReceivedWindow", "responseHealthyCache", "responseHealthyTTL", "silenced", "suspendCache", "suspendGen", "suspendInvalidated"}, map[string]string{
+			"blocked":       "metaから読んだblockedHostsを正規化した集合。使うたびに作った元の一覧の写しと比べ、違えば作り直すので、捨てなくても古い一覧で照合しない(#4221)",
+			"lastMetaWarn":  "警告の間引き(ログのためだけ)(4.4)",
+			"mediaSilenced": "mediaSilencedHostsの、blockedと同じもの(#4585)",
+			"silenced":      "silencedHostsの、blockedと同じもの(#4585)",
 		}},
 	"internal/core/instance.TouchBuffer": {kindWriteBuffer, "受信の時刻を溜めてDBへまとめて書く。メンテナンスでは世代を止めるときのCloseが書き出してからDBを戻す(4.4、#3802)",
 		[]string{"armCh", "clock", "closed", "doneCh", "flushIn", "mu", "onTimer", "pending", "started", "stopCh", "target"}, nil},

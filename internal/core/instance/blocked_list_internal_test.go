@@ -51,3 +51,26 @@ func TestService_BlockedListFollowsChanges(t *testing.T) {
 	metaRepo.Meta.BlockedHosts = nil
 	assert.False(t, s.IsBlocked("third.example"), "an emptied list blocks nothing")
 }
+
+// silencedHosts / mediaSilencedHosts も、変わらない限り同じ集合で照合する (#4585)。
+func TestService_IsSilenced_ReusesCompiledList(t *testing.T) {
+	s, metaRepo := newBlockedListService(t)
+	metaRepo.Meta.SilencedHosts = []string{"quiet.example"}
+	metaRepo.Meta.MediaSilencedHosts = []string{"media.example"}
+
+	assert.True(t, s.IsSilenced("sub.QUIET.example:8443"))
+	assert.False(t, s.IsSilenced("media.example"))
+	assert.True(t, s.IsMediaSilenced("media.example"))
+	assert.False(t, s.IsMediaSilenced("quiet.example"))
+	silenced, media := s.silenced.Load(), s.mediaSilenced.Load()
+	require.NotNil(t, silenced)
+	require.NotNil(t, media)
+	assert.True(t, s.IsSilenced("quiet.example"))
+	assert.True(t, s.IsMediaSilenced("a.media.example"))
+	assert.Same(t, silenced, s.silenced.Load())
+	assert.Same(t, media, s.mediaSilenced.Load())
+
+	metaRepo.Meta.SilencedHosts[0] = "other.example"
+	assert.False(t, s.IsSilenced("quiet.example"))
+	assert.True(t, s.IsSilenced("other.example"))
+}
