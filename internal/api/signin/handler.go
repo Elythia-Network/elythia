@@ -272,7 +272,13 @@ func (h *Handler) Signin(c *echo.Context) error {
 	if profile.TwoFactorEnabled {
 		next := "totp"
 		if h.webauthnSvc != nil && h.securityKeyRepo != nil {
-			if ks, kerr := h.securityKeyRepo.ListByUser(user.ID); kerr == nil && len(ks) > 0 {
+			ks, kerr := h.securityKeyRepo.ListByUser(user.ID)
+			if kerr != nil {
+				// **DBの障害を「鍵が無い」に丸めない** (#4577)。
+				slog.Error("signin: cannot list the security keys", "userId", user.ID, "err", kerr)
+				return apierr.JSONInternalError(c)
+			}
+			if len(ks) > 0 {
 				next = "passkey"
 			}
 		}
@@ -464,7 +470,14 @@ func (h *Handler) SigninFlow(c *echo.Context) error {
 	var keys []*model.UserSecurityKey
 	if h.webauthnSvc != nil && h.securityKeyRepo != nil {
 		ks, err := h.securityKeyRepo.ListByUser(user.ID)
-		if err == nil && len(ks) > 0 {
+		if err != nil {
+			// **DBの障害を「鍵が無い」に丸めない** (#4577)。丸めると、パスキーの利用者が
+			// 正しい鍵で認証しても403になり、身に覚えのないログイン失敗の記録まで残る。
+			// 認証の失敗ではないので、h.failは通さない。
+			slog.Error("signin-flow: cannot list the security keys", "userId", user.ID, "err", err)
+			return apierr.JSONInternalError(c)
+		}
+		if len(ks) > 0 {
 			hasKeys = true
 			keys = ks
 		}
