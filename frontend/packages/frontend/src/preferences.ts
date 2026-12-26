@@ -5,7 +5,7 @@
 
 import { createVisibilityAwareInterval } from '@@/js/interval.js';
 import type { StorageProvider } from '@/preferences/manager.js';
-import { cloudBackup } from '@/preferences/utility.js';
+import { cloudBackup, cloudBackupIfChanged } from '@/preferences/utility.js';
 import { miLocalStorage } from '@/local-storage.js';
 import { isSameScope, PreferencesManager } from '@/preferences/manager.js';
 import { store } from '@/store.js';
@@ -143,17 +143,12 @@ preferencesChannel.addEventListener('message', (ev) => {
 //#endregion
 
 //#region 定期クラウドバックアップ
-let latestBackupAt = 0;
-
 // documentが非表示の間は実行されない (同期されていない古い値がバックアップされるのを防ぐ意味もある)
 createVisibilityAwareInterval(() => {
 	if ($i == null) return;
 	if (!store.s.enablePreferencesAutoCloudBackup) return;
-	if (prefer.profile.modifiedAt <= latestBackupAt) return;
 
-	cloudBackup().then(() => {
-		latestBackupAt = Date.now();
-	});
+	cloudBackupIfChanged();
 }, 1000 * 60 * 3);
 //#endregion
 

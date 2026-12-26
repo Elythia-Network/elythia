@@ -130,7 +130,7 @@ function importProfile() {
 		const txt = await file.text();
 		const profile = JSON.parse(txt) as PreferencesProfile;
 
-		miLocalStorage.setItem('preferences', JSON.stringify(profile));
+		replaceProfile(profile);
 		miLocalStorage.setItem('hidePreferencesRestoreSuggestion', 'true');
 		shouldSuggestRestoreBackup.value = false;
 		unisonReload();
@@ -145,11 +145,37 @@ export async function cloudBackup() {
 		throw new Error('cannot auto backup for this profile');
 	}
 
+	// 送っている間に変わった分は、次に送る
+	const sent: BackupMark = { account: $i.id, profile: prefer.profile.id, modifiedAt: prefer.profile.modifiedAt };
+
 	await misskeyApi('i/registry/set', {
 		scope: ['client', 'preferences', 'backups'],
 		key: prefer.profile.name,
 		value: prefer.profile,
 	});
+
+	miLocalStorage.setItemAsJson('elythia:latestPreferencesBackup', sent);
+}
+
+type BackupMark = { account: string; profile: string; modifiedAt: number };
+
+/**
+ * Backs up the profile unless this device already sent it, or a newer version of it.
+ *
+ * Elythia (#4586): 送った版は端末に覚える。メモリにだけ持つと、ページを開くたびに、変えて
+ * いないプロファイルの全体を送り直す。ほかのタブが新しい版を送った後に、古い版を持つタブが
+ * 上書きしないよう、一致ではなく新しさで比べる。
+ */
+export async function cloudBackupIfChanged() {
+	const last = miLocalStorage.getItemAsJson('elythia:latestPreferencesBackup') as BackupMark | undefined;
+	if (last != null && last.account === $i?.id && last.profile === prefer.profile.id && prefer.profile.modifiedAt <= last.modifiedAt) return;
+	await cloudBackup();
+}
+
+/** Replaces the profile on this device. It may be older than the one sent last. */
+function replaceProfile(profile: unknown) {
+	miLocalStorage.setItem('preferences', JSON.stringify(profile));
+	miLocalStorage.removeItem('elythia:latestPreferencesBackup');
 }
 
 export async function listCloudBackups() {
@@ -202,7 +228,7 @@ export async function restoreFromCloudBackup() {
 
 	if (_DEV_) console.log(profile);
 
-	miLocalStorage.setItem('preferences', JSON.stringify(profile));
+	replaceProfile(profile);
 	miLocalStorage.setItem('hidePreferencesRestoreSuggestion', 'true');
 	store.set('enablePreferencesAutoCloudBackup', true);
 	shouldSuggestRestoreBackup.value = false;
@@ -219,6 +245,8 @@ export async function enableAutoBackup() {
 	}
 
 	store.set('enablePreferencesAutoCloudBackup', true);
+	// 送った後に消していると、変えるまで定期の処理では送られない
+	await cloudBackup();
 }
 
 export const shouldSuggestRestoreBackup = ref(false);
