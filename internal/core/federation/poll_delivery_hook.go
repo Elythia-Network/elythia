@@ -126,7 +126,9 @@ func (h *PollDeliveryHook) OnLocalPollUpdated(target *model.Note) {
 
 	rule := liveNoteRule(h.rules, h.notes, target.ID)
 
-	activity, err := h.renderer.RenderQuestionUpdate(target, h.idGen)
+	// 票数も、いま主 DB から読んだものを使う。引き直すとレプリカに当たり、最後の
+	// 1 票が抜けた数を配ることがある。
+	activity, err := h.renderer.WithLoadedRelations().RenderQuestionUpdate(target, h.idGen)
 	if err != nil {
 		// 引用の承認を引けなかった (#3234)。承認の抜けた Update を送ると、相手側で
 		// 承認済みの引用が未承認に戻るので、この回の票数の更新は送らない

@@ -143,11 +143,11 @@ func TestNote_ReferenceLookupsPerRequest(t *testing.T) {
 		},
 		{
 			// メンションの2人は描画で1回ずつ引き、確認はそれを使う。残るのは返信先の
-			// 投稿 (描画の URI と確認で2回) と、その作者。以前は user 6 + profile 4 + note 2。
+			// 投稿 (確認で1回。描画の URI は、一緒に読んだ行から作る。#4585) と、その作者。以前は user 6 + profile 4 + note 2。
 			name:       "reply with two local mentions",
 			noteID:     lookupNoteReply,
 			wantStatus: http.StatusOK,
-			wantCalls:  apLookupCalls{"note.FindByIDWithRelations": 1, "note.FindByID": 2, "user.FindByID": 3},
+			wantCalls:  apLookupCalls{"note.FindByIDWithRelations": 1, "note.FindByID": 1, "user.FindByID": 3},
 			golden:     "reply_mentions.json",
 		},
 		{
@@ -155,7 +155,7 @@ func TestNote_ReferenceLookupsPerRequest(t *testing.T) {
 			name:       "reply to a local-only account is not found",
 			noteID:     lookupNoteOffReply,
 			wantStatus: http.StatusNotFound,
-			wantCalls:  apLookupCalls{"note.FindByIDWithRelations": 1, "note.FindByID": 2, "user.FindByID": 1},
+			wantCalls:  apLookupCalls{"note.FindByIDWithRelations": 1, "note.FindByID": 1, "user.FindByID": 1},
 		},
 		{
 			// ローカル専用の相手はメンションから外れ、応答に出ない。以前は user 4 + profile 2。
@@ -191,7 +191,7 @@ func TestNoteActivity_ReferenceLookupsPerRequest(t *testing.T) {
 	c, rec := newReq(t, "id", lookupNoteReply)
 	require.NoError(t, h.NoteActivity(c))
 	require.Equal(t, http.StatusOK, rec.Code)
-	assert.Equal(t, apLookupCalls{"note.FindByIDWithRelations": 1, "note.FindByID": 2, "user.FindByID": 3}, calls)
+	assert.Equal(t, apLookupCalls{"note.FindByIDWithRelations": 1, "note.FindByID": 1, "user.FindByID": 3}, calls)
 	assert.Contains(t, rec.Body.String(), `"type":"Create"`)
 	assert.Contains(t, rec.Body.String(), `"href":"https://example.com/users/carol"`)
 }

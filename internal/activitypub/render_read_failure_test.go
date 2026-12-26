@@ -56,6 +56,9 @@ func TestRenderNote_FailedReadIsAnError(t *testing.T) {
 		{"reply target", func(r *Renderer) { r.SetNoteResolver(down) }, func(n *model.Note) { n.ReplyID = &other }},
 		{"quoted note", func(r *Renderer) { r.SetNoteResolver(down) }, func(n *model.Note) { n.RenoteID = &other }},
 		{"mention", func(r *Renderer) { r.SetMentionResolver(down) }, func(n *model.Note) { n.Mentions = model.StringArray{"u"} }},
+		{"recipient", func(r *Renderer) { r.SetMentionResolver(down) }, func(n *model.Note) {
+			n.Visibility, n.VisibleUserIDs = model.NoteVisibilitySpecified, model.StringArray{"u"}
+		}},
 		{"emojis", func(r *Renderer) { r.SetEmojiResolver(down) }, func(n *model.Note) { n.Emojis = model.StringArray{"e"} }},
 		{"poll", func(r *Renderer) { r.SetPollResolver(down) }, func(n *model.Note) { n.HasPoll = true }},
 	}
