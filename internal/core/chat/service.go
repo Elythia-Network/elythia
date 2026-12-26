@@ -1447,19 +1447,15 @@ func (s *Service) ensureRoomFederationAvailable(actorID string, room *model.Chat
 		if err != nil {
 			return nil, fmt.Errorf("chat room federation participants: %w", err)
 		}
-		participantIDs := map[string]struct{}{room.OwnerID: {}}
-		for _, member := range members {
-			participantIDs[member.UserID] = struct{}{}
+		participants, missing, err := s.roomParticipants(room, members)
+		if err != nil {
+			return nil, fmt.Errorf("chat room federation participant lookup: %w", err)
 		}
-		for participantID := range participantIDs {
-			if participantID == actorID {
-				continue
-			}
-			participant, err := s.userRepo.FindByID(participantID)
-			if err != nil {
-				return nil, fmt.Errorf("chat room federation participant lookup: %w", err)
-			}
-			if participant != nil && !participant.IsLocal() {
+		if missing > 0 {
+			return nil, errors.New("chat room federation participant lookup: a participant is missing")
+		}
+		for _, participant := range participants {
+			if participant.ID != actorID && !participant.IsLocal() {
 				remote = true
 				break
 			}
@@ -1469,6 +1465,44 @@ func (s *Service) ensureRoomFederationAvailable(actorID string, room *model.Chat
 		return actor, nil
 	}
 	return nil, ErrFederationDisabled
+}
+
+// roomParticipants returns the owner of room and its members, each once.
+// missing is the number of users without a row.
+//
+// 一覧と一緒に読んだ行を使い、メンバーの数だけ引き直さない (#4585)。一緒に読めて
+// いない人 (部屋の主など) は 1 人ずつ引く。FindByID は利用者のキャッシュに当たる。
+func (s *Service) roomParticipants(room *model.ChatRoom, members []*model.ChatRoomMembership) (users []*model.User, missing int, err error) {
+	users = make([]*model.User, 0, len(members)+1)
+	seen := make(map[string]struct{}, len(members)+1)
+	add := func(id string, loaded *model.User) error {
+		if _, dup := seen[id]; dup {
+			return nil
+		}
+		seen[id] = struct{}{}
+		if loaded == nil || loaded.ID != id {
+			u, err := s.userRepo.FindByID(id)
+			if repository.IsNotFound(err) || (err == nil && u == nil) {
+				missing++
+				return nil
+			}
+			if err != nil {
+				return err
+			}
+			loaded = u
+		}
+		users = append(users, loaded)
+		return nil
+	}
+	for _, m := range members {
+		if err := add(m.UserID, m.User); err != nil {
+			return nil, 0, err
+		}
+	}
+	if err := add(room.OwnerID, room.Owner); err != nil {
+		return nil, 0, err
+	}
+	return users, missing, nil
 }
 
 // tryDeliverRoomMessage federates a room message as a CherryPick group chat
@@ -1491,19 +1525,16 @@ func (s *Service) tryDeliverRoomMessage(msg *model.ChatMessage, room *model.Chat
 		// stream 側で取得できなかった場合も、AP 側で独立して再取得する。
 		members, _ = s.repo.ListMembersByRoom(room.ID)
 	}
-	memberIDs := map[string]struct{}{room.OwnerID: {}}
-	for _, m := range members {
-		memberIDs[m.UserID] = struct{}{}
+	users, _, err := s.roomParticipants(room, members)
+	if err != nil {
+		slog.Warn("chat: room message federation: load members failed", "roomID", room.ID, "err", err)
+		return
 	}
-	memberURIs := make([]string, 0, len(memberIDs))
+	memberURIs := make([]string, 0, len(users))
 	remoteRecipients := make([]*model.User, 0)
 	var owner *model.User
-	for uid := range memberIDs {
-		u, uerr := s.userRepo.FindByID(uid)
-		if uerr != nil || u == nil {
-			continue
-		}
-		if uid == room.OwnerID {
+	for _, u := range users {
+		if u.ID == room.OwnerID {
 			owner = u
 		}
 		if u.IsLocal() {
