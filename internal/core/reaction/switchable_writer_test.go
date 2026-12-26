@@ -501,3 +501,20 @@ func TestSwitchableWriter_SetClock(t *testing.T) {
 	w.SetClock(func() time.Time { return time.Unix(1_900_000_000, 0) })
 	assert.False(t, w.NeedsFlush())
 }
+
+// 起動のときに応答しない Redis は、無効で始めたときは見に行かない。有効なら見る。
+func TestSwitchableWriter_SkipStartupDrain(t *testing.T) {
+	rdb := redis.NewClient(&redis.Options{Addr: "127.0.0.1:0", MaxRetries: -1})
+	t.Cleanup(func() { _ = rdb.Close() })
+	off := NewSwitchableWriter(rdb, nil, false)
+	require.True(t, off.NeedsFlush())
+	off.SkipStartupDrain()
+	assert.False(t, off.NeedsFlush())
+	off.SetBuffering(true)
+	off.SetBuffering(false)
+	assert.True(t, off.NeedsFlush(), "有効にして戻したら、また見る")
+
+	on := NewSwitchableWriter(rdb, nil, true)
+	on.SkipStartupDrain()
+	assert.True(t, on.NeedsFlush())
+}

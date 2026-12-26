@@ -36,7 +36,8 @@ func TestWarnUnreachableReactionsRedis(t *testing.T) {
 			old := slog.Default()
 			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 			t.Cleanup(func() { slog.SetDefault(old) })
-			warnUnreachableReactionsRedis(&cache.RedisClients{Default: client(tc.def), Reactions: client(tc.reactions)})
+			got := warnUnreachableReactionsRedis(&cache.RedisClients{Default: client(tc.def), Reactions: client(tc.reactions)})
+			assert.Equal(t, tc.want, got)
 			assert.Equal(t, tc.want, bytes.Contains(logs.Bytes(), []byte("redisForReactions does not answer")), logs.String())
 		})
 	}

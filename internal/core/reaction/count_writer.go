@@ -395,6 +395,19 @@ func (w *SwitchableWriter) SetBuffering(on bool) {
 	}
 }
 
+// SkipStartupDrain makes a writer that started with buffering off stop looking
+// at the Redis of the buffer. Call it when that Redis does not answer at
+// startup, before the writer is used. Turning buffering on and off again, or
+// the next start, looks at it again.
+//
+// 繋がらない Redis を見続けると、期限までの間、ノートを返すたびとリアクションの
+// たびに接続を待つ。
+func (w *SwitchableWriter) SkipStartupDrain() {
+	if !w.buffering.Load() {
+		w.drainUntil.Store(0)
+	}
+}
+
 // Buffering reports whether increments currently go to Redis.
 func (w *SwitchableWriter) Buffering() bool {
 	return w.buffering.Load()
