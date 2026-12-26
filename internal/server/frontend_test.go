@@ -735,7 +735,7 @@ func TestRenderFrontendShell_Overrides(t *testing.T) {
 		e := echo.New()
 		rec := httptest.NewRecorder()
 		c := e.NewContext(httptest.NewRequest(http.MethodGet, "/", nil), rec)
-		require.NoError(t, renderFrontendShell(c, cfg, repo, nil, nil, nil, nil, nil, frontendutil.ClientEntryInfo{}, frontendutil.LoaderAssets{}, ov, pluginBrowserPolicy{}))
+		require.NoError(t, renderFrontendShell(c, cfg, repo, nil, nil, nil, nil, nil, frontendutil.ClientEntryInfo{}, shellLoader{}, ov, pluginBrowserPolicy{}))
 		return rec.Body.String()
 	}
 
@@ -800,7 +800,7 @@ func TestRenderFrontendShell_CacheControl(t *testing.T) {
 		e := echo.New()
 		rec := httptest.NewRecorder()
 		c := e.NewContext(httptest.NewRequest(http.MethodGet, "/", nil), rec)
-		require.NoError(t, renderFrontendShell(c, cfg, repo, nil, nil, nil, nil, nil, frontendutil.ClientEntryInfo{}, frontendutil.LoaderAssets{}, ov, pluginBrowserPolicy{}))
+		require.NoError(t, renderFrontendShell(c, cfg, repo, nil, nil, nil, nil, nil, frontendutil.ClientEntryInfo{}, shellLoader{}, ov, pluginBrowserPolicy{}))
 		return rec
 	}
 
@@ -1219,7 +1219,7 @@ func TestRenderFrontendShell_ClientPreloads(t *testing.T) {
 		e := echo.New()
 		rec := httptest.NewRecorder()
 		c := e.NewContext(httptest.NewRequest(http.MethodGet, "/", nil), rec)
-		require.NoError(t, renderFrontendShell(c, cfg, testutil.NewMockMetaRepository(), nil, nil, nil, nil, nil, entry, frontendutil.LoaderAssets{}, shellOverrides{}, pluginBrowserPolicy{}))
+		require.NoError(t, renderFrontendShell(c, cfg, testutil.NewMockMetaRepository(), nil, nil, nil, nil, nil, entry, shellLoader{}, shellOverrides{}, pluginBrowserPolicy{}))
 		return rec.Body.String(), rec.Header().Get("Content-Security-Policy")
 	}
 	scriptHash := func(t *testing.T, body string) string {
@@ -1279,7 +1279,7 @@ func TestShells_MetaFailureEmbedsNoMeta(t *testing.T) {
 	shells := map[string]func(c *echo.Context, repo *testutil.MockMetaRepository) error{
 		"frontend": func(c *echo.Context, repo *testutil.MockMetaRepository) error {
 			// ページ側の Cache-Control の指定よりも優先する。
-			return renderFrontendShell(c, cfg, repo, nil, nil, nil, nil, nil, frontendutil.ClientEntryInfo{}, frontendutil.LoaderAssets{}, shellOverrides{CacheControl: ssrArchiveCacheControl}, pluginBrowserPolicy{})
+			return renderFrontendShell(c, cfg, repo, nil, nil, nil, nil, nil, frontendutil.ClientEntryInfo{}, shellLoader{}, shellOverrides{CacheControl: ssrArchiveCacheControl}, pluginBrowserPolicy{})
 		},
 		"embed": func(c *echo.Context, repo *testutil.MockMetaRepository) error {
 			return newEmbedHandlers(cfg, repo, nil, nil, nil, nil, nil, EmbedDeps{}).render(c, nil)

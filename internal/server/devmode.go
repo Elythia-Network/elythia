@@ -113,17 +113,17 @@ func registerFrontendAssets(e *echo.Echo, cfg *config.Config, prefix, dir, devSe
 // 状態で埋め込むと、dev server が返す新しい loader ではなく古い built を読んで
 // しまう。空を返せば描画側は従来どおり `/vite/loader/*` を参照し、それが dev
 // server にプロキシされる。
-func loaderAssetsFor(cfg *config.Config) frontendutil.LoaderAssets {
+func loaderAssetsFor(cfg *config.Config) shellLoader {
 	if isDev(cfg) {
-		return frontendutil.LoaderAssets{}
+		return shellLoader{}
 	}
-	return frontendutil.ReadBootLoaderAssets()
+	return newShellLoader(frontendutil.ReadBootLoaderAssets())
 }
 
 // embedLoaderAssetsFor is loaderAssetsFor for the embed bundle.
-func embedLoaderAssetsFor(cfg *config.Config) frontendutil.LoaderAssets {
+func embedLoaderAssetsFor(cfg *config.Config) shellLoader {
 	if isDev(cfg) {
-		return frontendutil.LoaderAssets{}
+		return shellLoader{}
 	}
-	return frontendutil.ReadEmbedLoaderAssets()
+	return newShellLoader(frontendutil.ReadEmbedLoaderAssets())
 }

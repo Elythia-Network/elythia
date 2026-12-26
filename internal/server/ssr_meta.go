@@ -43,7 +43,7 @@ type ssrMetaHandler struct {
 	setup         *meta.SetupDetector
 	adRepo        repository.AdRepository
 	clientEntry   frontendutil.ClientEntryInfo
-	loader        frontendutil.LoaderAssets
+	loader        shellLoader
 	// browser is what the enabled plugins ask the browser to allow (#4477)。
 	// 通常の SPA shell と同じ CSP を出す。
 	browser pluginBrowserPolicy
