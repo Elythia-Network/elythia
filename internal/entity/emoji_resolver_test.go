@@ -6,6 +6,7 @@ import (
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/datatypes"
 )
 
 // stubEmojiLookup implements EmojiLookup for testing purposes.
@@ -233,38 +234,35 @@ func TestEmojiResolver_NilReceiver(t *testing.T) {
 	})
 }
 
-func TestEmojiResolver_LocalEmojis(t *testing.T) {
+func TestEmojiResolver_LocalNoteEmojisAreNotLookedUp(t *testing.T) {
+	remote := "remote.example"
 	lookup := &stubEmojiLookup{
 		data: map[string][]*model.Emoji{
-			// host=="" はローカル絵文字
-			"": {
-				{ID: "e1", Name: "local_emoji", Host: nil, PublicURL: "https://local.example/emoji/local_emoji.png", OriginalURL: "https://local.example/emoji/local_emoji_orig.png"},
-			},
+			"":     {{ID: "e1", Name: "local_emoji", PublicURL: "https://local.example/emoji/local_emoji.png"}},
+			remote: {{ID: "e2", Name: "blob", Host: &remote, PublicURL: "https://remote.example/blob.png"}},
 		},
 	}
 
-	// UserHost==nil (ローカルユーザーの投稿)
+	// UserHost==nil (ローカルの利用者の投稿)。リアクションのリモートの絵文字は引く。
 	note := &model.Note{
-		ID:       "n1",
-		UserID:   "u1",
-		UserHost: nil,
-		Emojis:   model.StringArray{"local_emoji"},
+		ID:        "n1",
+		UserID:    "u1",
+		Emojis:    model.StringArray{"local_emoji"},
+		Reactions: datatypes.JSON(`{":blob@remote.example:":1}`),
 	}
 
 	r := NewEmojiResolver(lookup, []*model.Note{note})
 
-	// ローカル絵文字のfetchではhost=nilが渡される
-	require.Len(t, lookup.calls, 1)
-	assert.Nil(t, lookup.calls[0].host)
-
-	// cacheに "name@" (空host) のキーで格納される
-	assert.Equal(t, "https://local.example/emoji/local_emoji.png", r.cache["local_emoji@"])
+	require.Len(t, lookup.calls, 1, "the note's own emoji names are not looked up")
+	assert.Equal(t, []string{"blob"}, lookup.calls[0].names)
 
 	// #1639: local note (UserHost==nil) は emojis field を出さない。packNoteAtDepth
 	// が Emojis=nil にするため、resolver は populate せず nil のままになる。
 	entity := &NoteEntity{}
 	r.PopulateNoteEmojis(note, entity)
 	assert.Nil(t, entity.Emojis, "local note must omit emojis (#1639)")
+	r.PopulateNoteReactionEmojis(note, entity)
+	assert.Equal(t, map[string]string{"blob@remote.example": "https://remote.example/blob.png"}, entity.ReactionEmojis)
 }
 
 func TestEmojiResolver_PublicURLFallback(t *testing.T) {

@@ -42,11 +42,10 @@ func TestEmojiResolver_RemoteEmojiURLForm(t *testing.T) {
 }
 
 // ローカルの絵文字の URL は形の判定に掛けない。
-func TestEmojiResolver_LocalEmojiURLIsNotChecked(t *testing.T) {
-	lookup := &stubEmojiLookup{data: map[string][]*model.Emoji{"": {{ID: "e1", Name: "l", PublicURL: "/files/l.png"}}}}
-	note := &model.Note{ID: "n1", Emojis: model.StringArray{"l"}}
-	r := NewEmojiResolver(lookup, []*model.Note{note})
-	assert.Equal(t, "/files/l.png", r.cache["l@"])
+func TestEmojiDisplayURL_LocalIsNotChecked(t *testing.T) {
+	url, ok := emojiDisplayURL(&model.Emoji{PublicURL: "/files/l.png"}, "")
+	assert.True(t, ok)
+	assert.Equal(t, "/files/l.png", url)
 }
 
 // 管理画面の一覧でも、形の崩れたリモートの絵文字の URL は空にする。
