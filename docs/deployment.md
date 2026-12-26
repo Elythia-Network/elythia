@@ -276,7 +276,7 @@ DBを戻しても、Redisにはバックアップより後のDBの行を指す�
 | `<prefix>ephNote:*` / `ephNoteURI:*` / `ephUser:*` / `ephUserURI:*` / `ephFile:*`(timelines) | リレーだけの投稿。`ephFile:`はdrive_fileの行を掃除から守る印で、その行が戻したDBに無いか、別のものになっている |
 | `<prefix>cleanRemoteNotes:cursor` | リモートの投稿の掃除が次に読むnoteのID。戻したDBより先を指す |
 | `antennaTimeline:*` / `featuredGlobalNotesRanking:*` / `featuredInChannelNotesRanking:*` / `featuredPerUserNotesRanking:*` / `featuredGalleryPostsRanking:*` | noteのIDの集合 |
-| `reaction-buffer:*` | DBへ未反映のリアクション数の差分。反映すると、戻したnoteの数に後の差分が足される |
+| `reaction-buffer:*`(reactions。以前の版が書いた分のため、既定の`redis`でも消す) | DBへ未反映のリアクション数の差分。反映すると、戻したnoteの数に後の差分が足される |
 | `userSwSubscriptions:*` | `sw_subscription`の行のキャッシュ |
 | `reversi:fed:*` / `reversi:game:*` / `reversi:matchAny` / `bubbleVersus:*` | 対局と利用者のIDを持つ途中の状態 |
 | `apFederationRule:*` | 連合のルールのIDごとの集計 |

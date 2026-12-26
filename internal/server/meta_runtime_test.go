@@ -66,6 +66,9 @@ type metaRuntimeOptions struct {
 	// test that needs the parts of the generation running (the reaction
 	// flush ticker). Construction alone starts none of them (#3703).
 	startBackground bool
+	// reactionsRedis is the Redis of redisForReactions (nil shares the
+	// default one).
+	reactionsRedis *miniredis.Miniredis
 }
 
 func newMetaRuntimeHarnessWith(t *testing.T, opts metaRuntimeOptions, beforeSetup ...func(*Server)) *metaRuntimeHarness {
@@ -96,6 +99,11 @@ func newMetaRuntimeHarnessWith(t *testing.T, opts metaRuntimeOptions, beforeSetu
 	redisClients := &cache.RedisClients{
 		Default: redisClient, Pubsub: redisClient, JobQueue: redisClient,
 		Timelines: redisClient, Reactions: redisClient,
+	}
+	if opts.reactionsRedis != nil {
+		reactionsClient := redis.NewClient(&redis.Options{Addr: opts.reactionsRedis.Addr()})
+		t.Cleanup(func() { _ = reactionsClient.Close() })
+		redisClients.Reactions = reactionsClient
 	}
 	if opts.pubsubDown {
 		down := miniredis.RunT(t)
@@ -371,6 +379,29 @@ func TestMetaRuntime_ReactionsBufferingSwitchesWithoutRebuild(t *testing.T) {
 	h.react(tokens[2], noteID)
 	require.Equal(t, map[string]int{"👍": 2}, h.noteReactionsInDB(noteID))
 	require.Equal(t, map[string]int{"👍": 2}, h.noteReactionsShown(noteID))
+}
+
+// redisForReactions を分けた構成では、バッファをそちらへ書く。以前の版が既定の
+// Redis に残した差分は、更新した後の flush が DB へ移す (#4578)。
+func TestMetaRuntime_ReactionBufferUsesItsOwnRedis(t *testing.T) {
+	own := miniredis.RunT(t)
+	h := newMetaRuntimeHarnessWith(t, metaRuntimeOptions{onlyServer: "1", reactionsRedis: own})
+	token := "metartuser000008"
+	h.createUser("metart-user-8", "metart_user8", token, false)
+	noteID := h.createNote(h.rootID, "react here")
+	bufferKey := "reaction-buffer:" + noteID
+	h.mr.HSet(bufferKey, "👍", "2")
+
+	h.updateMetaHere(map[string]any{"enableReactionsBuffering": true})
+	h.react(token, noteID)
+	require.True(t, own.Exists(bufferKey))
+	require.Equal(t, "2", h.mr.HGet(bufferKey, "👍"), "the default Redis must not take new counts")
+	require.Equal(t, map[string]int{"👍": 1}, h.noteReactionsShown(noteID))
+
+	require.NoError(t, h.srv.reactionCountWriter.Flush(context.Background()))
+	require.Equal(t, map[string]int{"👍": 3}, h.noteReactionsInDB(noteID))
+	require.False(t, own.Exists(bufferKey))
+	require.False(t, h.mr.Exists(bufferKey))
 }
 
 func (h *metaRuntimeHarness) unreact(token, noteID string) {

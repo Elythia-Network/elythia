@@ -277,6 +277,88 @@ func TestBufferedWriter_LogsTheCountsItCouldNotPutBack(t *testing.T) {
 	assert.Contains(t, logs.String(), "level=ERROR")
 }
 
+// withFormerBuffer adds another Redis as the former place of the buffer.
+func withFormerBuffer(t *testing.T, w *SwitchableWriter) *miniredis.Miniredis {
+	t.Helper()
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	w.DrainFormerBuffer(rdb)
+	return mr
+}
+
+// 以前の接続先に残った差分は、flush がちょうど 1 回 DB へ移す。新しい差分は
+// そこへ書かず、残りが無くなって期限を過ぎたら見なくなる。
+func TestSwitchableWriter_DrainsTheFormerBuffer(t *testing.T) {
+	ctx := context.Background()
+	w, repo, mr, clock := newSwitchableForTest(t, true)
+	former := withFormerBuffer(t, w)
+	former.HSet(bufferKeyPrefix+"n1", "a", "1")
+	// 前の版で付けたリアクションを、更新した後に取り消す。以前の側を先に移さないと、
+	// -1 が 0 で止まって消え、+1 だけが残る。
+	require.NoError(t, w.Increment("n1", "a", -1))
+	assert.True(t, mr.Exists(bufferKeyPrefix+"n1"))
+	require.NoError(t, w.Flush(ctx))
+	assert.Equal(t, 0, repo.count("n1", "a"))
+	assert.False(t, former.Exists(bufferKeyPrefix+"n1"))
+
+	// 古い版のプロセスが書き続けていれば、見つけるたびに期限を延ばす。
+	clock.advance(BufferDrainWindow - time.Second)
+	former.HSet(bufferKeyPrefix+"n2", "a", "2")
+	require.NoError(t, w.Flush(ctx))
+	clock.advance(BufferDrainWindow - time.Second)
+	former.HSet(bufferKeyPrefix+"n2", "a", "3")
+	require.NoError(t, w.Flush(ctx))
+	assert.Equal(t, 5, repo.count("n2", "a"))
+
+	clock.advance(BufferDrainWindow)
+	former.HSet(bufferKeyPrefix+"n3", "a", "1")
+	require.NoError(t, w.Flush(ctx))
+	assert.Equal(t, 0, repo.count("n3", "a"), "the former Redis is not scanned forever")
+}
+
+// バッファが無効でも、以前の接続先の残りを移す。直接書く前にその note の分を移し、
+// 残りを見つけたら flush を積み続ける。
+func TestSwitchableWriter_DrainsTheFormerBufferWhileOff(t *testing.T) {
+	ctx := context.Background()
+	w, repo, _, clock := newSwitchableForTest(t, false)
+	former := withFormerBuffer(t, w)
+	former.HSet(bufferKeyPrefix+"n1", "a", "1")
+	require.NoError(t, w.Increment("n1", "a", -1))
+	assert.Equal(t, 0, repo.count("n1", "a"))
+	assert.False(t, former.Exists(bufferKeyPrefix+"n1"))
+
+	clock.advance(BufferDrainWindow - time.Second)
+	former.HSet(bufferKeyPrefix+"n2", "a", "2")
+	require.NoError(t, w.Flush(ctx))
+	assert.Equal(t, 2, repo.count("n2", "a"))
+	clock.advance(time.Second)
+	assert.True(t, w.NeedsFlush())
+}
+
+// 以前の接続先が落ちていても、今の接続先の flush は止めない。失敗は返す。
+func TestSwitchableWriter_FormerBufferFailureDoesNotStopTheFlush(t *testing.T) {
+	w, repo, _, _ := newSwitchableForTest(t, true)
+	withFormerBuffer(t, w).Close()
+	require.NoError(t, w.Increment("n1", "a", 1))
+	require.Error(t, w.Flush(context.Background()))
+	assert.Equal(t, 1, repo.count("n1", "a"))
+}
+
+// 接続先が同じなら (redisForReactions を書いていない構成)、二重に見ない。
+func TestSwitchableWriter_SameRedisHasNoFormerBuffer(t *testing.T) {
+	w, _, mr, _ := newSwitchableForTest(t, true)
+	client := func(db int) *redis.Client {
+		c := redis.NewClient(&redis.Options{Addr: mr.Addr(), DB: db})
+		t.Cleanup(func() { _ = c.Close() })
+		return c
+	}
+	w.DrainFormerBuffer(client(0))
+	assert.Nil(t, w.former)
+	w.DrainFormerBuffer(client(1))
+	assert.NotNil(t, w.former, "another database number is another Redis")
+}
+
 // 無効で始めても、前の世代が溜めた分を移すために BufferDrainWindow の間は flush する。
 func TestSwitchableWriter_StartingOffDrainsLeftovers(t *testing.T) {
 	ctx := context.Background()

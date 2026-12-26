@@ -497,7 +497,7 @@ func TestCleanRedisAfterRestore(t *testing.T) {
 		t.Cleanup(func() { _ = c.Close() })
 		return c
 	}
-	def, tl, jq := client(0), client(1), client(2)
+	def, tl, jq, re := client(0), client(1), client(2), client(3)
 	ctx := context.Background()
 	const p = "elythia.example:"
 	set := func(c *redis.Client, keys ...string) {
@@ -512,6 +512,8 @@ func TestCleanRedisAfterRestore(t *testing.T) {
 			"featuredInChannelNotesRanking:c:1", "featuredPerUserNotesRanking:u:1", "featuredGalleryPostsRanking:1",
 			"reaction-buffer:n", "userSwSubscriptions:u", "reversi:fed:session:s", "reversi:game:turnTimer:g:1",
 			"reversi:matchAny", "bubbleVersus:match:m", "apFederationRule:hits:1", "oauth:txn:t"},
+		// 以前の版が既定の Redis に書いた分 (def) と、今の接続先の両方を消す。
+		re: {"reaction-buffer:n", "reaction-buffer:m"},
 		jq: {"bull:deliver:wait", "bull:deliver:1", "bull:deliver:delayed", "bull:deliver:id"},
 	}
 	kept := map[*redis.Client][]string{
@@ -523,6 +525,7 @@ func TestCleanRedisAfterRestore(t *testing.T) {
 			"limit:u1:notes/create", "apDeliveryBreaker:remote.example", "reversi:federation:version:remote.example",
 			// 接頭辞の付く key は、default の DB でも list:* を消さない (timelines の DB の担当)。
 			p + "list:homeTimeline:u1"},
+		re: {"oauth:txn:t", p + "list:homeTimeline:u1"},
 		jq: {"bull:deliver:meta", "bull:deliver:repeat", "bull:inbox:wait", "bull:inbox:1", "bull:queues"},
 	}
 	for c, keys := range gone {
@@ -535,6 +538,7 @@ func TestCleanRedisAfterRestore(t *testing.T) {
 	res, err := CleanRedisAfterRestore(ctx, RedisCleanupTargets{
 		Default:   RedisCleanupTarget{Client: def, Prefix: p},
 		Timelines: RedisCleanupTarget{Client: tl, Prefix: p},
+		Reactions: RedisCleanupTarget{Client: re},
 		JobQueue:  RedisCleanupTarget{Client: jq},
 	})
 	require.NoError(t, err)

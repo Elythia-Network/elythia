@@ -367,6 +367,7 @@ func redisCleanupTargets(cfg *config.Config, clients *cache.RedisClients) bkp.Re
 	return bkp.RedisCleanupTargets{
 		Default:   bkp.RedisCleanupTarget{Client: clients.Default, Prefix: cfg.Redis.KeyPrefix()},
 		Timelines: bkp.RedisCleanupTarget{Client: clients.Timelines, Prefix: cfg.RedisForTimelines.KeyPrefix()},
+		Reactions: bkp.RedisCleanupTarget{Client: clients.Reactions},
 		JobQueue:  bkp.RedisCleanupTarget{Client: clients.JobQueue},
 	}
 }

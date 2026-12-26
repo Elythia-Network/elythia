@@ -665,7 +665,9 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	if bufMeta, err := metaRepo.Fetch(); err == nil {
 		reactionBufferingAtStart = bufMeta.EnableReactionsBuffering
 	}
-	reactionCountWriter := corereaction.NewSwitchableWriter(s.redis.Default, noteRepo, reactionBufferingAtStart)
+	reactionCountWriter := corereaction.NewSwitchableWriter(s.redis.Reactions, noteRepo, reactionBufferingAtStart)
+	reactionCountWriter.DrainFormerBuffer(s.redis.Default)
+	warnUnreachableReactionsRedis(s.redis)
 	s.reactionCountWriter = reactionCountWriter
 	reactionService.SetCountWriter(reactionCountWriter)
 

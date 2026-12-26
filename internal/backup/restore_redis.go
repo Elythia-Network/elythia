@@ -25,6 +25,9 @@ type RedisCleanupTargets struct {
 	// Timelines is the `redisForTimelines:` client (the same Redis as
 	// Default unless configured separately).
 	Timelines RedisCleanupTarget
+	// Reactions is the `redisForReactions:` client. The server does not put a
+	// prefix on the reaction buffer, so Prefix is ignored.
+	Reactions RedisCleanupTarget
 	// JobQueue is the `redisForJobQueue:` client. mkq does not use the
 	// prefix (its keys start with "bull:"), so Prefix is ignored.
 	JobQueue RedisCleanupTarget
@@ -52,6 +55,11 @@ var defaultPrefixedPatterns = []string{
 	"cleanRemoteNotes:cursor",
 }
 
+// reactionBufferPattern is cleared on the reactions client, and on the default
+// client too: #4578 より前の版は、redisForReactions を設定していても既定の Redis に
+// 書いていた。
+const reactionBufferPattern = "reaction-buffer:*"
+
 // defaultPatterns are cleared on the default client without a prefix (the
 // server writes these keys without one).
 //
@@ -67,7 +75,7 @@ var defaultPatterns = []string{
 	"antennaTimeline:*",
 	"featuredGlobalNotesRanking:*", "featuredInChannelNotesRanking:*",
 	"featuredPerUserNotesRanking:*", "featuredGalleryPostsRanking:*",
-	"reaction-buffer:*",
+	reactionBufferPattern,
 	"userSwSubscriptions:*",
 	"reversi:fed:*", "reversi:game:*", "reversi:matchAny",
 	"bubbleVersus:*",
@@ -166,6 +174,7 @@ func CleanRedisAfterRestore(ctx context.Context, t RedisCleanupTargets) (RedisCl
 	for _, p := range defaultPatterns {
 		jobs = append(jobs, job{target: t.Default, pattern: p})
 	}
+	jobs = append(jobs, job{target: t.Reactions, pattern: reactionBufferPattern})
 	jobs = append(jobs, job{target: t.JobQueue, pattern: deliverQueuePattern, keep: deliverQueueKept})
 	for _, j := range jobs {
 		if j.target.Client == nil {
