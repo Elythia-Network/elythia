@@ -88,15 +88,15 @@ type sensitiveChannelLookup struct {
 	repo repository.ChannelRepository
 }
 
-func (l *sensitiveChannelLookup) IsSensitiveChannel(channelID string) bool {
+func (l *sensitiveChannelLookup) IsSensitiveChannel(channelID string) (bool, error) {
 	if l.repo == nil || channelID == "" {
-		return false
+		return false, nil
 	}
 	ch, err := l.repo.FindByID(channelID)
-	if err != nil || ch == nil {
-		return false
+	if err != nil && !repository.IsNotFound(err) {
+		return false, err
 	}
-	return ch.IsSensitive
+	return err == nil && ch != nil && ch.IsSensitive, nil
 }
 
 type hardMuteLookupAdapter struct {
