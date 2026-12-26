@@ -89,6 +89,10 @@ func (r *channelFakeRepo) DeleteNotStarted(id string) (bool, error) {
 	return true, nil
 }
 
+func (r *channelFakeRepo) ListPendingInvitations(_, _, _ string, _ int) ([]*model.ReversiGame, error) {
+	return nil, nil
+}
+
 func (r *channelFakeRepo) UpdateSetting(g *model.ReversiGame, _ string) (bool, error) {
 	stored, ok := r.games[g.ID]
 	if !ok || stored.IsStarted || stored.IsEnded {

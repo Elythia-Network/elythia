@@ -191,8 +191,8 @@ func TestRecentlyAcceptedGameIsStillReturnedToTheInvitee(t *testing.T) {
 // if the invitee accepted right after the list was read.
 type staleListRepo struct{ *mockReversiRepo }
 
-func (r staleListRepo) ListByUser(userID string, limit int) ([]*model.ReversiGame, error) {
-	games, err := r.mockReversiRepo.ListByUser(userID, limit)
+func (r staleListRepo) ListPendingInvitations(inviteeID, inviterID, untilID string, limit int) ([]*model.ReversiGame, error) {
+	games, err := r.mockReversiRepo.ListPendingInvitations(inviteeID, inviterID, untilID, limit)
 	out := make([]*model.ReversiGame, len(games))
 	for i, g := range games {
 		clone := *g

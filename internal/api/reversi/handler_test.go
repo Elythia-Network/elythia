@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -35,7 +36,7 @@ var errBoom = errors.New("db down")
 type mockReversiRepo struct {
 	games     map[string]*model.ReversiGame
 	createErr error
-	// listErr forces ListByUser to fail (#2407 の探索経路のエラー分岐用)。
+	// listErr forces the list lookups to fail (#2407 の探索経路のエラー分岐用)。
 	listErr error
 }
 
@@ -98,6 +99,11 @@ func (m *mockReversiRepo) ListByUser(userID string, limit int) ([]*model.Reversi
 			result = append(result, g)
 		}
 	}
+	// 本物と同じく新しい順の窓で切る。
+	slices.SortFunc(result, func(a, b *model.ReversiGame) int { return strings.Compare(b.ID, a.ID) })
+	if limit > 0 && len(result) > limit {
+		result = result[:limit]
+	}
 	return result, nil
 }
 
@@ -120,6 +126,28 @@ func (m *mockReversiRepo) FindPendingInvitation(inviteeID, inviterID string) (*m
 		}
 	}
 	return found, nil
+}
+
+// ListPendingInvitations mirrors the repository's SQL.
+func (m *mockReversiRepo) ListPendingInvitations(inviteeID, inviterID, untilID string, limit int) ([]*model.ReversiGame, error) {
+	if m.listErr != nil {
+		return nil, m.listErr
+	}
+	var out []*model.ReversiGame
+	for _, g := range m.games {
+		if g.IsStarted || g.IsEnded || g.User2ID != inviteeID || g.User1ID == inviteeID {
+			continue
+		}
+		if (inviterID != "" && g.User1ID != inviterID) || (untilID != "" && g.ID >= untilID) {
+			continue
+		}
+		out = append(out, g)
+	}
+	slices.SortFunc(out, func(a, b *model.ReversiGame) int { return strings.Compare(b.ID, a.ID) })
+	if len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
 }
 
 func (m *mockReversiRepo) ListByUserCursor(userID, sinceID, untilID string, limit int) ([]*model.ReversiGame, error) {
@@ -581,6 +609,81 @@ func TestCancelMatch_SpecificUserKeepsInbound(t *testing.T) {
 	assert.Equal(t, http.StatusNoContent, rec.Code)
 	_, left := repo.games["g1"]
 	assert.True(t, left, "受信側の招待は cancel-match では消えない")
+}
+
+// 自分の新しい対局が積み重なっても、招待を見失わない。以前は自分の対局の新しい順の
+// 10 件か 20 件の中だけを探していた。
+func TestInvitationsAreFoundBehindManyNewerGames(t *testing.T) {
+	setup := func(t *testing.T) (*Handler, *mockReversiRepo, *model.ReversiGame) {
+		h, repo := newTestHandler()
+		invitation := sampleGame() // u1 から u2
+		invitation.ID = h.idGen.Generate(time.Now().Add(-time.Hour))
+		repo.games[invitation.ID] = invitation
+		for i := range 30 {
+			g := sampleGame()
+			g.ID = h.idGen.Generate(time.Now().Add(time.Duration(i-40) * time.Minute))
+			g.IsStarted, g.IsEnded = true, true
+			repo.games[g.ID] = g
+		}
+		return h, repo, invitation
+	}
+	u2 := &model.User{ID: "u2", Username: "bob"}
+
+	t.Run("invitations", func(t *testing.T) {
+		h, _, _ := setup(t)
+		rec := post(h.Invitations, `{}`, u2)
+		require.Equal(t, http.StatusOK, rec.Code)
+		assert.JSONEq(t, `[{"id":"u1"}]`, pickIDs(t, rec.Body.Bytes()))
+	})
+	t.Run("cancel-match", func(t *testing.T) {
+		h, repo, invitation := setup(t)
+		require.Equal(t, http.StatusNoContent, post(h.CancelMatch, `{"userId":"u2"}`, u1).Code)
+		assert.NotContains(t, repo.games, invitation.ID)
+		assert.Len(t, repo.games, 30, "終わった対局は残す")
+	})
+	t.Run("random match", func(t *testing.T) {
+		h, _, invitation := setup(t)
+		rec := post(h.Match, `{}`, u2)
+		require.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, invitation.ID, gameIDOf(t, rec.Body.Bytes()))
+	})
+}
+
+// 1 人が招待を 1 ページより多く積んでも、他の人からの招待が一覧に出る。
+func TestInvitations_OneInviterCannotHideTheOthers(t *testing.T) {
+	h, repo := newTestHandler()
+	older := sampleGame()
+	older.ID = h.idGen.Generate(time.Now().Add(-time.Hour))
+	repo.games[older.ID] = older
+	for i := range pendingInvitationPage + 1 {
+		g := sampleGame()
+		g.ID = h.idGen.Generate(time.Now().Add(time.Duration(i) * time.Millisecond))
+		g.User1ID, g.User1 = "u3", &model.User{ID: "u3", Username: "carol"}
+		repo.games[g.ID] = g
+	}
+	rec := post(h.Invitations, `{}`, &model.User{ID: "u2", Username: "bob"})
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.JSONEq(t, `[{"id":"u3"},{"id":"u1"}]`, pickIDs(t, rec.Body.Bytes()))
+}
+
+// 同じ相手に送った招待はすべて取り消す。
+func TestCancelMatch_CancelsEveryInvitationToTheUser(t *testing.T) {
+	h, repo := newTestHandler()
+	for _, id := range []string{"g1", "g2"} {
+		g := sampleGame()
+		g.ID = id
+		repo.games[id] = g
+	}
+	require.Equal(t, http.StatusNoContent, post(h.CancelMatch, `{"userId":"u2"}`, u1).Code)
+	assert.Empty(t, repo.games)
+}
+
+// 招待を読めないときに、「招待は無い」「取り消した」と答えない。
+func TestInvitationLookupFailureIs500(t *testing.T) {
+	h, repo := newTestHandler()
+	repo.listErr = errBoom
+	assert.Equal(t, http.StatusInternalServerError, post(h.Invitations, `{}`, u1).Code)
+	assert.Equal(t, http.StatusInternalServerError, post(h.CancelMatch, `{"userId":"u2"}`, u1).Code)
 }
 
 // --- Surrender ---
