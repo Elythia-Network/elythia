@@ -238,6 +238,59 @@ func (c *Client) EnqueueDeliver(payload DeliverPayload, opts ...driver.EnqueueOp
 	if err != nil {
 		return fmt.Errorf("queue: marshal deliver payload: %w", err)
 	}
+	return c.inner.Enqueue(context.Background(), TaskTypeDeliver, body, c.deliverOpts(opts)...)
+}
+
+// deliverBulkSize is how many jobs EnqueueDelivers sends in one round trip.
+//
+// 1 往復の応答は 1 つの ReadTimeout の中で読む。応答を失うと、その往復の全部が
+// 「積まれたか分からない」になるので、大きくしすぎない。
+const deliverBulkSize = 200
+
+// EnqueueDelivers enqueues payloads with the same options as EnqueueDeliver, in
+// a few round trips instead of one per payload (#4585). On failure it returns
+// the index of the first payload that failed and its error.
+//
+// 1 往復が失敗しても、残りは送る。接続の瞬断 1 回で、まだ送っていない宛先まで
+// 諦めないため。続けて 2 往復失敗したら、Redis が落ちているとみて止める。
+func (c *Client) EnqueueDelivers(payloads []DeliverPayload, opts ...driver.EnqueueOption) (int, error) {
+	bulk, ok := c.inner.(driver.BulkClient)
+	if !ok {
+		for i, payload := range payloads {
+			if err := c.EnqueueDeliver(payload, opts...); err != nil {
+				return i, err
+			}
+		}
+		return 0, nil
+	}
+	merged := c.deliverOpts(opts)
+	failed, firstErr, inARow := 0, error(nil), 0
+	for start := 0; start < len(payloads); start += deliverBulkSize {
+		chunk := payloads[start:min(start+deliverBulkSize, len(payloads))]
+		bodies := make([][]byte, len(chunk))
+		for i, payload := range chunk {
+			body, err := payload.MarshalJSON()
+			if err != nil {
+				return start + i, fmt.Errorf("queue: marshal deliver payload: %w", err)
+			}
+			bodies[i] = body
+		}
+		if i, err := bulk.EnqueueBulk(context.Background(), TaskTypeDeliver, bodies, merged...); err != nil {
+			if firstErr == nil {
+				failed, firstErr = start+i, err
+			}
+			if inARow++; inARow == 2 {
+				break
+			}
+			continue
+		}
+		inARow = 0
+	}
+	return failed, firstErr
+}
+
+// deliverOpts returns the options of a deliver job, with opts after them.
+func (c *Client) deliverOpts(opts []driver.EnqueueOption) []driver.EnqueueOption {
 	// 1 回の policyFor で MaxAttempts と retention の両方を済ませる
 	// (RLock 1 回 / map lookup 1 回に集約)。
 	p := c.policyFor(QueueName)
@@ -253,8 +306,7 @@ func (c *Client) EnqueueDeliver(payload DeliverPayload, opts ...driver.EnqueueOp
 	base = append(base, backoffOptFromPolicy(p))
 	// completed / failed bucket retention を Policy から組み立てる (#1184 / #1193)。
 	base = append(base, retentionOptsFromPolicy(p)...)
-	merged := append(base, opts...)
-	return c.inner.Enqueue(context.Background(), TaskTypeDeliver, body, merged...)
+	return append(base, opts...)
 }
 
 // EnqueuePostScheduledNote enqueues a deferred publish task for a draft
