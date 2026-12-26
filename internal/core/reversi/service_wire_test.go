@@ -34,6 +34,9 @@ type fakeRepo struct {
 	// beforeSettingはUpdateSettingの直前に呼ばれ、読んでから書くまでの間に
 	// 対局が始まる・消える競合を作る。
 	beforeSetting func(id string)
+	// beforeMarkStartedはMarkStartedの直前に呼ばれ、両者のreadyを読んでから
+	// 始めるまでの間に設定が変わる競合を作る。
+	beforeMarkStarted func()
 }
 
 func newFakeRepo() *fakeRepo {
@@ -123,13 +126,17 @@ func (r *fakeRepo) UpdateSetting(g *model.ReversiGame, _ string) (bool, error) {
 }
 
 func (r *fakeRepo) MarkStarted(g *model.ReversiGame) (bool, error) {
+	if hook := r.beforeMarkStarted; hook != nil {
+		r.beforeMarkStarted = nil
+		hook()
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.updateErr != nil {
 		return false, r.updateErr
 	}
 	stored, ok := r.games[g.ID]
-	if !ok || stored.IsStarted {
+	if !ok || stored.IsStarted || !stored.User1Ready || !stored.User2Ready {
 		return false, nil
 	}
 	stored.Black = g.Black
@@ -465,6 +472,34 @@ func TestService_CancelGame_AlreadyStarted(t *testing.T) {
 	_ = repo.Update(game)
 	err := svc.CancelGame(context.Background(), game.ID, "alice")
 	assert.ErrorIs(t, err, ErrAlreadyStarted)
+}
+
+// 両者のreadyを読んでから始めるまでの間に設定が変わったら、始めない。readyを
+// やり直すと、新しい設定で始まる。
+func TestService_StartLosesToConcurrentSettingChange(t *testing.T) {
+	game, repo, pub, svc := newPendingGame(t) // bw = "1" (先手はalice)
+	ctx := context.Background()
+	repo.beforeMarkStarted = func() {
+		require.NoError(t, svc.UpdateSettings(ctx, game.ID, "bob", "bw", json.RawMessage(`"2"`)))
+	}
+	require.NoError(t, svc.UpdateReady(ctx, game.ID, "alice", true))
+	require.NoError(t, svc.UpdateReady(ctx, game.ID, "bob", true))
+
+	got, err := repo.FindByID(game.ID)
+	require.NoError(t, err)
+	assert.False(t, got.IsStarted)
+	assert.False(t, got.User1Ready)
+	assert.False(t, got.User2Ready)
+	assert.NotContains(t, pub.types(), "started")
+
+	require.NoError(t, svc.UpdateReady(ctx, game.ID, "alice", true))
+	require.NoError(t, svc.UpdateReady(ctx, game.ID, "bob", true))
+	got, err = repo.FindByID(game.ID)
+	require.NoError(t, err)
+	assert.True(t, got.IsStarted)
+	require.NotNil(t, got.Black)
+	assert.Equal(t, 2, *got.Black)
+	assert.Contains(t, pub.types(), "started")
 }
 
 // 読んでから書く (消す) までに相手の操作が割り込んだとき。

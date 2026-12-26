@@ -674,7 +674,8 @@ func localPlayerID(game *model.ReversiGame) string {
 
 // --- Start ---
 
-// StartGame transitions the game to in-progress state. color 割り当ては
+// StartGame transitions the game to in-progress state. It does nothing when the
+// stored row no longer has both players ready. color 割り当ては
 // game.BW ("random" | "1" | "2") に従い、Redis に最初のターンタイマーをセット
 // してから `started` イベントを publish する。
 func (s *Service) StartGame(ctx context.Context, game *model.ReversiGame) error {
@@ -716,7 +717,8 @@ func (s *Service) StartGame(ctx context.Context, game *model.ReversiGame) error 
 
 	// 並行UpdateReadyの両者がboth-readyを観測すると、StartGameに二重到達
 	// する (#1626)。isStarted=falseをguardにしたatomic claimで先勝ちを決め、
-	// 負けた側はstarted publishもせず静かに成功扱いにする。
+	// 負けた側はstarted publishもせず静かに成功扱いにする。両者のreadyを読んだ後に
+	// 設定が変わってreadyが戻ったときも同じで、対局は始めず、readyのやり直しを待つ。
 	claimed, err := s.repo.MarkStarted(game)
 	if err != nil {
 		return err

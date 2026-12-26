@@ -101,7 +101,7 @@ func (r *fedFakeReversiRepo) MarkStarted(g *model.ReversiGame) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	stored, ok := r.games[g.ID]
-	if !ok || stored.IsStarted {
+	if !ok || stored.IsStarted || !stored.User1Ready || !stored.User2Ready {
 		return false, nil
 	}
 	stored.Black = g.Black
@@ -819,8 +819,9 @@ func TestReversiInbox_Update_PutStone(t *testing.T) {
 
 	g := b.gameRepo.findGameBySession(t, b.fedCache, "sess-put")
 	require.NotNil(t, g)
+	g.User1Ready, g.User2Ready = true, true
+	require.NoError(t, b.gameRepo.Update(g))
 	require.NoError(t, b.reversiSvc.StartGame(context.Background(), g))
-	_ = b.gameRepo.Update(g)
 
 	// bob (local, black) moves first, then alice (remote, white) via Update
 	require.NoError(t, b.reversiSvc.PutStone(context.Background(), g.ID, "bob", 19, ""))

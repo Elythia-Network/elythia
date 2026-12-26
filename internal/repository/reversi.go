@@ -26,8 +26,10 @@ type ReversiRepository interface {
 	UpdateSetting(game *model.ReversiGame, key string) (bool, error)
 	// MarkStarted atomically claims the not-started -> started transition,
 	// persisting the start fields (black / isStarted / startedAt / crc32)
-	// only when the row is not yet started. Returns whether this caller won
-	// the claim. 並行UpdateReadyの両者がboth-readyを観測してStartGameに
+	// only when the row is not yet started and both players are ready. Returns
+	// whether this caller won the claim. 両者のreadyも条件にするのは、
+	// both-readyを読んだ後に設定が変わると、変わる前の設定で決めた先手と盤面の
+	// CRC32で始まってしまうため (設定の変更はreadyを戻す)。並行UpdateReadyの両者がboth-readyを観測してStartGameに
 	// 二重到達したとき、startedイベントを一度だけ発火させるための排他 (#1626)。
 	MarkStarted(game *model.ReversiGame) (bool, error)
 	ListByUser(userID string, limit int) ([]*model.ReversiGame, error)
@@ -191,7 +193,7 @@ func (r *reversiRepository) UpdateSetting(game *model.ReversiGame, key string) (
 
 func (r *reversiRepository) MarkStarted(game *model.ReversiGame) (bool, error) {
 	res := r.db.Model(&model.ReversiGame{}).
-		Where(`"id" = ? AND "isStarted" = false`, game.ID).
+		Where(`"id" = ? AND "isStarted" = false AND "user1Ready" = true AND "user2Ready" = true`, game.ID).
 		Updates(map[string]any{
 			"black":     game.Black,
 			"isStarted": true,

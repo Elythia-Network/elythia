@@ -48,7 +48,7 @@ func (r *channelFakeRepo) UpdateReadyState(gameID string, user1 bool, ready bool
 }
 func (r *channelFakeRepo) MarkStarted(g *model.ReversiGame) (bool, error) {
 	stored, ok := r.games[g.ID]
-	if !ok || stored.IsStarted {
+	if !ok || stored.IsStarted || !stored.User1Ready || !stored.User2Ready {
 		return false, nil
 	}
 	stored.Black = g.Black

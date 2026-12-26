@@ -79,7 +79,7 @@ func (m *mockReversiRepo) UpdateReadyState(gameID string, user1 bool, ready bool
 
 func (m *mockReversiRepo) MarkStarted(g *model.ReversiGame) (bool, error) {
 	stored, ok := m.games[g.ID]
-	if !ok || stored.IsStarted {
+	if !ok || stored.IsStarted || !stored.User1Ready || !stored.User2Ready {
 		return false, nil
 	}
 	stored.Black = g.Black
