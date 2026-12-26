@@ -98,3 +98,75 @@ func TestLocalStorage_Put_CreateError(t *testing.T) {
 	_, err := s.Put("ghost/file", bytes.NewReader([]byte("x")))
 	assert.Error(t, err)
 }
+
+// halfReader returns data and then err.
+type halfReader struct {
+	data io.Reader
+	err  error
+}
+
+func (r *halfReader) Read(p []byte) (int, error) {
+	if n, err := r.data.Read(p); err == nil {
+		return n, nil
+	}
+	return 0, r.err
+}
+
+func TestLocalStorage_Put_FailureLeavesNoPartialFile(t *testing.T) {
+	dir := t.TempDir()
+	s := NewLocalStorage(dir, "https://example.com/files")
+	broken := errors.New("disk full")
+	put := func() error {
+		_, err := s.Put("abc", &halfReader{data: bytes.NewReader([]byte("half")), err: broken})
+		return err
+	}
+
+	require.ErrorIs(t, put(), broken)
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Empty(t, entries, "書きかけのファイルが残っている")
+
+	// 同じ key に前からあった中身は、書き直しに失敗しても失わない。
+	_, err = s.Put("abc", bytes.NewReader([]byte("original")))
+	require.NoError(t, err)
+	require.ErrorIs(t, put(), broken)
+	got, err := os.ReadFile(filepath.Join(dir, "abc"))
+	require.NoError(t, err)
+	assert.Equal(t, "original", string(got))
+	entries, err = os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Len(t, entries, 1)
+
+	// 書き直しは中身を置き換える。
+	_, err = s.Put("abc", bytes.NewReader([]byte("new")))
+	require.NoError(t, err)
+	got, err = os.ReadFile(filepath.Join(dir, "abc"))
+	require.NoError(t, err)
+	assert.Equal(t, "new", string(got))
+}
+
+// 改名に失敗したときも、一時ファイルを残さない。
+func TestLocalStorage_Put_RenameFailureLeavesNoTemporaryFile(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(dir, "taken", "child"), 0o755))
+	_, err := NewLocalStorage(dir, "").Put("taken", bytes.NewReader([]byte("x")))
+	require.Error(t, err)
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Len(t, entries, 1)
+}
+
+// ほかのプロセスが直接読む構成のために、os.Create と同じ権限で作る。
+func TestLocalStorage_Put_KeepsTheModeOfOsCreate(t *testing.T) {
+	dir := t.TempDir()
+	want, err := os.Create(filepath.Join(dir, "want"))
+	require.NoError(t, err)
+	require.NoError(t, want.Close())
+	_, err = NewLocalStorage(dir, "").Put("got", bytes.NewReader([]byte("x")))
+	require.NoError(t, err)
+	w, err := os.Stat(filepath.Join(dir, "want"))
+	require.NoError(t, err)
+	g, err := os.Stat(filepath.Join(dir, "got"))
+	require.NoError(t, err)
+	assert.Equal(t, w.Mode(), g.Mode())
+}
