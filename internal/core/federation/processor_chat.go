@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"log/slog"
 
+	"github.com/elythia-network/elythia/internal/activitypub"
+	"github.com/elythia-network/elythia/internal/activitypub/mfm"
 	corechat "github.com/elythia-network/elythia/internal/core/chat"
 	"github.com/elythia-network/elythia/internal/model"
 )
@@ -92,6 +94,24 @@ func readRecipientURI(raw json.RawMessage) (string, error) {
 	return "", errors.New("'to' is neither string nor array")
 }
 
+// chatMFMWithHashtags converts the HTML content of a chat message that carries
+// Hashtag tags. It returns "" when there are none; the chat service then
+// converts the content itself.
+//
+// HTMLのリンクをハッシュタグに戻すには、一緒に届いたtagの一覧が要る。chatの
+// サービスへ渡すのは本文だけなので、一覧の見えるここで変換する。
+func chatMFMWithHashtags(content string, rawTag json.RawMessage) string {
+	var tags activitypub.APObjectList
+	if len(rawTag) == 0 || json.Unmarshal(rawTag, &tags) != nil {
+		return ""
+	}
+	names := extractHashtagTagNames(tags)
+	if len(names) == 0 {
+		return ""
+	}
+	return mfm.FromHTML(content, names...)
+}
+
 // handleChatMessage processes an inbound Misskey:ChatMessage activity
 // (CherryPick v12 federation). The activity itself IS the message object
 // (not wrapped in Create), so act.ID is the message URI.
@@ -109,7 +129,8 @@ func (p *Processor) handleChatMessage(act genericActivity) error {
 			Content   string `json:"content"`
 			MediaType string `json:"mediaType"`
 		} `json:"source"`
-		MisskeyContent string `json:"_misskey_content"`
+		MisskeyContent string          `json:"_misskey_content"`
+		Tag            json.RawMessage `json:"tag"`
 	}
 	if err := json.Unmarshal(act.raw, &raw); err != nil {
 		return fmt.Errorf("chat message: unmarshal: %w", err)
@@ -158,6 +179,9 @@ func (p *Processor) handleChatMessage(act genericActivity) error {
 	}
 	if mfmSource == "" {
 		mfmSource = raw.MisskeyContent
+	}
+	if mfmSource == "" {
+		mfmSource = chatMFMWithHashtags(raw.Content, raw.Tag)
 	}
 	_, err = p.chatService.CreateMessageViaAP(context.Background(), act.ID, sender, recipient.ID, raw.Content, mfmSource)
 	// handleChatCreate と同じ理由で non-retry に落とす (#2726)。

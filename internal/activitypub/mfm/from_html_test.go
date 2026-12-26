@@ -110,9 +110,9 @@ func TestFromHTML(t *testing.T) {
 			want: "a @user@example.com d",
 		},
 		{
-			name: "hashtag",
+			name: "hashtag without the names of the tags",
 			html: `<p>a <a href="https://example.com/tags/a">#a</a> d</p>`,
-			want: "a #a d",
+			want: "a [#a](https://example.com/tags/a) d",
 		},
 		{
 			name: "bold",
@@ -255,4 +255,27 @@ func TestFromHTMLWithoutQuoteInline(t *testing.T) {
 		})
 	}
 	assert.Equal(t, "RE: https://example.com/notes/id\n\nNote Content", FromHTML(quote))
+}
+
+// Only a link whose text is one of the given Hashtag names becomes a bare
+// hashtag, as upstream MfmService.fromHtml does with hashtagNames.
+func TestFromHTML_HashtagNames(t *testing.T) {
+	tests := []struct {
+		name  string
+		html  string
+		names []string
+		want  string
+	}{
+		{name: "named tag", html: `<a href="https://e.example/tags/a">#a</a>`, names: []string{"#a"}, want: "#a"},
+		{name: "case and width are ignored", html: `<a href="https://e.example/tags/go">#<span>GoLang</span></a>`, names: []string{"#ｇｏｌａｎｇ"}, want: "#GoLang"},
+		{name: "issue link keeps its url", html: `<a href="https://git.example/i/123">#123</a>`, names: []string{"#a"}, want: "[#123](https://git.example/i/123)"},
+		{name: "tag that starts with @", html: `<a href="https://e.example/t">@x</a>`, names: []string{"@x"}, want: "@x"},
+		{name: "without href it is text", html: `<a>#a</a>`, names: []string{"#a"}, want: "#a"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, FromHTML(tt.html, tt.names...))
+			assert.Equal(t, tt.want, FromHTMLWithoutQuoteInline(tt.html, tt.names...))
+		})
+	}
 }

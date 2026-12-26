@@ -35,6 +35,10 @@ var fromHTMLDifferences = map[string]fromHTMLGolden{
 	"broken-text-in-table": {FromHTML: "cellstray", WithoutQuoteInline: "cellstray"},
 }
 
+// fixtureHashtagNames are the names of the Hashtag tags the notes of the
+// fixtures come with. 変換はこの名前と一致するリンクだけをハッシュタグにする。
+var fixtureHashtagNames = []string{"#tag", "#gotosocial", "#a", "#b", "#test", "#photo", "#cats", "#news", "#go"}
+
 // Every fixture converts to its golden text, except the ones listed in
 // fromHTMLDifferences.
 func TestFromHTML_MatchesGolden(t *testing.T) {
@@ -63,8 +67,8 @@ func TestFromHTML_MatchesGolden(t *testing.T) {
 			var want fromHTMLGolden
 			require.NoError(t, json.Unmarshal(raw, &want))
 			got := fromHTMLGolden{
-				FromHTML:           FromHTML(string(body)),
-				WithoutQuoteInline: FromHTMLWithoutQuoteInline(string(body)),
+				FromHTML:           FromHTML(string(body), fixtureHashtagNames...),
+				WithoutQuoteInline: FromHTMLWithoutQuoteInline(string(body), fixtureHashtagNames...),
 			}
 			if d, ok := fromHTMLDifferences[name]; ok {
 				used[name] = true

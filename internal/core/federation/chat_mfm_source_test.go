@@ -39,6 +39,12 @@ func TestProcess_CreateChat_CarriesMFMSource(t *testing.T) {
 			wantMFM: "",
 		},
 		{
+			name: "hashtags in the tag array are kept as hashtags",
+			object: `"content": "<p><a href=\"https://remote.example/tags/go\">#go</a> <a href=\"https://git.example/i/1\">#1</a></p>",
+				"tag": [{"type": "Hashtag", "name": "#go"}],`,
+			wantMFM: "#go [#1](https://git.example/i/1)",
+		},
+		{
 			name:    "どちらも無ければ空",
 			object:  `"content": "<p>plain</p>",`,
 			wantMFM: "",
@@ -90,4 +96,25 @@ func TestProcess_ChatMessage_CarriesMFMSource(t *testing.T) {
 	require.NoError(t, p.Process(body))
 	require.Equal(t, 1, chatSvc.called)
 	assert.Equal(t, "$[shake ゆれる]", chatSvc.lastMFM, "MFM の原文が受信側へ渡っていない")
+}
+
+// The names of the Hashtag tags are used on the `Misskey:ChatMessage` route too.
+func TestProcess_ChatMessage_KeepsHashtags(t *testing.T) {
+	p, repo, _, _ := newProcessor(t, aliceActor)
+	repo.Users["bob"] = &model.User{ID: "bob", Username: "bob"}
+	chatSvc := &stubChatReceiver{}
+	p.SetChatService(chatSvc)
+
+	body := []byte(`{
+		"id": "https://remote.example/chat-messages/direct-tag",
+		"type": "Misskey:ChatMessage",
+		"actor": "https://remote.example/users/alice",
+		"attributedTo": "https://remote.example/users/alice",
+		"to": "https://example.com/users/bob",
+		"content": "<p><a href=\"https://remote.example/tags/go\">#go</a></p>",
+		"tag": {"type": "Hashtag", "name": "#go"}
+	}`)
+	require.NoError(t, p.Process(body))
+	require.Equal(t, 1, chatSvc.called)
+	assert.Equal(t, "#go", chatSvc.lastMFM)
 }

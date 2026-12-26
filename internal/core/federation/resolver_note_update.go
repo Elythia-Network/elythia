@@ -245,7 +245,7 @@ func (r *Resolver) UpdateRemoteNote(body []byte, actorURI string, inboundSourceH
 	} else if apNote.MisskeyContent != "" {
 		newText = remoteText(apNote.MisskeyContent.String(), 0)
 	} else if apNote.Content != "" {
-		newText = mfm.FromHTML(apNote.Content)
+		newText = mfm.FromHTML(apNote.Content, extractHashtagTagNames(apNote.Tag)...)
 		fromContent = true
 	}
 	// 保存するのは切った本文、判定と hashtag は全文 (create 経路と同じ)。
@@ -253,7 +253,7 @@ func (r *Resolver) UpdateRemoteNote(body []byte, actorURI string, inboundSourceH
 	// 引用が付いているノートなら、本文の「RE: <URL>」を除いて保存する (create 経路と
 	// 同じ、#4164)。編集では引用を付け替えないので、付いているかは既存の行で見る。
 	if fromContent && existing.RenoteID != nil && (apNote.MisskeyQuote != "" || apNote.QuoteURL != "") {
-		storedText = storedRemoteNoteText(mfm.FromHTMLWithoutQuoteInline(apNote.Content))
+		storedText = storedRemoteNoteText(mfm.FromHTMLWithoutQuoteInline(apNote.Content, extractHashtagTagNames(apNote.Tag)...))
 	}
 	// CW は**下の fields 反映より前に**決める。禁止語の判定を「更新後の値」で
 	// 行うために先に要るが、判定は `existing` を書き換える前に済ませたい
