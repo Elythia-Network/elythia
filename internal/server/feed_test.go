@@ -5,12 +5,14 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/elythia-network/elythia/internal/config"
 	"github.com/elythia-network/elythia/internal/core/notedelivery"
 	"github.com/elythia-network/elythia/internal/core/ugcvisibility"
+	"github.com/elythia-network/elythia/internal/entity"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/elythia-network/elythia/internal/testutil"
@@ -206,6 +208,100 @@ func TestFeed_ReadFailuresAre500(t *testing.T) {
 	})
 }
 
+// Each entry carries the first image of its note, in the element upstream's
+// feed library uses for every format (#4581).
+func TestFeed_AttachedImage(t *testing.T) {
+	webpURL, webpType := "https://example.test/files/webpublic?a=1&b=2", "image/webp"
+	rows := map[string]*model.DriveFile{
+		"txt":   {ID: "txt", Type: "text/plain", URL: "https://example.test/files/txt"},
+		"photo": {ID: "photo", Type: "image/jpeg", URL: "https://example.test/files/original", WebpublicURL: &webpURL, WebpublicType: &webpType},
+		"png":   {ID: "png", Type: "image/png", URL: "/files/png"},
+	}
+	var asked [][]string
+	newHandler := func() *feedHandler {
+		h := newFeedTestHandler([]*model.Note{
+			{ID: "n1", UserID: "u1", Text: strp("a"), FileIDs: model.StringArray{"txt", "photo", "png"}, Visibility: model.NoteVisibilityPublic},
+			{ID: "n2", UserID: "u1", Text: strp("b"), FileIDs: model.StringArray{"gone", "png"}, Visibility: model.NoteVisibilityPublic},
+			{ID: "n3", UserID: "u1", Text: strp("c"), FileIDs: model.StringArray{"txt"}, Visibility: model.NoteVisibilityPublic},
+		})
+		h.files = func(ids []string) ([]*model.DriveFile, error) {
+			asked = append(asked, ids)
+			// DB は並びを保証しないので、添付の順とは逆に返す。
+			var out []*model.DriveFile
+			for i := len(ids) - 1; i >= 0; i-- {
+				if f := rows[ids[i]]; f != nil {
+					out = append(out, f)
+				}
+			}
+			return out, nil
+		}
+		h.fileURL = func(f *model.DriveFile) string { return entity.WebpublicOrOriginalURL(f) }
+		return h
+	}
+
+	t.Run("rss", func(t *testing.T) {
+		asked = nil
+		rec := doFeedReq(t, newHandler().RSS, "alice")
+		require.Equal(t, http.StatusOK, rec.Code)
+		assert.Len(t, asked, 1, "the files of all notes must be read at once")
+		body := rec.Body.String()
+		assert.Contains(t, body, `<enclosure url="https://example.test/files/webpublic?a=1&amp;b=2" length="0" type="image/webp"></enclosure>`)
+		assert.Contains(t, body, `<enclosure url="https://example.test/files/png" length="0" type="image/png"></enclosure>`)
+		assert.Equal(t, 2, strings.Count(body, "<enclosure "))
+	})
+	t.Run("atom", func(t *testing.T) {
+		rec := doFeedReq(t, newHandler().Atom, "alice")
+		require.Equal(t, http.StatusOK, rec.Code)
+		body := rec.Body.String()
+		assert.Contains(t, body, `<link href="https://example.test/notes/n1" rel="alternate"></link><link href="https://example.test/files/webpublic?a=1&amp;b=2" rel="enclosure" type="image/webp"></link>`)
+		assert.Contains(t, body, `<link href="https://example.test/files/png" rel="enclosure" type="image/png"></link>`)
+		assert.Equal(t, 2, strings.Count(body, `rel="enclosure"`))
+	})
+	t.Run("json", func(t *testing.T) {
+		rec := doFeedReq(t, newHandler().JSON, "alice")
+		require.Equal(t, http.StatusOK, rec.Code)
+		var doc struct {
+			Items []map[string]any `json:"items"`
+		}
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &doc))
+		require.Len(t, doc.Items, 3)
+		assert.Equal(t, webpURL, doc.Items[0]["image"])
+		assert.Equal(t, "https://example.test/files/png", doc.Items[1]["image"])
+		assert.NotContains(t, doc.Items[2], "image")
+	})
+	t.Run("a malicious type cannot leave the attribute", func(t *testing.T) {
+		h := newHandler()
+		h.files = func([]string) ([]*model.DriveFile, error) {
+			return []*model.DriveFile{{ID: "png", Type: `image/x"><script>`, URL: `https://example.test/"><script>`}}, nil
+		}
+		for _, serve := range []func(*echo.Context, string) error{h.RSS, h.Atom, h.JSON} {
+			assert.NotContains(t, doFeedReq(t, serve, "alice").Body.String(), "<script>")
+		}
+	})
+	t.Run("files that cannot be read fail the feed", func(t *testing.T) {
+		h := newHandler()
+		h.files = func([]string) ([]*model.DriveFile, error) { return nil, errors.New("db down") }
+		assert.Equal(t, http.StatusInternalServerError, doFeedReq(t, h.RSS, "alice").Code)
+	})
+	t.Run("files of notes left out are not read", func(t *testing.T) {
+		h := newHandler()
+		h.parseTime = func(id string) (time.Time, error) {
+			if id == "n2" {
+				return time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), nil
+			}
+			return time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC), nil
+		}
+		boundary := int(time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC).Unix())
+		h.users.(stubFeedUsers).users["alice"].MakeNotesHiddenBefore = &boundary
+		asked = nil
+		rec := doFeedReq(t, h.JSON, "alice")
+		require.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, [][]string{{"gone", "png"}}, asked)
+		assert.Contains(t, rec.Body.String(), "https://example.test/files/png")
+		assert.NotContains(t, rec.Body.String(), "webpublic")
+	})
+}
+
 func TestFeedProfiles(t *testing.T) {
 	repo := testutil.NewMockUserRepository()
 	repo.Profiles["u1"] = &model.UserProfile{UserID: "u1"}
@@ -385,6 +481,8 @@ func TestNewFeedHandlerKeepsDependencies(t *testing.T) {
 		func() string { called = append(called, "ugcVisibility"); return "none" },
 		func(string) (*model.UserProfile, error) { called = append(called, "profiles"); return nil, nil },
 		func(*model.User) string { called = append(called, "avatarURL"); return "" },
+		func([]string) ([]*model.DriveFile, error) { called = append(called, "files"); return nil, nil },
+		func(*model.DriveFile) string { called = append(called, "fileURL"); return "" },
 		func(string, string) string { called = append(called, "toHTML"); return "" },
 		rules)
 	assert.Same(t, rules, h.noteDelivery)
@@ -398,11 +496,13 @@ func TestNewFeedHandlerKeepsDependencies(t *testing.T) {
 		func() { _ = h.ugcVisibility() },
 		func() { _, _ = h.profiles("u") },
 		func() { _ = h.avatarURL(&model.User{}) },
+		func() { _, _ = h.files(nil) },
+		func() { _ = h.fileURL(nil) },
 		func() { _ = h.toHTML("", "") },
 	} {
 		f()
 	}
-	assert.Equal(t, []string{"parseTime", "ugcVisibility", "profiles", "avatarURL", "toHTML"}, called)
+	assert.Equal(t, []string{"parseTime", "ugcVisibility", "profiles", "avatarURL", "files", "fileURL", "toHTML"}, called)
 }
 
 // 本番の組み立てが newFeedHandler へ baseURL と host を取り違えずに渡す (#3827)。
@@ -416,6 +516,12 @@ func TestBuiltFeedHandlerGetsBaseURLAndHost(t *testing.T) {
 	require.NotNil(t, feed)
 	assert.Equal(t, "https://feed.example", feed.baseURL)
 	assert.Equal(t, "feed.example", feed.host)
+	// 添付画像は、撮影位置の残る原本ではなく公開用の版を指す (#4581)。
+	webpublic := "https://feed.example/files/webpublic"
+	assert.Equal(t, webpublic, feed.fileURL(&model.DriveFile{Type: "image/jpeg", URL: "https://feed.example/files/original", WebpublicURL: &webpublic}))
+	rows, err := feed.files([]string{"no-such-file"})
+	require.NoError(t, err)
+	assert.Empty(t, rows)
 }
 
 // A local user who deleted their account has no feed, even without the

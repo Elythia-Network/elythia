@@ -339,6 +339,14 @@ Elythiaは1人ずつ書き、移行先への行が既にある人では、2つ�
 - 閲覧数のチャートは、本家と同じくHTMLの組み立てでは数えない。frontendの利用者のページ (`pages/user/index.vue`) は埋めたものがあると`users/show`を呼ばず、タブの切り替えでも取り直さないので、未ログインの人が`/@acct`とそのタブ (`/@acct/notes`など) を開いた最初の表示は数えない。数えるのは、引っ張って更新したときと、`/@acct/following`・`/@acct/followers` (埋めたものを読まず、毎回`users/show`を呼ぶ) を開いたとき。#4271より前のElythiaは、最初の表示も`users/show`で数えていた
 - HTMLは閲覧者を見ずに作る。`Cache-Control`は本家と同じ`public, max-age=15`
 
+## フィードの添付画像の型 (#4581)
+
+利用者のフィード (`/@user.rss`・`.atom`・`.json`) の項目に、ノートの最初の添付画像を入れる。入れる場所は本家と同じで、RSSは`<enclosure length="0">`、Atomは`<link rel="enclosure">`、JSON Feedは`image`。違うのは`type`だけ。
+
+| 項目 | 本家 | Elythia |
+|---|---|---|
+| RSSとAtomの`type` | `feed`ライブラリが、URLのパスの最後の`.`より後ろを`image/`に付けて作る。拡張子の無いURLでは型にならず (`/files/<key>`なら`image//files/<key>`)、`.jpg`は`image/jpg`になる | DBのMIMEタイプ。配るのが再エンコードした版なら、その版のタイプ |
+
 ## `fetch-rss`のフィードの読み方
 
 フィードは、HTMLを木として解析せずに読む (`internal/api/fetchrss`)。以前は`github.com/mmcdole/gofeed`で読んでいたが、gofeedは本文のHTMLを木として解析する箇所を持つため、外から来るHTMLを木にせずに読むようにしたとき (`internal/misc/htmlstream`、[security.md](security.md)) にやめた。応答の値はgofeedのときと同じにしてあり、`testdata/feeds`の各フィードについて、gofeedが返した応答 (gofeedをやめる前のコミットで作ったgolden) と突き合わせている (`TestParseFeed_MatchesGofeed`)。違うのは、gofeedがHTMLを解析して作っていた次の値と、下の箇条書きの日付の形・名前空間の宣言の有効範囲の扱いだけで、表の上の2つは本家 (`rss-parser`) の応答に近づく向き。
