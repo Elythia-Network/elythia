@@ -97,7 +97,7 @@ func TestCachedUserRepository_InvalidationHook(t *testing.T) {
 	require.NoError(t, c.Create(&model.User{ID: "u1", URI: strPtr("https://r.example/u1")}))
 	_, err := c.FindByID("u1")
 	require.NoError(t, err)
-	require.NoError(t, c.IncrementNotesCount("u1", 1))
+	require.NoError(t, c.UpdateUser("u1", map[string]any{"name": "a"}))
 	_, err = c.FindByID("u1")
 	require.NoError(t, err)
 	c.Invalidate("u1")

@@ -2,6 +2,7 @@ package repository
 
 import (
 	"errors"
+	"slices"
 	"sync"
 	"time"
 
@@ -90,7 +91,10 @@ type UserCacheInvalidation struct {
 }
 
 type userCacheEntry struct {
-	user      *model.User
+	user *model.User
+	// storedAt は行を積んだ時刻。IncrementNotesCount が、書く前に積まれた行だけを
+	// 足して使い続けるのに見る (#4585)。
+	storedAt  time.Time
 	expiresAt time.Time
 	// missing=true は "DB に存在しない" を表す negative cache。pos は
 	// nil pointer と区別したいので別フラグで持つ。
@@ -105,6 +109,7 @@ type profileCacheEntry struct {
 
 type uriCacheEntry struct {
 	user      *model.User
+	storedAt  time.Time // userCacheEntry.storedAt と同じ
 	expiresAt time.Time
 	missing   bool
 }
@@ -241,7 +246,8 @@ func (c *CachedUserRepository) notify(inv UserCacheInvalidation) {
 }
 
 // SetInvalidationHook registers fn, called after every write through this
-// wrapper has dropped this process's entries (#3664). Call it once while
+// wrapper has dropped (or, for IncrementNotesCount, updated) this process's
+// entries (#3664). Call it once while
 // wiring, before the repository is used.
 func (c *CachedUserRepository) SetInvalidationHook(fn func(UserCacheInvalidation)) {
 	c.onInvalidate = fn
@@ -411,7 +417,7 @@ func (c *CachedUserRepository) storeUser(id string, u *model.User, readStart tim
 	c.mu.Lock()
 	if !c.staleLocked(id, readStart) {
 		c.evictExpiredUsersLocked()
-		c.users[id] = userCacheEntry{user: u, expiresAt: time.Now().Add(c.ttl)}
+		c.users[id] = userCacheEntry{user: u, storedAt: time.Now(), expiresAt: time.Now().Add(c.ttl)}
 	}
 	c.mu.Unlock()
 }
@@ -492,7 +498,7 @@ func (c *CachedUserRepository) storeURI(uri string, u *model.User, readStart tim
 	if !c.uriStaleLocked(uri, readStart) && !(u != nil && c.staleLocked(u.ID, readStart)) {
 		c.evictExpiredURIsLocked()
 		c.unindexURILocked(uri)
-		c.byURI[uri] = uriCacheEntry{user: u, expiresAt: time.Now().Add(c.ttl)}
+		c.byURI[uri] = uriCacheEntry{user: u, storedAt: time.Now(), expiresAt: time.Now().Add(c.ttl)}
 		if u != nil && u.ID != "" {
 			c.urisByID[u.ID] = append(c.urisByID[u.ID], uri)
 		}
@@ -806,11 +812,63 @@ func (c *CachedUserRepository) IncrementFollowersCount(userID string, delta int)
 }
 
 func (c *CachedUserRepository) IncrementNotesCount(userID string, delta int) error {
+	writeStart := time.Now()
 	if err := c.UserRepository.IncrementNotesCount(userID, delta); err != nil {
 		return err
 	}
-	c.invalidate(userID)
+	c.addNotesCountLocal(userID, delta, writeStart)
+	// 他のプロセスは、今までどおり行を捨てて読み直す。
+	c.notify(UserCacheInvalidation{IDs: []string{userID}})
 	return nil
+}
+
+// addNotesCountLocal applies a committed notesCount change to this process's
+// entries for userID instead of dropping them (#4585). The profile is not
+// touched by the write, so its entry stays.
+//
+// リモートのノートを受けるたびに呼ばれるので、捨てると、続けて投稿する人の
+// 受信のたびに投稿者を引き直す。
+//
+// **足してよいのは、書く前に積んだ行だけ。** 書いている間に積まれた行は、書いた後の
+// 値を読んだかもしれず、足すと二重になるので捨てる。飛んでいる読み込みは、
+// invalidate と同じ印で積ませない。行は読み手と共有しているので、複製してから変える。
+func (c *CachedUserRepository) addNotesCountLocal(userID string, delta int, writeStart time.Time) {
+	if userID == "" {
+		return
+	}
+	now := time.Now()
+	bump := func(u *model.User) *model.User {
+		cp := *u
+		cp.NotesCount += delta
+		if delta > 0 {
+			cp.UpdatedAt = &now
+		}
+		return &cp
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if e, ok := c.users[userID]; ok {
+		if e.missing || !e.storedAt.Before(writeStart) {
+			delete(c.users, userID)
+		} else {
+			e.user = bump(e.user)
+			c.users[userID] = e
+		}
+	}
+	for _, uri := range slices.Clone(c.urisByID[userID]) {
+		e, ok := c.byURI[uri]
+		if !ok || e.missing || e.user == nil || e.user.ID != userID {
+			continue
+		}
+		if e.storedAt.Before(writeStart) {
+			e.user = bump(e.user)
+			c.byURI[uri] = e
+			continue
+		}
+		c.unindexURILocked(uri)
+		delete(c.byURI, uri)
+	}
+	c.markInvalidatedLocked(userID, now)
 }
 
 // FindManyByIDs delegates to the inner repo and warms the per-userID cache
@@ -836,7 +894,7 @@ func (c *CachedUserRepository) FindManyByIDs(ids []string) ([]*model.User, error
 		expiry := time.Now().Add(c.ttl)
 		for _, u := range users {
 			if u != nil && u.ID != "" && !c.staleLocked(u.ID, readStart.Add(-bulkWarmLagAllowance)) {
-				c.users[u.ID] = userCacheEntry{user: u, expiresAt: expiry}
+				c.users[u.ID] = userCacheEntry{user: u, storedAt: time.Now(), expiresAt: expiry}
 			}
 		}
 		c.mu.Unlock()
