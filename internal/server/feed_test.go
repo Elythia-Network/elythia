@@ -187,7 +187,6 @@ func TestFeed_EmptyNotesStillServes(t *testing.T) {
 	assert.Contains(t, rec.Body.String(), "<rss version=\"2.0\">")
 }
 
-// フォロー数の可視性が public でなければ数を伏せる。
 // A failed read is a 500, not an empty feed or counts shown as public (#4581).
 func TestFeed_ReadFailuresAre500(t *testing.T) {
 	dbErr := errors.New("db down")
@@ -320,6 +319,7 @@ func TestFeedProfiles(t *testing.T) {
 	assert.ErrorIs(t, err, repo.FindProfileErr)
 }
 
+// フォロー数の可視性が public でなければ数を伏せる。
 func TestFeed_HidesCountsWhenNotPublic(t *testing.T) {
 	h := newFeedTestHandler(sampleFeedNotes())
 	h.profiles = func(string) (*model.UserProfile, error) {
