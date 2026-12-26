@@ -114,6 +114,26 @@ func (m *MockMutingRepository) Create(rec *model.Muting) error {
 	return nil
 }
 
+// CreateOrExtend follows repository.MutingRepository: only a later expiry is
+// written, and an expired row is replaced.
+func (m *MockMutingRepository) CreateOrExtend(rec *model.Muting, now time.Time) (bool, error) {
+	for k, r := range m.Mutings {
+		if r.MuterID != rec.MuterID || r.MuteeID != rec.MuteeID {
+			continue
+		}
+		if r.ExpiresAt == nil || (rec.ExpiresAt != nil && !rec.ExpiresAt.After(*r.ExpiresAt)) {
+			return false, nil
+		}
+		if r.ExpiresAt.After(now) {
+			r.ExpiresAt = rec.ExpiresAt
+			return true, nil
+		}
+		delete(m.Mutings, k)
+	}
+	m.Mutings[rec.ID] = rec
+	return true, nil
+}
+
 func (m *MockMutingRepository) Delete(rec *model.Muting) error {
 	delete(m.Mutings, rec.ID)
 	return nil

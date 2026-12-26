@@ -643,10 +643,13 @@ func (s *Service) copyBlocking(src, dst *model.User) {
 	}
 }
 
-// copyMutings re-creates active mutes of src against dst, preserving expiresAt.
+// copyMutings carries the active mutes of src over to dst, preserving
+// expiresAt. A muter who already mutes dst ends up with the later of the two
+// expiries (indefinite is the latest).
 //
-// dst を**無期限**ミュート済みの muter はスキップする (upstream と同じ条件)。
-// 期限付きミュートしか無い muter には、src と同じ期限で dst のミュートを足す。
+// upstreamは、dstを期限付きでミュートしている人にも行を足そうとする。
+// (muterId, muteeId) は一意なので、掃除前の期限切れの行も含めてINSERTがまとめて
+// 失敗し、誰のミュートも引き継げない。
 func (s *Service) copyMutings(src, dst *model.User) {
 	if s.mutingRepo == nil || s.idGen == nil {
 		return
@@ -656,38 +659,22 @@ func (s *Service) copyMutings(src, dst *model.User) {
 		slog.Warn("move: list mutings of old account failed", "srcID", src.ID, "err", err)
 		return
 	}
-	if len(oldMutings) == 0 {
-		return
-	}
-	existing, err := s.mutingRepo.ListByMutee(dst.ID)
-	if err != nil {
-		slog.Warn("move: list mutings of new account failed", "dstID", dst.ID, "err", err)
-		return
-	}
-	indefinite := make(map[string]struct{}, len(existing))
-	for _, m := range existing {
-		if m.ExpiresAt == nil {
-			indefinite[m.MuterID] = struct{}{}
-		}
-	}
 	now := time.Now()
 	for _, m := range oldMutings {
-		if _, dup := indefinite[m.MuterID]; dup {
-			continue
-		}
-		if err := s.mutingRepo.Create(&model.Muting{
+		changed, err := s.mutingRepo.CreateOrExtend(&model.Muting{
 			ID:        s.idGen.Generate(now),
 			MuterID:   m.MuterID,
 			MuteeID:   dst.ID,
 			ExpiresAt: m.ExpiresAt,
-		}); err != nil {
-			slog.Warn("move: create muting for new account failed",
+		}, now)
+		if err != nil {
+			slog.Warn("move: carry muting over to new account failed",
 				"muterID", m.MuterID, "dstID", dst.ID, "err", err)
 			continue
 		}
 		// 開いている接続のミュートの一覧は接続時に読んだものなので、知らせないと、
 		// つなぎ直すまで移行先のノートや通知が届き続ける。
-		if s.relationReload != nil {
+		if changed && s.relationReload != nil {
 			s.relationReload.PublishMuteBlockReload(m.MuterID)
 		}
 	}

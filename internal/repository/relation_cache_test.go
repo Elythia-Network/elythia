@@ -166,6 +166,15 @@ func TestRelationCache_RepositoryWritesInvalidate(t *testing.T) {
 			want: func(e *env) []string { return []string{e.x} },
 		},
 		{
+			name: "muting CreateOrExtend",
+			read: func(e *env) ([]string, error) { return e.rc.MutedUserIDs(e.viewer) },
+			write: func(e *env) error {
+				_, err := e.muting.CreateOrExtend(&model.Muting{ID: e.f.id("m1"), MuterID: e.viewer, MuteeID: e.x}, *e.clock)
+				return err
+			},
+			want: func(e *env) []string { return []string{e.x} },
+		},
+		{
 			name:  "muting Delete",
 			setup: func(e *env) { mustInsert(t, &model.Muting{ID: e.f.id("m1"), MuterID: e.viewer, MuteeID: e.x}) },
 			read:  func(e *env) ([]string, error) { return e.rc.MutedUserIDs(e.viewer) },

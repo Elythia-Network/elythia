@@ -11,6 +11,11 @@ import (
 // MutingRepository provides data access for the `muting` table.
 type MutingRepository interface {
 	Create(m *model.Muting) error
+	// CreateOrExtend makes the muter mute the mutee until at least m.ExpiresAt
+	// (nil: indefinitely) and reports whether a row was written. An active mute
+	// keeps its id and only ever gets a later expiry; one that expired before
+	// now is replaced by m. m itself is not updated from the stored row.
+	CreateOrExtend(m *model.Muting, now time.Time) (bool, error)
 	Delete(m *model.Muting) error
 	FindByPair(muterID, muteeID string) (*model.Muting, error)
 	Exists(muterID, muteeID string) (bool, error)
@@ -71,6 +76,30 @@ func (r *mutingRepository) Create(m *model.Muting) error {
 	}
 	r.rc.Invalidate(RelationMuting, m.MuterID)
 	return nil
+}
+
+func (r *mutingRepository) CreateOrExtend(m *model.Muting, now time.Time) (bool, error) {
+	// 行を読んでから書くと、その間のミュートの操作とぶつかるので、1文で行う。
+	// 期限切れの行は掃除されるまで残っているだけなので、消して作り直したのと同じに
+	// なるよう、id (mute/listの順とcreatedAtの元) も新しいものにする。
+	res := r.db.Clauses(clause.OnConflict{
+		Columns: []clause.Column{{Name: "muterId"}, {Name: "muteeId"}},
+		DoUpdates: clause.Assignments(map[string]any{
+			"id":        gorm.Expr(`CASE WHEN "muting"."expiresAt" <= ? THEN EXCLUDED."id" ELSE "muting"."id" END`, now),
+			"expiresAt": gorm.Expr(`EXCLUDED."expiresAt"`),
+		}),
+		Where: clause.Where{Exprs: []clause.Expression{
+			gorm.Expr(`"muting"."expiresAt" IS NOT NULL AND (EXCLUDED."expiresAt" IS NULL OR EXCLUDED."expiresAt" > "muting"."expiresAt")`),
+		}},
+	}).Create(m)
+	if res.Error != nil {
+		return false, res.Error
+	}
+	if res.RowsAffected == 0 {
+		return false, nil
+	}
+	r.rc.Invalidate(RelationMuting, m.MuterID)
+	return true, nil
 }
 
 func (r *mutingRepository) Delete(m *model.Muting) error {
