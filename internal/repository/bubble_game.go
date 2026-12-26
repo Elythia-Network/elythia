@@ -33,7 +33,8 @@ func (r *bubbleGameRepository) Ranking(gameMode string, limit int) ([]*model.Bub
 	// 直近7日間のスコアランキング
 	since := time.Now().Add(-7 * 24 * time.Hour)
 	var records []*model.BubbleGameRecord
-	if err := r.db.Preload("User").
+	// プレイの記録 (logs) は順位の表示に使わない。1 件が大きいので読まない (#4584)。
+	if err := r.db.Omit("Logs").Preload("User").
 		Where(`"gameMode" = ? AND "seededAt" > ?`, gameMode, since).
 		Order(`"score" DESC`).Limit(limit).Find(&records).Error; err != nil {
 		return nil, err
