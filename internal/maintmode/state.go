@@ -464,13 +464,43 @@ func (s *Store) RemoveReport(ctx context.Context, id string) error {
 	return s.rdb.Del(ctx, s.ProcKey(id)).Err()
 }
 
+// reportScanCount is how many keys one SCAN of Reports looks at. 報告のキーは
+// ほかの用途のキーと同じ Redis に混ざる。メンテナンス中は判定役が PollInterval ごとに
+// 読むので、小さいとキーの総数に比例した往復が繰り返される。
+const reportScanCount = 1000
+
 // Reports returns every live process report, sorted by ID.
 func (s *Store) Reports(ctx context.Context) ([]ProcReport, error) {
 	prefix := s.ProcKey("")
-	var out []ProcReport
-	iter := s.rdb.Scan(ctx, 0, prefix+"*", 100).Iterator()
+	// 報告の ID の一覧は持たずに SCAN で探す (#4589)。リストアの前の版の確認
+	// (restoreop) は、版の違うプロセスの報告を見つけるためにある。一覧に頼ると、
+	// 一覧へ書かない版のプロセスだけが見えなくなる。
+	seen := map[string]bool{}
+	var keys []string
+	iter := s.rdb.Scan(ctx, 0, prefix+"*", reportScanCount).Iterator()
 	for key := range iter.Vals(ctx) {
-		m, err := s.rdb.HGetAll(ctx, key).Result()
+		// SCAN は同じキーを 2 回返すことがある。
+		if !seen[key] {
+			seen[key] = true
+			keys = append(keys, key)
+		}
+	}
+	if err := iter.Err(); err != nil {
+		return nil, fmt.Errorf("maintmode: list reports: %w", err)
+	}
+	if len(keys) == 0 {
+		return nil, nil
+	}
+	pipe := s.rdb.Pipeline()
+	reads := make([]*redis.MapStringStringCmd, len(keys))
+	for i, key := range keys {
+		reads[i] = pipe.HGetAll(ctx, key)
+	}
+	_, _ = pipe.Exec(ctx) // 失敗はコマンドごとに見る
+
+	var out []ProcReport
+	for i, key := range keys {
+		m, err := reads[i].Result()
 		if err != nil {
 			return nil, fmt.Errorf("maintmode: read report: %w", err)
 		}
@@ -490,9 +520,6 @@ func (s *Store) Reports(ctx context.Context) ([]ProcReport, error) {
 			Error:     m["error"],
 			UpdatedAt: jsdate.NewTime(parseTime(m["updatedAt"])),
 		})
-	}
-	if err := iter.Err(); err != nil {
-		return nil, fmt.Errorf("maintmode: list reports: %w", err)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
 	return out, nil

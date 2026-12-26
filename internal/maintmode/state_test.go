@@ -3,6 +3,7 @@ package maintmode
 import (
 	"context"
 	"encoding/json"
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -404,4 +405,34 @@ func TestState_JSONDates(t *testing.T) {
 	b, err = json.Marshal(&State{Phase: PhaseHeld, StartedAt: jsdate.NewTime(at), LeaseUntil: jsdate.NewTime(at), HeldAt: jsdate.NewTime(at), JudgedAt: jsdate.NewTime(at)})
 	require.NoError(t, err)
 	testutil.AssertUpstreamDates(t, b, "startedAt", "leaseUntil", "heldAt", "judgedAt")
+}
+
+// 報告を読む往復は、プロセスの数に依らない (#4589)。
+func TestStore_ReportsRoundTripsDoNotGrow(t *testing.T) {
+	s, _ := newTestStore(t)
+	ctx := context.Background()
+	trips := testutil.CountRedisRoundTrips(s.rdb)
+	read := func(want int) int64 {
+		return trips.During(func() {
+			reps, err := s.Reports(ctx)
+			require.NoError(t, err)
+			require.Len(t, reps, want)
+		})
+	}
+	require.NoError(t, s.Report(ctx, ProcReport{ID: "p0"}))
+	one := read(1)
+	for i := 1; i < 10; i++ {
+		require.NoError(t, s.Report(ctx, ProcReport{ID: "p" + strconv.Itoa(i)}))
+	}
+	assert.Equal(t, one, read(10))
+	assert.EqualValues(t, reportScanCount, trips.ScanCount())
+	assert.GreaterOrEqual(t, trips.ScanCount(), int64(1000))
+}
+
+func TestStore_ReportsSurfaceAnUnreadableReport(t *testing.T) {
+	s, mr := newTestStore(t)
+	require.NoError(t, s.Report(context.Background(), ProcReport{ID: "ok"}))
+	require.NoError(t, mr.Set(s.ProcKey("bad"), "not a hash"))
+	_, err := s.Reports(context.Background())
+	assert.Error(t, err)
 }
