@@ -2,6 +2,7 @@ package testutil
 
 import (
 	"encoding/json"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -440,8 +441,10 @@ func (m *MockRoleRepository) Delete(id string) error {
 
 // MockRoleAssignmentRepository is a test double for repository.RoleAssignmentRepository.
 type MockRoleAssignmentRepository struct {
-	Assignments map[string]*model.RoleAssignment // keyed by "userId:roleId"
-	RoleRepo    *MockRoleRepository
+	// ListActiveUserIDsByRolesCalls counts the calls to ListActiveUserIDsByRoles.
+	ListActiveUserIDsByRolesCalls int
+	Assignments                   map[string]*model.RoleAssignment // keyed by "userId:roleId"
+	RoleRepo                      *MockRoleRepository
 	// UserRepo はテストで紐付けると ListByRole が User を Preload 風に
 	// セットするので、admin/roles/users の handler テストで User を直接
 	// 参照するパスが組める。
@@ -526,6 +529,18 @@ func (m *MockRoleAssignmentRepository) ListByUser(userID string) ([]*model.RoleA
 
 func (m *MockRoleAssignmentRepository) ListByRole(roleID string, untilID, sinceID string, limit int) ([]*model.RoleAssignment, error) {
 	return m.listByRole(roleID, untilID, sinceID, limit, false)
+}
+
+func (m *MockRoleAssignmentRepository) ListActiveUserIDsByRoles(roleIDs []string) ([]string, error) {
+	m.ListActiveUserIDsByRolesCalls++
+	now := time.Now()
+	var ids []string
+	for _, a := range m.Assignments {
+		if slices.Contains(roleIDs, a.RoleID) && (a.ExpiresAt == nil || a.ExpiresAt.After(now)) && !slices.Contains(ids, a.UserID) {
+			ids = append(ids, a.UserID)
+		}
+	}
+	return ids, nil
 }
 
 // ListVisibleByRole mirrors the production visibleAssigneeCond: assignees

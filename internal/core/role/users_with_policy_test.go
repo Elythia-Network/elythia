@@ -68,6 +68,7 @@ func TestService_GetUsersWithPolicy(t *testing.T) {
 	assert.True(t, ids["root1"], "root は常に通る")
 	assert.False(t, ids["denied"], "false にしているロールは入らない")
 	assert.False(t, ids["mod1"], "モデレーターは短絡しないので入らない")
+	assert.Equal(t, 1, assignRepo.ListActiveUserIDsByRolesCalls, "ロールの数によらず 1 回で引く (#4588)")
 }
 
 // **useDefault は「与えていない」。** 既定が true のときに全ロールが該当すると、

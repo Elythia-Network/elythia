@@ -91,6 +91,9 @@ type RoleAssignmentRepository interface {
 	// non-moderators may see: not suspended, and not a deleted local user
 	// (#3999).
 	ListVisibleByRole(roleID string, untilID, sinceID string, limit int) ([]*model.RoleAssignment, error)
+	// ListActiveUserIDsByRoles returns the ids of the users with a non-expired
+	// assignment of any of the roles, each once, in no particular order.
+	ListActiveUserIDsByRoles(roleIDs []string) ([]string, error)
 	Exists(userID, roleID string) (bool, error)
 	// CountActiveByRole returns the number of non-expired assignments for a
 	// role (expiresAt IS NULL OR > now). Used for the Role packer's usersCount.
@@ -234,6 +237,17 @@ func (r *roleAssignmentRepository) listByRole(roleID string, untilID, sinceID st
 		return nil, err
 	}
 	return assignments, nil
+}
+
+func (r *roleAssignmentRepository) ListActiveUserIDsByRoles(roleIDs []string) ([]string, error) {
+	if len(roleIDs) == 0 {
+		return nil, nil
+	}
+	var ids []string
+	err := r.db.Model(&model.RoleAssignment{}).
+		Where(`"roleId" IN ? AND ("expiresAt" IS NULL OR "expiresAt" > ?)`, roleIDs, time.Now()).
+		Distinct().Pluck("userId", &ids).Error
+	return ids, err
 }
 
 func (r *roleAssignmentRepository) CountActiveByRole(roleID string) (int, error) {
