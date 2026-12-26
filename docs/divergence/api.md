@@ -339,13 +339,14 @@ Elythiaは1人ずつ書き、移行先への行が既にある人では、2つ�
 - 閲覧数のチャートは、本家と同じくHTMLの組み立てでは数えない。frontendの利用者のページ (`pages/user/index.vue`) は埋めたものがあると`users/show`を呼ばず、タブの切り替えでも取り直さないので、未ログインの人が`/@acct`とそのタブ (`/@acct/notes`など) を開いた最初の表示は数えない。数えるのは、引っ張って更新したときと、`/@acct/following`・`/@acct/followers` (埋めたものを読まず、毎回`users/show`を呼ぶ) を開いたとき。#4271より前のElythiaは、最初の表示も`users/show`で数えていた
 - HTMLは閲覧者を見ずに作る。`Cache-Control`は本家と同じ`public, max-age=15`
 
-## フィードの添付画像の型 (#4581)
+## フィードの添付画像 (#4581)
 
-利用者のフィード (`/@user.rss`・`.atom`・`.json`) の項目に、ノートの最初の添付画像を入れる。入れる場所は本家と同じで、RSSは`<enclosure length="0">`、Atomは`<link rel="enclosure">`、JSON Feedは`image`。違うのは`type`だけ。
+利用者のフィード (`/@user.rss`・`.atom`・`.json`) の項目に、ノートの最初の添付画像を入れる。入れる場所は本家と同じで、RSSは`<enclosure length="0">`、Atomは`<link rel="enclosure">`、JSON Feedは`image`。違うのは次の2点。
 
 | 項目 | 本家 | Elythia |
 |---|---|---|
 | RSSとAtomの`type` | `feed`ライブラリが、URLのパスの最後の`.`より後ろを`image/`に付けて作る。拡張子の無いURLでは型にならず (`/files/<key>`なら`image//files/<key>`)、`.jpg`は`image/jpg`になる | DBのMIMEタイプ。配るのが再エンコードした版なら、その版のタイプ |
+| 画像が複数あるノートで選ぶ1枚 | `FeedService`が`fileIds`でまとめて引いた行を並べ直さず、返ってきた順で最初の画像を選ぶ。順序の指定が無いので、添付の順の1枚目とは限らない | 添付の順 (`fileIds`の順) で最初の画像 |
 
 ## `fetch-rss`のフィードの読み方
 
