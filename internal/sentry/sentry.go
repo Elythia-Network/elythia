@@ -7,6 +7,7 @@ package sentry
 import (
 	"fmt"
 	"log/slog"
+	"strings"
 	"time"
 
 	"github.com/elythia-network/elythia/internal/config"
@@ -73,10 +74,10 @@ func Init(cfg *config.Config) (func(), error) {
 //   - `Request.URL` は scheme + host + **path のみ**で query を含まない
 //   - `Request.Data` (body) は capture されない (NewRequest の doc に
 //     「does not read r.Body」と明記)
-//   - `Cookies` と全 header は SendDefaultPII が true のときだけ載る
+//   - `Cookies` と、`IsSensitiveHeader` に当たる header は SendDefaultPII が
+//     true のときだけ載る。**ほかの header は常に載る** (Referer を含む)
 //
-// つまり現状の実害経路は QueryString だけだが、Data / Cookies も防御的に
-// 落としておく。SDK の更新や SendDefaultPII の設定変更で経路が増えたときに、
+// Data / Cookies は今は載らないが、防御的に落としておく。SDK の更新や SendDefaultPII の設定変更で経路が増えたときに、
 // ここを直し忘れても漏れない側に倒すため。
 func scrubEvent(event *sentrygo.Event, _ *sentrygo.EventHint) *sentrygo.Event {
 	if event == nil || event.Request == nil {
@@ -92,9 +93,13 @@ func scrubEvent(event *sentrygo.Event, _ *sentrygo.EventHint) *sentrygo.Event {
 	req.Data = ""
 	req.Cookies = ""
 	req.URL = redact.URI(req.URL)
-	for key := range req.Headers {
+	for key, value := range req.Headers {
 		if sentrygo.IsSensitiveHeader(key) {
 			delete(req.Headers, key)
+		}
+		// Referer はページの URL なので、パスに 1 回だけの資格情報を持つことがある。
+		if strings.EqualFold(key, "Referer") {
+			req.Headers[key] = redact.URI(value)
 		}
 	}
 	return event

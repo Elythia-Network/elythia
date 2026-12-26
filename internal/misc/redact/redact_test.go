@@ -45,6 +45,13 @@ func TestURI(t *testing.T) {
 			"/api/i?i=one&i=two",
 			"/api/i?i=REDACTED&i=REDACTED",
 		},
+		{"password reset token in the path is redacted", "/reset-password/abc123", "/reset-password/REDACTED"},
+		{"signup code in the path is redacted", "/signup-complete/abc123", "/signup-complete/REDACTED"},
+		{"e-mail verification code in the path is redacted", "/verify-email/abc123", "/verify-email/REDACTED"},
+		{"miauth session is redacted with the query kept", "/miauth/0a-1b?name=app", "/miauth/REDACTED?name=app"},
+		{"miauth check session is redacted", "/api/miauth/0a-1b/check", "/api/miauth/REDACTED/check"},
+		{"absolute uri path is redacted", "https://mk.example/reset-password/abc#x", "https://mk.example/reset-password/REDACTED#x"},
+		{"the endpoint itself is returned unchanged", "/api/reset-password", "/api/reset-password"},
 		{"empty query is returned unchanged", "/api/i?", "/api/i?"},
 		{"unparseable query falls back to the path only", "/api/i?i=%zz", "/api/i"},
 	}

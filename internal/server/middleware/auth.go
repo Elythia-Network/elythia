@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/elythia-network/elythia/internal/api/apierr"
+	"github.com/elythia-network/elythia/internal/misc/redact"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/labstack/echo/v5"
@@ -236,7 +237,7 @@ func (a *AuthMiddleware) Authenticate() echo.MiddlewareFunc {
 				// /streamingのupgradeも500で拒否する。匿名に落とすと、認証が要る
 				// endpointは401 CREDENTIAL_REQUIREDになってクライアントがログインの切れと
 				// 受け取り、/streamingは匿名の接続として張られて通知が届かなくなる。
-				slog.Error("auth: cannot resolve token", "path", c.Request().URL.Path, "err", err)
+				slog.Error("auth: cannot resolve token", "path", redact.URI(c.Request().URL.Path), "err", err)
 				return apierr.JSONInternalError(c)
 			}
 

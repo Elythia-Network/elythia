@@ -1448,13 +1448,20 @@ server {
   `/streaming?i=<トークン>` で開く。`i` はスコープ制限のないネイティブ
   ログイントークンなので、既定の `combined` (= `$request` を含む) のままだと
   **ログを読めるだけでアカウントを乗っ取れる**。`$request` の代わりに
-  `$request_method $uri $server_protocol` を使うこと
+  `$request_method $log_uri $server_protocol` を使うこと
+  (`$log_uri` は次の項目の `map` で作る。クエリを含まない)
   (同梱の `deploy/uds/nginx/mkgo.conf` が実例)
+- **アクセスログのパスと Referer に載る、1 回だけの資格情報も伏せる。**
+  `/reset-password/` / `/signup-complete/` / `/verify-email/` / `/miauth/` の次の区切りは、
+  使われるまで有効なコードかセッション。Elythia 自身のアクセスログと Sentry は伏せており、
+  同梱の nginx の設定は `map` で伏せた `$log_uri` / `$log_referer` を `log_format` に使う。
+  以前の設定を写した環境は、2 つの `map` と `log_format` を写し直して、nginx に読み直させる
 - **`error_log` にはクエリが残る。** nginx はエラー行に
   `request: "<リクエスト行>"` を付けるので、アクセスログを直しても
   `/streaming?i=<トークン>` はそちらから出る。レベルを上げても消えない
   (実測では `[crit]`)。収集側でフィルタするか、診断性を捨てて
-  `error_log /dev/null;` にすること
+  `error_log /dev/null;` にすること。前の項目のパスに載る資格情報と Referer も、
+  エラー行には伏せずに出る
 - `/backup-download`(管理画面からバックアップをダウンロードする経路、[DBのバックアップ](backup.md#ダウンロード))は`proxy_buffering off`にする。既定のままだと、nginxが数GBのdumpを一時ファイルに書き出す。URLのquery`token`も`/streaming`の`i`と同じく、エラーになったときに`error_log`へ残る(有効なのは5分)
 - `location /debug`の404は**`location /`が全部を委譲する構成だから**要る。Elythiaは
   `enablePprof: true`のときだけ`/debug/pprof/*`を生やすが、有効化は運用者が診断のために

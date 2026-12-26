@@ -91,11 +91,15 @@ func TestScrubEvent(t *testing.T) {
 				Headers: map[string]string{
 					"Authorization": "Bearer super-secret",
 					"Content-Type":  "application/json",
+					"Referer":       "https://example.test/reset-password/super-secret?token=super-secret",
 				},
 			}},
 			check: func(t *testing.T, got *sentrygo.Event) {
 				if _, ok := got.Request.Headers["Authorization"]; ok {
 					t.Error("Authorization header survived")
+				}
+				if ref := got.Request.Headers["Referer"]; ref != "https://example.test/reset-password/REDACTED?token=REDACTED" {
+					t.Errorf("unexpected Referer: %q", ref)
 				}
 				if got.Request.Headers["Content-Type"] != "application/json" {
 					t.Errorf("harmless header was dropped: %+v", got.Request.Headers)
