@@ -98,6 +98,8 @@ func TestGzipMiddleware_CompressionByContentType(t *testing.T) {
 		{"json", "application/json; charset=UTF-8", http.StatusOK, true},
 		{"html", "text/html; charset=utf-8", http.StatusOK, true},
 		{"activity json", "application/activity+json; charset=utf-8", http.StatusOK, true},
+		{"octet-stream", "application/octet-stream", http.StatusOK, false},
+		{"upper case octet-stream with params", "Application/Octet-Stream; x=1", http.StatusOK, false},
 		{"partial text", "text/plain", http.StatusPartialContent, false},
 	}
 	for _, tc := range cases {

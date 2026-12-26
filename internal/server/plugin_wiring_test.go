@@ -277,7 +277,8 @@ func TestWrapPluginHandlerAppliesBlobDeadlineThroughMiddleware(t *testing.T) {
 			e.Use(gzipMiddleware())
 			e.Use(middleware.WWWAuthenticate())
 			e.POST("/blob", wrapPluginHandler(func(plugin.Request) (any, error) {
-				return plugin.Blob{ContentType: "application/octet-stream", Body: body, WriteTimeout: time.Minute}, nil
+				// Blob が送れて、圧縮もされる種類を使う。octet-stream は圧縮しない (#4590)。
+				return plugin.Blob{ContentType: "image/x-icon", Body: body, WriteTimeout: time.Minute}, nil
 			}, nil))
 
 			req := httptest.NewRequest(http.MethodPost, "/blob", nil)
@@ -291,7 +292,7 @@ func TestWrapPluginHandlerAppliesBlobDeadlineThroughMiddleware(t *testing.T) {
 			assert.False(t, inner.deadline.Before(start.Add(time.Minute)))
 			assert.False(t, inner.deadline.After(time.Now().Add(time.Minute)))
 			assert.Equal(t, http.StatusOK, inner.Code)
-			assert.Equal(t, "application/octet-stream", inner.Header().Get(echo.HeaderContentType))
+			assert.Equal(t, "image/x-icon", inner.Header().Get(echo.HeaderContentType))
 
 			if acceptGzip {
 				assert.Equal(t, "gzip", inner.Header().Get(echo.HeaderContentEncoding))

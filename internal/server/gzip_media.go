@@ -131,8 +131,9 @@ func (w *gzipSwitchWriter) decide() {
 }
 
 // skipGzipForResponse reports whether a response must be sent without gzip:
-// already encoded bodies, partial content, and media that is compressed by
-// its own format (image / video / audio except SVG and ICO).
+// already encoded bodies, partial content, media that is compressed by its own
+// format (image / video / audio except SVG and ICO), and
+// application/octet-stream.
 //
 // 206 は Content-Range が元の表現のバイト位置を指すので、本文だけを gzip で
 // 包むと関係が崩れる。SVG は XML のテキストなので今どおり圧縮する。
@@ -142,7 +143,12 @@ func (w *gzipSwitchWriter) decide() {
 // ので戻す (#4268)。型で決めるので、/files (ドライブの ICO) と /proxy (変換
 // せずに返す ICO) の利用者のファイルも対象になり、Content-Length が消える。
 // HEAD でも gzip の側に倒れて Content-Length が消える (Content-Encoding は
-// 付かない)。octet-stream やテキストで前からある形と同じ。
+// 付かない)。テキストで前からある形と同じ。
+//
+// octet-stream は、主に /files が返すダウンロード用のファイル (#4590)。zip などの
+// 圧縮済みのものが多く、要求のたびに圧縮し直しても縮まない。Content-Length も
+// 消えるので、ダウンロードの進み具合が出なくなる。ブラウザに表示させない型から
+// 直したテキスト (HTML など) も圧縮しなくなるが、大きさより進み具合を取る。
 func skipGzipForResponse(code int, h http.Header) bool {
 	if code == http.StatusPartialContent || h.Get(echo.HeaderContentEncoding) != "" {
 		return true
@@ -154,6 +160,8 @@ func skipGzipForResponse(code int, h http.Header) bool {
 	switch mediaType {
 	case "image/svg+xml", "image/vnd.microsoft.icon", "image/x-icon":
 		return false
+	case echo.MIMEOctetStream:
+		return true
 	}
 	return strings.HasPrefix(mediaType, "image/") ||
 		strings.HasPrefix(mediaType, "video/") ||
