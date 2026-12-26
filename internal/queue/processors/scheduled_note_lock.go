@@ -51,8 +51,8 @@ func NewRedisScheduledNoteLock(client *redis.Client, keyPrefix string, ttl time.
 // err の判別は: nil (= 占有成功) / redis.Nil (= 占有失敗) / それ以外 (=
 // backend 障害)。`out == "OK"` の文字列マッチではなく err の有無で判定する
 // ことで go-redis の将来的な戻り値型変更にも追従できる。
-func (l *RedisScheduledNoteLock) TryAcquire(ctx context.Context, draftID string) (bool, error) {
-	_, err := l.redis.SetArgs(ctx, l.keyPrefix+draftID, "1", redis.SetArgs{Mode: "NX", TTL: l.ttl}).Result()
+func (l *RedisScheduledNoteLock) TryAcquire(ctx context.Context, key string) (bool, error) {
+	_, err := l.redis.SetArgs(ctx, l.keyPrefix+key, "1", redis.SetArgs{Mode: "NX", TTL: l.ttl}).Result()
 	switch {
 	case err == nil:
 		// SET NX 成功 = この caller が初占有者。
