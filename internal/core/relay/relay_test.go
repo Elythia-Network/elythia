@@ -278,6 +278,14 @@ type failingRepo struct {
 	updateErr error
 	listErr   error
 	deleteErr error
+	findErr   error
+}
+
+func (f *failingRepo) FindByID(id string) (*model.Relay, error) {
+	if f.findErr != nil {
+		return nil, f.findErr
+	}
+	return f.MockRelayRepository.FindByID(id)
 }
 
 func (f *failingRepo) Create(r *model.Relay) error {
@@ -338,6 +346,22 @@ func TestDeliverToAccepted_RepoListError(t *testing.T) {
 	svc := relay.NewService(repo, sys, r, deliv, idGen)
 	err := svc.DeliverToAccepted(context.Background(), "alice", map[string]any{"type": "Note"})
 	assert.Error(t, err)
+}
+
+// A failed lookup is not a missing row: answering success would tell the admin
+// that the relay is gone while the row stays (#4577).
+func TestRemove_LookupFailureIsNotSuccess(t *testing.T) {
+	dbErr := errors.New("db boom")
+	repo := &failingRepo{MockRelayRepository: testutil.NewMockRelayRepository(), findErr: dbErr}
+	repo.Relays["r1"] = &model.Relay{ID: "r1", Inbox: "https://r.example/inbox"}
+	deliv := &fakeDeliverer{}
+	r := activitypub.NewRenderer(activitypub.NewURLBuilder("https://example.com"))
+	idGen, _ := id.NewGenerator("aidx")
+	svc := relay.NewService(repo, &fakeSysAcct{user: &model.User{ID: "sysrelay"}}, r, deliv, idGen)
+
+	require.ErrorIs(t, svc.Remove(context.Background(), "r1"), dbErr)
+	assert.Contains(t, repo.Relays, "r1")
+	assert.Empty(t, deliv.calls)
 }
 
 func TestRemove_RepoDeleteErrorBubbles(t *testing.T) {
