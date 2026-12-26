@@ -365,17 +365,17 @@ func (r *Resolver) ingestNoteWithCreated(body []byte, deliveringActorURI string,
 					break
 				}
 			}
-			if idx >= 0 {
-				if err := r.pollVoter.Vote(actor, replyTarget.ID, idx); err != nil {
-					slog.Warn("federation: AP poll vote rejected",
-						"actor", actor.ID, "noteId", replyTarget.ID, "choice", apNote.Name, "err", err)
-				}
-				// vote として処理した場合、reply note は作成せず終了
-				// (note=nil で caller の fanout / notification も skip される)。
-				return nil, false, nil
+			if idx < 0 {
+				slog.Warn("federation: AP poll vote choice not found",
+					"actor", actor.ID, "noteId", replyTarget.ID, "choice", apNote.Name)
+			} else if err := r.pollVoter.Vote(actor, replyTarget.ID, idx); err != nil {
+				slog.Warn("federation: AP poll vote rejected",
+					"actor", actor.ID, "noteId", replyTarget.ID, "choice", apNote.Name, "err", err)
 			}
-			slog.Warn("federation: AP poll vote choice not found",
-				"actor", actor.ID, "noteId", replyTarget.ID, "choice", apNote.Name)
+			// vote なので、reply note は作成せず終了 (note=nil で caller の fanout /
+			// notification も skip される)。選択肢に無い名前でも同じで、本家も
+			// `name` があれば投票として終える。作ると、本文の無い返信が残る。
+			return nil, false, nil
 		}
 	}
 	// メンションは AP `tag` 配列の Mention だけから取り、user ID へ解決して保存する
