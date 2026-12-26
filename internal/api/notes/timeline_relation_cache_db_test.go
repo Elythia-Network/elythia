@@ -242,3 +242,20 @@ func TestTimeline_RelationCache_UnfollowAppliesToFollowersOnlyReplyGuard(t *test
 	require.NoError(t, e.following.Delete(&model.Following{ID: prefix + "f1"}))
 	assert.NotContains(t, e.home(t), reply, "hidden right after the unfollow")
 }
+
+// A followers-only note that was pushed to the home list while the viewer
+// followed its author disappears once the follow is gone.
+func TestTimeline_RelationCache_UnfollowHidesFollowersOnlyNote(t *testing.T) {
+	prefix := "trcfo_"
+	e := newRelationTimelineEnv(t, prefix, true)
+	idGen, err := id.NewGenerator("aidx")
+	require.NoError(t, err)
+	fo := idGen.Generate(time.Now())
+	require.NoError(t, e.db.Create(&model.Note{ID: fo, UserID: e.authorID, Text: ptr("followers only"), Visibility: model.NoteVisibilityFollowers}).Error)
+	ftl := timeline.NewFanoutTimelineService(testRedis.Client, idGen, prefix)
+	require.NoError(t, ftl.Push(context.Background(), timeline.HomeTimelineName(e.viewer.ID), fo, 100))
+
+	require.Contains(t, e.home(t), fo)
+	require.NoError(t, e.following.Delete(&model.Following{ID: prefix + "f1"}))
+	assert.NotContains(t, e.home(t), fo)
+}
