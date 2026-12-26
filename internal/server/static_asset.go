@@ -30,6 +30,32 @@ const staticAssetCacheControl = "public, max-age=2592000, immutable"
 // TS から切り替えたときに「mk-go に載せると表示が壊れる」形の差になる。
 const assetCSP = "default-src 'none'; style-src 'unsafe-inline'"
 
+// weekCacheControl is the Cache-Control upstream sends with /static-assets and
+// /client-assets (`ClientServerService.ts`, `ms('7 days')` without immutable).
+//
+// 名前を変えずに中身を差し替えることがあるファイルなので、immutable は付けない。
+const weekCacheControl = "public, max-age=604800"
+
+// cacheOnSuccess sets Cache-Control on the 2xx and 304 responses of the routes
+// it wraps.
+//
+// 404 などのエラーには付けない (#4590)。付けると、ファイルを足した後も、前に
+// 404 を受け取ったブラウザや CDN が 7 日間それを使い続ける。
+func cacheOnSuccess(value string) echo.MiddlewareFunc {
+	return func(next echo.HandlerFunc) echo.HandlerFunc {
+		return func(c *echo.Context) error {
+			if res := echoResponse(c); res != nil {
+				res.Before(func() {
+					if (res.Status >= 200 && res.Status < 300) || res.Status == http.StatusNotModified {
+						res.Header().Set(echo.HeaderCacheControl, value)
+					}
+				})
+			}
+			return next(c)
+		}
+	}
+}
+
 // serveStaticAssetDir mirrors echo.Echo.Static(prefix, root) but attaches
 // the long-lived `Cache-Control` header. Used for /twemoji and
 // /fluent-emoji to align with upstream Misskey TS browser cache policy.
