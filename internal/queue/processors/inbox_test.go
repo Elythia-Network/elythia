@@ -775,10 +775,11 @@ func TestInboxProcessor_SpoofShapesDropped(t *testing.T) {
 		return p, stub, key
 	}
 
+	// id は actor と同じホストにする。無いと、署名者との照合より先に落ちる。
 	cases := map[string]string{
-		"as:actor prefix": `{"type":"Delete","as:actor":"https://victim.example/users/alice","object":"https://victim.example/notes/1"}`,
-		"@id object form": `{"type":"Delete","actor":{"@id":"https://victim.example/users/alice"},"object":"https://victim.example/notes/1"}`,
-		"singleton array": `[{"type":"Delete","actor":"https://victim.example/users/alice","object":"https://victim.example/notes/1"}]`,
+		"as:actor prefix": `{"id":"https://victim.example/activities/1","type":"Delete","as:actor":"https://victim.example/users/alice","object":"https://victim.example/notes/1"}`,
+		"@id object form": `{"id":"https://victim.example/activities/1","type":"Delete","actor":{"@id":"https://victim.example/users/alice"},"object":"https://victim.example/notes/1"}`,
+		"singleton array": `[{"id":"https://victim.example/activities/1","type":"Delete","actor":"https://victim.example/users/alice","object":"https://victim.example/notes/1"}]`,
 	}
 	for name, body := range cases {
 		t.Run(name, func(t *testing.T) {
