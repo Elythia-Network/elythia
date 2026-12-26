@@ -1188,9 +1188,9 @@ func TestRenderer_RenderNote_WithAttachment(t *testing.T) {
 	r := newRenderer()
 	comment := "photo"
 	r.SetFileResolver(&stubFileResolver{files: []*model.DriveFile{
-		{Type: "image/png", URL: "https://example.com/files/f1.png", Comment: &comment, IsSensitive: false,
+		{ID: "f1", Type: "image/png", URL: "https://example.com/files/f1.png", Comment: &comment, IsSensitive: false,
 			Properties: datatypes.JSON(`{"width":800,"height":600}`)},
-		{Type: "video/mp4", URL: "https://example.com/files/f2.mp4", IsSensitive: true},
+		{ID: "f2", Type: "video/mp4", URL: "https://example.com/files/f2.mp4", IsSensitive: true},
 	}})
 	idGen := newIDGen(t)
 	n := &model.Note{
@@ -1218,6 +1218,31 @@ func TestRenderer_RenderNote_WithAttachment(t *testing.T) {
 	assert.Equal(t, 0, doc1.Height)
 	// sensitive ファイルがあるのでNote自体もsensitiveになる
 	assert.True(t, out.Sensitive.Bool())
+}
+
+// The attachments follow fileIds, not the order the files are read in. A file
+// that is gone is left out.
+func TestRenderer_RenderNote_AttachmentOrder(t *testing.T) {
+	r := newRenderer()
+	r.SetFileResolver(&stubFileResolver{files: []*model.DriveFile{
+		{ID: "f1", Type: "image/png", URL: "https://example.com/files/f1"},
+		{ID: "f2", Type: "image/png", URL: "https://example.com/files/f2"},
+		{ID: "f3", Type: "image/png", URL: "https://example.com/files/f3"},
+	}})
+	idGen := newIDGen(t)
+	out := r.RenderNote(&model.Note{
+		ID:         idGen.Generate(time.Now()),
+		UserID:     "author",
+		Visibility: model.NoteVisibilityPublic,
+		FileIDs:    model.StringArray{"f3", "f1", "gone", "f2"},
+	}, idGen)
+	var urls []string
+	for _, a := range out.Attachment {
+		doc, ok := a.(Document)
+		require.True(t, ok)
+		urls = append(urls, doc.URL)
+	}
+	assert.Equal(t, []string{"https://example.com/files/f3", "https://example.com/files/f1", "https://example.com/files/f2"}, urls)
 }
 
 func TestRenderer_RenderNote_AttachmentError(t *testing.T) {
