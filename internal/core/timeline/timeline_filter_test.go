@@ -399,6 +399,41 @@ func TestApplyFilter_HidesFollowersOnlyReplyFromNonFollowee(t *testing.T) {
 	assert.Len(t, out, 1)
 }
 
+// ノート自身がフォロワー限定なら、いまもフォローしている閲覧者・投稿者・宛先にだけ
+// 出す。フォローが読めていないときは出さない。
+func TestApplyFilter_HidesFollowersOnlyNoteFromNonFollowee(t *testing.T) {
+	note := func(mod func(n *model.Note)) []*model.Note {
+		n := &model.Note{ID: "n1", UserID: "bob", Visibility: model.NoteVisibilityFollowers}
+		if mod != nil {
+			mod(n)
+		}
+		return []*model.Note{n}
+	}
+	alice := "alice"
+	following := TimelineFilter{FollowingIDs: map[string]struct{}{"bob": {}}}
+	none := TimelineFilter{FollowingIDs: map[string]struct{}{"carol": {}}}
+	for _, tt := range []struct {
+		name   string
+		mod    func(n *model.Note)
+		viewer string
+		filter TimelineFilter
+		want   int
+	}{
+		{"still following", nil, "alice", following, 1},
+		{"no longer following", nil, "alice", none, 0},
+		{"following unknown", nil, "alice", TimelineFilter{}, 0},
+		{"anonymous", func(n *model.Note) { n.UserID = "" }, "", none, 0},
+		{"own note", nil, "bob", none, 1},
+		{"reply to the viewer", func(n *model.Note) { n.ReplyUserID = &alice }, "alice", none, 1},
+		{"mentions the viewer", func(n *model.Note) { n.Mentions = []string{"alice"} }, "alice", none, 1},
+		{"home note is untouched", func(n *model.Note) { n.Visibility = model.NoteVisibilityHome }, "alice", none, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Len(t, ApplyFilter(note(tt.mod), tt.viewer, tt.filter), tt.want)
+		})
+	}
+}
+
 // 返信先が public なら素通し。
 func TestApplyFilter_PublicReplyPasses(t *testing.T) {
 	reply := &model.Note{ID: "src", UserID: "carol", Visibility: model.NoteVisibilityPublic}

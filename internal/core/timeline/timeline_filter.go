@@ -1,6 +1,7 @@
 package timeline
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/elythia-network/elythia/internal/model"
@@ -57,6 +58,9 @@ type TimelineFilter struct {
 	// その投稿者を自分がフォローしていない (かつ自分でもない)」ノートを弾く。
 	// fanout 側にも同等のガードはあるが、DB fallback 経路には効かないので
 	// 取得側でも同じ判定を通す。nil なら判定をスキップする (未配線)。
+	//
+	// ノート自身がフォロワー限定のときの判定にも使う (hiddenFollowersOnly)。こちらは
+	// nil を「フォローしていない」として扱う。
 	FollowingIDs map[string]struct{}
 	// RenoteMutedUserIDs は viewer が renote-mute した user の **pure renote**
 	// だけを除外する filter (#903)。MutedUserIDs と異なり:
@@ -158,6 +162,23 @@ func ApplyFilter(notes []*model.Note, viewerID string, f TimelineFilter) []*mode
 		return !following
 	}
 
+	// ノート自身がフォロワー限定で、もう読めない閲覧者には出さない。一覧に積まれた
+	// 後でフォローが外れても、積まれた ID は残る。DB から引く経路と CanSeeNote と
+	// 同じ判定 (core/note は timeline を import するので、ここからは呼べない)。
+	hiddenFollowersOnly := func(n *model.Note) bool {
+		if n.Visibility != model.NoteVisibilityFollowers {
+			return false
+		}
+		if viewerID == "" {
+			return true
+		}
+		if n.UserID == viewerID || (n.ReplyUserID != nil && *n.ReplyUserID == viewerID) || slices.Contains(n.Mentions, viewerID) {
+			return false
+		}
+		_, following := f.FollowingIDs[n.UserID]
+		return !following
+	}
+
 	var mutedChannels map[string]struct{}
 	if len(f.MutedChannelIDs) > 0 {
 		mutedChannels = make(map[string]struct{}, len(f.MutedChannelIDs))
@@ -209,7 +230,7 @@ func ApplyFilter(notes []*model.Note, viewerID string, f TimelineFilter) []*mode
 		if f.WithFiles && len(n.FileIDs) == 0 {
 			continue
 		}
-		if hideFollowersOnlyReply(n) {
+		if hiddenFollowersOnly(n) || hideFollowersOnlyReply(n) {
 			continue
 		}
 		if !withRenotes && isPureRenote(n) {
