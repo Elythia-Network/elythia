@@ -2,7 +2,10 @@ package selfcheck
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -257,6 +260,10 @@ func (c *Checker) CheckTLS(ctx context.Context) Result {
 	}
 	_, resp, err := c.get(ctx, c.baseURL+"/.well-known/nodeinfo", "application/json")
 	if err != nil {
+		// 期限切れや検証できない証明書では、接続そのものが失敗する。
+		if r, ok := certFailure(name, err); ok {
+			return r
+		}
 		return skipResult(name, "接続できないため証明書を確認できない")
 	}
 	if resp.TLS == nil || len(resp.TLS.PeerCertificates) == 0 {
@@ -264,16 +271,37 @@ func (c *Checker) CheckTLS(ctx context.Context) Result {
 	}
 	leaf := resp.TLS.PeerCertificates[0]
 	days := int(time.Until(leaf.NotAfter).Hours() / 24)
-	switch {
-	case days < 0:
-		return failResult(name, "証明書が期限切れ",
-			"連合は署名検証より手前の TLS で全滞留する。至急更新する")
-	case days <= certExpiryWarnDays:
+	if days <= certExpiryWarnDays {
 		return warnResult(name, fmt.Sprintf("証明書の残り %d 日", days),
 			"自動更新が動いているか確認する")
-	default:
-		return okResult(name, fmt.Sprintf("証明書の残り %d 日", days))
 	}
+	return okResult(name, fmt.Sprintf("証明書の残り %d 日", days))
+}
+
+// certFailure turns a failed connection into the result of the tls check when
+// the certificate was the reason; ok is false otherwise.
+func certFailure(name string, err error) (r Result, ok bool) {
+	var verr *tls.CertificateVerificationError
+	if !errors.As(err, &verr) {
+		return Result{}, false
+	}
+	var roots x509.SystemRootsError
+	if errors.As(err, &roots) {
+		// 検査する側に CA の一覧が無い。証明書の良し悪しは分からない。
+		return Result{}, false
+	}
+	var invalid x509.CertificateInvalidError
+	if errors.As(err, &invalid) && invalid.Reason == x509.Expired {
+		// Expired は、有効期間が始まる前の証明書にも使われる。
+		if invalid.Cert != nil && time.Now().Before(invalid.Cert.NotBefore) {
+			return failResult(name, "証明書の有効期間が始まっていない",
+				"証明書か、このサーバーの時計を確認する。連合は署名検証より手前の TLS で全滞留する"), true
+		}
+		return failResult(name, "証明書が期限切れ",
+			"連合は署名検証より手前の TLS で全滞留する。至急更新する"), true
+	}
+	return failResult(name, fmt.Sprintf("証明書を検証できない: %v", verr.Err),
+		"ホスト名が合っているか、中間証明書まで配信しているか、公的な CA が発行したものかを確認する。連合先も同じ理由で接続できない"), true
 }
 
 // host returns the host part of the configured URL.
