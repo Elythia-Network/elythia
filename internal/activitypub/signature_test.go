@@ -6,7 +6,9 @@ import (
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/sha512"
+	"crypto/x509"
 	"encoding/base64"
+	"encoding/pem"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -270,6 +272,30 @@ func TestParsePublicKey_Ed25519(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, KeyTypeEd25519, kt)
 	assert.NotNil(t, parsed)
+}
+
+// Some servers publish their RSA key as PKCS#1 (`BEGIN RSA PUBLIC KEY`). A
+// request signed with it verifies like one with a PKIX key.
+func TestVerifyRequest_PKCS1PublicKey(t *testing.T) {
+	key, pkixPEM := newTestKey(t)
+	pub, err := ParseRSAPublicKey(pkixPEM)
+	require.NoError(t, err)
+	pkcs1PEM := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PUBLIC KEY", Bytes: x509.MarshalPKCS1PublicKey(pub)}))
+
+	req, err := http.NewRequest(http.MethodGet, "https://remote.example/users/bob", nil)
+	require.NoError(t, err)
+	require.NoError(t, SignRequest(req, key, "", []string{"(request-target)", "date", "host"}))
+	req.Header.Set("Host", "remote.example")
+	require.NoError(t, VerifyRequest(req, pkcs1PEM))
+
+	// 見出しだけRSA PUBLIC KEYで中身がPKIXの鍵も、今までどおり読む。
+	block, _ := pem.Decode([]byte(pkixPEM))
+	mislabeled := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PUBLIC KEY", Bytes: block.Bytes}))
+	require.NoError(t, VerifyRequest(req, mislabeled))
+
+	broken := string(pem.EncodeToMemory(&pem.Block{Type: "RSA PUBLIC KEY", Bytes: []byte("broken")}))
+	_, _, err = ParsePublicKey(broken)
+	assert.Error(t, err)
 }
 
 func TestParsePublicKey_BadPEM(t *testing.T) {
