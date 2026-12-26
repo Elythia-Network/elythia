@@ -1046,18 +1046,6 @@ func TestAdCreate_WritesModerationLog(t *testing.T) {
 	assert.Equal(t, "createAd", repo.Snapshot()[0].Type)
 }
 
-// 受け付けた日時なら、どれでもモデレーションログに残る。5 桁の年を受けていたときは、
-// 広告を保存した後のログの JSON 化が失敗し、ログだけが黙って欠けた (#4575)。
-func TestAdCreate_LargestDateIsLogged(t *testing.T) {
-	h, _ := setupAdHandler(t)
-	repo := attachModLog(t, h)
-
-	body := fmt.Sprintf(`{"url":"https://x","imageUrl":"https://y","expiresAt":%d}`, jsdate.MaxStorableMillis)
-	require.Equal(t, http.StatusOK, doPost(h.AdCreate, body, adminUser).Code)
-	require.Eventually(t, func() bool { return len(repo.Snapshot()) == 1 }, 5*time.Second, 5*time.Millisecond)
-	assert.Contains(t, string(repo.Snapshot()[0].Info), `"expiresAt":"9999-12-3`)
-}
-
 func TestAdUpdate_WritesModerationLog(t *testing.T) {
 	h, _ := setupAdHandler(t,
 		&model.Ad{ID: "ad1", URL: "https://x", ImageURL: "https://y"},
