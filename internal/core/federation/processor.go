@@ -1109,10 +1109,15 @@ func relayActorInboxMatches(actor *model.User, rel *model.Relay) bool {
 // Accept / Reject may flip the status of the relay row referenced by relayID.
 //
 // kind はログ用の activity 種別 ("Accept" / "Reject")。検証に落ちたケースは
-// 呼び出し側で状態を変えずに drop する (ack して retry しない)。actor を引けない
-// ときだけは error を返し、呼び出し側はそれを返して再試行させる。
+// 呼び出し側で状態を変えずに drop する (ack して retry しない)。relay の行か actor を
+// 引けないときだけは error を返し、呼び出し側はそれを返して再試行させる。
 func (p *Processor) relayStatusChangeAllowed(actorURI, relayID, kind string) (bool, error) {
 	rel, err := p.relayMarker.FindByID(context.Background(), relayID)
+	if err != nil && !repository.IsNotFound(err) {
+		// DB の障害を「知らない relay」として捨てない。relay は Accept を送り直さない
+		// ので、捨てると requesting のまま止まる。
+		return false, fmt.Errorf("relay %s: find relay: %w", kind, err)
+	}
 	if err != nil || rel == nil {
 		slog.Info("federation: dropping relay "+kind+" for unknown relay",
 			"actor", actorURI, "relayId", relayID, "err", err)
