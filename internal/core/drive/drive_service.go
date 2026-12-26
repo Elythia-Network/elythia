@@ -1,7 +1,6 @@
 package drive
 
 import (
-	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -970,9 +969,8 @@ func (s *Service) Upload(ctx context.Context, in UploadInput) (*model.DriveFile,
 	}
 	ctx = context.WithoutCancel(ctx)
 
-	// in.Body は []byte なので bytes.Reader 経由のAnalyseFileは失敗しない。
-	// AnalyseFile自体は io.Reader を取るがエラー経路はここでは到達しない。
-	info, _ := AnalyseFile(bytes.NewReader(in.Body))
+	// 本体はもうメモリにあるので、写しを作らずにそのまま調べる (#4590)。
+	info := AnalyseBytes(in.Body)
 
 	// role policy gate (#1028)。system file (in.User == nil) は policy 対象外。
 	// upstream Misskey TS DriveService と同様、moderator は uploadableFileTypes
