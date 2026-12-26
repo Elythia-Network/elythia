@@ -309,6 +309,10 @@ func TestObjectStorageOrigin(t *testing.T) {
 		{"https://'unsafe-inline'/b", ""},
 		{"https://*/b", ""},
 		{"https://[2001:db8::1]:9000/b", "https://[2001:db8::1]:9000"},
+		// 国際化ドメインは punycode にする。port は残す。
+		{"https://パイ.example/b", "https://xn--eckve.example"},
+		{"https://パイ.example:9000/b", "https://xn--eckve.example:9000"},
+		{"https://パイ.example;script-src/b", ""},
 	}
 	for _, tc := range cases {
 		assert.Equalf(t, tc.want, objectStorageOrigin(tc.in), "objectStorageOrigin(%q)", tc.in)

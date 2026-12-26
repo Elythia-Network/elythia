@@ -12,6 +12,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/config"
 	coredrive "github.com/elythia-network/elythia/internal/core/drive"
+	"github.com/elythia-network/elythia/internal/misc/idnhost"
 	"github.com/elythia-network/elythia/internal/model"
 )
 
@@ -317,13 +318,16 @@ func objectStorageOrigin(baseURL string) string {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return ""
 	}
+	// CSP の source expression は ASCII の host しか書けない。国際化ドメインは、
+	// ブラウザがつなぐときと同じ punycode の名前にする。
+	host := idnhost.Puny(u.Host)
 	// url.Parse は host に `;` や `'` を許す。混ざると directive が切れるので捨てる。
 	// `https://https://...` のように scheme が重なった値 (endpoint に scheme まで
 	// 書いた設定) は host が `https:` になるので、port の無い `:` も捨てる。
-	if !cspHostPattern.MatchString(u.Host) {
+	if !cspHostPattern.MatchString(host) {
 		return ""
 	}
-	return u.Scheme + "://" + u.Host
+	return u.Scheme + "://" + host
 }
 
 // cspHostPattern matches the hosts that may appear in a CSP source expression:
