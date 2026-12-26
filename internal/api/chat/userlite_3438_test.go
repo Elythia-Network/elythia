@@ -93,8 +93,8 @@ func TestRoomTimeline_UserLitesFilledInOneBatch(t *testing.T) {
 	require.Len(t, rows, 2)
 
 	require.Len(t, filler.calls, 1, "instance / emojis must be resolved in one batch per response")
-	// 2 件 × (fromUser + reactions[].user + toRoom.owner + room.owner) = 8。
-	assert.Len(t, filler.calls[0], 8)
+	// 2 件 × (fromUser + reactions[].user) + room.owner = 5。room は全件で共有する。
+	assert.Len(t, filler.calls[0], 5)
 
 	for _, row := range rows {
 		from := requireUserLite(t, row["fromUser"], u2.ID)
