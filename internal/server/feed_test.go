@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -12,6 +13,7 @@ import (
 	"github.com/elythia-network/elythia/internal/core/ugcvisibility"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
+	"github.com/elythia-network/elythia/internal/testutil"
 	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -29,9 +31,15 @@ func (s stubFeedUsers) FindLocalByUsername(username string) (*model.User, error)
 	return u, nil
 }
 
-type stubFeedNotes struct{ notes []*model.Note }
+type stubFeedNotes struct {
+	notes []*model.Note
+	err   error
+}
 
 func (s stubFeedNotes) ListPublicNotesForFeed(_ string, limit int) ([]*model.Note, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
 	if len(s.notes) > limit {
 		return s.notes[:limit], nil
 	}
@@ -50,8 +58,8 @@ func newFeedTestHandler(notes []*model.Note) *feedHandler {
 		}},
 		notes:     stubFeedNotes{notes: notes},
 		parseTime: func(string) (time.Time, error) { return time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC), nil },
-		profiles: func(string) *model.UserProfile {
-			return &model.UserProfile{FollowingVisibility: "public", FollowersVisibility: "public"}
+		profiles: func(string) (*model.UserProfile, error) {
+			return &model.UserProfile{FollowingVisibility: "public", FollowersVisibility: "public"}, nil
 		},
 		avatarURL: func(*model.User) string { return "https://example.test/avatar.png" },
 		toHTML:    func(text, _ string) string { return "<p>" + text + "</p>" },
@@ -178,10 +186,48 @@ func TestFeed_EmptyNotesStillServes(t *testing.T) {
 }
 
 // フォロー数の可視性が public でなければ数を伏せる。
+// A failed read is a 500, not an empty feed or counts shown as public (#4581).
+func TestFeed_ReadFailuresAre500(t *testing.T) {
+	dbErr := errors.New("db down")
+	t.Run("notes", func(t *testing.T) {
+		h := newFeedTestHandler(nil)
+		h.notes = stubFeedNotes{err: dbErr}
+		assert.Equal(t, http.StatusInternalServerError, doFeedReq(t, h.RSS, "alice").Code)
+	})
+	t.Run("profile", func(t *testing.T) {
+		h := newFeedTestHandler(sampleFeedNotes())
+		h.profiles = func(string) (*model.UserProfile, error) { return nil, dbErr }
+		assert.Equal(t, http.StatusInternalServerError, doFeedReq(t, h.Atom, "alice").Code)
+	})
+	t.Run("missing profile is not a failure", func(t *testing.T) {
+		h := newFeedTestHandler(sampleFeedNotes())
+		h.profiles = func(string) (*model.UserProfile, error) { return nil, nil }
+		assert.Equal(t, http.StatusOK, doFeedReq(t, h.JSON, "alice").Code)
+	})
+}
+
+func TestFeedProfiles(t *testing.T) {
+	repo := testutil.NewMockUserRepository()
+	repo.Profiles["u1"] = &model.UserProfile{UserID: "u1"}
+	profiles := feedProfiles(repo)
+
+	p, err := profiles("u1")
+	require.NoError(t, err)
+	assert.Equal(t, "u1", p.UserID)
+
+	p, err = profiles("missing")
+	assert.NoError(t, err)
+	assert.Nil(t, p)
+
+	repo.FindProfileErr = errors.New("db down")
+	_, err = profiles("u1")
+	assert.ErrorIs(t, err, repo.FindProfileErr)
+}
+
 func TestFeed_HidesCountsWhenNotPublic(t *testing.T) {
 	h := newFeedTestHandler(sampleFeedNotes())
-	h.profiles = func(string) *model.UserProfile {
-		return &model.UserProfile{FollowingVisibility: "private", FollowersVisibility: "followers"}
+	h.profiles = func(string) (*model.UserProfile, error) {
+		return &model.UserProfile{FollowingVisibility: "private", FollowersVisibility: "followers"}, nil
 	}
 	rec := doFeedReq(t, h.RSS, "alice")
 	assert.Contains(t, rec.Body.String(), "5 Notes, ? Following, ? Followers")
@@ -337,7 +383,7 @@ func TestNewFeedHandlerKeepsDependencies(t *testing.T) {
 	h := newFeedHandler("https://local.example", "local.example", users, notes,
 		func(string) (time.Time, error) { called = append(called, "parseTime"); return time.Time{}, nil },
 		func() string { called = append(called, "ugcVisibility"); return "none" },
-		func(string) *model.UserProfile { called = append(called, "profiles"); return nil },
+		func(string) (*model.UserProfile, error) { called = append(called, "profiles"); return nil, nil },
 		func(*model.User) string { called = append(called, "avatarURL"); return "" },
 		func(string, string) string { called = append(called, "toHTML"); return "" },
 		rules)
@@ -350,7 +396,7 @@ func TestNewFeedHandlerKeepsDependencies(t *testing.T) {
 	for _, f := range []func(){
 		func() { _, _ = h.parseTime("x") },
 		func() { _ = h.ugcVisibility() },
-		func() { _ = h.profiles("u") },
+		func() { _, _ = h.profiles("u") },
 		func() { _ = h.avatarURL(&model.User{}) },
 		func() { _ = h.toHTML("", "") },
 	} {

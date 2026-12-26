@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -249,8 +251,10 @@ type feedHandler struct {
 	// ugcVisibility は meta.ugcVisibilityForVisitor の live lookup。nil なら
 	// metaUGCVisibility の既定 ('local') として扱う。
 	ugcVisibility func() string
-	profiles      func(userID string) *model.UserProfile
-	avatarURL     func(u *model.User) string
+	// profiles はプロフィールを返す。行が無いときは (nil, nil)、読めないときだけ
+	// エラーを返す (#4581)。
+	profiles  func(userID string) (*model.UserProfile, error)
+	avatarURL func(u *model.User) string
 	// toHTML は note の本文と mentionedRemoteUsers 列から HTML を作る。本家
 	// FeedService も toHtml に列を渡すので、リモートのメンションはその利用者の
 	// url へのリンクになる。
@@ -276,7 +280,7 @@ func newFeedHandler(
 	notes FeedNoteLister,
 	parseTime func(id string) (time.Time, error),
 	ugcVisibility func() string,
-	profiles func(userID string) *model.UserProfile,
+	profiles func(userID string) (*model.UserProfile, error),
 	avatarURL func(u *model.User) string,
 	toHTML func(text, mentionedRemoteUsers string) string,
 	noteDelivery *notedelivery.Registry,
@@ -335,7 +339,13 @@ func (h *feedHandler) serve(c *echo.Context, username string, render func(*feedD
 		return echo.NewHTTPError(http.StatusNotFound, http.StatusText(http.StatusNotFound))
 	}
 
-	data := h.build(c.Request().Context(), u)
+	data, err := h.build(c.Request().Context(), u)
+	if err != nil {
+		// 読めなかったものを、空のフィードや公開の件数として配らない。リーダーは
+		// 200 の空のフィードを「投稿が消えた」と受け取る (#4581)。
+		slog.Error("feed: build failed", "userId", u.ID, "err", err)
+		return echo.NewHTTPError(http.StatusInternalServerError, http.StatusText(http.StatusInternalServerError))
+	}
 	out, err := render(data)
 	if err != nil {
 		return echo.NewHTTPError(http.StatusInternalServerError, http.StatusText(http.StatusInternalServerError))
@@ -351,7 +361,7 @@ func (h *feedHandler) ugcVisibilityNow() string {
 	return h.ugcVisibility()
 }
 
-func (h *feedHandler) build(ctx context.Context, u *model.User) *feedData {
+func (h *feedHandler) build(ctx context.Context, u *model.User) (*feedData, error) {
 	name := u.Username
 	if u.Name != nil && *u.Name != "" {
 		name = *u.Name
@@ -368,11 +378,15 @@ func (h *feedHandler) build(ctx context.Context, u *model.User) *feedData {
 	if h.avatarURL != nil {
 		data.ImageURL = h.avatarURL(u)
 	}
-	data.Description = h.describe(u)
+	desc, err := h.describe(u)
+	if err != nil {
+		return nil, err
+	}
+	data.Description = desc
 
 	notes, err := h.notes.ListPublicNotesForFeed(u.ID, feedNoteLimit)
 	if err != nil {
-		notes = nil
+		return nil, fmt.Errorf("list notes: %w", err)
 	}
 	// フィードは常に匿名で読まれるので、ログインしていない閲覧者として判定する
 	// (#4203)。外した分だけ件数が減るが、フィードは件数を出さないので、どれを
@@ -422,7 +436,7 @@ func (h *feedHandler) build(ctx context.Context, u *model.User) *feedData {
 	if len(data.Entries) > 0 {
 		data.Updated = data.Entries[0].Date
 	}
-	return data
+	return data, nil
 }
 
 // hiddenFromVisitors returns the IDs of the notes a plugin keeps from viewers
@@ -440,10 +454,17 @@ func (h *feedHandler) hiddenFromVisitors(ctx context.Context, notes []*model.Not
 
 // describe mirrors upstream の description 組み立て。
 // followingVisibility / followersVisibility が public でなければ数を伏せる。
-func (h *feedHandler) describe(u *model.User) string {
+//
+// プロフィールを読めないときはエラーにする。既定の public で組むと、非公開にした
+// 件数が出る (#4581)。
+func (h *feedHandler) describe(u *model.User) (string, error) {
 	followingVis, followersVis, bio := "public", "public", ""
 	if h.profiles != nil {
-		if p := h.profiles(u.ID); p != nil {
+		p, err := h.profiles(u.ID)
+		if err != nil {
+			return "", fmt.Errorf("read profile: %w", err)
+		}
+		if p != nil {
 			followingVis, followersVis = string(p.FollowingVisibility), string(p.FollowersVisibility)
 			if p.Description != nil {
 				bio = *p.Description
@@ -462,7 +483,7 @@ func (h *feedHandler) describe(u *model.User) string {
 	if bio != "" {
 		desc += " · " + bio
 	}
-	return desc
+	return desc, nil
 }
 
 func (h *feedHandler) RSS(c *echo.Context, username string) error {
@@ -504,6 +525,18 @@ type feedUserResolver struct {
 
 func (r feedUserResolver) FindLocalByUsername(username string) (*model.User, error) {
 	return r.repo.FindByUsernameLower(strings.ToLower(username), nil)
+}
+
+// feedProfiles returns the feedHandler.profiles that reads repo: a missing row
+// is (nil, nil), a failed read an error (#4581).
+func feedProfiles(repo repository.UserRepository) func(userID string) (*model.UserProfile, error) {
+	return func(userID string) (*model.UserProfile, error) {
+		p, err := repo.FindProfileByUserID(userID)
+		if repository.IsNotFound(err) {
+			return nil, nil
+		}
+		return p, err
+	}
 }
 
 // feedNoteHTML returns the feedHandler.toHTML that renders a note's text with
