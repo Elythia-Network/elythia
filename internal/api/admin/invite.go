@@ -57,6 +57,7 @@ func (h *Handler) InviteCreate(c *echo.Context) error {
 	// count は 1〜100 に丸めてあるが、CodeQL (go/uncontrolled-allocation-size) は
 	// jsnum.Int からの変換を経た丸めを追えないので、容量を指定せずに確保する。
 	var tickets []*model.RegistrationTicket
+	var createErr error
 	for i := 0; i < count; i++ {
 		b := make([]byte, 16)
 		_, _ = rand.Read(b)
@@ -66,8 +67,8 @@ func (h *Handler) InviteCreate(c *echo.Context) error {
 			ExpiresAt:   expiresAt,
 			CreatedByID: createdByID,
 		}
-		if err := h.inviteRepo.Create(t); err != nil {
-			continue
+		if createErr = h.inviteRepo.Create(t); createErr != nil {
+			break
 		}
 		tickets = append(tickets, t)
 	}
@@ -75,6 +76,13 @@ func (h *Handler) InviteCreate(c *echo.Context) error {
 		h.logModeration(c, moderationlog.LogCreateInvitation, map[string]any{
 			"invitations": tickets,
 		})
+	}
+	// **頼まれた数を作れなかったら成功にしない** (#4577)。本家も1件の失敗で500になる。
+	// 先に作れた分は使えるまま残るので、上でログには残しておく。
+	if createErr != nil {
+		slog.ErrorContext(c.Request().Context(), "admin/invite/create: cannot create the invitation",
+			"requested", count, "created", len(tickets), "err", createErr)
+		return apierr.JSONInternalError(c)
 	}
 	return c.JSON(http.StatusOK, h.packInviteTickets(tickets))
 }

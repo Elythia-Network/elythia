@@ -478,6 +478,11 @@ func (h *Handler) EmojiUpdate(c *echo.Context) error {
 	default:
 		before, err = h.emojiRepo.FindByNameAndHost(*req.Name, nil)
 	}
+	if err != nil && !repository.IsNotFound(err) {
+		// **DBの障害をnot-foundに丸めない** (#4577)。
+		slog.ErrorContext(c.Request().Context(), "EmojiUpdate: cannot look up the emoji", "id", reqID, "err", err)
+		return apierr.JSONInternalError(c)
+	}
 	if err != nil || before == nil {
 		// #729: 再現報告のため request 側 id と原因 (find vs update path) を
 		// log に残す。frontend 側で stale id を握っているのか、repo 側で
@@ -846,6 +851,10 @@ func (h *Handler) EmojiDelete(c *echo.Context) error {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_EMOJI", "No such emoji.", "be83669b-773a-44b7-b1f8-e5e5170ac3c2"))
 	}
 	if err := h.emojiRepo.Delete(req.ID); err != nil {
+		if !repository.IsNotFound(err) {
+			// **DBの障害をnot-foundに丸めない** (#4577)。
+			return apierr.JSONInternalError(c)
+		}
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_EMOJI", "No such emoji.", "be83669b-773a-44b7-b1f8-e5e5170ac3c2"))
 	}
 	h.logModeration(c, moderationlog.LogDeleteCustomEmoji, map[string]any{

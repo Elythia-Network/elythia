@@ -9,6 +9,7 @@ import (
 	"github.com/elythia-network/elythia/internal/api/apierr"
 	"github.com/elythia-network/elythia/internal/api/jsnum"
 	"github.com/elythia-network/elythia/internal/core/moderationlog"
+	"github.com/elythia-network/elythia/internal/misc/colfit"
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
@@ -93,18 +94,26 @@ func (h *Handler) AvatarDecorationsDelete(c *echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return apierr.JSONInvalidParam(c)
 	}
-	if req.ID == "" {
+	// 列に入らないidに当たる行は無いので、引かずに「行が無い」と同じに扱う。
+	if req.ID == "" || !colfit.Storable(req.ID) {
 		return c.NoContent(http.StatusNoContent)
 	}
-	snapshot, _ := h.avatarDecoRepo.FindByID(req.ID)
-	if err := h.avatarDecoRepo.Delete(req.ID); err == nil {
-		h.invalidateAvatarDecorationCache()
-		if snapshot != nil {
-			h.logModeration(c, moderationlog.LogDeleteAvatarDecoration, map[string]any{
-				"avatarDecorationId": req.ID,
-				"avatarDecoration":   snapshot,
-			})
-		}
+	snapshot, err := h.avatarDecoRepo.FindByID(req.ID)
+	if err != nil && !repository.IsNotFound(err) {
+		// **DBの障害を「行が無い」に丸めない** (#4577)。丸めると、消した記録が
+		// モデレーションログに残らない。
+		return apierr.JSONInternalError(c)
+	}
+	if err := h.avatarDecoRepo.Delete(req.ID); err != nil {
+		// **消せていないのに204を返さない** (#4577)。
+		return apierr.JSONInternalError(c)
+	}
+	h.invalidateAvatarDecorationCache()
+	if snapshot != nil {
+		h.logModeration(c, moderationlog.LogDeleteAvatarDecoration, map[string]any{
+			"avatarDecorationId": req.ID,
+			"avatarDecoration":   snapshot,
+		})
 	}
 	return c.NoContent(http.StatusNoContent)
 }
