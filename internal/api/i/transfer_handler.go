@@ -118,6 +118,14 @@ func importNoSuchFileID(importType string) string {
 // importMaxFileSize is upstream の通常 import file 上限 (64KB)。
 const importMaxFileSize = 64 * 1024
 
+// importAntennasMaxFileSize is the size limit of i/import-antennas (Elythia).
+//
+// 本家には上限が無い。この endpoint は件数を数えるために、応答の前に全体を読んで
+// 解析するので、上限が無いとドライブに置ける大きさがそのままメモリに載る。1 つの
+// アンテナの条件は 3 種類で 64KiB ずつまでなので、ほかの import-* の 64KB では
+// 正当な書き出しも断ってしまう。
+const importAntennasMaxFileSize = 8 * 1024 * 1024
+
 // importMovedMaxFileSize is the relaxed limit granted right after a confirmed
 // account move (upstream import-* の 32MB)。移行直後は旧アカウントから出力した
 // 一覧をまとめて取り込むため、通常の 64KB では足りない。
@@ -143,8 +151,8 @@ func importEmptyFileID(importType string) string {
 }
 
 // importTooBigFileID maps an import type to upstream's per-endpoint tooBigFile
-// error UUID。import-antennas は upstream に tooBigFile check が無いため ""
-// (= size 上限 check を skip)。
+// error UUID。import-antennas は upstream に tooBigFile check が無いので、
+// Elythia 独自の UUID を返す。
 func importTooBigFileID(importType string) string {
 	switch importType {
 	case transfer.ImportBlocking:
@@ -154,7 +162,7 @@ func importTooBigFileID(importType string) string {
 	case transfer.ImportUserLists:
 		return "ae6e7a22-971b-4b52-b2be-fc0b9b121fe9"
 	case transfer.ImportAntennas:
-		return "" // upstream import-antennas は tooBigFile を持たない
+		return "2f0c8a4e-6b1d-4c57-9e3a-5d7f1b8c60a2"
 	default: // ImportFollowing
 		return "dee9d4ed-ad07-43ed-8b34-b2856398bc60"
 	}
@@ -169,7 +177,7 @@ func importTooBigFileID(importType string) string {
 // me.id}) で所有 file のみ許可し、他人 / 不在 / system file (userId NULL) は
 // NO_SUCH_FILE で弾く。所有権検証を欠くと cross-user file read が成立するため
 // driveFileRepo 未配線時は fail-closed (#1555)。空 file は EMPTY_FILE、上限超過は
-// TOO_BIG_FILE (import-antennas は upstream に tooBigFile が無いので skip)。
+// TOO_BIG_FILE。
 func (h *Handler) validateImportRequest(c *echo.Context, importType string) (*model.User, *model.DriveFile, bool, bool) {
 	u := middleware.GetUser(c)
 	var req struct {
@@ -211,8 +219,12 @@ func (h *Handler) validateImportRequest(c *echo.Context, importType string) (*mo
 		_ = c.JSON(http.StatusBadRequest, apierr.Error("EMPTY_FILE", "That file is empty.", importEmptyFileID(importType)))
 		return nil, nil, false, false
 	}
-	if tooBigID := importTooBigFileID(importType); tooBigID != "" && file.Size > h.importSizeLimit(u) {
-		_ = c.JSON(http.StatusBadRequest, apierr.Error("TOO_BIG_FILE", "That file is too big.", tooBigID))
+	limit := h.importSizeLimit(u)
+	if importType == transfer.ImportAntennas {
+		limit = importAntennasMaxFileSize
+	}
+	if file.Size > limit {
+		_ = c.JSON(http.StatusBadRequest, apierr.Error("TOO_BIG_FILE", "That file is too big.", importTooBigFileID(importType)))
 		return nil, nil, false, false
 	}
 	withReplies := false

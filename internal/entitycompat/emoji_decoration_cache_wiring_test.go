@@ -32,6 +32,12 @@ func TestEmojiDecorationCacheIsWired(t *testing.T) {
 			"絵文字は装着しても出ず、置き換えで消えた絵文字は残り続ける。")
 }
 
+// 絵文字の zip は、i/import-* の 32MB ではなくアップロードの上限まで読む。
+func TestEmojiImportReaderLimitIsWired(t *testing.T) {
+	assertWired(t, serverPkg, "driveReader.WithMaxBytes(s.config.MaxFileSize)",
+		"32MB を超える絵文字の zip が、ジョブの中で読めずに 1 件も取り込まれない。")
+}
+
 // emojiMutatingMethods are the EmojiRepository methods that change rows.
 //
 // 読み取り系は含めない。`repository.EmojiRepository` の宣言から機械的に取れる
