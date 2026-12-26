@@ -213,8 +213,9 @@ func NewWorkersRelay(cfg WorkersRelayConfig) (*WorkersRelay, error) {
 
 // eligible reports whether req may be sent through the relay at all: its
 // purpose is one of the relay's, it goes to an https URL by name without
-// credentials with GET or POST (with a known length), the Worker sends its URL
-// unchanged (relaySendsURLAsIs), and its host is not in proxyBypassHosts.
+// credentials with GET or POST (with a known length), it is not sent under
+// another Host, the Worker sends its URL unchanged when it is signed
+// (relaySendsURLAsIs), and its host is not in proxyBypassHosts.
 //
 // IP リテラルと localhost は、名前解決の前に外す (Workers は IP リテラルの宛先へ
 // つながない)。外した要求は次の経路へ回り、そこでの検査を受ける。Worker が
@@ -223,7 +224,17 @@ func (r *WorkersRelay) eligible(req *http.Request) bool {
 	if !r.purposes[PurposeOf(req.Context())] {
 		return false
 	}
-	if req.URL.Scheme != "https" || req.URL.User != nil || !relaySendsURLAsIs(req) {
+	if req.URL.Scheme != "https" || req.URL.User != nil || req.URL.Opaque != "" {
+		return false
+	}
+	// Host を差し替えた要求は、中継では URL の host で送られる。
+	if req.Host != "" && req.Host != req.URL.Host {
+		return false
+	}
+	// 署名はこの Transport へ渡す前に付いている。リダイレクトを追う要求にも、
+	// net/http が Signature を写す。署名の無い要求 (nodeinfo や WebFinger など) は、
+	// URL の書き方が直っても同じものを指すので、中継へ渡す。
+	if req.Header.Get("Signature") != "" && !relaySendsURLAsIs(req.URL) {
 		return false
 	}
 	switch req.Method {
@@ -246,19 +257,14 @@ func (r *WorkersRelay) eligible(req *http.Request) bool {
 }
 
 // relaySendsURLAsIs reports whether the Worker sends the host and the request
-// target of req as they are.
+// target of u as they are.
 //
 // Worker は宛先を `new URL()` で読むので、WHATWG の URL の形に直ったものが宛先へ
 // 届く。直ると、署名 (HTTP Signatures) の host と (request-target) が実際の要求と
 // 合わず、相手が 401 で断る。直る書き方の URL は中継へ渡さず、書いたとおりに送る
 // 次の経路へ回す。確かでない書き方も渡さない側に倒す。
-func relaySendsURLAsIs(req *http.Request) bool {
-	u := req.URL
-	// Host を差し替えた要求は、中継では URL の host で送られる。
-	if u.Opaque != "" || u.ForceQuery || (req.Host != "" && req.Host != u.Host) {
-		return false
-	}
-	return relayKeepsHost(u.Host) && relayKeepsPath(u.EscapedPath()) && relayKeepsQuery(u.RawQuery)
+func relaySendsURLAsIs(u *url.URL) bool {
+	return !u.ForceQuery && relayKeepsHost(u.Host) && relayKeepsPath(u.EscapedPath()) && relayKeepsQuery(u.RawQuery)
 }
 
 // relayKeepsHost reports whether hostport is a lower-case ASCII name, with no

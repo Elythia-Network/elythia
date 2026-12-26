@@ -1106,22 +1106,16 @@ func TestRelaySendsURLAsIs(t *testing.T) {
 			assert.False(t, want, raw)
 			continue
 		}
-		assert.Equal(t, want, relaySendsURLAsIs(&http.Request{URL: u}), raw)
+		assert.Equal(t, want, relaySendsURLAsIs(u), raw)
 	}
 
 	// url.Parse を通らない組み立て方。
 	for name, u := range map[string]*url.URL{
-		"opaque":        {Scheme: "https", Host: "remote.example", Opaque: "//remote.example/a/../b"},
 		"relative path": {Scheme: "https", Host: "remote.example", Path: "inbox"},
 		"empty host":    {Scheme: "https", Path: "/inbox"},
 	} {
-		assert.False(t, relaySendsURLAsIs(&http.Request{URL: u}), name)
+		assert.False(t, relaySendsURLAsIs(u), name)
 	}
-
-	u, err := url.Parse("https://remote.example/inbox")
-	require.NoError(t, err)
-	assert.True(t, relaySendsURLAsIs(&http.Request{URL: u, Host: "remote.example"}))
-	assert.False(t, relaySendsURLAsIs(&http.Request{URL: u, Host: "other.example"}))
 }
 
 func TestRouteFailover_SendsURLsTheWorkerRewritesThroughTheProxy(t *testing.T) {
@@ -1137,4 +1131,63 @@ func TestRouteFailover_SendsURLsTheWorkerRewritesThroughTheProxy(t *testing.T) {
 	_, err := postDelivery(t, c, "https://remote.example/users/b/inbox")
 	require.NoError(t, err)
 	assert.Equal(t, int32(1), w.hits.Load())
+}
+
+// 署名の無い要求は、Worker が URL の書き方を直しても困らないので中継へ渡す。
+// Host の差し替えは、署名が無くても別のサーバーへの要求になるので渡さない。
+func TestWorkersRelay_EligibleBySignature(t *testing.T) {
+	w := newFakeRelay(t, "s1")
+	r := newRelayRig(t, w, relayRigOptions{entries: []string{RelayRouteName, "http://proxy.example:8080"}, purposes: []Purpose{PurposeFetch}})
+	for _, tc := range []struct {
+		name, url, host, opaque string
+		signed, want            bool
+	}{
+		{name: "signed", url: "https://remote.example/users/1", signed: true, want: true},
+		{name: "signed and rewritten", url: "https://remote.example/a/../b", signed: true},
+		{name: "unsigned and rewritten", url: "https://remote.example/a/../b", want: true},
+		{name: "unsigned with another host", url: "https://remote.example/a", host: "other.example"},
+		{name: "unsigned and opaque", url: "https://remote.example/a", opaque: "//remote.example/b"},
+	} {
+		req, err := http.NewRequestWithContext(WithPurpose(context.Background(), PurposeFetch), http.MethodGet, tc.url, nil)
+		require.NoError(t, err)
+		if tc.host != "" {
+			req.Host = tc.host
+		}
+		req.URL.Opaque = tc.opaque
+		if tc.signed {
+			req.Header.Set("Signature", "x")
+		}
+		assert.Equal(t, tc.want, r.relay.eligible(req), tc.name)
+	}
+}
+
+// signedRedirect answers /a with a redirect and records what the relay says
+// about each request.
+type signedRedirect struct {
+	relay    *WorkersRelay
+	eligible []bool
+}
+
+func (s *signedRedirect) RoundTrip(req *http.Request) (*http.Response, error) {
+	s.eligible = append(s.eligible, s.relay.eligible(req))
+	resp := &http.Response{StatusCode: http.StatusOK, Header: http.Header{}, Body: http.NoBody, Request: req}
+	if req.URL.Path == "/a" {
+		resp.StatusCode = http.StatusFound
+		resp.Header.Set("Location", "https://other.example:443/b")
+	}
+	return resp, nil
+}
+
+// net/http はリダイレクトを追う要求にも Signature を写すので、行き先の URL にも
+// 同じ検査が効く。
+func TestWorkersRelay_ChecksTheURLOfASignedRedirect(t *testing.T) {
+	r := newRelayRig(t, newFakeRelay(t, "s1"), relayRigOptions{entries: []string{RelayRouteName, "http://proxy.example:8080"}, purposes: []Purpose{PurposeFetch}})
+	tr := &signedRedirect{relay: r.relay}
+	req, err := http.NewRequestWithContext(WithPurpose(context.Background(), PurposeFetch), http.MethodGet, "https://remote.example/a", nil)
+	require.NoError(t, err)
+	req.Header.Set("Signature", "x")
+	resp, err := (&http.Client{Transport: tr}).Do(req)
+	require.NoError(t, err)
+	_ = resp.Body.Close()
+	assert.Equal(t, []bool{true, false}, tr.eligible)
 }
