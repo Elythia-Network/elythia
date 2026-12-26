@@ -211,8 +211,7 @@ func walkQueueTasks(queue, state string, list queueTaskLister, fn func(*QueueTas
 // admin/control panel の "Errored Instances" panel は b[1] で count に
 // アクセスするので、object 配列 (旧 mk-go shape) では NaN 表示になる (#1179)。
 func (h *Handler) QueueDeliverDelayed(c *echo.Context) error {
-	tasks := h.fetchAllDelayedTasks("deliver")
-	return c.JSON(http.StatusOK, aggregateByHost(tasks, deliverHostFromPayload))
+	return c.JSON(http.StatusOK, h.delayedTasksByHost("deliver", deliverHostFromPayload))
 }
 
 // QueueInboxDelayed handles POST /api/admin/queue/inbox-delayed.
@@ -223,8 +222,7 @@ func (h *Handler) QueueDeliverDelayed(c *echo.Context) error {
 // 同等の処理。mk-go の `InboxPayload.Host` は enqueue 時に未設定なので
 // signature header 経由でしか引けない (#1179)。
 func (h *Handler) QueueInboxDelayed(c *echo.Context) error {
-	tasks := h.fetchAllDelayedTasks("inbox")
-	return c.JSON(http.StatusOK, aggregateByHost(tasks, inboxHostFromPayload))
+	return c.JSON(http.StatusOK, h.delayedTasksByHost("inbox", inboxHostFromPayload))
 }
 
 // delayedTasksFetchPageSize は queue の一覧を page 走査する際 (walkQueueTasks) の
@@ -247,42 +245,30 @@ const delayedTasksFetchPageSize = 100
 // cap を一時設定するため。production code から書き換えてはならない。
 var delayedTasksMaxPages = 1000
 
-// fetchAllDelayedTasks fetches every delayed (scheduled+retry) task for the
-// queue by iterating pages of size delayedTasksFetchPageSize until the list is
-// exhausted or delayedTasksMaxPages の上限に達するまで。結果は downstream の
-// host aggregation に渡す。
+// delayedTasksByHost walks every delayed (scheduled+retry) task of the queue
+// and reduces them to (host, count) tuples sorted by count descending, then
+// host ascending for stable output. hostFn は task 1 件から host 文字列を抽出する
+// 関数で、空文字列を返した task は skip される (= 不正 payload / 集計対象外を弾く)。
 //
 // Misskey TS の BullMQ getJobs(['delayed']) は全件取得が前提なので、通常
 // page が空になるまで走査するが、defense-in-depth として上限を設けている
 // (`delayedTasksMaxPages` のコメント参照)。
-func (h *Handler) fetchAllDelayedTasks(queueName string) []*QueueTaskSummary {
-	if h.queueInspector == nil {
-		return nil
-	}
-	// scheduled と retry を分けずにたどる。分けた一覧は 1 ページ読むたびに
-	// delayed の全件を読み直す (#3169)。
-	var all []*QueueTaskSummary
-	walkQueueTasks(queueName, "delayed", h.queueInspector.ListDelayedTasks, func(t *QueueTaskSummary) {
-		all = append(all, t)
-	})
-	return all
-}
-
-// aggregateByHost reduces tasks to (host, count) tuples sorted by count
-// descending, then host ascending for stable output. hostFn は task 1 件から
-// host 文字列を抽出する関数で、空文字列を返した task は skip される
-// (= 不正 payload / 集計対象外を弾く)。
+//
+// **task を溜めずに、読みながら数える (#4588)。** 配送の payload は投稿の本文を丸ごと
+// 持つので、溜めると詰まっているときほどメモリを使う。
 //
 // 戻り値は []any でなく [][]any なので、frontend が `b[1]` でアクセスする
 // JSON tuple 表現 (`[["a", 1], ...]`) になる。
-func aggregateByHost(tasks []*QueueTaskSummary, hostFn func(*QueueTaskSummary) string) [][]any {
+func (h *Handler) delayedTasksByHost(queueName string, hostFn func(*QueueTaskSummary) string) [][]any {
 	counts := make(map[string]int)
-	for _, t := range tasks {
-		host := hostFn(t)
-		if host == "" {
-			continue
-		}
-		counts[host]++
+	if h.queueInspector != nil {
+		// scheduled と retry を分けずにたどる。分けた一覧は 1 ページ読むたびに
+		// delayed の全件を読み直す (#3169)。
+		walkQueueTasks(queueName, "delayed", h.queueInspector.ListDelayedTasks, func(t *QueueTaskSummary) {
+			if host := hostFn(t); host != "" {
+				counts[host]++
+			}
+		})
 	}
 	hosts := make([]string, 0, len(counts))
 	for h := range counts {
@@ -308,7 +294,7 @@ func aggregateByHost(tasks []*QueueTaskSummary, hostFn func(*QueueTaskSummary) s
 // 注意: Go の `url.Parse` は JS の `new URL()` より permissive で、ほとんどの
 // malformed input に対して err=nil + Host="" の `*url.URL` を返す (err は
 // `::scheme::` 形式の壊れた scheme prefix 等、限定的な case でのみ返る)。
-// caller (`aggregateByHost`) は host == "" を skip するので、err 分岐と
+// caller (`delayedTasksByHost`) は host == "" を skip するので、err 分岐と
 // 空 Host のどちらも同じ「集計から外す」挙動になり、両方 cover している。
 func deliverHostFromPayload(t *QueueTaskSummary) string {
 	if t == nil || len(t.Payload) == 0 {
