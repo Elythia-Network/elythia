@@ -839,7 +839,9 @@ func (h *Handler) RoomsDelete(c *echo.Context) error {
 	if !isOwner && !isMod {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_ROOM", "No such room.", "d4e3753d-97bf-4a19-ab8e-21080fbc0f4b"))
 	}
-	_ = h.repo.DeleteRoom(req.RoomID)
+	if err := h.repo.DeleteRoom(req.RoomID); err != nil {
+		return apierr.JSONInternalError(c)
+	}
 	// upstream deleteRoom は deleter が moderator なら deleteChatRoom を監査ログに残す
 	// (owner かどうかに依らず moderator なら記録する)。
 	if isMod && h.modLog != nil {
@@ -913,9 +915,13 @@ func (h *Handler) RoomsLeave(c *echo.Context) error {
 	// (#1364)。service 未配線時 (federation disabled の旧構成) は repo 直叩きで
 	// membership 削除のみ。
 	if h.svc != nil {
-		_ = h.svc.LeaveRoom(c.Request().Context(), user.ID, req.RoomID)
+		if err := h.svc.LeaveRoom(c.Request().Context(), user.ID, req.RoomID); err != nil {
+			return apierr.JSONInternalError(c)
+		}
 	} else {
-		_ = h.repo.DeleteMembership(user.ID, req.RoomID)
+		if err := h.repo.DeleteMembership(user.ID, req.RoomID); err != nil {
+			return apierr.JSONInternalError(c)
+		}
 	}
 	return c.NoContent(http.StatusNoContent)
 }
@@ -942,7 +948,9 @@ func (h *Handler) RoomsMute(c *echo.Context) error {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_ROOM", "No such room.", "c2cde4eb-8d0f-42f1-8f2f-c4d6bfc8e5df"))
 	}
 	m.IsMuted = req.Mute
-	_ = h.repo.UpdateMembership(m)
+	if err := h.repo.UpdateMembership(m); err != nil {
+		return apierr.JSONInternalError(c)
+	}
 	return c.NoContent(http.StatusNoContent)
 }
 
@@ -956,11 +964,17 @@ func (h *Handler) RoomsUnmute(c *echo.Context) error {
 		return apierr.JSONInvalidParam(c)
 	}
 	m, err := h.repo.FindMembership(user.ID, req.RoomID)
+	if err != nil && !repository.IsNotFound(err) {
+		// **DB 障害を not-found に丸めない** (#2792)。
+		return apierr.JSONInternalError(c)
+	}
 	if err != nil {
 		return c.NoContent(http.StatusNoContent)
 	}
 	m.IsMuted = false
-	_ = h.repo.UpdateMembership(m)
+	if err := h.repo.UpdateMembership(m); err != nil {
+		return apierr.JSONInternalError(c)
+	}
 	return c.NoContent(http.StatusNoContent)
 }
 
@@ -1348,7 +1362,9 @@ func (h *Handler) MessagesUpdate(c *echo.Context) error {
 		}
 		if req.Text != nil {
 			msg.Text = req.Text
-			_ = h.repo.UpdateMessage(msg)
+			if err := h.repo.UpdateMessage(msg); err != nil {
+				return apierr.JSONInternalError(c)
+			}
 		}
 		return c.NoContent(http.StatusNoContent)
 	}
@@ -1380,7 +1396,9 @@ func (h *Handler) MessagesDelete(c *echo.Context) error {
 		if err != nil || msg.FromUserID != user.ID {
 			return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_MESSAGE", "No such message.", "006d73c9-dada-5b5d-a0f5-00b01f70bc3c"))
 		}
-		_ = h.repo.DeleteMessage(req.MessageID)
+		if err := h.repo.DeleteMessage(req.MessageID); err != nil {
+			return apierr.JSONInternalError(c)
+		}
 		return c.NoContent(http.StatusNoContent)
 	}
 	if err := h.svc.DeleteMessage(c.Request().Context(), user.ID, req.MessageID); err != nil {
@@ -1404,7 +1422,9 @@ func (h *Handler) MessagesRead(c *echo.Context) error {
 		}
 		return c.NoContent(http.StatusNoContent)
 	}
-	_ = h.repo.MarkRead(user.ID, req.MessageID)
+	if err := h.repo.MarkRead(user.ID, req.MessageID); err != nil {
+		return apierr.JSONInternalError(c)
+	}
 	return c.NoContent(http.StatusNoContent)
 }
 
@@ -1701,7 +1721,9 @@ func (h *Handler) InvitationsDelete(c *echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusNotFound, apierr.Error("NO_SUCH_INVITATION", "No such invitation.", "9db2b511-acf0-46f0-9856-ce089fa63b23"))
 	}
-	_ = h.repo.DeleteInvitation(req.InvitationID)
+	if err := h.repo.DeleteInvitation(req.InvitationID); err != nil {
+		return apierr.JSONInternalError(c)
+	}
 	return c.NoContent(http.StatusNoContent)
 }
 
@@ -1753,7 +1775,9 @@ func (h *Handler) InvitationsAccept(c *echo.Context) error {
 		}
 	}
 	if rerr == nil && room.OwnerID == user.ID {
-		_ = h.repo.DeleteInvitation(inv.ID)
+		if err := h.repo.DeleteInvitation(inv.ID); err != nil {
+			return apierr.JSONInternalError(c)
+		}
 		return c.NoContent(http.StatusNoContent)
 	}
 	if rerr == nil && h.blockedWithRoomOwner(user.ID, room) {
@@ -1786,7 +1810,9 @@ func (h *Handler) InvitationsAccept(c *echo.Context) error {
 			return apierr.JSONInternalError(c)
 		}
 	}
-	_ = h.repo.DeleteInvitation(inv.ID)
+	if err := h.repo.DeleteInvitation(inv.ID); err != nil {
+		return apierr.JSONInternalError(c)
+	}
 	// remote room の招待なら Accept を owner へ配送する (#1205)。local room は
 	// service 側で no-op。
 	if h.svc != nil {
@@ -1829,7 +1855,9 @@ func (h *Handler) InvitationsReject(c *echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusNotFound, apierr.Error("NO_SUCH_INVITATION", "No such invitation.", "8c8f38f0-3b7e-4f5e-9c6d-2e3f4a5b6c7d"))
 	}
-	_ = h.repo.DeleteInvitation(inv.ID)
+	if err := h.repo.DeleteInvitation(inv.ID); err != nil {
+		return apierr.JSONInternalError(c)
+	}
 	// remote room の招待なら Reject を owner へ配送する (#1205)。
 	if h.svc != nil {
 		h.svc.FederateInvitationResponse(req.RoomID, user.ID, false)
@@ -1858,7 +1886,9 @@ func (h *Handler) MembersBan(c *echo.Context) error {
 	if err != nil || room.OwnerID != user.ID {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_ROOM", "No such room.", "1ebd1536-1c92-4e6b-9ee0-bf4d14998bdb"))
 	}
-	_ = h.repo.DeleteMembership(req.UserID, req.RoomID)
+	if err := h.repo.DeleteMembership(req.UserID, req.RoomID); err != nil {
+		return apierr.JSONInternalError(c)
+	}
 	return c.NoContent(http.StatusNoContent)
 }
 
@@ -2014,9 +2044,17 @@ func (h *Handler) InvitationsIgnore(c *echo.Context) error {
 	if err := c.Bind(&req); err != nil || req.RoomID == "" {
 		return apierr.JSONInvalidParam(c)
 	}
-	if inv, err := h.repo.FindInvitation(user.ID, req.RoomID); err == nil {
-		inv.Ignored = true
-		_ = h.repo.UpdateInvitation(inv)
+	inv, err := h.repo.FindInvitation(user.ID, req.RoomID)
+	if err != nil && !repository.IsNotFound(err) {
+		// **DB 障害を not-found に丸めない** (#2792)。
+		return apierr.JSONInternalError(c)
+	}
+	if err != nil {
+		return c.NoContent(http.StatusNoContent)
+	}
+	inv.Ignored = true
+	if err := h.repo.UpdateInvitation(inv); err != nil {
+		return apierr.JSONInternalError(c)
 	}
 	return c.NoContent(http.StatusNoContent)
 }
@@ -2126,7 +2164,9 @@ func (h *Handler) RoomsJoin(c *echo.Context) error {
 		}
 	}
 	if rerr == nil && joinRoom.OwnerID == user.ID {
-		_ = h.repo.DeleteInvitation(inv.ID)
+		if err := h.repo.DeleteInvitation(inv.ID); err != nil {
+			return apierr.JSONInternalError(c)
+		}
 		return c.NoContent(http.StatusNoContent)
 	}
 	if rerr == nil && h.blockedWithRoomOwner(user.ID, joinRoom) {
@@ -2151,7 +2191,9 @@ func (h *Handler) RoomsJoin(c *echo.Context) error {
 		}
 	}
 	// upstream は join 成功時に invitation を消費する。
-	_ = h.repo.DeleteInvitation(inv.ID)
+	if err := h.repo.DeleteInvitation(inv.ID); err != nil {
+		return apierr.JSONInternalError(c)
+	}
 	// リモートのルームなら、invitations/accept と同じく Accept を owner へ配送する。
 	// 画面からの承諾はこの口だけを通る。届かないと、相手のサーバーではメンバーに
 	// ならず、以後ここから送るメッセージが捨てられる。ローカルのルームでは
