@@ -446,6 +446,22 @@ func (m *MockChatRepository) FindMembership(userID, roomID string) (*model.ChatR
 	return nil, ErrNotFound
 }
 
+// ListMembershipsInRooms returns the memberships userID has in roomIDs.
+func (m *MockChatRepository) ListMembershipsInRooms(userID string, roomIDs []string) ([]*model.ChatRoomMembership, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.FindMembershipErr != nil {
+		return nil, m.FindMembershipErr
+	}
+	var out []*model.ChatRoomMembership
+	for _, id := range roomIDs {
+		if mem, ok := m.Memberships[membershipKey(userID, id)]; ok {
+			out = append(out, mem)
+		}
+	}
+	return out, nil
+}
+
 func (m *MockChatRepository) UpdateMembership(mem *model.ChatRoomMembership) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -587,6 +603,25 @@ func (m *MockChatRepository) FindInvitation(userID, roomID string) (*model.ChatR
 		}
 	}
 	return nil, ErrNotFound
+}
+
+// ListInvitedRoomIDs returns the ids among roomIDs userID is invited to.
+func (m *MockChatRepository) ListInvitedRoomIDs(userID string, roomIDs []string) ([]string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.FindInvitationErr != nil {
+		return nil, m.FindInvitationErr
+	}
+	var out []string
+	for _, id := range roomIDs {
+		for _, inv := range m.Invitations {
+			if inv.UserID == userID && inv.RoomID == id {
+				out = append(out, id)
+				break
+			}
+		}
+	}
+	return out, nil
 }
 
 func (m *MockChatRepository) ListInvitationsByUser(_ string, _ bool, _, _ string, _ int) ([]*model.ChatRoomInvitation, error) {

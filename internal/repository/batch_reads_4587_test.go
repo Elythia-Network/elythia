@@ -195,3 +195,49 @@ func TestClipRepositories_BatchReads(t *testing.T) {
 	_, err = NewClipFavoriteRepository(down).ListFavoritedClipIDs(fan.ID, ids)
 	assert.Error(t, err)
 }
+
+func TestChatRepository_RoomStateBatchReads(t *testing.T) {
+	repo := NewChatRepository(testDB)
+	owner, viewer := insertTestUser(t, "br_cht_u1", "brchtu1"), insertTestUser(t, "br_cht_u2", "brchtu2")
+	t.Cleanup(func() { cleanupUser(t, owner.ID); cleanupUser(t, viewer.ID) })
+	ids := []string{"br_cht_1", "br_cht_2", "br_cht_3"}
+	for _, id := range ids {
+		createRows(t, &model.ChatRoom{ID: id, Name: id, OwnerID: owner.ID})
+	}
+	createRows(t,
+		&model.ChatRoomMembership{ID: "br_cm_1", UserID: viewer.ID, RoomID: ids[0], IsMuted: true},
+		&model.ChatRoomMembership{ID: "br_cm_2", UserID: viewer.ID, RoomID: ids[1]},
+		&model.ChatRoomMembership{ID: "br_cm_3", UserID: owner.ID, RoomID: ids[2], IsMuted: true},
+		&model.ChatRoomInvitation{ID: "br_ci_1", UserID: viewer.ID, RoomID: ids[2], Ignored: true},
+		&model.ChatRoomInvitation{ID: "br_ci_2", UserID: owner.ID, RoomID: ids[0]},
+	)
+	query := []string{ids[2], ids[1], ids[0], ids[0], "missing", "a\x00b"}
+
+	members, err := repo.ListMembershipsInRooms(viewer.ID, query)
+	require.NoError(t, err)
+	muted := map[string]bool{}
+	for _, m := range members {
+		one, err := repo.FindMembership(viewer.ID, m.RoomID)
+		require.NoError(t, err)
+		assert.Equal(t, one, m)
+		muted[m.RoomID] = m.IsMuted
+	}
+	assert.Equal(t, map[string]bool{ids[0]: true, ids[1]: false}, muted)
+	invited, err := repo.ListInvitedRoomIDs(viewer.ID, query)
+	require.NoError(t, err)
+	assert.Equal(t, []string{ids[2]}, invited, "無視した招待も、1件ずつの版と同じく数える")
+
+	for _, in := range [][]string{nil, {"a\x00b"}} {
+		members, err = repo.ListMembershipsInRooms(viewer.ID, in)
+		require.NoError(t, err)
+		assert.Empty(t, members)
+		invited, err = repo.ListInvitedRoomIDs(viewer.ID, in)
+		require.NoError(t, err)
+		assert.Empty(t, invited)
+	}
+	down := NewChatRepository(canceledDB())
+	_, err = down.ListMembershipsInRooms(viewer.ID, ids)
+	assert.Error(t, err)
+	_, err = down.ListInvitedRoomIDs(viewer.ID, ids)
+	assert.Error(t, err)
+}

@@ -368,20 +368,42 @@ func (h *Handler) packRoomWithCreatedAt(r *model.ChatRoom) map[string]any {
 // 利用者からは**解除できない設定**として見える。owner never-muted で固定して
 // おけば、行が残っていても API の見え方は壊れない。
 func (h *Handler) packRoomDetailed(r *model.ChatRoom, meID string) map[string]any {
-	result := h.packRoomWithCreatedAt(r)
-	isMuted := false
-	invitationExists := false
-	if meID != "" && meID != r.OwnerID {
-		if mem, err := h.repo.FindMembership(meID, r.ID); err == nil && mem != nil {
-			isMuted = mem.IsMuted
+	return h.packRoomsDetailed([]*model.ChatRoom{r}, meID)[r.ID]
+}
+
+// packRoomsDetailed packs each distinct room of rooms once and returns the
+// packed rooms by id. The memberships and invitations of meID are read with
+// one query each.
+//
+// 引けなかったときは、1 件ずつ引いていたときと同じく両方 false にする。
+func (h *Handler) packRoomsDetailed(rooms []*model.ChatRoom, meID string) map[string]map[string]any {
+	out := make(map[string]map[string]any, len(rooms))
+	var ids []string // 閲覧者の状態を引く room。owner には引かない。
+	for _, r := range rooms {
+		if out[r.ID] != nil {
+			continue
 		}
-		if _, err := h.repo.FindInvitation(meID, r.ID); err == nil {
-			invitationExists = true
+		room := h.packRoomWithCreatedAt(r)
+		room["isMuted"], room["invitationExists"] = false, false
+		out[r.ID] = room
+		if meID != "" && meID != r.OwnerID {
+			ids = append(ids, r.ID)
 		}
 	}
-	result["isMuted"] = isMuted
-	result["invitationExists"] = invitationExists
-	return result
+	if len(ids) == 0 {
+		return out
+	}
+	if members, err := h.repo.ListMembershipsInRooms(meID, ids); err == nil {
+		for _, m := range members {
+			out[m.RoomID]["isMuted"] = m.IsMuted
+		}
+	}
+	if invited, err := h.repo.ListInvitedRoomIDs(meID, ids); err == nil {
+		for _, id := range invited {
+			out[id]["invitationExists"] = true
+		}
+	}
+	return out
 }
 
 // packInvitationDetailed builds the upstream ChatRoomInvitation response shape
@@ -466,36 +488,45 @@ func (h *Handler) packMembershipDetailed(m *model.ChatRoomMembership, meID strin
 // mk-go 側で先に追加すると upstream と逆方向の shape drift を生むため
 // **意図的に未対応** とする。upstream が isRead を実装した場合に追従する。
 func (h *Handler) packMessageDetailed(m *model.ChatMessage, meID string) map[string]any {
-	return h.packMessageDetailedWith(m, meID, h.reactionUsers([]*model.ChatMessage{m}))
+	return h.packMessagesDetailed([]*model.ChatMessage{m}, meID)[0]
 }
 
 // packMessagesDetailed packs a list of messages like packMessageDetailed, but
-// resolves the reacting users of all messages with one query (upstream
-// packMessagesDetailed packs them with one packMany).
+// resolves the reacting users and the rooms of all messages with one query per
+// kind (upstream packMessagesDetailed packs them with one packMany).
 //
-// メッセージごとに packMessageDetailed を呼ぶと、reactions の利用者を引く
-// 問い合わせがメッセージの数だけ走る (#3438)。
+// メッセージごとに packMessageDetailed を呼ぶと、reactions の利用者と、room の
+// membership・招待を引く問い合わせがメッセージの数だけ走る (#3438、#4587)。
 func (h *Handler) packMessagesDetailed(msgs []*model.ChatMessage, meID string) []map[string]any {
 	users := h.reactionUsers(msgs)
+	var toRooms []*model.ChatRoom
+	for _, m := range msgs {
+		if m.ToRoom != nil {
+			toRooms = append(toRooms, m.ToRoom)
+		}
+	}
+	rooms := h.packRoomsDetailed(toRooms, meID)
 	out := make([]map[string]any, 0, len(msgs))
 	for _, m := range msgs {
-		out = append(out, h.packMessageDetailedWith(m, meID, users))
+		out = append(out, h.packMessageDetailedWith(m, users, rooms))
 	}
 	return out
 }
 
-// packMessageDetailedWith is packMessageDetailed with the reacting users
-// already resolved (see reactionUsers).
-func (h *Handler) packMessageDetailedWith(m *model.ChatMessage, meID string, reactionUsers map[string]*model.User) map[string]any {
+// packMessageDetailedWith is packMessageDetailed with the reacting users (see
+// reactionUsers) and the rooms (see packRoomsDetailed) already resolved.
+//
+// 同じ room のメッセージは、包んだ room を共有する。返した後に書き換えないこと。
+func (h *Handler) packMessageDetailedWith(m *model.ChatMessage, reactionUsers map[string]*model.User, rooms map[string]map[string]any) map[string]any {
 	result := h.packMessageWithCreatedAt(m)
 	if m.ToUser != nil {
 		result["toUser"] = packUser(h.entityPacker, m.ToUser)
 	}
 	if m.ToRoom != nil {
-		result["toRoom"] = h.packRoomDetailed(m.ToRoom, meID)
+		result["toRoom"] = rooms[m.ToRoom.ID]
 		// upstream の `'room' in m` 判定に合わせて `room` alias も入れる。
 		// 旧 chat 実装ではこの key で判定していた残存 client がある。
-		result["room"] = h.packRoomDetailed(m.ToRoom, meID)
+		result["room"] = rooms[m.ToRoom.ID]
 	}
 	// room message の reactions は full/room schema で user (UserLite) を含む
 	// (upstream packMessageForRoom、#1556)。1on1 lite は user を持たないので
@@ -610,11 +641,14 @@ func (h *Handler) fillUsers(v any) {
 	}
 	var users []*model.User
 	var lites []*entity.UserLite
+	// 同じ room のメッセージは包んだ room を共有するので、同じ利用者に何度も着く。
+	seen := map[*chatUser]bool{}
 	var walk func(any)
 	walk = func(v any) {
 		switch x := v.(type) {
 		case *chatUser:
-			if x != nil && x.src != nil {
+			if x != nil && x.src != nil && !seen[x] {
+				seen[x] = true
 				users = append(users, x.src)
 				lites = append(lites, &x.UserLite)
 			}

@@ -48,6 +48,9 @@ type ChatRepository interface {
 	// Membership operations
 	CreateMembership(m *model.ChatRoomMembership) error
 	FindMembership(userID, roomID string) (*model.ChatRoomMembership, error)
+	// ListMembershipsInRooms returns the memberships userID has in any of
+	// roomIDs, in no particular order. Batched FindMembership.
+	ListMembershipsInRooms(userID string, roomIDs []string) ([]*model.ChatRoomMembership, error)
 	UpdateMembership(m *model.ChatRoomMembership) error
 	DeleteMembership(userID, roomID string) error
 	// ListMembersByRoom returns ALL memberships of a room. Used by federation
@@ -66,6 +69,10 @@ type ChatRepository interface {
 	// room owned by ownerID. Used when one of the two blocks the other.
 	DeleteInvitationsToOwnedRooms(ownerID, userID string) error
 	FindInvitation(userID, roomID string) (*model.ChatRoomInvitation, error)
+	// ListInvitedRoomIDs returns the ids among roomIDs that userID has an
+	// invitation to, ignored or not, in no particular order. Batched
+	// FindInvitation.
+	ListInvitedRoomIDs(userID string, roomIDs []string) ([]string, error)
 	// FindInvitationByID looks up an invitation by its primary key. Used to
 	// pack chatRoomInvitationReceived notifications at read time (#1559)。
 	FindInvitationByID(id string) (*model.ChatRoomInvitation, error)
@@ -507,6 +514,18 @@ func (r *chatRepository) FindMembership(userID, roomID string) (*model.ChatRoomM
 	return &m, nil
 }
 
+func (r *chatRepository) ListMembershipsInRooms(userID string, roomIDs []string) ([]*model.ChatRoomMembership, error) {
+	roomIDs = storableIDs(roomIDs)
+	if len(roomIDs) == 0 || !storable(userID) {
+		return nil, nil
+	}
+	var rows []*model.ChatRoomMembership
+	if err := r.db.Where(`"userId" = ? AND "roomId" IN ?`, userID, roomIDs).Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
 // UpdateMembership writes the mute flag of an existing membership. It does
 // nothing when the membership is already gone.
 //
@@ -585,6 +604,20 @@ func (r *chatRepository) FindInvitation(userID, roomID string) (*model.ChatRoomI
 		return nil, err
 	}
 	return &inv, nil
+}
+
+func (r *chatRepository) ListInvitedRoomIDs(userID string, roomIDs []string) ([]string, error) {
+	roomIDs = storableIDs(roomIDs)
+	if len(roomIDs) == 0 || !storable(userID) {
+		return nil, nil
+	}
+	var ids []string
+	if err := r.db.Model(&model.ChatRoomInvitation{}).
+		Where(`"userId" = ? AND "roomId" IN ?`, userID, roomIDs).
+		Pluck("roomId", &ids).Error; err != nil {
+		return nil, err
+	}
+	return ids, nil
 }
 
 func (r *chatRepository) FindInvitationByID(id string) (*model.ChatRoomInvitation, error) {
