@@ -150,7 +150,7 @@ age-keygen -o /etc/elythia/backup-identity.txt
 
 `age-keygen -o`は鍵のファイルを0600(作った人だけが読める)で作る。バックアップ用のimageはUID 70(`postgres`)で動くので、rootで作った鍵をそのままmountすると読めない。mountする前に持ち主をUID 70にする(`sudo chown 70:70 /etc/elythia/backup-identity.txt`。modeは0600のままにする)。
 
-**秘密鍵はリポジトリの中(`.config`を含む)に置かない。** リポジトリの下に置くと、imageを作るときのbuild contextに入りうる(`.dockerignore`は`.config/*.txt`を外しているが、それ以外の場所は外さない)。composeで渡すときは、リポジトリの外のファイルをread-onlyでmountする(`docker-compose.yml`の`backup`サービスのコメントを参照)。
+**秘密鍵はリポジトリの中(`.config`を含む)に置かない。** リポジトリの下に置くと、imageを作るときのbuild contextに入りうる(`.dockerignore`は`.config`の中を`*.example`以外すべて外しているが、それ以外の場所に置いた鍵は外さない)。composeで渡すときは、リポジトリの外のファイルをread-onlyでmountする(`docker-compose.yml`の`backup`サービスのコメントを参照)。
 
 秘密鍵を失うと、暗号化した世代はどれも戻せない。ホストの外に控えておく。
 

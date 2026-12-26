@@ -36,7 +36,8 @@ Thumbs.db
 
 # Environment
 .env
-.env.local
+.env.*
+!.env*.example
 
 # Temporary files
 .tmp/
@@ -48,8 +49,10 @@ Thumbs.db
 .config/*
 !.config/*.example
 drive-files/
-/deploy/uds/config/default.yml
-/compose.uds.yaml
+/deploy/uds/config/*
+!/deploy/uds/config/*.example
+/compose.uds.yaml*
+!/compose.uds.yaml.example
 
 # Benchmark results
 tests/bench/http/results/*.json

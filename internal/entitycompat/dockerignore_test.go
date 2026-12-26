@@ -33,6 +33,10 @@ var excludedFromBuildContext = map[string]string{
 	"drive-files/abcdef.png":                        "利用者がアップロードしたファイル。既定の drive の置き場所 (internal/server/router.go)",
 	".config/default.yml":                           "operator-local な設定。DB / Redis のパスワードを持つ",
 	".config/backup-identity.txt":                   "バックアップを復号する age の秘密鍵 (#3458)。置かないよう docs/backup.md で勧めているが、置かれても入れない",
+	".config/default.yml.save":                      "エディタの控えや写し。中身は元の設定と同じ",
+	"deploy/uds/config/default.yml.save":            "同上",
+	"compose.uds.yaml.save":                         "同上",
+	".env.local":                                    "運用の設定ファイル",
 	".cache/misskey/mirror.git/HEAD":                "比較対象の本家 (make upstream-fetch、#3378)。node_modules 入りの木と 400MB 近い bare repository で、image には要らない",
 	"frontend/node_modules/.modules.yaml":           "取り込んだ frontend/ の依存 (#3379)。手元で pnpm を回すと 1GB 近くになる",
 	"frontend/packages/frontend/node_modules/vue/x": "同じく workspace ごとの node_modules",
@@ -45,8 +49,8 @@ var excludedFromBuildContext = map[string]string{
 // exclusion cannot silently break a build.
 //
 // **除外側だけを見る gate では書けない検査。** 「何が落ちるか」ではなく
-// 「何が残るか」を固定しておかないと、`.config/*.yml` を `.config/*` に広げた
-// ような変更が **COPY を壊すまで気付けない**。
+// 「何が残るか」を固定しておかないと、`.config/*` の後の `!.config/*.example` を
+// 消すような変更が **COPY を壊すまで気付けない**。
 //
 // **判定は字句だけで、パスが実在するかも symlink の先も見ない。** 代表パスは
 // 「今日そこにある」ものを選んであるが、frontend/ の構造が変われば実在しなく
