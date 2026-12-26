@@ -2237,18 +2237,22 @@ func TestProcess_UpdateNote_AuthorLookupFailureDoesNotUpdate(t *testing.T) {
 	for _, tt := range []struct {
 		name  string
 		setup func(*testing.T, *testutil.MockUserRepository) repository.UserRepository
+		// wantErr は、判定できなかったことを job へ返すか (Question 側と同じ)。
+		wantErr bool
 	}{
 		{
 			name: "著者の lookup が失敗する",
 			setup: func(_ *testing.T, base *testutil.MockUserRepository) repository.UserRepository {
 				return &findFailUserRepo{MockUserRepository: base, failFor: "alice_remote"}
 			},
+			wantErr: true,
 		},
 		{
 			name: "lookup が値と error を同時に返す",
 			setup: func(_ *testing.T, base *testutil.MockUserRepository) repository.UserRepository {
 				return &findFailUserRepo{MockUserRepository: base, failFor: "alice_remote", withUser: true}
 			},
+			wantErr: true,
 		},
 		{
 			name: "著者の行が消えている",
@@ -2296,7 +2300,12 @@ func TestProcess_UpdateNote_AuthorLookupFailureDoesNotUpdate(t *testing.T) {
 					"content": "edited"
 				}
 			}`)
-			_ = p.Process(body)
+			err := p.Process(body)
+			if tt.wantErr {
+				require.Error(t, err, "DB 障害を ack している (job が retry されない)")
+			} else {
+				require.NoError(t, err, "not-found を retry に倒している")
+			}
 
 			got := noteRepo.Notes["n1"]
 			require.NotNil(t, got.Text)
