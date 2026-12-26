@@ -1,6 +1,7 @@
 package server
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -94,4 +95,50 @@ func TestProxyAccountNames_DropDuringLookupIsNotOverwritten(t *testing.T) {
 	names.mu.Lock()
 	defer names.mu.Unlock()
 	assert.Nil(t, names.found, "a lookup raced by DropLocal must not be kept")
+}
+
+// failingSystemAccountRepo fails FindByType.
+type failingSystemAccountRepo struct {
+	*testutil.MockSystemAccountRepository
+	err error
+}
+
+func (r *failingSystemAccountRepo) FindByType(string) (*model.SystemAccount, error) {
+	return nil, r.err
+}
+
+// Lookup tells a failed read from a missing account, so nodeinfo does not keep
+// a document built without the name (#4581).
+func TestProxyAccountNames_LookupReportsFailedReads(t *testing.T) {
+	dbErr := errors.New("db down")
+
+	t.Run("no account yet", func(t *testing.T) {
+		_, ok, err := newProxyAccountNames(testutil.NewMockSystemAccountRepository(), testutil.NewMockUserRepository()).Lookup()
+		assert.False(t, ok)
+		assert.NoError(t, err)
+	})
+	t.Run("system account read fails", func(t *testing.T) {
+		names := newProxyAccountNames(&failingSystemAccountRepo{err: dbErr}, testutil.NewMockUserRepository())
+		_, ok, err := names.Lookup()
+		assert.False(t, ok)
+		assert.ErrorIs(t, err, dbErr)
+		_, ok = names.Resolve()
+		assert.False(t, ok)
+	})
+	t.Run("user read fails", func(t *testing.T) {
+		sa := testutil.NewMockSystemAccountRepository()
+		require.NoError(t, sa.Create(&model.SystemAccount{ID: "sa1", Type: "proxy", UserID: "proxyuser"}))
+		users := testutil.NewMockUserRepository()
+		users.FindErr = dbErr
+		_, ok, err := newProxyAccountNames(sa, users).Lookup()
+		assert.False(t, ok)
+		assert.ErrorIs(t, err, dbErr)
+	})
+	t.Run("user row is missing", func(t *testing.T) {
+		sa := testutil.NewMockSystemAccountRepository()
+		require.NoError(t, sa.Create(&model.SystemAccount{ID: "sa1", Type: "proxy", UserID: "missing"}))
+		_, ok, err := newProxyAccountNames(sa, testutil.NewMockUserRepository()).Lookup()
+		assert.False(t, ok)
+		assert.NoError(t, err)
+	})
 }

@@ -69,6 +69,7 @@ type federationRoutesDeps struct {
 	coreSvcs                core
 	instanceService         *coreinstance.Service
 	proxyAccountResolver    meta.ProxyAccountResolver
+	proxyAccountLookup      func() (string, bool, error)
 	apFetcher               *corefederation.APFetcher
 	federationResolver      *corefederation.Resolver
 	federationProcessor     *corefederation.Processor
@@ -129,6 +130,7 @@ func (s *Server) wireFederationRoutes(d federationRoutesDeps) (*ssrMetaHandler, 
 	coreSvcs := d.coreSvcs
 	instanceService := d.instanceService
 	proxyAccountResolver := d.proxyAccountResolver
+	proxyAccountLookup := d.proxyAccountLookup
 	apFetcher := d.apFetcher
 	federationResolver := d.federationResolver
 	federationProcessor := d.federationProcessor
@@ -394,8 +396,9 @@ func (s *Server) wireFederationRoutes(d federationRoutesDeps) (*ssrMetaHandler, 
 
 	nodeinfoHandler.SetMetaRepo(metaRepo)
 	nodeinfoHandler.SetUsageRepos(userRepo, noteRepo)
-	// metadata.proxyAccountName 用に meta と同じ resolver を共有する (#1777)。
-	nodeinfoHandler.SetProxyAccountResolver(proxyAccountResolver)
+	// metadata.proxyAccountName は meta と同じ名前を出す (#1777)。読めなかった document を
+	// 長くキャッシュしないよう、失敗を区別できる形で渡す (#4581)。
+	nodeinfoHandler.SetProxyAccountResolver(proxyAccountLookup)
 	s.echo.GET("/nodeinfo/2.1", nodeinfoHandler.Version2_1)
 	// /.well-known/nodeinfo が 2.0 リンクも advertise するので 2.0 も配信する (#1777)。
 	s.echo.GET("/nodeinfo/2.0", nodeinfoHandler.Version2_0)

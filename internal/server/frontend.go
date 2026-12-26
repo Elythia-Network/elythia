@@ -622,23 +622,37 @@ func newProxyAccountNames(saRepo repository.SystemAccountRepository, userRepo re
 	return &proxyAccountNames{saRepo: saRepo, userRepo: userRepo}
 }
 
-// Resolve returns the proxy account's username.
+// Resolve returns the proxy account's username. A lookup that fails is
+// reported like a missing account; use Lookup to tell them apart.
 func (p *proxyAccountNames) Resolve() (string, bool) {
+	name, ok, _ := p.Lookup()
+	return name, ok
+}
+
+// Lookup is Resolve that returns an error when the account could not be read.
+// 「まだ無い」は (_, false, nil)。
+func (p *proxyAccountNames) Lookup() (string, bool, error) {
 	p.mu.Lock()
 	if p.found != nil {
 		name := *p.found
 		p.mu.Unlock()
-		return name, true
+		return name, true, nil
 	}
 	gen := p.gen
 	p.mu.Unlock()
 	sa, err := p.saRepo.FindByType("proxy")
+	if err != nil && !repository.IsNotFound(err) {
+		return "", false, err
+	}
 	if err != nil || sa == nil {
-		return "", false
+		return "", false, nil
 	}
 	user, err := p.userRepo.FindByID(sa.UserID)
+	if err != nil && !repository.IsNotFound(err) {
+		return "", false, err
+	}
 	if err != nil || user == nil {
-		return "", false
+		return "", false, nil
 	}
 	name := user.Username
 	p.mu.Lock()
@@ -646,7 +660,7 @@ func (p *proxyAccountNames) Resolve() (string, bool) {
 		p.found = &name
 	}
 	p.mu.Unlock()
-	return name, true
+	return name, true, nil
 }
 
 // DropLocal forgets the name found, so the next Resolve reads it again. No
