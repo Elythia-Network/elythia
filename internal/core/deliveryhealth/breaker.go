@@ -2,8 +2,10 @@ package deliveryhealth
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"math/rand/v2"
+	"slices"
 	"strconv"
 	"time"
 
@@ -491,16 +493,25 @@ func (b *Breaker) List(ctx context.Context) ([]BreakerState, error) {
 	}
 	out := make([]BreakerState, 0, len(hosts))
 	var stale []any
-	for _, host := range hosts {
-		st, ok, err := b.state(ctx, host)
-		if err != nil {
-			return nil, err
+	// ホストごとに往復しないよう、listChunk 件ずつ 1 つの pipeline で読む (#4589)。
+	for chunk := range slices.Chunk(hosts, listChunk) {
+		pipe := b.rdb.Pipeline()
+		reads := make([]breakerRead, len(chunk))
+		for i, host := range chunk {
+			reads[i] = queueBreakerRead(ctx, pipe, host)
 		}
-		if !ok {
-			stale = append(stale, host)
-			continue
+		_, _ = pipe.Exec(ctx) // 失敗は state がコマンドごとに見る
+		for _, r := range reads {
+			st, ok, err := b.state(r)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				stale = append(stale, r.host)
+				continue
+			}
+			out = append(out, st)
 		}
-		out = append(out, st)
 	}
 	if len(stale) > 0 {
 		_ = b.rdb.ZRem(ctx, breakerIndexKey(), stale...).Err()
@@ -508,22 +519,41 @@ func (b *Breaker) List(ctx context.Context) ([]BreakerState, error) {
 	return out, nil
 }
 
-func (b *Breaker) state(ctx context.Context, host string) (BreakerState, bool, error) {
-	pipe := b.rdb.Pipeline()
-	hget := pipe.HGetAll(ctx, breakerKey(host))
-	pttl := pipe.PTTL(ctx, throttleKey(host))
-	last := pipe.Get(ctx, slotKey(host))
-	if _, err := pipe.Exec(ctx); err != nil && err != redis.Nil {
-		return BreakerState{}, false, fmt.Errorf("read breaker %s: %w", host, err)
+// listChunk is how many hosts one pipeline of List reads.
+const listChunk = 500
+
+// breakerRead holds the queued reads of one host's state.
+type breakerRead struct {
+	host     string
+	fields   *redis.MapStringStringCmd
+	throttle *redis.DurationCmd
+	slot     *redis.StringCmd
+}
+
+func queueBreakerRead(ctx context.Context, pipe redis.Pipeliner, host string) breakerRead {
+	return breakerRead{
+		host:     host,
+		fields:   pipe.HGetAll(ctx, breakerKey(host)),
+		throttle: pipe.PTTL(ctx, throttleKey(host)),
+		slot:     pipe.Get(ctx, slotKey(host)),
 	}
-	h := hget.Val()
-	st := BreakerState{Host: host}
-	if d := pttl.Val(); d > 0 {
+}
+
+func (b *Breaker) state(r breakerRead) (BreakerState, bool, error) {
+	// 予約の無いホストの GET は redis.Nil を返す。
+	for _, err := range []error{r.fields.Err(), r.throttle.Err(), r.slot.Err()} {
+		if err != nil && !errors.Is(err, redis.Nil) {
+			return BreakerState{}, false, fmt.Errorf("read breaker %s: %w", r.host, err)
+		}
+	}
+	h := r.fields.Val()
+	st := BreakerState{Host: r.host}
+	if d := r.throttle.Val(); d > 0 {
 		t := b.clock().Add(d)
 		st.ThrottledUntil = jsdate.NewTimePtr(&t)
 	}
-	if r := msField(last.Val()); r != nil && r.After(b.clock()) {
-		st.ReservedUntil = jsdate.NewTimePtr(r)
+	if until := msField(r.slot.Val()); until != nil && until.After(b.clock()) {
+		st.ReservedUntil = jsdate.NewTimePtr(until)
 	}
 	st.ConsecutiveFailures, _ = strconv.Atoi(h["f"])
 	if o := msField(h["o"]); o != nil {
