@@ -892,3 +892,59 @@ func TestIntegration_GormRepository_ApplyDeltasClampsToColumnRange(t *testing.T)
 	require.NoError(t, repo.SetColumns(ctx, SpanHour, row.ID, map[string]int64{"total": math.MaxInt32 + 10}))
 	assert.Equal(t, int64(math.MaxInt32), get("total"))
 }
+
+// グラフの読み取りは、書き込みだけが使う利用者の ID の配列を運ばない (#4584)。
+func TestIntegration_GormRepository_ReadsLeaveOutTheUniqueArrays(t *testing.T) {
+	truncateChartTable(t, activeUsersIntegrationSchema.Name)
+	repo := NewRepository(testDB, activeUsersIntegrationSchema)
+	ctx := context.Background()
+	row, err := repo.Insert(ctx, SpanHour, "", 2000, map[string]any{"read": int64(0)})
+	require.NoError(t, err)
+	require.NoError(t, repo.ApplyDeltas(ctx, SpanHour, row.ID, nil,
+		map[string][]string{"read": {"u1", "u2"}}, map[string]int64{"read": 2}))
+
+	latest, err := repo.FindLatest(ctx, SpanHour, "")
+	require.NoError(t, err)
+	before, err := repo.FindBefore(ctx, SpanHour, "", 3000)
+	require.NoError(t, err)
+	ranged, err := repo.FindRange(ctx, SpanHour, "", 1000, 3000)
+	require.NoError(t, err)
+	require.Len(t, ranged, 1)
+	for name, got := range map[string]*Row{"latest": latest, "before": before, "range": ranged[0]} {
+		assert.Equal(t, row.ID, got.ID, name)
+		assert.Equal(t, int64(2000), got.Date, name)
+		assert.Equal(t, int64(2), toInt64(got.Cols["read"]), name)
+		assert.NotContains(t, got.Cols, "read:unique", name)
+	}
+
+	// 書き込みの側は配列が要る。
+	current, err := repo.FindCurrent(ctx, SpanHour, "", 2000)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"u1", "u2"}, current.Cols["read:unique"])
+}
+
+// 前の日に空にした行を、もう一度書かない (#4584)。
+func TestIntegration_GormRepository_ResetSkipsEmptyRows(t *testing.T) {
+	truncateChartTable(t, activeUsersIntegrationSchema.Name)
+	repo := NewRepository(testDB, activeUsersIntegrationSchema)
+	ctx := context.Background()
+	filled, err := repo.Insert(ctx, SpanHour, "", 2000, map[string]any{"read": int64(0), "write": int64(0)})
+	require.NoError(t, err)
+	empty, err := repo.Insert(ctx, SpanHour, "", 2001, map[string]any{"read": int64(0), "write": int64(0)})
+	require.NoError(t, err)
+	// 片方の列だけが空でない行も空にする。
+	require.NoError(t, repo.ApplyDeltas(ctx, SpanHour, filled.ID, nil, map[string][]string{"write": {"u1"}}, nil))
+	version := func(id int64) string {
+		var v string
+		require.NoError(t, testDB.Raw(
+			`SELECT ctid::text FROM "`+HourTableName(activeUsersIntegrationSchema.Name)+`" WHERE id = ?`, id).Scan(&v).Error)
+		return v
+	}
+	filledAt, emptyAt := version(filled.ID), version(empty.ID)
+	require.NoError(t, repo.ResetUniqueTempColumns(ctx, SpanHour, 1000, 3000, []string{"read", "write"}))
+	assert.NotEqual(t, filledAt, version(filled.ID))
+	assert.Equal(t, emptyAt, version(empty.ID))
+	got, err := repo.FindCurrent(ctx, SpanHour, "", 2000)
+	require.NoError(t, err)
+	assert.Empty(t, got.Cols["write:unique"])
+}
