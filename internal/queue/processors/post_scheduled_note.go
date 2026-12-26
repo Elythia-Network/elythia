@@ -57,6 +57,9 @@ type ScheduledNoteLock interface {
 	// 採らない — 解放が 1 度失敗するだけで同じ結末になるうえ、TTL より初回の
 	// backoff (約 60 秒) のほうが短いので TTL は救いにならない。
 	TryAcquire(ctx context.Context, key string) (bool, error)
+	// Release drops the claim on key so that a later caller can acquire it.
+	// Releasing a key nobody holds is not an error.
+	Release(ctx context.Context, key string) error
 }
 
 // ScheduledNoteUserRepo abstracts the single user lookup needed to call
@@ -274,7 +277,7 @@ func (p *PostScheduledNoteProcessor) Handle(ctx context.Context, task driver.Tas
 	// **ここまで下げてあるのは #3121。** 手前の lookup が失敗したときは lock を
 	// 握っていないので、retry が素直に掴み直せる (`ScheduledNoteLock` の doc)。
 	if p.lock != nil {
-		ok, lockErr := p.lock.TryAcquire(ctx, scheduledNoteLockKey(draft))
+		ok, lockErr := p.acquireLocks(ctx, draft)
 		if lockErr != nil {
 			// lock backend error は retry に任せる (queue が backoff で
 			// 再試行する)。返した error は queue 側で log される。
@@ -303,6 +306,14 @@ func (p *PostScheduledNoteProcessor) Handle(ctx context.Context, task driver.Tas
 		// skip / TTL 超過後の二重 publish (二重通知) という潜在 retry バグを回避する。
 		slog.Warn("scheduled note publish failed",
 			"noteDraftId", payload.NoteDraftID, "userId", draft.UserID, "err", err)
+		if p.lock != nil {
+			// 出せなかった下書きは、予約し直せばまた出せる。外せなければ TTL まで
+			// 待つだけなので、記録して続ける。
+			if rerr := p.lock.Release(ctx, draft.ID); rerr != nil {
+				slog.Warn("scheduled note lock release failed",
+					"noteDraftId", payload.NoteDraftID, "err", rerr)
+			}
+		}
 		if p.notifier != nil {
 			if _, nerr := p.notifier.Create(ctx, notification.CreateInput{
 				NotifieeID: draft.UserID,
@@ -336,13 +347,33 @@ func (p *PostScheduledNoteProcessor) Handle(ctx context.Context, task driver.Tas
 	return nil
 }
 
+// acquireLocks claims the schedule of draft and then the draft itself. It
+// returns false when either is already claimed.
+//
+// 2 つに分けるのは、下書きの ID だけだと、publish に失敗した下書きを TTL の内の時刻に
+// 予約し直したとき、その job が「公開済み」とみなされて黙って飛ばされ、予約の時刻だけだと、
+// publish の途中に予約の時刻を変えたとき、両方の job が出してしまうため。下書きの側は、
+// publish に失敗したときだけ外す。
+func (p *PostScheduledNoteProcessor) acquireLocks(ctx context.Context, draft *model.NoteDraft) (bool, error) {
+	schedule := scheduledNoteLockKey(draft)
+	if ok, err := p.lock.TryAcquire(ctx, schedule); err != nil || !ok {
+		return false, err
+	}
+	ok, err := p.lock.TryAcquire(ctx, draft.ID)
+	if err != nil {
+		// 外さずに返すと、retry が自分の予約の lock に当たって黙って飛ばされる。
+		if rerr := p.lock.Release(ctx, schedule); rerr != nil {
+			slog.Warn("scheduled note lock release failed", "noteDraftId", draft.ID, "err", rerr)
+		}
+	}
+	return ok, err
+}
+
 // scheduledNoteLockKey identifies one scheduled publish of draft, which must
 // have ScheduledAt set.
 //
-// 予約の時刻も含める。lock は publish に失敗しても残るので、下書きの ID だけだと、
-// 失敗した下書きを TTL の内の時刻に予約し直したとき、その job が「公開済み」とみなされて
-// 黙って飛ばされる。同じ予約の job が二重に届いたときは、時刻も同じなので従来どおり
-// 1 回になる。
+// こちらは publish に失敗しても外さない。同じ予約の job が二重に届いたとき、失敗した
+// 後でも 1 回しか試みない (失敗の通知も 1 回になる)。
 func scheduledNoteLockKey(draft *model.NoteDraft) string {
 	return draft.ID + ":" + strconv.FormatInt(draft.ScheduledAt.UnixMilli(), 10)
 }

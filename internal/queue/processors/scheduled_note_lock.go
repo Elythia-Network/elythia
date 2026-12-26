@@ -65,3 +65,8 @@ func (l *RedisScheduledNoteLock) TryAcquire(ctx context.Context, key string) (bo
 		return false, err
 	}
 }
+
+// Release implements ScheduledNoteLock.
+func (l *RedisScheduledNoteLock) Release(ctx context.Context, key string) error {
+	return l.redis.Del(ctx, l.keyPrefix+key).Err()
+}
