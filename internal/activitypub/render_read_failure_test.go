@@ -108,3 +108,46 @@ func TestRenderPersonAndLike_FailedEmojiReadIsNotFatal(t *testing.T) {
 	assert.Empty(t, r.RenderPerson(u, nil, "PEM", nil).Tag)
 	assert.Empty(t, r.RenderLike(u, "https://remote.example/notes/1", ":e:", "https://example.com/likes/1").Tag)
 }
+
+// laggingNotes has no row on the replica; primary answers for the primary.
+type laggingNotes struct {
+	failingResolver
+	primary func(id string) (*model.Note, error)
+}
+
+func (l laggingNotes) FindByIDWithUserOnPrimary(id string) (*model.Note, error) {
+	return l.primary(id)
+}
+
+// A reply target or a quoted note that the replica does not have yet is read
+// from the primary before it is taken for gone.
+func TestRenderNote_ReplicaLagIsNotAMissingNote(t *testing.T) {
+	remoteURI := "https://remote.example/notes/9"
+	idGen := newIDGen(t)
+	reply, quoted, text := "local1", "remote1", "hi"
+	n := &model.Note{ID: idGen.Generate(time.Now()), UserID: "author", Text: &text, Visibility: model.NoteVisibilityPublic,
+		ReplyID: &reply, RenoteID: &quoted}
+	render := func(primary func(string) (*model.Note, error)) (*Note, error) {
+		r := newRenderer()
+		r.SetNoteResolver(laggingNotes{failingResolver{err: gorm.ErrRecordNotFound}, primary})
+		return r.RenderNote(n, idGen)
+	}
+
+	out, err := render(func(id string) (*model.Note, error) {
+		if id == quoted {
+			return &model.Note{ID: id, URI: &remoteURI}, nil
+		}
+		return &model.Note{ID: id}, nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, newRenderer().urls.NoteURI(reply), out.InReplyTo.String())
+	assert.Equal(t, remoteURI, out.QuoteURL.String())
+
+	out, err = render(func(string) (*model.Note, error) { return nil, gorm.ErrRecordNotFound })
+	require.NoError(t, err)
+	assert.Empty(t, out.InReplyTo)
+	assert.Empty(t, out.QuoteURL)
+
+	_, err = render(func(string) (*model.Note, error) { return nil, assert.AnError })
+	require.ErrorIs(t, err, assert.AnError)
+}

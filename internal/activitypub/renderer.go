@@ -322,6 +322,12 @@ type NoteResolver interface {
 	FindByID(id string) (*model.Note, error)
 }
 
+// primaryNoteResolver is implemented by a NoteResolver that can also read the
+// primary database (repository.NotePrimaryReader).
+type primaryNoteResolver interface {
+	FindByIDWithUserOnPrimary(id string) (*model.Note, error)
+}
+
 // PollResolver loads a poll by its parent note ID. Used by RenderNote to
 // populate Question fields (oneOf/anyOf/endTime/closed).
 type PollResolver interface {
@@ -1121,6 +1127,13 @@ func (r *Renderer) lookupNoteURI(noteID string) (string, error) {
 		return r.urls.NoteURI(noteID), nil
 	}
 	note, err := r.noteResolver.FindByID(noteID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		// 作った直後のノートへの返信や引用では、レプリカにまだ行が無いことがある。
+		// 無いと決める前に主DBで引き直す。
+		if primary, ok := r.noteResolver.(primaryNoteResolver); ok {
+			note, err = primary.FindByIDWithUserOnPrimary(noteID)
+		}
+	}
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return "", nil
 	}
