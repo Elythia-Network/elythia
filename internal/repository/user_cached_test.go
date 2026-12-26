@@ -505,16 +505,19 @@ func TestCachedUserRepository_IncrementFollowingCountInvalidates(t *testing.T) {
 // notesCount は note 作成のたびに userRepo.IncrementNotesCount で増減
 // される (旧経路の noteRepo.IncrementUserNotesCount は cache を bypass
 // していた)。CachedUserRepository が invalidate を取りこぼすと profile
-// 表示で stale notesCount が出続けるので必ず飛ぶこと (Devin #552 BUG-2)。
-func TestCachedUserRepository_IncrementNotesCountInvalidates(t *testing.T) {
+// 表示で stale notesCount が出続ける (Devin #552 BUG-2)。行を捨てて読み直さず、
+// 積んである行に足す (#4585)。
+func TestCachedUserRepository_IncrementNotesCountUpdatesTheEntry(t *testing.T) {
 	inner := newCountingUserRepo()
 	inner.users["u1"] = &model.User{ID: "u1"}
 	cached := repository.NewCachedUserRepository(inner)
 
 	_, _ = cached.FindByID("u1")
 	require.NoError(t, cached.IncrementNotesCount("u1", 1))
-	_, _ = cached.FindByID("u1")
-	assert.Equal(t, int64(2), inner.findByIDCalls.Load())
+	u, err := cached.FindByID("u1")
+	require.NoError(t, err)
+	assert.Equal(t, 1, u.NotesCount)
+	assert.Equal(t, int64(1), inner.findByIDCalls.Load())
 }
 
 func TestCachedUserRepository_IncrementFollowersCountInvalidates(t *testing.T) {
