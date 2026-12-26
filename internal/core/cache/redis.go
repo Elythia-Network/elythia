@@ -49,9 +49,11 @@ func NewRedisClients(cfg *config.Config) (*RedisClients, error) {
 }
 
 // newRedisClient creates one client. Tests replace it to see the clients.
-var newRedisClient = newClient
+var newRedisClient = NewClient
 
-func newClient(opts config.RedisOptions) *redis.Client {
+// NewClient creates a client for one Redis configuration, over TCP or a UNIX
+// domain socket. It does not connect.
+func NewClient(opts config.RedisOptions) *redis.Client {
 	return redis.NewClient(buildRedisOptions(opts))
 }
 
