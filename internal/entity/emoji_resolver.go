@@ -79,12 +79,10 @@ type EmojiResolver struct {
 	// does not decode the same JSONB a second time.
 	//
 	// PackNotes / PackNoteWithInstance が渡すのは flattenNotesPlusRelations の
-	// 結果 (top-level + 1 段目の Renote / Reply) なので、大半の note はここに
-	// 載る。一方 applyNoteResolvers は entity の木をそれより深く辿る (depth-2 の
-	// renote.renote など) ため、未登録の note が来る。PackNotifications はさらに
-	// User だけを持つ合成 note を足して渡す (Reactions は nil なので nil エントリ
-	// が増えるだけ)。未登録のときは PopulateNoteReactionEmojis 側でデコードして
-	// 従来どおりの結果を返す。
+	// 結果 (応答に埋め込むノートすべて) なので、applyNoteResolvers が辿る note は
+	// ここに載る。PackNotifications はさらに User だけを持つ合成 note を足して渡す
+	// (Reactions は nil なので nil エントリが増えるだけ)。渡していない note が来た
+	// ときは PopulateNoteReactionEmojis 側でデコードして同じ結果を返す。
 	//
 	// 値が nil のエントリは「見たが remote custom emoji reaction が無かった」を
 	// 表す。ここを省くと、`{}` や unicode だけの reactions を持つ note で毎回

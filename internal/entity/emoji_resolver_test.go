@@ -549,9 +549,6 @@ func TestPopulateNoteReactionEmojis_UsesMemoizedPairs(t *testing.T) {
 }
 
 // resolver の構築対象に無い note を渡された場合はその場でデコードする。
-// flattenNotesPlusRelations は 1 段しか辿らないが applyNoteResolvers は
-// entity の木をそれより深く辿る (depth-2 の renote.renote) ので、この経路は
-// 実際に踏まれる。
 func TestPopulateNoteReactionEmojis_FallsBackForUnseenNote(t *testing.T) {
 	host := "remote.example"
 	seen := &model.Note{
