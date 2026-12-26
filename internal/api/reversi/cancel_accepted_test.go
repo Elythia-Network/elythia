@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"testing"
 	"time"
@@ -14,6 +15,7 @@ import (
 	corereversi "github.com/elythia-network/elythia/internal/core/reversi"
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/model"
+	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/elythia-network/elythia/internal/testutil"
 )
 
@@ -261,8 +263,104 @@ func TestCancelMatch_KeepsTheGameWhenTheReloadFails(t *testing.T) {
 	g := sampleGame()
 	repo.games[g.ID] = g
 
-	require.Equal(t, http.StatusNoContent, post(h.CancelMatch, `{"userId":"u2"}`, u1).Code)
+	require.Equal(t, http.StatusInternalServerError, post(h.CancelMatch, `{"userId":"u2"}`, u1).Code)
 	assert.Contains(t, repo.games, g.ID)
+}
+
+// failCancelRepo fails to remove the game failID.
+type failCancelRepo struct {
+	*mockReversiRepo
+	failID string
+}
+
+func (r failCancelRepo) Delete(id string) error {
+	if id == r.failID {
+		return errBoom
+	}
+	return r.mockReversiRepo.Delete(id)
+}
+
+func (r failCancelRepo) DeleteNotStarted(id string) (bool, error) {
+	if id == r.failID {
+		return false, errBoom
+	}
+	return r.mockReversiRepo.DeleteNotStarted(id)
+}
+
+// 取り消せなかった招待があれば、残りを取り消したうえで 500 を返す。
+func TestCancelMatch_ReportsAFailureAfterCancellingTheRest(t *testing.T) {
+	for _, withService := range []bool{true, false} {
+		t.Run(fmt.Sprintf("service=%v", withService), func(t *testing.T) {
+			apiReversiRedis.FlushAll(context.Background())
+			mock := newMock()
+			for _, id := range []string{"g1", "g2", "g3"} {
+				g := sampleGame()
+				g.ID = id
+				mock.games[id] = g
+			}
+			// 新しい順に回るので、真ん中の失敗の後にもう 1 件ある
+			repo := failCancelRepo{mock, "g2"}
+			idGen, _ := id.NewGenerator("aidx")
+			h := NewHandler(repo, idGen, nil, nil)
+			if withService {
+				h.SetService(corereversi.NewService(repo, nil, apiReversiRedis.Client))
+			}
+			assert.Equal(t, http.StatusInternalServerError, post(h.CancelMatch, `{"userId":"u2"}`, u1).Code)
+			assert.Len(t, mock.games, 1)
+			assert.Contains(t, mock.games, "g2")
+		})
+	}
+}
+
+// racingCancelRepo runs race right before the game is removed.
+type racingCancelRepo struct {
+	*mockReversiRepo
+	race func(id string)
+}
+
+func (r racingCancelRepo) DeleteNotStarted(id string) (bool, error) {
+	r.race(id)
+	return r.mockReversiRepo.DeleteNotStarted(id)
+}
+
+// vanishingRepo loses the game between the reload and the cancel.
+type vanishingRepo struct {
+	*mockReversiRepo
+	reads *int
+}
+
+func (r vanishingRepo) FindByID(id string) (*model.ReversiGame, error) {
+	*r.reads++
+	if *r.reads > 1 {
+		return nil, errMock
+	}
+	return r.mockReversiRepo.FindByID(id)
+}
+
+// 取り消す直前に始まった・消えた対局は失敗ではない。取り消すものが無いだけなので、
+// これまでどおり 204 を返す。
+func TestCancelMatch_StartedOrGoneMeanwhileIsNotAFailure(t *testing.T) {
+	run := func(t *testing.T, mock *mockReversiRepo, repo repository.ReversiRepository) {
+		t.Helper()
+		apiReversiRedis.FlushAll(context.Background())
+		g := sampleGame()
+		mock.games[g.ID] = g
+		idGen, _ := id.NewGenerator("aidx")
+		h := NewHandler(repo, idGen, nil, nil)
+		h.SetService(corereversi.NewService(repo, nil, apiReversiRedis.Client))
+		assert.Equal(t, http.StatusNoContent, post(h.CancelMatch, `{"userId":"u2"}`, u1).Code)
+	}
+	t.Run("started", func(t *testing.T) {
+		mock := newMock()
+		run(t, mock, racingCancelRepo{mock, func(id string) { mock.games[id].IsStarted = true }})
+		assert.Len(t, mock.games, 1)
+	})
+	t.Run("gone", func(t *testing.T) {
+		mock := newMock()
+		reads := 0
+		run(t, mock, vanishingRepo{mock, &reads})
+		assert.Equal(t, 2, reads)
+	})
 }
 
 // pickIDs reduces a UserLite[] response to its ids.
