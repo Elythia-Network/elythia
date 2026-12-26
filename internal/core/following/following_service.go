@@ -1294,7 +1294,11 @@ func (s *Service) ListFollowingForList(followerID, sinceID, untilID string, noti
 // Used by following/update to toggle per-relation flags (notify, withReplies).
 // Returns nil if the relation does not exist (no-op).
 func (s *Service) UpdateRelation(followerID, followeeID string, fields map[string]any) error {
-	return s.followingRepo.UpdateRelation(followerID, followeeID, fields)
+	if err := s.followingRepo.UpdateRelation(followerID, followeeID, fields); err != nil {
+		return err
+	}
+	s.publishReloadIfWithReplies(followerID, fields)
+	return nil
 }
 
 // IsFollowing reports whether follower currently follows followee. Used by
@@ -1307,7 +1311,22 @@ func (s *Service) IsFollowing(followerID, followeeID string) (bool, error) {
 // UpdateAllByFollower applies partial updates to every Following row whose
 // followerId matches. Used by following/update-all.
 func (s *Service) UpdateAllByFollower(followerID string, fields map[string]any) error {
-	return s.followingRepo.UpdateAllByFollower(followerID, fields)
+	if err := s.followingRepo.UpdateAllByFollower(followerID, fields); err != nil {
+		return err
+	}
+	s.publishReloadIfWithReplies(followerID, fields)
+	return nil
+}
+
+// publishReloadIfWithReplies notifies the follower's streaming connections
+// when an update of Following rows touched withReplies.
+//
+// 接続が持つフォローの一覧はfollowee→withRepliesで、タイムラインの返信の表示を
+// 決める。notifyだけの更新では中身が変わらないので知らせない。
+func (s *Service) publishReloadIfWithReplies(followerID string, fields map[string]any) {
+	if _, ok := fields["withReplies"]; ok {
+		s.publishFollowingReload(followerID)
+	}
 }
 
 // hasMoved reports whether the user has a non-empty movedToUri. 参照に失敗した
