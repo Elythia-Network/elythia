@@ -303,9 +303,9 @@ func TestVerify2FAToken_ReplayRejected(t *testing.T) {
 	profile := repo.Profiles["u1"]
 
 	// 1 回目は accept
-	assert.True(t, h.verify2FAToken(t.Context(), profile, token))
+	assert.True(t, h.verify2FAToken(newEchoContext(), profile, token))
 	// 2 回目は refuse (replay)
-	assert.False(t, h.verify2FAToken(t.Context(), profile, token))
+	assert.False(t, h.verify2FAToken(newEchoContext(), profile, token))
 }
 
 func TestTwoFAUnregister_Success(t *testing.T) {

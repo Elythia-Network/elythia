@@ -113,6 +113,19 @@ func TestPasswordFailureGuardIsWired(t *testing.T) {
 		"現在のパスワードを照合する i/* の総当たりが無制限になる。エラーもログも出ない。")
 }
 
+// 二要素認証のコードも同じ枠で数える。check2FAToken を直接呼ぶ経路を足すと、
+// 外れたコードがどこにも数えられない。
+func TestTwoFactorChecksAreFailureLimited(t *testing.T) {
+	callers := []string{}
+	for _, fn := range packageFuncs(t, filepath.Join("..", "..", "internal", "api", "i")) {
+		if pos := fn.first2FA; pos != token.NoPos {
+			callers = append(callers, fn.name)
+			assert.True(t, fn.firstGuard != token.NoPos && fn.firstGuard < pos, "%s は %s より先にコードを照合している", fn.name, passwordGuardCall)
+		}
+	}
+	require.Contains(t, callers, "begin2FACheck", "照合の抽出が壊れている")
+}
+
 type passwordVerifierScan struct {
 	guarded   []string // "<pkg dir>#<func>" that reserve before verifying
 	unguarded []string
@@ -158,6 +171,7 @@ type funcInfo struct {
 	name        string
 	firstVerify token.Pos
 	firstGuard  token.Pos
+	first2FA    token.Pos       // first check2FAToken call
 	callees     map[string]bool // same-package callees by name
 }
 
@@ -217,6 +231,9 @@ func packageFuncs(t *testing.T, dir string) []*funcInfo {
 					if fun.Sel.Name == passwordGuardCall &&
 						(info.firstGuard == token.NoPos || call.Pos() < info.firstGuard) {
 						info.firstGuard = call.Pos()
+					}
+					if fun.Sel.Name == "check2FAToken" && (info.first2FA == token.NoPos || call.Pos() < info.first2FA) {
+						info.first2FA = call.Pos()
 					}
 					info.callees[fun.Sel.Name] = true
 				}

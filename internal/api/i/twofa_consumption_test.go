@@ -519,7 +519,7 @@ func TestVerify2FAToken_ConsumeFailureRejects(t *testing.T) {
 	h.totpReplayGuard = &countingReplayGuard{used: map[string]bool{}}
 	repo.RemoveBackupCodeFn = func(string, string) error { return errors.New("db down") }
 
-	assert.False(t, h.verify2FAToken(context.Background(), repo.Profiles["u1"], "backup1"),
+	assert.False(t, h.verify2FAToken(newEchoContext(), repo.Profiles["u1"], "backup1"),
 		"消費に失敗したのに通している")
 }
 
@@ -530,5 +530,5 @@ func TestVerify2FAToken_SuccessPasses(t *testing.T) {
 	enableTwoFactorWithBackupCodes(repo, "u1")
 	h.totpReplayGuard = &countingReplayGuard{used: map[string]bool{}}
 
-	assert.True(t, h.verify2FAToken(context.Background(), repo.Profiles["u1"], "backup1"))
+	assert.True(t, h.verify2FAToken(newEchoContext(), repo.Profiles["u1"], "backup1"))
 }
