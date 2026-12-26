@@ -349,6 +349,9 @@ func (r *Resolver) cacheAssertionMethods(userID, actorURI string, ams activitypu
 				"userID", userID, "keyID", am.ID, "error", err)
 			continue
 		}
+		// **保存の前に「申告された鍵」に数える。** 保存に失敗したときに数えないと、
+		// 下の purge が、前に保存した同じ鍵の行を消す。
+		receivedKeyIDs[am.ID] = true
 		if err := r.publickeyExtraRepo.Upsert(&model.UserPublickeyExtra{
 			UserID: userID,
 			KeyID:  am.ID,
@@ -359,7 +362,6 @@ func (r *Resolver) cacheAssertionMethods(userID, actorURI string, ams activitypu
 				"userID", userID, "keyID", am.ID, "error", err)
 			continue
 		}
-		receivedKeyIDs[am.ID] = true
 		upserted++
 	}
 	// この host が Ed25519 を expose していることを instance 単位で記録する
