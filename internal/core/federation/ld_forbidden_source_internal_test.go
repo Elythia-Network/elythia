@@ -31,10 +31,7 @@ func TestCheckForbiddenDirectivesInSourceMatchesRawBodyCheck(t *testing.T) {
 		{name: "directive inside context", body: `{"@context":["https://www.w3.org/ns/activitystreams",{"@included":{"x":"y"}}],"type":"Create","actor":"https://remote.example/users/alice",` + forbiddenTestSignature + `}`, reused: true, reject: true},
 		{name: "nested reverse", body: `{"type":"Create","actor":"https://remote.example/users/alice","object":{"type":"Note","@reverse":{}},` + forbiddenTestSignature + `}`, reused: true, reject: true},
 		{name: "expanded keys", body: `{"https://www.w3.org/ns/activitystreams#actor":"https://remote.example/users/alice","@graph":[],` + forbiddenTestSignature + `}`, reused: true, reject: true},
-		// 1 要素の配列は剥がして処理するが、生の本文はオブジェクトではないので
-		// 生の本文の検査は decode に失敗して拒否する。それを変えない。
-		{name: "singleton array", body: `[{"type":"Create","actor":"https://remote.example/users/alice"}]`, reject: true},
-		{name: "singleton array with signature", body: `[{"type":"Create","actor":"https://remote.example/users/alice","@graph":[],` + forbiddenTestSignature + `}]`, reject: true},
+		{name: "two-element array", body: `[{"type":"Create","actor":"https://remote.example/users/alice"},{"type":"Note"}]`, reject: true},
 		{name: "invalid json", body: `{not json`, reject: true},
 		{name: "conflicting keys", body: `{"actor":"https://remote.example/users/a","as:actor":"https://remote.example/users/b","@graph":[],` + forbiddenTestSignature + `}`, reject: true},
 		// 重複したキーは encoding/json と同じく後勝ちで読む。
@@ -54,4 +51,31 @@ func TestCheckForbiddenDirectivesInSourceMatchesRawBodyCheck(t *testing.T) {
 	}
 	var nilVerifier *LDSignatureVerifier
 	assert.NoError(t, nilVerifier.CheckForbiddenDirectivesInSource(NormalizeActivity([]byte(`{"@graph":[],`+forbiddenTestSignature+`}`))))
+}
+
+// An activity wrapped in a one-element array is checked as the element, the
+// document that is processed: the result is the one the bare element gives.
+func TestCheckForbiddenDirectivesInSource_SingletonArray(t *testing.T) {
+	v := NewLDSignatureVerifier(testutil.NewMockUserPublickeyRepository())
+	const actor = `"type":"Create","actor":"https://remote.example/users/alice"`
+	for _, tc := range []struct {
+		name    string
+		element string
+		reject  bool
+	}{
+		{"no signature", `{` + actor + `}`, false},
+		{"directive without signature", `{` + actor + `,"@graph":[{}]}`, false},
+		{"signature without directives", `{` + actor + `,` + forbiddenTestSignature + `}`, false},
+		{"signature with a graph", `{` + actor + `,"@graph":[],` + forbiddenTestSignature + `}`, true},
+		{"signature with a directive in the context", `{"@context":[{"@included":{"x":"y"}}],` + actor + `,` + forbiddenTestSignature + `}`, true},
+		{"signature after a null one", `{` + actor + `,"@graph":[],"signature":null,` + forbiddenTestSignature + `}`, true},
+		{"nested array", `[{` + actor + `,"@graph":[],` + forbiddenTestSignature + `}]`, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			n := NormalizeActivity([]byte(" [" + tc.element + "]"))
+			err := v.CheckForbiddenDirectivesInSource(n)
+			assert.Equal(t, tc.reject, err != nil, "%v", err)
+			assert.Equal(t, tc.reject, v.CheckForbiddenDirectivesIfPresent([]byte(tc.element)) != nil, "same as the bare element")
+		})
+	}
 }
