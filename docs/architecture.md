@@ -577,7 +577,8 @@ setter(`SetEntityPacker`)は構築子の引数にして消し、依存とするs
   解くには interface の切り出しが要り、作る順の入れ替えでは消えない
 - **作るときに DB や外部に触るか、その結果から作るもの 7 辺。** `fedRuleService` (作るときに
   DB からルールを読む)、`searchService` (Meilisearch を使う設定では、作るときに index の
-  設定を書き込む)、`sensCfg` / `nsfwDetector` (meta を DB から読んだ分岐の中で作る)
+  設定を書き込む)、`sensCfg` / `nsfwDetector` (meta を DB から読んだ分岐の中で作る。#4581 で分岐の
+  外へ出し、`wireSensitiveDetection`にまとめた)
 - **pubsub の publish と購読を対で置いているもの 2 辺。** `roleService` と `cachedMeta`
   の invalidation hook (`rolesUpdatedSender`、`nodeinfoHandler`)。hook と `Subscribe`
   を同じ場所に置いて、片方だけ消える抜けを防いでいる
@@ -3127,7 +3128,7 @@ setupRoutes()
   次のtick(30秒)で読み直す。呼ぶならDBが読める状態になってから呼ぶ。本番からは呼ばない(#3802)
 - **DeepLのキーは登録しない。** #3663から、翻訳のたびに`cachedMeta`から読むので、meta行を捨てれば揃う
 - **読めないときの代わりにだけ使う起動時の値は、登録しない。** chartのフラグ(`ChartsForRemoteUser`など、
-  `charthook`)・センシティブの判定の設定(`SetSensitiveSettingsProvider`に渡す`sensCfg`)・
+  `charthook`)・センシティブの判定の設定(`wireSensitiveDetection`の`startup`)・
   `proxyRemoteFiles`(`SetProxyRemoteFilesLookup`)は、どれも使うたびに`cachedMeta`から読み、読めなかった
   ときだけ起動時の値を使う。meta行を捨てれば揃い、捨てても代わりが要るので、捨てる対象ではない
 - **`/api/emojis`の符号化済みの応答(`api/emojis.Handler.encoded`、#3593)も登録しない。** 使うたびに、

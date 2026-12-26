@@ -873,59 +873,22 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// 走らず、手動 isSensitive フラグのみ機能する (default)。動作モード
 	// (Detection mode / Sensitivity / SetFlagAutomatically / EnableForVideos /
 	// SilencedHosts) は admin の `meta` カラム経由で TS 互換に制御。
-	if sensMeta, err := metaRepo.Fetch(); err == nil {
-		sensCfg := coredrive.SensitiveConfig{
-			Detection:            sensMeta.SensitiveMediaDetection,
-			Sensitivity:          sensMeta.SensitiveMediaDetectionSensitivity,
-			SetFlagAutomatically: sensMeta.SetSensitiveFlagAutomatically,
-			EnableForVideos:      sensMeta.EnableSensitiveMediaDetectionForVideos,
-			SilencedHosts:        sensMeta.MediaSilencedHosts,
+	var nsfwDetector coredrive.SensitiveDetector
+	if url := s.config.NSFWDetectorURL; url != "" {
+		timeout := s.config.NSFWDetectorTimeout
+		if timeout <= 0 {
+			timeout = coredrive.DefaultHTTPDetectorTimeout
 		}
-		var nsfwDetector coredrive.SensitiveDetector
-		if url := s.config.NSFWDetectorURL; url != "" {
-			timeout := s.config.NSFWDetectorTimeout
-			if timeout <= 0 {
-				timeout = coredrive.DefaultHTTPDetectorTimeout
-			}
-			nsfwDetector = coredrive.NewHTTPDetectorWithOptions(url, s.outboundClient(safehttp.PurposeOther, timeout), coredrive.HTTPDetectorOptions{
-				AuthHeader: s.config.NSFWDetectorAuthHeader,
-				Timeout:    timeout,
-			})
-		}
-		driveService.SetSensitiveDetection(nsfwDetector, sensCfg)
-
-		// 公式 sensitive-detector (upstream 2026.7.0 #17570)。接続設定は meta
-		// 駆動 (コントロールパネルから変更可) なので live provider で渡す。
-		// timeout は per-request に meta 値を context で適用するため、client
-		// 自体の Timeout は掛けない (0 = transport 側 SSRF guard のみ)。
-		driveService.SetOfficialSensitiveDetector(coredrive.NewOfficialDetector(s.outboundClient(safehttp.PurposeOther, 0)))
-		driveService.SetSensitiveSettingsProvider(func() coredrive.SensitiveSettings {
-			m, err := metaRepo.Fetch()
-			if err != nil || m == nil {
-				return coredrive.SensitiveSettings{Config: sensCfg}
-			}
-			settings := coredrive.SensitiveSettings{
-				Config: coredrive.SensitiveConfig{
-					Detection:            m.SensitiveMediaDetection,
-					Sensitivity:          m.SensitiveMediaDetectionSensitivity,
-					SetFlagAutomatically: m.SetSensitiveFlagAutomatically,
-					EnableForVideos:      m.EnableSensitiveMediaDetectionForVideos,
-					SilencedHosts:        m.MediaSilencedHosts,
-				},
-				Official: coredrive.OfficialDetectorSettings{
-					TimeoutMs:           m.SensitiveMediaDetectionTimeout,
-					MaxImagesPerRequest: m.SensitiveMediaDetectionMaxImagesPerRequest,
-				},
-			}
-			if m.SensitiveMediaDetectionAPIURL != nil {
-				settings.Official.APIURL = *m.SensitiveMediaDetectionAPIURL
-			}
-			if m.SensitiveMediaDetectionAPIKey != nil {
-				settings.Official.APIKey = *m.SensitiveMediaDetectionAPIKey
-			}
-			return settings
+		nsfwDetector = coredrive.NewHTTPDetectorWithOptions(url, s.outboundClient(safehttp.PurposeOther, timeout), coredrive.HTTPDetectorOptions{
+			AuthHeader: s.config.NSFWDetectorAuthHeader,
+			Timeout:    timeout,
 		})
 	}
+	// 公式 sensitive-detector (upstream 2026.7.0 #17570)。timeout は per-request に
+	// meta 値を context で適用するため、client 自体の Timeout は掛けない
+	// (0 = transport 側 SSRF guard のみ)。
+	wireSensitiveDetection(driveService, metaRepo, nsfwDetector,
+		coredrive.NewOfficialDetector(s.outboundClient(safehttp.PurposeOther, 0)))
 
 	// Export / Import workers (Phase 9.4): drive に保存するエクスポートと
 	// drive から読み出すインポートを queue 経由で非同期処理する。
