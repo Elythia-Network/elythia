@@ -113,16 +113,23 @@ func newLockToken() string {
 	return hex.EncodeToString(b[:])
 }
 
-// MemoryLocker is a process-local Locker for use in tests and for the
-// Noop chart engine. It uses sync.Mutex per key.
+// MemoryLocker is a process-local Locker. It uses one mutex per key, and
+// drops the mutex when nobody holds it or waits for it.
 type MemoryLocker struct {
 	mu    sync.Mutex
-	locks map[string]*sync.Mutex
+	locks map[string]*memoryLock
+}
+
+// memoryLock is the mutex of one key. refs counts the holder and the waiters,
+// guarded by MemoryLocker.mu.
+type memoryLock struct {
+	mu   sync.Mutex
+	refs int
 }
 
 // NewMemoryLocker constructs a MemoryLocker.
 func NewMemoryLocker() *MemoryLocker {
-	return &MemoryLocker{locks: make(map[string]*sync.Mutex)}
+	return &MemoryLocker{locks: make(map[string]*memoryLock)}
 }
 
 // Acquire blocks until the per-key mutex is held. The TTL is ignored
@@ -131,10 +138,21 @@ func (l *MemoryLocker) Acquire(_ context.Context, key string, _ time.Duration) (
 	l.mu.Lock()
 	m, ok := l.locks[key]
 	if !ok {
-		m = &sync.Mutex{}
+		m = &memoryLock{}
 		l.locks[key] = m
 	}
+	m.refs++
 	l.mu.Unlock()
-	m.Lock()
-	return func() { m.Unlock() }, nil
+	m.mu.Lock()
+	return func() {
+		m.mu.Unlock()
+		// 鍵には利用者やホストのIDが入るので、使い終えたものを残すと、動いている
+		// 間増え続ける。待っている人がいる間は消さない (消すと、後から来た人が
+		// 別のmutexを取り、同じ鍵に2人が入る)。
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		if m.refs--; m.refs == 0 {
+			delete(l.locks, key)
+		}
+	}, nil
 }
