@@ -89,6 +89,10 @@ func TestCacheFills_ReadThePrimary(t *testing.T) {
 			return pk != nil, err
 		},
 		"instance": func() (bool, error) { i, err := NewInstanceRepository(gdb).FindByHost(host); return i != nil, err },
+		"instances by host": func() (bool, error) {
+			rows, err := NewCachedInstanceRepository(NewInstanceRepository(gdb)).FindInfoByHosts([]string{host})
+			return len(rows) == 1, err
+		},
 		"antennas": func() (bool, error) {
 			rows, err := NewAntennaRepository(gdb).ListAllActive()
 			return hasID(rows, "a_cfp", func(a *model.Antenna) string { return a.ID }), err

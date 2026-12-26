@@ -486,7 +486,7 @@ func TestCaches_FederationLine(t *testing.T) {
 	})
 	h.updateMetaElsewhere(map[string]any{"federation": "all"})
 
-	want := map[string]localCache{"instances": caches.instances, "relays": caches.relays, "fedRules": caches.fedRules}
+	want := map[string]localCache{"instances": caches.instances, "instanceInfo": caches.instanceInfo, "relays": caches.relays, "fedRules": caches.fedRules}
 	seen := map[string]bool{}
 	for _, p := range srv.caches.parts {
 		if v, ok := want[p.name]; ok {
@@ -523,17 +523,28 @@ func TestCaches_FederationLine(t *testing.T) {
 	rejects := func() bool {
 		return caches.fedRules.EvaluateNote(fedrule.NoteInput{Host: host}).Reject
 	}
+	software := func() string {
+		rows, err := caches.instanceInfo.FindInfoByHosts([]string{host})
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		if rows[0].SoftwareName == nil {
+			return ""
+		}
+		return *rows[0].SoftwareName
+	}
 	require.False(t, caches.instances.ShouldSkipDelivery(host))
+	require.Empty(t, software())
 	require.True(t, relayActor(inboxA))
 	require.False(t, relayActor(inboxB))
 	require.False(t, rejects())
 
 	// 他のプロセスが書いたときと違い、通知は送らない。このプロセスのキャッシュは
 	// 古いまま残る。
-	require.NoError(t, h.db.Model(&model.Instance{}).Where("id = ?", instanceID).Update("suspensionState", model.SuspensionStateManuallySuspended).Error)
+	require.NoError(t, h.db.Model(&model.Instance{}).Where("id = ?", instanceID).Updates(map[string]any{"suspensionState": model.SuspensionStateManuallySuspended, "softwareName": "changed"}).Error)
 	require.NoError(t, h.db.Create(&model.Relay{ID: relayB, Inbox: inboxB, Status: corerelay.StatusAccepted}).Error)
 	require.NoError(t, h.db.Create(&model.FederationRule{ID: ruleID, CreatedAt: now, UpdatedAt: now, Mode: model.FederationRuleModeEnforce, Target: model.FederationRuleTargetNote, Hosts: model.StringArray{host}, Reject: true}).Error)
 	require.False(t, caches.instances.ShouldSkipDelivery(host), "前提: 捨てるまでは cache が返る")
+	require.Empty(t, software(), "前提: 捨てるまでは cache が返る")
 	require.False(t, relayActor(inboxB), "前提: 捨てるまでは cache が返る")
 	require.False(t, rejects(), "前提: 捨てるまでは cache が返る")
 
@@ -542,6 +553,7 @@ func TestCaches_FederationLine(t *testing.T) {
 	srv.caches.dropAll()
 
 	assert.True(t, caches.instances.ShouldSkipDelivery(host), "the suspend decisions were not dropped")
+	assert.Equal(t, "changed", software(), "the shown instance values were not dropped")
 	assert.True(t, relayActor(inboxB), "the relay list was not dropped")
 	assert.True(t, rejects(), "the federation rules were not reloaded")
 	assert.Empty(t, published("caches-federation-line"), "dropping the caches told the other processes")
@@ -655,7 +667,7 @@ func TestInstanceActorSigner_DropLocal(t *testing.T) {
 var notesLineCaches = []string{"antennas", "pushSubscriptions", "featuredNotes", "notePublisher", "timelineJSON"}
 
 // notesLinePackedFrom are the caches that notePublisher and timelineJSON pack from.
-var notesLinePackedFrom = []string{"userCache", "relationCache", "roles", "emojis", "emojiDecorations", "avatarDecorations", "instances"}
+var notesLinePackedFrom = []string{"userCache", "relationCache", "roles", "emojis", "emojiDecorations", "avatarDecorations", "instances", "instanceInfo"}
 
 func TestCaches_NotesLine(t *testing.T) {
 	h := newMetaRuntimeHarness(t, func(s *Server) {

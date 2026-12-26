@@ -295,6 +295,8 @@ var cacheEntries = map[string]cacheEntry{
 		[]string{"ads", "cut", "gen", "inner", "lister", "loaded", "loadedAt", "mu", "now", "onChange", "ttl"}, nil},
 	"internal/repository.CachedAntennaRepository": {kindDropLocal, "",
 		[]string{"at", "inner", "mu", "onChange", "rows", "ttl"}, nil},
+	"internal/repository.CachedInstanceRepository": {kindDropLocal, "",
+		[]string{"InstanceRepository", "gen", "info", "mu", "now", "ttl"}, nil},
 	"internal/repository.CachedInstanceOutboundPolicies": {kindDropLocal, "",
 		[]string{"again", "db", "loadFn", "loadMu", "loading", "logger", "now", "onChange", "snap", "ttl", "wg"}, map[string]string{
 			"snap": "DropLocalは捨てずにその場で読み直し、読めなければ前の値を残す(捨てると全部の連合先が既定の経路に戻る、#4510)",

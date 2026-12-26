@@ -2351,6 +2351,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 		roleService:              roleService,
 		avatarDecorationResolver: avatarDecorationResolver,
 		instanceService:          instanceService,
+		instanceRepo:             instanceRepo,
 		dbHealth:                 dbHealth,
 		driveUsage:               driveUsage,
 		deliverService:           deliverService,
@@ -3071,9 +3072,11 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 // crossProcessCaches holds the caches whose invalidations travel between
 // processes (#3664), for the wiring test.
 type crossProcessCaches struct {
-	instances   *coreinstance.Service
-	relays      *corerelay.Service
-	decorations *avatardecoration.Resolver
+	instances *coreinstance.Service
+	// instanceInfo は投稿と利用者に添えるインスタンスの表示用の値 (#4590)。
+	instanceInfo *repository.CachedInstanceRepository
+	relays       *corerelay.Service
+	decorations  *avatardecoration.Resolver
 	// emojiDecorations と emojis は、絵文字由来のデコレーションの配線を見るため。
 	emojiDecorations *avatardecoration.EmojiResolver
 	emojis           *repository.CachedEmojiRepository

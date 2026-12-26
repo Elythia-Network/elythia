@@ -41,7 +41,7 @@ type repos struct {
 	keypair              repository.UserKeypairRepository
 	keypairExtra         repository.UserKeypairExtraRepository
 	suspensionOrigin     repository.UserSuspensionOriginRepository
-	instance             repository.InstanceRepository
+	instance             *repository.CachedInstanceRepository
 	channel              repository.ChannelRepository
 	channelFollowing     repository.ChannelFollowingRepository
 	cachedAntenna        *repository.CachedAntennaRepository
@@ -154,7 +154,9 @@ func (s *Server) buildRepos() repos {
 	keypairExtraRepo := repository.NewUserKeypairExtraRepository(s.db)
 	// 凍結の由来 (local / remote)。モデレーターの判断をリモートに巻き戻させない (#2973)。
 	suspensionOriginRepo := repository.NewUserSuspensionOriginRepository(s.db)
-	instanceRepo := repository.NewInstanceRepository(s.db)
+	// 投稿と利用者に添えるインスタンスの表示用の値を、短い間だけ覚える。ほかの
+	// 読み取りは素通しする。
+	instanceRepo := repository.NewCachedInstanceRepository(repository.NewInstanceRepository(s.db))
 	channelRepo := repository.NewChannelRepository(s.db)
 	channelFollowingRepo := repository.NewChannelFollowingRepositoryWithRelationCache(s.db, s.relationCache)
 	// antenna は inbound note 1 件ごとに ListAllActive が引かれる (#2752)。

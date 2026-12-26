@@ -9,6 +9,16 @@ type InstanceLookup interface {
 	FindManyByHosts(hosts []string) ([]*model.Instance, error)
 }
 
+// InstanceInfoLookup is the optional lookup of the columns InstanceLite is
+// built from. When the InstanceLookup handed to NewInstanceResolver also
+// implements it, it is used instead of FindManyByHosts.
+// repository.CachedInstanceRepository implements it with a cache shared across
+// requests, so the next page does not fetch the same rows. The returned rows
+// are shared and must not be modified.
+type InstanceInfoLookup interface {
+	FindInfoByHosts(hosts []string) ([]*model.Instance, error)
+}
+
 // InstanceResolver caches host → *InstanceLite lookups so that packers can
 // populate UserLite.Instance without repeating DB queries for shared hosts.
 // 1 回の batch fetch + 以降 O(1) 参照。nil レシーバは常に nil を返す
@@ -49,6 +59,14 @@ func NewInstanceResolver(lookup InstanceLookup, users ...*model.User) *InstanceR
 		hosts = append(hosts, h)
 	}
 	if len(hosts) == 0 {
+		return r
+	}
+	if il, ok := lookup.(InstanceInfoLookup); ok {
+		// エラーでも返った行 (cache に載っていた分) は使う (EmojiKeyLookup と同じ)。
+		rows, _ := il.FindInfoByHosts(hosts)
+		for _, inst := range rows {
+			r.cache[inst.Host] = instanceLiteFromModel(inst)
+		}
 		return r
 	}
 	rows, err := lookup.FindManyByHosts(hosts)
