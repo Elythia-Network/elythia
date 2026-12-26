@@ -222,6 +222,8 @@ var cacheEntries = map[string]cacheEntry{
 		}},
 	"internal/core/role.policyReplacementConflictRuntime": {kindNotCache, "policyの置き換えの衝突の数え(ログのため)。role.Serviceから届くが、DropLocalは捨てない",
 		[]string{"logger", "occurrences"}, nil},
+	"internal/core/serverstats.machine": {kindProcessGlobal, "サーバーのホスト名・CPU名・総メモリ。動いている機械の値で、起動中は変わらず、DBを戻しても変わらない",
+		[]string{}, nil},
 	"internal/core/strongauth.DBVerifier": {kindNotCache, "同時に走る照合の上限のsemaphoreを1回だけ作る。照合のたびにDBを開き直すので、本体のキャッシュのような古い値を持たない",
 		[]string{"Guard", "IDGen", "MaxChecks", "Open", "Passkeys", "Replay", "sem", "semOnce"}, nil},
 	"internal/core/transfer.hostTimeouts": {kindThrottle, "インポートの取り込みのジョブで、WebFingerかactorの取得が時間切れになった登録ドメイン(eTLD+1)を10分覚え、その間は同じドメインを問い合わせずにジョブを後へ回す(#4426)。外への問い合わせの結果で決まり、DBやファイルから来ない。捨てても、次の行でそのドメインへ1回問い合わせ直すだけ。DropLocalは持たない",

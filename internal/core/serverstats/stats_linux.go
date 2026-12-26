@@ -6,9 +6,10 @@ import (
 	"syscall"
 )
 
-// cpuModel reads CPU model name from /proc/cpuinfo (Linux only).
-func cpuModel() string {
-	data, _ := os.ReadFile("/proc/cpuinfo")
+// cpuModel reads CPU model name from /proc/cpuinfo (Linux only). The name is
+// "?" when the file has no model name (some architectures) or can't be read.
+func cpuModel() (string, error) {
+	data, err := os.ReadFile("/proc/cpuinfo")
 	result := "?"
 	for _, line := range strings.Split(string(data), "\n") {
 		if k, v, ok := strings.Cut(line, ":"); ok && strings.TrimSpace(k) == "model name" {
@@ -16,7 +17,7 @@ func cpuModel() string {
 			break
 		}
 	}
-	return result
+	return result, err
 }
 
 // totalMemory reads total physical memory via sysinfo(2) (Linux only).
