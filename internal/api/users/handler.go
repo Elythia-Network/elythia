@@ -1088,6 +1088,10 @@ func (h *Handler) listRelations(c *echo.Context, followers bool) error {
 	req.limit = limit
 
 	if _, err := h.userService.ShowByID(req.userID); err != nil {
+		// **DBの障害を「居ない」に丸めない** (#4577)。
+		if !errors.Is(err, user.ErrUserNotFound) {
+			return apierr.JSONInternalError(c)
+		}
 		return jsonNoSuchUserForRelations(c, followers)
 	}
 	// sinceDate / untilDate を aidx prefix に正規化 (#1166)。

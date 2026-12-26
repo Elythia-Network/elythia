@@ -17,6 +17,7 @@ import (
 	"github.com/elythia-network/elythia/internal/api/pagination"
 	"github.com/elythia-network/elythia/internal/core/notesfilter"
 	"github.com/elythia-network/elythia/internal/core/reaction"
+	coreuser "github.com/elythia-network/elythia/internal/core/user"
 	"github.com/elythia-network/elythia/internal/entity"
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/model"
@@ -693,6 +694,10 @@ func (h *Handler) UpdateMemo(c *echo.Context) error {
 	// upstream update-memo.ts:22-27 は getUser で target 存在を確認し、無ければ
 	// NO_SUCH_USER を返す (#1547)。旧実装は存在確認せず直接 upsert していた。
 	if _, err := h.userService.ShowByID(req.UserID); err != nil {
+		// **DBの障害を「居ない」に丸めない** (#4577)。
+		if !errors.Is(err, coreuser.ErrUserNotFound) {
+			return apierr.JSONInternalError(c)
+		}
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_USER", "No such user.", "6fef56f3-e765-4957-88e5-c6f65329b8a5"))
 	}
 
@@ -701,7 +706,10 @@ func (h *Handler) UpdateMemo(c *echo.Context) error {
 	}
 
 	if req.Memo == nil || *req.Memo == "" {
-		_ = h.memoRepo.Delete(me.ID, req.UserID)
+		if err := h.memoRepo.Delete(me.ID, req.UserID); err != nil {
+			// **消せていないのに204を返さない** (#4577)。
+			return apierr.JSONInternalError(c)
+		}
 	} else {
 		memo := &model.UserMemo{
 			ID:           h.idGen.Generate(time.Now()),
