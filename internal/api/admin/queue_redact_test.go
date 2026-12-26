@@ -276,3 +276,36 @@ func TestJobSecretKeysByTypeMatchPayloadTags(t *testing.T) {
 	tag := strings.SplitN(f.Tag.Get("json"), ",", 2)[0]
 	assert.Equal(t, map[string]map[string]struct{}{queue.TaskTypeWebPush: {tag: {}}}, jobSecretKeysByType)
 }
+
+// 検索は JSON.stringify と同じ文字列に対して行う。Go の直列化や相手の実装が
+// エスケープした文字でも当たること (#4575)。
+func TestJobMatchesSearch_EscapedCharacters(t *testing.T) {
+	inbox := packTaskSummary(&QueueTaskSummary{
+		ID: "j1", Queue: "inbox", Type: queue.TaskTypeInbox,
+		Payload: []byte(`{"activity":{"id":"https:\/\/remote.example\/a?x=1\u0026y=2","content":"\u003cp\u003e\u3042\ud83d\ude00\u003c/p\u003e","quoted":"a\u0022b","literal":"\\u0041bc"}}`),
+	})
+	for _, term := range []string{"https://remote.example/a?x=1&y=2", "<p>あ😀</p>", `a\u0022b`, `\\u0041bc`} {
+		assert.True(t, jobMatchesSearch(inbox, searchTerms(term)), term)
+	}
+	assert.False(t, jobMatchesSearch(inbox, searchTerms("x=1&y=3")))
+	assert.False(t, jobMatchesSearch(inbox, searchTerms(`\abc`)), "a literal backslash is not an escape")
+
+	failed := packTaskSummary(&QueueTaskSummary{ID: "j2", Queue: "deliver", Type: queue.TaskTypeDeliver, LastErr: "bad <tag> & more"})
+	assert.True(t, jobMatchesSearch(failed, searchTerms("<tag> &")))
+}
+
+func TestUnescapeJSONText(t *testing.T) {
+	for _, tt := range []struct{ name, in, want string }{
+		{"html characters", `"\u003c\u003E\u0026"`, `"<>&"`},
+		{"line separators", `"\u2028"`, "\"\u2028\""},
+		{"escapes of JSON.stringify stay", `"\n\u0001\\\""`, `"\n\u0001\\\""`},
+		{"escaped backslash before u", `"\\u003c"`, `"\\u003c"`},
+		{"lone surrogates stay", `"\ud83d" "\ud83d\u0041"`, `"\ud83d" "\ud83dA"`},
+		{"truncated", `\u00`, `\u00`},
+		{"trailing backslash", `a\`, `a\`},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			assert.Equal(t, tt.want, unescapeJSONText([]byte(tt.in)))
+		})
+	}
+}
