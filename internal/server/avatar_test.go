@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elythia-network/elythia/internal/model"
+	"github.com/elythia-network/elythia/internal/repository"
 )
 
 // stubAvatarLookup is a hand-rolled minimal mock for the avatar
@@ -33,7 +34,7 @@ func (s *stubAvatarLookup) FindByUsernameLower(username string, host *string) (*
 	}
 	u, ok := s.users[key]
 	if !ok {
-		return nil, errors.New("not found")
+		return nil, repository.ErrNotFound
 	}
 	return u, nil
 }
@@ -127,14 +128,17 @@ func TestAvatarHandler_SuspendedUserHidden(t *testing.T) {
 	assert.Equal(t, avatarStaticFallback, rec.Header().Get(echo.HeaderLocation))
 }
 
-func TestAvatarHandler_RepoErrorFallback(t *testing.T) {
+// A DB failure must not be cached for a day as "no such user" (#4581).
+func TestAvatarHandler_RepoErrorIs500AndNotCached(t *testing.T) {
 	repo := &stubAvatarLookup{err: errors.New("db down")}
 	h := avatarHandler(nil, repo, "go.example")
 
 	c, rec := newAvatarTestContext(t, "alice")
-	require.NoError(t, h(c))
-	assert.Equal(t, http.StatusFound, rec.Code)
-	assert.Equal(t, avatarStaticFallback, rec.Header().Get(echo.HeaderLocation))
+	var he *echo.HTTPError
+	require.ErrorAs(t, h(c), &he)
+	assert.Equal(t, http.StatusInternalServerError, he.Code)
+	assert.Equal(t, "no-store", rec.Header().Get(echo.HeaderCacheControl))
+	assert.Empty(t, rec.Header().Get(echo.HeaderLocation))
 }
 
 func TestAvatarHandler_EmptyAcctFallback(t *testing.T) {
