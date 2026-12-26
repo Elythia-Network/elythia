@@ -616,7 +616,8 @@ func (m *Manager) prepare(ctx context.Context, rec *Record, work func(context.Co
 			// サービスが止まる。起動し直したときに Recover が記録の段から決める。
 			return
 		}
-		// 中止が先に進めたか、記録が消えている。ready にはなっていない。
+		// 中止が先に進めた (ready にはなっていない) か、記録が消えていて、もう誰も
+		// 進められない。
 	}
 	// 作った DB だけを消す。今の DB には触れていない。作る前に落ちたとき (同じ名前の DB
 	// を確かめた後で別の作業が作った場合を含む) は、その名前の DB は自分のものではない
@@ -729,9 +730,11 @@ func (m *Manager) expireReady(ctx, base context.Context, opID string) bool {
 // **失敗を「書けなかった」「先に進められた」とみなさない。** 応答だけが失われたのなら
 // 段は進んでいて、書けていないのなら進める者がいなくなる。先に進められたと分かるのは、
 // 段が違い (ErrStep)、自分の行も無いときだけ。同じ行で送り直すので、遅れて届いた
-// 書き込みも自分のものと分かる。
+// 書き込みも自分のものと分かる。続ける間はジョブの枠を持ったままで、ほかのバックアップの
+// 作業も走らないので、長引いたら 1 回だけ運営者に知らせる。
 func (m *Manager) writeStepUntilKnown(ctx context.Context, w lineWrite, from, to string, extra ...any) error {
-	for logged := false; ; {
+	since := m.now()
+	for logged, notified := false, false; ; {
 		err := m.writeStep(ctx, w, from, to, extra...)
 		if err == nil || errors.Is(err, ErrNotFound) {
 			return err
@@ -749,6 +752,11 @@ func (m *Manager) writeStepUntilKnown(ctx context.Context, w lineWrite, from, to
 		if !logged {
 			m.log.Error("backup: cannot tell whether the step of a restore was written; retrying", "opId", w.opID, "from", from, "to", to, "err", err)
 			logged = true
+		}
+		if !notified && m.now().Sub(since) >= stalledNotifyAfter {
+			notified = true
+			m.notifyStalled(ctx, fmt.Sprintf("restore %s cannot go on: it cannot tell whether its step was written to Redis (%v). "+
+				"It keeps trying, and no other backup operation can run until it can", w.opID, err))
 		}
 		select {
 		case <-ctx.Done():
