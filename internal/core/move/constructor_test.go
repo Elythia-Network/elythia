@@ -20,11 +20,17 @@ func TestNewServiceKeepsCarryOverDependencies(t *testing.T) {
 	blocks := testutil.NewMockBlockingRepository()
 	mutes := testutil.NewMockMutingRepository()
 	lists := testutil.NewMockUserListRepository()
+	reloads := &nopReloadPublisher{}
 	gen, err := id.NewGenerator("aidx")
 	assert.NoError(t, err)
-	s := NewService(nil, nil, nil, nil, nil, nil, blocks, mutes, lists, gen)
+	s := NewService(nil, nil, nil, nil, nil, nil, blocks, mutes, lists, gen, reloads)
 	assert.Same(t, blocks, s.blockingRepo)
 	assert.Same(t, mutes, s.mutingRepo)
 	assert.Same(t, lists, s.userListRepo)
 	assert.Equal(t, gen, s.idGen)
+	assert.Same(t, reloads, s.relationReload)
 }
+
+type nopReloadPublisher struct{ _ byte }
+
+func (*nopReloadPublisher) PublishMuteBlockReload(string) {}

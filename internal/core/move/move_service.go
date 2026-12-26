@@ -111,11 +111,19 @@ type Service struct {
 	blockQueue   BlockEnqueuer
 	roleAssigner RoleAssigner
 	antennaMover AntennaMover
+	// relationReload は引き継いだミュートを、ミュートした人の接続へ知らせる。
+	relationReload RelationReloadPublisher
 
 	// instance の集計列と chart (#3330)。未設定なら触らない。
 	instanceCounter      InstanceFollowersCounter
 	instanceStatsEnabled func() bool
 	chartHook            ChartHook
+}
+
+// RelationReloadPublisher notifies streaming connections that a viewer's
+// mute/block snapshot changed (#2400). 実装は stream 側の adapter。
+type RelationReloadPublisher interface {
+	PublishMuteBlockReload(userID string)
 }
 
 func (s *Service) SetLocalFederationObserver(observer activitypub.LocalFederationObserver) {
@@ -159,6 +167,9 @@ func (s *Service) SetProxyAccountResolver(f ProxyAccountIDResolver) { s.proxyAcc
 // by the post-move carry-over (#2419). 未設定の系統は skip する (移行そのものは
 // 成立させる)。無いと移行先アカウントにブロック / ミュート / リストが黙って
 // 引き継がれないので、構築子の必須の引数で受ける (#3823)。
+//
+// relationReload tells the muters' open streaming connections about the mutes
+// the carry-over adds; nil leaves them stale until they reconnect.
 func NewService(
 	userRepo repository.UserRepository,
 	followingRepo repository.FollowingRepository,
@@ -170,6 +181,7 @@ func NewService(
 	mutingRepo repository.MutingRepository,
 	userListRepo repository.UserListRepository,
 	idGen id.Generator,
+	relationReload RelationReloadPublisher,
 ) *Service {
 	return &Service{
 		userRepo:      userRepo,
@@ -182,6 +194,8 @@ func NewService(
 		mutingRepo:    mutingRepo,
 		userListRepo:  userListRepo,
 		idGen:         idGen,
+
+		relationReload: relationReload,
 	}
 }
 
@@ -674,6 +688,12 @@ func (s *Service) copyMutings(src, dst *model.User) {
 		}); err != nil {
 			slog.Warn("move: create muting for new account failed",
 				"muterID", m.MuterID, "dstID", dst.ID, "err", err)
+			continue
+		}
+		// 開いている接続のミュートの一覧は接続時に読んだものなので、知らせないと、
+		// つなぎ直すまで移行先のノートや通知が届き続ける。
+		if s.relationReload != nil {
+			s.relationReload.PublishMuteBlockReload(m.MuterID)
 		}
 	}
 }

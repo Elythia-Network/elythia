@@ -85,7 +85,7 @@ func newService(resolver move.Resolver, deliverer move.Deliverer) (*move.Service
 	followingRepo := testutil.NewMockFollowingRepository()
 	urls := activitypub.NewURLBuilder("https://local.example")
 	renderer := activitypub.NewRenderer(urls)
-	svc := move.NewService(userRepo, followingRepo, urls, renderer, resolver, deliverer, nil, nil, nil, nil)
+	svc := move.NewService(userRepo, followingRepo, urls, renderer, resolver, deliverer, nil, nil, nil, nil, nil)
 	return svc, userRepo, followingRepo
 }
 
@@ -312,7 +312,7 @@ func TestMove_UserRepoUpdateError(t *testing.T) {
 	renderer := activitypub.NewRenderer(urls)
 	// UpdateUser がエラーを返すラッパー。
 	failRepo := &failingUserRepo{MockUserRepository: userRepo}
-	svc := move.NewService(failRepo, followingRepo, urls, renderer, resolver, deliverer, nil, nil, nil, nil)
+	svc := move.NewService(failRepo, followingRepo, urls, renderer, resolver, deliverer, nil, nil, nil, nil, nil)
 	me := &model.User{ID: "me", URI: strPtr(srcURI)}
 
 	err := svc.Move(me, dstURI)
@@ -580,7 +580,7 @@ func moveWithRepos(t *testing.T, userRepo repository.UserRepository, followingRe
 		AlsoKnownAs: strPtr("https://local.example/users/src"),
 	}}}
 	urls := activitypub.NewURLBuilder("https://local.example")
-	svc := move.NewService(userRepo, followingRepo, urls, activitypub.NewRenderer(urls), resolver, &fakeDeliverer{}, nil, nil, nil, nil)
+	svc := move.NewService(userRepo, followingRepo, urls, activitypub.NewRenderer(urls), resolver, &fakeDeliverer{}, nil, nil, nil, nil, nil)
 	if fq != nil {
 		svc.SetFollowQueue(fq)
 	}
@@ -635,7 +635,7 @@ func TestPostMoveProcess_NilArgs(t *testing.T) {
 	userRepo := testutil.NewMockUserRepository()
 	followingRepo := testutil.NewMockFollowingRepository()
 	urls := activitypub.NewURLBuilder("https://local.example")
-	svc := move.NewService(userRepo, followingRepo, urls, activitypub.NewRenderer(urls), &fakeResolver{}, &fakeDeliverer{}, nil, nil, nil, nil)
+	svc := move.NewService(userRepo, followingRepo, urls, activitypub.NewRenderer(urls), &fakeResolver{}, &fakeDeliverer{}, nil, nil, nil, nil, nil)
 
 	assert.NotPanics(t, func() { svc.PostMoveProcess(nil, &model.User{ID: "dst"}) })
 	assert.NotPanics(t, func() { svc.PostMoveProcess(&model.User{ID: "src"}, nil) })
@@ -701,6 +701,29 @@ type carryOverFixture struct {
 	blockQueue   *fakeBlockQueue
 	roleAssigner *fakeRoleAssigner
 	antennaMover *fakeAntennaMover
+	reloads      *fakeReloadPublisher
+	// failMuteFor を入れると、その人のミュートの作成が失敗する。
+	failMuteFor string
+}
+
+// fakeReloadPublisher records whose streaming connections were notified.
+type fakeReloadPublisher struct{ users []string }
+
+func (f *fakeReloadPublisher) PublishMuteBlockReload(userID string) {
+	f.users = append(f.users, userID)
+}
+
+// failingCreateMutingRepo fails to create the mutes of one muter.
+type failingCreateMutingRepo struct {
+	*testutil.MockMutingRepository
+	muterID string
+}
+
+func (r *failingCreateMutingRepo) Create(m *model.Muting) error {
+	if m.MuterID == r.muterID {
+		return errors.New("create failed")
+	}
+	return r.MockMutingRepository.Create(m)
 }
 
 func runMoveWithCarryOver(t *testing.T, setup func(*carryOverFixture)) *carryOverFixture {
@@ -712,6 +735,7 @@ func runMoveWithCarryOver(t *testing.T, setup func(*carryOverFixture)) *carryOve
 		blockQueue:   &fakeBlockQueue{},
 		roleAssigner: &fakeRoleAssigner{roles: map[string]*model.Role{}, alreadyOn: map[string]bool{}},
 		antennaMover: &fakeAntennaMover{},
+		reloads:      &fakeReloadPublisher{},
 	}
 	if setup != nil {
 		setup(fx)
@@ -725,9 +749,10 @@ func runMoveWithCarryOver(t *testing.T, setup func(*carryOverFixture)) *carryOve
 	urls := activitypub.NewURLBuilder("https://local.example")
 	idGen, err := id.NewGenerator("aidx")
 	require.NoError(t, err)
+	muting := &failingCreateMutingRepo{MockMutingRepository: fx.mutingRepo, muterID: fx.failMuteFor}
 	svc := move.NewService(userRepo, testutil.NewMockFollowingRepository(), urls,
 		activitypub.NewRenderer(urls), resolver, &fakeDeliverer{},
-		fx.blockingRepo, fx.mutingRepo, fx.userListRepo, idGen)
+		fx.blockingRepo, muting, fx.userListRepo, idGen, fx.reloads)
 	svc.SetBlockQueue(fx.blockQueue)
 	svc.SetRoleAssigner(fx.roleAssigner)
 	svc.SetAntennaMover(fx.antennaMover)
@@ -779,6 +804,20 @@ func TestMove_CopiesMutings(t *testing.T) {
 	assert.Nil(t, got["alice"], "indefinite mute stays indefinite")
 	require.NotNil(t, got["bob"])
 	assert.WithinDuration(t, future, *got["bob"], time.Second, "expiresAt is carried over as-is")
+}
+
+// ミュートを引き継いだ人の接続にだけ知らせる。増えなかった人 (移行先を無期限で
+// ミュート済み、作成に失敗) には知らせない。
+func TestMove_CopiedMutingsReloadStreams(t *testing.T) {
+	fx := runMoveWithCarryOver(t, func(fx *carryOverFixture) {
+		fx.mutingRepo.Mutings["m1"] = &model.Muting{ID: "m1", MuterID: "alice", MuteeID: "src"}
+		fx.mutingRepo.Mutings["m2"] = &model.Muting{ID: "m2", MuterID: "bob", MuteeID: "src"}
+		fx.mutingRepo.Mutings["m3"] = &model.Muting{ID: "m3", MuterID: "dave", MuteeID: "src"}
+		fx.mutingRepo.Mutings["m4"] = &model.Muting{ID: "m4", MuterID: "dave", MuteeID: "dst"}
+		fx.mutingRepo.Mutings["m5"] = &model.Muting{ID: "m5", MuterID: "erin", MuteeID: "src"}
+		fx.failMuteFor = "erin"
+	})
+	assert.ElementsMatch(t, []string{"alice", "bob"}, fx.reloads.users)
 }
 
 // preserveAssignmentOnMoveAccount が true のロールだけ引き継ぐ。
@@ -842,7 +881,7 @@ func TestMove_CarryOverIsOptional(t *testing.T) {
 	userRepo := testutil.NewMockUserRepository()
 	userRepo.Users["src"] = &model.User{ID: "src"}
 	urls := activitypub.NewURLBuilder("https://local.example")
-	svc := move.NewService(userRepo, testutil.NewMockFollowingRepository(), urls, activitypub.NewRenderer(urls), resolver, &fakeDeliverer{}, nil, nil, nil, nil)
+	svc := move.NewService(userRepo, testutil.NewMockFollowingRepository(), urls, activitypub.NewRenderer(urls), resolver, &fakeDeliverer{}, nil, nil, nil, nil, nil)
 
 	src := &model.User{ID: "src", Username: "src", URI: strPtr("https://local.example/users/src")}
 	assert.NotPanics(t, func() { require.NoError(t, svc.Move(src, dstURI)) })
@@ -963,7 +1002,7 @@ func moveWithCarryOverDeps(
 	require.NoError(t, err)
 	svc := move.NewService(userRepo, testutil.NewMockFollowingRepository(), urls,
 		activitypub.NewRenderer(urls), resolver, &fakeDeliverer{},
-		blockingRepo, mutingRepo, userListRepo, idGen)
+		blockingRepo, mutingRepo, userListRepo, idGen, nil)
 	if blockQueue != nil {
 		svc.SetBlockQueue(blockQueue)
 	}
@@ -1136,7 +1175,7 @@ func TestHasRecentConfirmedMoveIn(t *testing.T) {
 				userRepo.Users["oldMe"] = tc.src
 			}
 			urls := activitypub.NewURLBuilder("https://local.example")
-			svc := move.NewService(userRepo, testutil.NewMockFollowingRepository(), urls, activitypub.NewRenderer(urls), &fakeResolver{}, &fakeDeliverer{}, nil, nil, nil, nil)
+			svc := move.NewService(userRepo, testutil.NewMockFollowingRepository(), urls, activitypub.NewRenderer(urls), &fakeResolver{}, &fakeDeliverer{}, nil, nil, nil, nil, nil)
 
 			dst := &model.User{ID: "dstUser", Username: "me"}
 			if tc.aka != "" {
@@ -1162,7 +1201,7 @@ func TestHasRecentConfirmedMoveIn_MultipleAlsoKnownAs(t *testing.T) {
 		MovedToURI: strPtr(dstURI), MovedAt: &recent,
 	}
 	urls := activitypub.NewURLBuilder("https://local.example")
-	svc := move.NewService(userRepo, testutil.NewMockFollowingRepository(), urls, activitypub.NewRenderer(urls), &fakeResolver{}, &fakeDeliverer{}, nil, nil, nil, nil)
+	svc := move.NewService(userRepo, testutil.NewMockFollowingRepository(), urls, activitypub.NewRenderer(urls), &fakeResolver{}, &fakeDeliverer{}, nil, nil, nil, nil, nil)
 
 	dst := &model.User{
 		ID: "dstUser", Username: "me",
@@ -1183,7 +1222,7 @@ func TestHasRecentConfirmedMoveIn_LocalSource(t *testing.T) {
 	userRepo.Users["oldLocal"] = &model.User{
 		ID: "oldLocal", Username: "old", MovedToURI: strPtr(dstURI), MovedAt: &recent,
 	}
-	svc := move.NewService(userRepo, testutil.NewMockFollowingRepository(), urls, activitypub.NewRenderer(urls), &fakeResolver{}, &fakeDeliverer{}, nil, nil, nil, nil)
+	svc := move.NewService(userRepo, testutil.NewMockFollowingRepository(), urls, activitypub.NewRenderer(urls), &fakeResolver{}, &fakeDeliverer{}, nil, nil, nil, nil, nil)
 
 	dst := &model.User{ID: "dstUser", Username: "me", AlsoKnownAs: strPtr(srcURI)}
 	assert.True(t, svc.HasRecentConfirmedMoveIn(dst))
@@ -1192,7 +1231,7 @@ func TestHasRecentConfirmedMoveIn_LocalSource(t *testing.T) {
 // nil / 未配線で panic しない。
 func TestHasRecentConfirmedMoveIn_NilSafe(t *testing.T) {
 	urls := activitypub.NewURLBuilder("https://local.example")
-	svc := move.NewService(testutil.NewMockUserRepository(), testutil.NewMockFollowingRepository(), urls, activitypub.NewRenderer(urls), &fakeResolver{}, &fakeDeliverer{}, nil, nil, nil, nil)
+	svc := move.NewService(testutil.NewMockUserRepository(), testutil.NewMockFollowingRepository(), urls, activitypub.NewRenderer(urls), &fakeResolver{}, &fakeDeliverer{}, nil, nil, nil, nil, nil)
 
 	assert.False(t, svc.HasRecentConfirmedMoveIn(nil))
 }
