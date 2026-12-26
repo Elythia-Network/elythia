@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, test } from 'vitest';
-import { tryParseUrl } from '@@/js/url.js';
+import { maybeMakeRelative, tryParseUrl } from '@@/js/url.js';
 
 describe('tryParseUrl', () => {
 	test('parses an absolute URL', () => {
@@ -17,5 +17,21 @@ describe('tryParseUrl', () => {
 
 	test('returns null for an invalid URL', () => {
 		expect(tryParseUrl('https://[invalid')).toBeNull();
+	});
+});
+
+describe('maybeMakeRelative', () => {
+	const base = 'https://example.com';
+
+	test('makes a URL of the same origin relative', () => {
+		expect(maybeMakeRelative('https://example.com/notes/1?a=b#c', base)).toBe('/notes/1?a=b#c');
+	});
+
+	test('keeps a URL of another origin', () => {
+		expect(maybeMakeRelative('https://remote.example/notes/1', base)).toBe('https://remote.example/notes/1');
+	});
+
+	test('keeps a URL whose path starts with two slashes', () => {
+		expect(maybeMakeRelative('https://example.com//notes/1', base)).toBe('https://example.com//notes/1');
 	});
 });

@@ -18,7 +18,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 			:is="self ? 'MkA' : 'a'"
 			:class="$style.link"
 			v-bind="self ? {
-				to: chosen.url.substring(local.length),
+				to: link,
 			} : {
 				href: chosen.url,
 				rel: 'nofollow noopener',
@@ -42,6 +42,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 <script lang="ts" setup>
 import { ref, computed } from 'vue';
 import { url as local, host } from '@@/js/config.js';
+import { maybeMakeRelative } from '@@/js/url.js';
 import { i18n } from '@/i18n.js';
 import { instance } from '@/instance.js';
 import MkButton from '@/components/MkButton.vue';
@@ -106,7 +107,10 @@ const choseAd = (): Ad | null => {
 
 const chosen = ref(choseAd());
 
-const self = computed(() => chosen.value?.url.startsWith(local));
+// 自サーバーの URL は相対にして、画面の中で開く。相対 URL で登録された広告は '' になるので、
+// そのまま普通のリンクにする。
+const link = computed(() => chosen.value ? maybeMakeRelative(chosen.value.url, local) : '');
+const self = computed(() => link.value !== '' && link.value !== chosen.value?.url);
 
 const shouldHide = ref(!prefer.s.forceShowAds && $i && $i.policies.canHideAds && (props.specify == null));
 
