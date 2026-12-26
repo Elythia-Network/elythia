@@ -1328,7 +1328,7 @@ func TestRenderer_RenderNote_HashtagTag(t *testing.T) {
 		ID:         idGen.Generate(time.Now()),
 		UserID:     "author",
 		Visibility: model.NoteVisibilityPublic,
-		Tags:       model.StringArray{"golang", "misskey"},
+		Tags:       model.StringArray{"golang", "日本語/a&b"},
 	}
 	out := r.RenderNote(n, idGen)
 	require.Len(t, out.Tag, 2)
@@ -1337,6 +1337,11 @@ func TestRenderer_RenderNote_HashtagTag(t *testing.T) {
 	assert.Equal(t, "Hashtag", ht0.Type)
 	assert.Equal(t, "#golang", ht0.Name)
 	assert.Equal(t, "https://example.com/tags/golang", ht0.Href)
+	// 名前はそのまま、hrefはencodeURIComponentで埋める (本文のリンクと同じ)。
+	want := Hashtag{Type: "Hashtag", Name: "#日本語/a&b", Href: "https://example.com/tags/%E6%97%A5%E6%9C%AC%E8%AA%9E%2Fa%26b"}
+	assert.Equal(t, want, out.Tag[1])
+	person := r.RenderPerson(&model.User{ID: "u1", Username: "alice", Tags: n.Tags}, nil, "PEM", nil)
+	assert.Contains(t, person.Tag, any(want))
 }
 
 // stubEmojiResolver returns a fixed emoji.

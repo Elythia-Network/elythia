@@ -128,7 +128,7 @@ func renderNode(b *strings.Builder, n *mfmparser.Node, hc *htmlContext) {
 		query, _ := n.Props["query"].(string)
 		content, _ := n.Props["content"].(string)
 		b.WriteString(fmt.Sprintf(`<a href="%s">%s</a>`,
-			EscapeHTML("https://www.google.com/search?q="+encodeURIComponent(query)),
+			EscapeHTML("https://www.google.com/search?q="+EncodeURIComponent(query)),
 			EscapeHTML(content)))
 	case mfmparser.NodeURL:
 		// 本家と同じく href は `new URL(url).href` で正規化し、文字は元の url の
@@ -174,7 +174,7 @@ func renderNode(b *strings.Builder, n *mfmparser.Node, hc *htmlContext) {
 		// などを残すので、href が本家と違っていた (#3329)
 		tag, _ := n.Props["hashtag"].(string)
 		b.WriteString(fmt.Sprintf(`<a href="https://%s/tags/%s" rel="tag">#%s</a>`,
-			hc.host, EscapeHTML(encodeURIComponent(tag)), EscapeHTML(tag)))
+			hc.host, EscapeHTML(EncodeURIComponent(tag)), EscapeHTML(tag)))
 	case mfmparser.NodeUnicodeEmoji:
 		emoji, _ := n.Props["emoji"].(string)
 		b.WriteString(emoji)
@@ -296,16 +296,16 @@ func renderChildren(b *strings.Builder, children []*mfmparser.Node, hc *htmlCont
 	}
 }
 
-// encodeURIComponent percent-encodes s the same way as JavaScript's
+// EncodeURIComponent percent-encodes s the same way as JavaScript's
 // encodeURIComponent: every byte of the UTF-8 encoding is escaped as %XX
 // (uppercase hex) except ASCII letters, digits and - _ . ! ~ * ' ( ).
 //
 // JavaScript の encodeURIComponent は孤立したサロゲートで URIError を投げるが、
-// ここへ来る文字列は検索構文の query とハッシュタグだけで、Parse が入口で
-// ToValidUTF8 を通した入力の部分文字列なので、常に正しい UTF-8 (サロゲートの
-// 符号も含まない) になる。不正なバイトの扱いを JavaScript に合わせる経路が無いので、
+// ここへ来る文字列は検索構文の query とハッシュタグ (本文のものと、DB の tags 列の
+// もの) だけで、Parse が入口で ToValidUTF8 を通した入力の部分文字列か、UTF-8 の
+// 列の値なので、常に正しい UTF-8 (サロゲートの符号も含まない) になる。不正なバイトの扱いを JavaScript に合わせる経路が無いので、
 // バイトごとにエスケープするままにしてある (#3329)。
-func encodeURIComponent(s string) string {
+func EncodeURIComponent(s string) string {
 	const hex = "0123456789ABCDEF"
 	var b strings.Builder
 	b.Grow(len(s))

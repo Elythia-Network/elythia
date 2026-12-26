@@ -42,13 +42,13 @@ func TestEncodeURIComponent(t *testing.T) {
 		{"\u007f", "%7F"},
 	}
 	for _, c := range cases {
-		assert.Equal(t, c.want, encodeURIComponent(c.in), "input %q", c.in)
+		assert.Equal(t, c.want, EncodeURIComponent(c.in), "input %q", c.in)
 	}
 }
 
 // TestSearch_MatchesUpstream checks the search node props against mfm-js 0.26.0
 // mfmparser.Parse() and the HTML against upstream MfmService.toHtml (search branch:
-// href = escapeHtml("https://www.google.com/search?q=" + encodeURIComponent(query)),
+// href = escapeHtml("https://www.google.com/search?q=" + EncodeURIComponent(query)),
 // text = escapeHtml(content)).
 func TestSearch_MatchesUpstream(t *testing.T) {
 	cases := []struct {
