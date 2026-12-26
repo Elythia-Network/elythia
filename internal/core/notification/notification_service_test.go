@@ -2,6 +2,8 @@ package notification
 
 import (
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"os"
@@ -95,29 +97,235 @@ func TestService_KeyPrefix(t *testing.T) {
 	assert.Equal(t, int64(1), got, "prefixed read key should exist after MarkAllAsRead")
 }
 
-// streamの末尾が今の時刻より後でも (同時の作成の前後、時計のずれ)、通知を失わない。
+// seedAhead stores a notification whose id and stream id are d in the future.
+func seedAhead(t *testing.T, userID string, d time.Duration) (notifID, streamID string) {
+	t.Helper()
+	at := time.Now().Add(d)
+	n := &Notification{ID: idGen.Generate(at), CreatedAt: at, Type: TypeMention, NotifierID: "ahead"}
+	raw, err := json.Marshal(n)
+	require.NoError(t, err)
+	streamID = fmt.Sprintf("%d-5", at.UnixMilli())
+	require.NoError(t, testRedis.Client.XAdd(context.Background(), &redis.XAddArgs{
+		Stream: "notificationTimeline:" + userID, ID: streamID, Values: map[string]any{"data": string(raw)},
+	}).Err())
+	return n.ID, streamID
+}
+
+// streamの末尾が今の時刻より後でも (同時の作成の前後、時計のずれ)、通知を失わず、
+// 通知のIDの順もstreamの順と揃う。
 func TestService_Create_StreamAheadOfClock(t *testing.T) {
 	svc := newTestSvc(t)
 	ctx := context.Background()
-	key := "notificationTimeline:u1"
-	ahead := fmt.Sprintf("%d-5", time.Now().Add(time.Hour).UnixMilli())
-	require.NoError(t, testRedis.Client.XAdd(ctx, &redis.XAddArgs{
-		Stream: key, ID: ahead, Values: map[string]any{"data": "{}"},
-	}).Err())
+	aheadID, aheadStreamID := seedAhead(t, "u1", time.Hour)
 
 	pub := &stubMainPublisher{}
 	svc.SetMainStreamPublisher(pub)
+	var pushed []string
+	before := time.Now()
+	first, err := svc.CreateWithPush(ctx, CreateInput{NotifieeID: "u1", NotifierID: "u2", Type: TypeFollow},
+		func(n *Notification) { pushed = append(pushed, n.ID) })
+	require.NoError(t, err)
+	second, err := svc.Create(ctx, CreateInput{NotifieeID: "u1", NotifierID: "u3", Type: TypeFollow})
+	require.NoError(t, err)
+
+	assert.Greater(t, first.ID, aheadID)
+	assert.Greater(t, second.ID, first.ID)
+	assert.WithinDuration(t, before, first.CreatedAt, time.Minute, "createdAt stays the real time")
+
+	entries, err := testRedis.Client.XRange(ctx, "notificationTimeline:u1", "("+aheadStreamID, "+").Result()
+	require.NoError(t, err)
+	require.Len(t, entries, 2)
+	assert.Contains(t, entries[0].Values["data"], first.ID, "the stored id is the returned one")
+	assert.Contains(t, entries[1].Values["data"], second.ID)
+
+	// イベントとWeb Pushも、作り直した後のIDを使う。
+	assert.Equal(t, []string{first.ID}, pushed)
+	calls := pub.snapshot()
+	require.Len(t, calls, 2)
+	assert.Equal(t, "unreadNotification", calls[0].eventType)
+	assert.Equal(t, first, calls[0].body)
+
+	// 1件ずつめくっても、どちらの向きでも全部取れる。
+	want := []string{aheadID, first.ID, second.ID}
+	var asc, desc []string
+	for cursor := "0"; ; {
+		page, err := svc.List(ctx, "u1", cursor, "", 1, nil, nil)
+		require.NoError(t, err)
+		if len(page) == 0 {
+			break
+		}
+		cursor = page[0].ID
+		asc = append(asc, cursor)
+	}
+	for cursor := ""; ; {
+		page, err := svc.List(ctx, "u1", "", cursor, 1, nil, nil)
+		require.NoError(t, err)
+		if len(page) == 0 {
+			break
+		}
+		cursor = page[0].ID
+		desc = append([]string{cursor}, desc...)
+	}
+	assert.Equal(t, want, asc)
+	assert.Equal(t, want, desc)
+}
+
+// 末尾の通知が消された後も、Redisはその行のIDより後しか受け付けない。
+func TestService_Create_NewestEntryDeleted(t *testing.T) {
+	svc := newTestSvc(t)
+	ctx := context.Background()
+	aheadID, aheadStreamID := seedAhead(t, "u1", time.Hour)
+	require.NoError(t, testRedis.Client.XDel(ctx, "notificationTimeline:u1", aheadStreamID).Err())
+
 	n, err := svc.Create(ctx, CreateInput{NotifieeID: "u1", NotifierID: "u2", Type: TypeFollow})
 	require.NoError(t, err)
-	require.NotNil(t, n)
+	assert.Greater(t, n.ID, aheadID)
+}
 
-	entries, err := testRedis.Client.XRange(ctx, key, "("+ahead, "+").Result()
+// 同じ末尾を見て同時にやり直しても、どれも失わず、IDの順がstreamの順と揃う。
+func TestService_Create_ConcurrentWhileAhead(t *testing.T) {
+	svc := newTestSvc(t)
+	ctx := context.Background()
+	seedAhead(t, "u1", time.Hour)
+	const writers = 6 // maxStaleStreamRetriesより少ないので、必ず順序どおりに入る
+	var wg sync.WaitGroup
+	for i := range writers {
+		wg.Go(func() {
+			_, err := svc.Create(ctx, CreateInput{NotifieeID: "u1", NotifierID: fmt.Sprintf("n%d", i), Type: TypeFollow})
+			assert.NoError(t, err)
+		})
+	}
+	wg.Wait()
+	got, err := svc.List(ctx, "u1", "0", "", 100, nil, nil)
 	require.NoError(t, err)
-	require.Len(t, entries, 1, "the notification is stored after the entry that was ahead")
-	assert.Contains(t, entries[0].Values["data"], n.ID)
-	calls := pub.snapshot()
-	require.Len(t, calls, 1)
-	assert.Equal(t, "unreadNotification", calls[0].eventType)
+	require.Len(t, got, writers+1)
+	for i := 1; i < len(got); i++ {
+		assert.Greater(t, got[i].ID, got[i-1].ID)
+	}
+}
+
+// staleXAddHook refuses every XADD that names an id, like a stream that other
+// writers keep moving ahead, and optionally fails XINFO.
+type staleXAddHook struct{ infoErr error }
+
+func (staleXAddHook) DialHook(next redis.DialHook) redis.DialHook { return next }
+func (staleXAddHook) ProcessPipelineHook(next redis.ProcessPipelineHook) redis.ProcessPipelineHook {
+	return next
+}
+func (h staleXAddHook) ProcessHook(next redis.ProcessHook) redis.ProcessHook {
+	return func(ctx context.Context, cmd redis.Cmder) error {
+		switch cmd.Name() {
+		case "xinfo":
+			if h.infoErr != nil {
+				cmd.SetErr(h.infoErr)
+				return h.infoErr
+			}
+		case "xadd":
+			named := false
+			for _, a := range cmd.Args() {
+				if s, ok := a.(string); ok && (strings.HasSuffix(s, "-*") || strings.HasSuffix(s, "-0")) {
+					named = true
+				}
+			}
+			if named {
+				err := errors.New("ERR The ID specified in XADD is equal or smaller than the target stream top item")
+				cmd.SetErr(err)
+				return err
+			}
+		}
+		return next(ctx, cmd)
+	}
+}
+
+func TestService_Create_StaleRetriesExhausted(t *testing.T) {
+	cases := []struct {
+		name    string
+		infoErr error
+		stored  int
+	}{
+		{name: "stored with a server-assigned id", stored: 2},
+		{name: "a failed lookup of the last id is returned", infoErr: errors.New("connection reset"), stored: 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			newTestSvc(t)
+			ctx := context.Background()
+			seedAhead(t, "u1", -time.Hour)
+			client := redis.NewClient(testRedis.Client.Options())
+			t.Cleanup(func() { _ = client.Close() })
+			client.AddHook(staleXAddHook{infoErr: tc.infoErr})
+			svc := NewService(client, idGen, "", nil)
+			svc.SetUnreadPublishDelay(0)
+
+			_, err := svc.Create(ctx, CreateInput{NotifieeID: "u1", NotifierID: "u2", Type: TypeFollow})
+			assert.ErrorIs(t, err, tc.infoErr)
+			n, err := testRedis.Client.XLen(ctx, "notificationTimeline:u1").Result()
+			require.NoError(t, err)
+			assert.EqualValues(t, tc.stored, n)
+		})
+	}
+}
+
+func TestCompareStreamIDs(t *testing.T) {
+	cases := []struct {
+		a, b string
+		want int
+	}{
+		{"100-9", "100-10", -1},
+		{"100-10", "100-9", 1},
+		{"100-10", "100-10", 0},
+		{"99-5", "100-0", -1},
+		{"100", "100-0", 0},
+		{"100-18446744073709551615", "100-1", 1},
+		{"broken", "1-0", -1},
+	}
+	for _, tc := range cases {
+		assert.Equal(t, tc.want, compareStreamIDs(tc.a, tc.b), "%s vs %s", tc.a, tc.b)
+	}
+}
+
+// 同じmsのseqが9から10に上がっても、既読の位置を正しく比べる。
+func TestService_ReadMarker_ComparesSequenceAsNumber(t *testing.T) {
+	const key, readKey = "notificationTimeline:u1", "latestReadNotification:u1"
+	ctx := context.Background()
+	ms := time.Now().Add(time.Hour).UnixMilli()
+	add := func(t *testing.T, seq int) string {
+		t.Helper()
+		streamID := fmt.Sprintf("%d-%d", ms, seq)
+		require.NoError(t, testRedis.Client.XAdd(ctx, &redis.XAddArgs{
+			Stream: key, ID: streamID, Values: map[string]any{"data": "{}"},
+		}).Err())
+		return streamID
+	}
+	t.Run("unreadNotification is sent for 10 when 9 was read", func(t *testing.T) {
+		svc := newTestSvc(t)
+		pub := &stubMainPublisher{}
+		svc.SetMainStreamPublisher(pub)
+		require.NoError(t, testRedis.Client.Set(ctx, readKey, add(t, 9), 0).Err())
+		svc.scheduleUnreadPublish("u1", add(t, 10), nil, nil)
+		assert.Len(t, pub.snapshot(), 1)
+	})
+	t.Run("unreadNotification is suppressed for 9 when 10 was read", func(t *testing.T) {
+		svc := newTestSvc(t)
+		pub := &stubMainPublisher{}
+		svc.SetMainStreamPublisher(pub)
+		nine := add(t, 9)
+		require.NoError(t, testRedis.Client.Set(ctx, readKey, add(t, 10), 0).Err())
+		svc.scheduleUnreadPublish("u1", nine, nil, nil)
+		assert.Empty(t, pub.snapshot())
+	})
+	t.Run("mark all as read publishes when the marker moves from 9 to 10", func(t *testing.T) {
+		svc := newTestSvc(t)
+		pub := &stubMainPublisher{}
+		svc.SetMainStreamPublisher(pub)
+		add(t, 9)
+		require.NoError(t, svc.MarkAllAsRead(ctx, "u1", false))
+		add(t, 10)
+		require.NoError(t, svc.MarkAllAsRead(ctx, "u1", false))
+		assert.Len(t, pub.snapshot(), 2)
+		require.NoError(t, svc.MarkAllAsRead(ctx, "u1", false))
+		assert.Len(t, pub.snapshot(), 2, "nothing new to read")
+	})
 }
 
 // 時刻の前後ではない失敗は、IDを変えてやり直さずに返す。

@@ -3,12 +3,14 @@
 package notification
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"strings"
 	"time"
 
@@ -639,33 +641,10 @@ func (s *Service) createWithPush(ctx context.Context, in CreateInput, pushFn fun
 		AppAccessTokenID: in.AppAccessTokenID,
 	}
 
-	payload, err := json.Marshal(n)
+	// ここから後 (イベント・Web Push・戻り値) は、appendToStreamが決めたn.IDを使う。
+	streamID, err := s.appendToStream(ctx, in.NotifieeID, n)
 	if err != nil {
-		return nil, fmt.Errorf("notification marshal: %w", err)
-	}
-	// MAXLEN ~ で古い通知を確率的にtrim、IDは toXAddID で `<ms>-*` パターン
-	// を渡して Redis に seq を自動採番させる。後段 (scheduleUnreadPublish)
-	// で latestReadNotification と lexicographic 比較するときに、`*` パター
-	// ンのままだと '*' (ASCII 42) < '0' (ASCII 48) で常に true になり既読
-	// 判定が壊れるため、`Result()` で実際の `<ms>-<seq>` を取り直す
-	// (#420 Devin review)。
-	args := &redis.XAddArgs{
-		Stream: s.streamKey(in.NotifieeID),
-		MaxLen: MaxPerUser,
-		Approx: true,
-		ID:     toXAddID(n.ID, now),
-		Values: map[string]any{"data": string(payload)},
-	}
-	streamID, err := s.client.XAdd(ctx, args).Result()
-	if isStaleStreamID(err) {
-		// 時刻を決めてからXADDが届くまでの間に、後の時刻の通知が先に入った
-		// (同時の作成、プロセス間の時計のずれ)。Redisに末尾より後のIDを振らせる。
-		// 本家は時刻を取り直して数回試すが、時計が戻った幅が大きいと全部失敗する。
-		args.ID = "*"
-		streamID, err = s.client.XAdd(ctx, args).Result()
-	}
-	if err != nil {
-		return nil, fmt.Errorf("notification xadd: %w", err)
+		return nil, err
 	}
 	// Packer配線済みなら user/note を fetch する Pack() は1回だけ実行し、
 	// publisher / main の両方で packed body を共有する(Devin #314 #1)。
@@ -885,8 +864,8 @@ func (s *Service) DeleteByNote(ctx context.Context, notifieeID, notifierID, note
 // marker has already advanced past `streamID` in the meantime. Mirrors the
 // 2-second setTimeout + latestReadNotificationId guard in upstream TS
 // (#420 follow-up)。streamID は Redis が採番した `<unix-ms>-<seq>` 形式
-// (XAdd の Result) で、`latestReadNotification` Redis key と直接
-// lexicographic 比較できる。delay==0 は同期 publish (テスト用)。
+// (XAdd の Result) で、`latestReadNotification` Redis key と
+// compareStreamIDs で比較する。delay==0 は同期 publish (テスト用)。
 func (s *Service) scheduleUnreadPublish(notifieeID, streamID string, packed any, pushFn func()) {
 	if s.mainStreamPublisher == nil && pushFn == nil {
 		// SetMainStreamPublisher は nil で実行する (= publish 機能を無効化
@@ -897,7 +876,7 @@ func (s *Service) scheduleUnreadPublish(notifieeID, streamID string, packed any,
 	}
 	publish := func() {
 		latestRead, err := s.client.Get(context.Background(), s.readKey(notifieeID)).Result()
-		if err == nil && latestRead != "" && latestRead >= streamID {
+		if err == nil && latestRead != "" && compareStreamIDs(latestRead, streamID) >= 0 {
 			// 待機中に既読化された → unreadNotification も Web Push も skip。
 			// badge を burn せず、冗長な push も送らない (#2106 L35)。
 			slog.Debug("notification: unreadNotification/push suppressed (already read)",
@@ -987,7 +966,7 @@ func (s *Service) MarkAllAsRead(ctx context.Context, userID string, force bool) 
 	}
 	latestNotifID := res[0].ID
 	// 直前の既読 ID と比較して、実際に進む場合だけ publish する。
-	hadUnread := gerr != nil || prev == "" || prev < latestNotifID
+	hadUnread := gerr != nil || prev == "" || compareStreamIDs(prev, latestNotifID) < 0
 	if err := s.client.Set(ctx, s.readKey(userID), latestNotifID, 0).Err(); err != nil {
 		return err
 	}
@@ -1258,6 +1237,97 @@ func (s *Service) Flush(ctx context.Context, userID string) error {
 	return nil
 }
 
+// maxStaleStreamRetries is how many times appendToStream retries after the
+// stream turned out to be ahead of the clock.
+const maxStaleStreamRetries = 10
+
+// appendToStream stores n in the user's stream and returns the stream id. When
+// the stream already has a newer entry, n.ID is regenerated for a time after
+// that entry, so callers must use n.ID only after this returns.
+//
+// 時刻を決めてからXADDが届くまでの間に、後の時刻の通知が先に入ると失敗する
+// (同時の作成、プロセス間の時計のずれ)。本家も通知のIDを作り直して、入るまで
+// 繰り返す。**streamのIDだけを変えて入れない** — Listはstreamの順に読みながら
+// n.IDでページを区切るので、2つの順序が食い違うと、境目で通知が抜ける。
+func (s *Service) appendToStream(ctx context.Context, userID string, n *Notification) (string, error) {
+	// 初回は `<ms>-*` でseqをRedisに採番させる。`*` だけだとRedisの時計でIDが
+	// 決まり、n.IDの時刻とずれる。
+	streamID, err := s.xaddNotification(ctx, userID, toXAddID(n.ID, n.CreatedAt), n)
+	for range maxStaleStreamRetries {
+		if !isStaleStreamID(err) {
+			break
+		}
+		last, infoErr := s.lastStreamMillis(ctx, userID)
+		if infoErr != nil {
+			err = infoErr
+			break
+		}
+		// 時計が戻っている間は今の時刻では入らないので、末尾の次のmsを使う。
+		at := max(time.Now().UnixMilli(), last+1)
+		n.ID = s.idGen.Generate(time.UnixMilli(at))
+		// seqは採番させずに0で固定する。同じ末尾を見た2つが同じmsに入ると、
+		// 届いた順とn.IDの順が逆になりうる。負けた方は次の周で後のmsを取る。
+		streamID, err = s.xaddNotification(ctx, userID, strconv.FormatInt(at, 10)+"-0", n)
+	}
+	if isStaleStreamID(err) {
+		// 競合が続いて入らなかった。順序が前後しうるが、失うよりはよい。
+		slog.Warn("notification: stream stayed ahead, storing with a server-assigned id", "notifiee", userID)
+		streamID, err = s.xaddNotification(ctx, userID, "*", n)
+	}
+	if err != nil {
+		return "", fmt.Errorf("notification xadd: %w", err)
+	}
+	return streamID, nil
+}
+
+// xaddNotification runs one XADD of n with the given stream id.
+func (s *Service) xaddNotification(ctx context.Context, userID, streamID string, n *Notification) (string, error) {
+	payload, err := json.Marshal(n)
+	if err != nil {
+		return "", fmt.Errorf("notification marshal: %w", err)
+	}
+	return s.client.XAdd(ctx, &redis.XAddArgs{
+		Stream: s.streamKey(userID),
+		// MAXLEN ~ で古い通知を確率的にtrimする。
+		MaxLen: MaxPerUser,
+		Approx: true,
+		ID:     streamID,
+		Values: map[string]any{"data": string(payload)},
+	}).Result()
+}
+
+// lastStreamMillis returns the time part of the last id the stream generated.
+//
+// 末尾の行ではなくlast-generated-idを見る。XADDが比べるのはこちらで、末尾の通知が
+// 消された後 (リアクションの取り消しなど) は、残った末尾の行より後になる。
+func (s *Service) lastStreamMillis(ctx context.Context, userID string) (int64, error) {
+	info, err := s.client.XInfoStream(ctx, s.streamKey(userID)).Result()
+	if err != nil {
+		return 0, err
+	}
+	ms, _ := parseStreamID(info.LastGeneratedID)
+	return int64(ms), nil
+}
+
+// parseStreamID splits a Redis stream id "<ms>-<seq>". A part that is missing
+// or not a number is 0.
+func parseStreamID(streamID string) (ms, seq uint64) {
+	msPart, seqPart, _ := strings.Cut(streamID, "-")
+	ms, _ = strconv.ParseUint(msPart, 10, 64)
+	seq, _ = strconv.ParseUint(seqPart, 10, 64)
+	return ms, seq
+}
+
+// compareStreamIDs orders two Redis stream ids the way Redis does and returns
+// -1, 0 or +1.
+//
+// 文字列のまま比べると、同じmsの中で `X-9` が `X-10` より後になる。
+func compareStreamIDs(a, b string) int {
+	aMs, aSeq := parseStreamID(a)
+	bMs, bSeq := parseStreamID(b)
+	return cmp.Or(cmp.Compare(aMs, bMs), cmp.Compare(aSeq, bSeq))
+}
+
 // isStaleStreamID reports whether XADD refused an explicit id because the
 // stream already has a newer entry.
 //
@@ -1269,7 +1339,7 @@ func isStaleStreamID(err error) bool {
 // toXAddID returns a Redis stream id derived from the notification id.
 // Redis Streamsは "ms-seq" 形式を期待する。idGenが生成するIDからのタイム
 // スタンプ部分を使い、シーケンスはRedisに採番させる。streamの末尾の方が新しい
-// 時刻だとXADDが失敗するので、呼び出し側がやり直す (isStaleStreamID)。
+// 時刻だとXADDが失敗するので、appendToStreamがやり直す。
 //
 // upstream Misskey #17358 (= 2026.5.1 fix) は ULID 環境下で notification id の
 // `additional` 部 (80-bit) をそのまま Redis Stream sequence (uint64) に渡して
