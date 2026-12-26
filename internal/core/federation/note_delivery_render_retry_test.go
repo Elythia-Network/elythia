@@ -46,14 +46,17 @@ func TestNoteDeliveryHook_RetriesFailedRendering(t *testing.T) {
 		name     string
 		failures int
 		deleted  bool
-		// checkErr fails the check that the note still exists.
-		checkErr error
-		want     int
+		// edited replaces the stored row while the hook waits.
+		edited bool
+		// readErr fails the read of the current row.
+		readErr error
+		want    int
 	}{
 		{name: "recovers", failures: 2, want: 1},
 		{name: "keeps failing", failures: 3, want: 0},
 		{name: "deleted while waiting", failures: 1, deleted: true, want: 0},
-		{name: "existence unknown", failures: 1, checkErr: assert.AnError, want: 0},
+		{name: "edited while waiting", failures: 1, edited: true, want: 1},
+		{name: "current row unreadable", failures: 1, readErr: assert.AnError, want: 0},
 	}
 	for kind, deliver := range deliveries {
 		for _, tt := range tests {
@@ -63,7 +66,7 @@ func TestNoteDeliveryHook_RetriesFailedRendering(t *testing.T) {
 				followingRepo := testutil.NewMockFollowingRepository()
 				keypairRepo := testutil.NewMockUserKeypairRepository()
 				noteRepo := testutil.NewMockNoteRepository()
-				noteRepo.ExistingOnPrimaryErr = tt.checkErr
+				noteRepo.FindErr = tt.readErr
 				urls := activitypub.NewURLBuilder("https://example.com")
 				renderer := activitypub.NewRenderer(urls)
 				idGen, err := id.NewGenerator("aidx")
@@ -82,12 +85,27 @@ func TestNoteDeliveryHook_RetriesFailedRendering(t *testing.T) {
 				if tt.deleted {
 					files.onRead = func() { delete(noteRepo.Notes, note.ID) }
 				}
+				if tt.edited {
+					// 編集は新しい行を書き、手元のnoteは変えない。
+					files.onRead = func() {
+						after, at := *note, time.Now()
+						newText := "edited"
+						after.Text, after.UpdatedAt = &newText, &at
+						noteRepo.Notes[note.ID] = &after
+					}
+				}
 				renderer.SetFileResolver(files)
 
 				deliver(hook, note, author)
 				require.Len(t, enq.calls, tt.want)
 				for _, c := range enq.calls {
 					assert.Contains(t, string(c.Body), "https://example.com/files/f1")
+					if tt.edited {
+						assert.Contains(t, string(c.Body), "edited")
+						assert.NotContains(t, string(c.Body), "photo")
+					} else {
+						assert.Contains(t, string(c.Body), "photo")
+					}
 				}
 			})
 		}
