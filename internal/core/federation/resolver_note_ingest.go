@@ -179,12 +179,13 @@ func (r *Resolver) ingestNoteWithCreated(body []byte, deliveringActorURI string,
 			fullText = &text
 		}
 	} else if apNote.Content != "" {
-		text := mfm.FromHTML(apNote.Content)
+		hashtagNames := extractHashtagTagNames(apNote.Tag)
+		text := mfm.FromHTML(apNote.Content, hashtagNames...)
 		if text != "" {
 			fullText = &text
 		}
 		if apNote.MisskeyQuote != "" || apNote.QuoteURL != "" {
-			stripped := mfm.FromHTMLWithoutQuoteInline(apNote.Content)
+			stripped := mfm.FromHTMLWithoutQuoteInline(apNote.Content, hashtagNames...)
 			textWithoutQuoteInline = &stripped
 		}
 	}

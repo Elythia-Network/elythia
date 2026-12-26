@@ -193,6 +193,7 @@ func (p *Processor) handleCreate(act genericActivity, signer *model.User) error 
 				MediaType string `json:"mediaType"`
 			} `json:"source"`
 			MisskeyContent string          `json:"_misskey_content"`
+			Tag            json.RawMessage `json:"tag"`
 			MisskeyTalk    bool            `json:"_misskey_talk"`
 			To             json.RawMessage `json:"to"`
 			Context        json.RawMessage `json:"@context"`
@@ -204,6 +205,9 @@ func (p *Processor) handleCreate(act genericActivity, signer *model.User) error 
 			}
 			if mfmSource == "" {
 				mfmSource = probe.MisskeyContent
+			}
+			if mfmSource == "" {
+				mfmSource = chatMFMWithHashtags(probe.Content, probe.Tag)
 			}
 			// **メッセージの id を配送してきた actor のホストに縛る。**
 			//

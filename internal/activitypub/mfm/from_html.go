@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/elythia-network/elythia/internal/misc/htmlstream"
+	"github.com/elythia-network/elythia/internal/misc/searchnorm"
 	"golang.org/x/net/html/atom"
 )
 
@@ -17,8 +18,16 @@ var urlRegex = regexp.MustCompile(`^https?://[\w/:%#@$&?!()\[\]~.,=+\-]+$`)
 
 // FromHTML converts HTML (typically from an ActivityPub note `content` field)
 // into MFM markup. TS MfmService.fromHtml() と同等の変換を行う。
-func FromHTML(s string) string {
-	return fromHTML(s, false)
+//
+// hashtagNames are the names (with the leading `#`) of the Hashtag tags that
+// came with the HTML. A link whose text is one of them becomes the bare hashtag;
+// any other link keeps its URL, even when its text starts with `#`.
+//
+// 本家と同じく、文字が `#` で始まるかではなくタグの一覧で見分ける (#4579)。文字だけで
+// 見ると、`#123` のようなissueへのリンクのURLが消える。タグを持たない経路
+// (プロフィールの項目など) は渡さない。
+func FromHTML(s string, hashtagNames ...string) string {
+	return fromHTML(s, false, hashtagNames)
 }
 
 // FromHTMLWithoutQuoteInline is FromHTML for a note whose quote is attached:
@@ -28,11 +37,11 @@ func FromHTML(s string) string {
 // 本家 2026.11.0 (#18063) の fromHtml の hasQuote と同じく、直下の要素のうち `<a>` を
 // 含む最初の `.quote-inline` を 1 つだけ除く (#4164)。引用はノートに付くので、
 // 本文に URL が残ると同じものが二重に出る。
-func FromHTMLWithoutQuoteInline(s string) string {
-	return fromHTML(s, true)
+func FromHTMLWithoutQuoteInline(s string, hashtagNames ...string) string {
+	return fromHTML(s, true, hashtagNames)
 }
 
-func fromHTML(s string, dropQuoteInline bool) string {
+func fromHTML(s string, dropQuoteInline bool, hashtagNames []string) string {
 	if s == "" {
 		return ""
 	}
@@ -50,8 +59,13 @@ func fromHTML(s string, dropQuoteInline bool) string {
 		removeQuoteInline(doc)
 	}
 
+	hashtags := make(map[string]struct{}, len(hashtagNames))
+	for _, name := range hashtagNames {
+		hashtags[searchnorm.Normalize(name)] = struct{}{}
+	}
+
 	var b strings.Builder
-	walkChildren(doc, &b)
+	walkChildren(doc, &b, hashtags)
 	return strings.TrimSpace(b.String())
 }
 
@@ -154,9 +168,9 @@ func hasClass(n *node, class string) bool {
 }
 
 // walkChildren は子ノードを順に処理する。
-func walkChildren(n *node, b *strings.Builder) {
+func walkChildren(n *node, b *strings.Builder, hashtags map[string]struct{}) {
 	for c := n.firstChild; c != nil; c = c.nextSibling {
-		analyze(c, b)
+		analyze(c, b, hashtags)
 	}
 }
 
@@ -188,7 +202,7 @@ func writeText(n *node, b *strings.Builder) {
 }
 
 // analyze は1つのノードを MFM に変換する。TS の analyze と同等。
-func analyze(n *node, b *strings.Builder) {
+func analyze(n *node, b *strings.Builder, hashtags map[string]struct{}) {
 	if n.comment {
 		return
 	}
@@ -202,39 +216,39 @@ func analyze(n *node, b *strings.Builder) {
 		b.WriteString("\n")
 
 	case atom.A:
-		analyzeAnchor(n, b)
+		analyzeAnchor(n, b, hashtags)
 
 	case atom.H1:
 		b.WriteString("【")
-		walkChildren(n, b)
+		walkChildren(n, b, hashtags)
 		b.WriteString("】\n")
 
 	case atom.B, atom.Strong:
 		b.WriteString("**")
-		walkChildren(n, b)
+		walkChildren(n, b, hashtags)
 		b.WriteString("**")
 
 	case atom.Small:
 		b.WriteString("<small>")
-		walkChildren(n, b)
+		walkChildren(n, b, hashtags)
 		b.WriteString("</small>")
 
 	case atom.S, atom.Del:
 		b.WriteString("~~")
-		walkChildren(n, b)
+		walkChildren(n, b, hashtags)
 		b.WriteString("~~")
 
 	case atom.I, atom.Em:
 		b.WriteString("<i>")
-		walkChildren(n, b)
+		walkChildren(n, b, hashtags)
 		b.WriteString("</i>")
 
 	case atom.Pre:
-		analyzePre(n, b)
+		analyzePre(n, b, hashtags)
 
 	case atom.Code:
 		b.WriteString("`")
-		walkChildren(n, b)
+		walkChildren(n, b, hashtags)
 		b.WriteString("`")
 
 	case atom.Blockquote:
@@ -247,25 +261,33 @@ func analyze(n *node, b *strings.Builder) {
 	// <p>, <h2>..<h6>: 段落区切り
 	case atom.P, atom.H2, atom.H3, atom.H4, atom.H5, atom.H6:
 		b.WriteString("\n\n")
-		walkChildren(n, b)
+		walkChildren(n, b, hashtags)
 
 	// ブロック要素: 改行区切り
 	case atom.Div, atom.Header, atom.Footer, atom.Article, atom.Li, atom.Dt, atom.Dd:
 		b.WriteString("\n")
-		walkChildren(n, b)
+		walkChildren(n, b, hashtags)
 
 	default:
 		// span, ul, ol, その他インライン要素: 子ノードをそのまま処理
-		walkChildren(n, b)
+		walkChildren(n, b, hashtags)
 	}
 }
 
 // analyzeAnchor は <a> を MFM に変換する。
 // メンション、ハッシュタグ、通常リンクを識別する。
-func analyzeAnchor(n *node, b *strings.Builder) {
+func analyzeAnchor(n *node, b *strings.Builder, hashtags map[string]struct{}) {
 	txt := getText(n)
-	href, _ := n.el.AttrVal("href")
+	href, hasHref := n.el.AttrVal("href")
 	rel, _ := n.el.AttrVal("rel")
+
+	// ハッシュタグ: 一緒に届いたHashtagの名前と一致する文字
+	if hasHref && len(hashtags) > 0 {
+		if _, ok := hashtags[searchnorm.Normalize(txt)]; ok {
+			b.WriteString(txt)
+			return
+		}
+	}
 
 	// メンション: @で始まるテキスト (ただし rel="me ..." は除外)
 	if strings.HasPrefix(txt, "@") && !(rel != "" && strings.HasPrefix(rel, "me ")) {
@@ -281,12 +303,6 @@ func analyzeAnchor(n *node, b *strings.Builder) {
 			// @user@host の形式: そのまま
 			b.WriteString(txt)
 		}
-		return
-	}
-
-	// ハッシュタグ: #で始まるテキスト
-	if strings.HasPrefix(txt, "#") {
-		b.WriteString(txt)
 		return
 	}
 
@@ -326,7 +342,7 @@ func analyzeAnchor(n *node, b *strings.Builder) {
 
 // analyzePre は <pre> を処理する。<pre><code>...</code></pre> の場合は
 // コードブロックに変換する。
-func analyzePre(n *node, b *strings.Builder) {
+func analyzePre(n *node, b *strings.Builder, hashtags map[string]struct{}) {
 	// <pre> の直下に <code> が1つだけある場合はコードブロック
 	child := firstElementChild(n)
 	if child != nil && child.isElement(atom.Code) && child.nextSibling == nil {
@@ -335,7 +351,7 @@ func analyzePre(n *node, b *strings.Builder) {
 		b.WriteString("\n```\n")
 		return
 	}
-	walkChildren(n, b)
+	walkChildren(n, b, hashtags)
 }
 
 // firstElementChild は最初の Element 子ノードを返す。

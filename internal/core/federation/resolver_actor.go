@@ -806,7 +806,7 @@ func extractRemoteDescription(actor *activitypub.Person) *string {
 		// AP summary は Mastodon / Pleroma 等が HTML で送ってくる仕様
 		// (`<p>...</p>` ラップが典型)。MFM render を期待する frontend に
 		// そのまま渡すと escape されてタグがリテラル表示される。
-		raw = mfm.FromHTML(actor.Summary.String())
+		raw = mfm.FromHTML(actor.Summary.String(), extractHashtagTagNames(actor.Tag)...)
 	}
 	raw = sanitizeRemoteText(raw)
 	if raw == "" {
