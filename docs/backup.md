@@ -181,7 +181,7 @@ sudo chown 70:70 /etc/elythia/backup-integrity.key && sudo chmod 600 /etc/elythi
 
 **`pg_dump`のメジャーバージョンは、DBのサーバーより古くてはいけない。** 古い`pg_dump`は新しいサーバーから取れない。バックアップ用のimage(`Dockerfile`のtarget `backup`)は、digestで固定した`postgres:18-alpine`に`elythia`を足したもので、メジャーバージョンはDBと揃う。**マイナー版は揃うとは限らない。** 配布の`docker-compose.yml`のDBは`postgres:18-alpine`を固定していないので、`backup`サービス(バックアップ用のimage)より新しいマイナー版になりうる。UDSの構成のDB(`deploy/postgres-bigm`)は、バックアップ用のimageと同じdigestに固定してある。取ることはできるが、[確かめる](#確かめる)ときに戻せないことがある(#4152)。
 
-**imageを作るときは`MKGO_COMMIT`を渡す。** `meta.json`の`elythiaCommit`に入る。Dockerfileの中ではgitを呼べないので、渡さないと空になる。
+**imageを作るときは`MKGO_COMMIT`を渡す。** `meta.json`の`elythiaCommit`に入る。Dockerfileの中ではgitを呼べないので、渡さないと空になる。画面から戻す前に、本体とdaemonの版を照合するのにも使う。配布のimageには、CIが埋める。
 
 ### compose(TCP)
 
@@ -683,7 +683,7 @@ ID                STATUS    SIZE  ENCRYPTED  VERIFIED  ELYTHIA  MIGRATION
 
 - 検証に通っていない世代を戻す
 - 読み取りレプリカ(`dbReplications`)を使う構成で戻す、退避したDBへ戻す
-- 本体のプロセスとdaemonの版が違うときに戻す、退避したDBへ戻す(daemonは自分の同梱のmigrationを当てるので、版が違うと本体が戻したDBで起動できないことがある)
+- 本体のプロセスとdaemonの版が違うときに戻す、退避したDBへ戻す(daemonは自分の同梱のmigrationを当てるので、版が違うと本体が戻したDBで起動できないことがある。版の番号と、ビルドしたcommitの両方を見る。commitは桁数が違っても先頭が一致すれば同じとみなし、片方でも空なら番号だけを見る)
 - 空のDBへ戻す(`-mode empty`)
 - 今のDBに自分のパスワード・二段階認証(かパスキー)・管理者の役割が無いときに、退避したDBへ戻す(バックアップから戻した後に設定した場合など)
 - 管理表の番号が同梱より新しいか、dirtyな退避したDBへ戻す

@@ -522,12 +522,33 @@ func (m *Manager) checkVersions(ctx context.Context) error {
 		return err
 	}
 	for _, r := range reports {
-		if r.Version != m.o.Version || (m.o.Commit != "" && r.Commit != "" && r.Commit != m.o.Commit) {
+		if r.Version != m.o.Version || !sameCommit(r.Commit, m.o.Commit) {
 			return fmt.Errorf("%w: process %s runs %s (%s), the backup service %s (%s)",
 				ErrVersionMismatch, r.ID, r.Version, r.Commit, m.o.Version, m.o.Commit)
 		}
 	}
 	return nil
+}
+
+// minCommitPrefix is the shortest abbreviation git makes, and the shortest
+// one sameCommit takes for the start of another hash.
+const minCommitPrefix = 7
+
+// sameCommit reports whether a and b can name the same commit. An unknown one
+// (empty) matches anything.
+//
+// **桁数の違いで止めない。** commit はビルドのときに `git rev-parse --short` で埋める
+// が、桁数はリポジトリのオブジェクトの数で変わる (shallow clone では短い)。配布の
+// image と手元で作った image で桁が違うので、短い方が長い方の先頭と一致すれば同じ
+// とみなす。
+func sameCommit(a, b string) bool {
+	if a == "" || b == "" || a == b {
+		return true
+	}
+	if len(a) > len(b) {
+		a, b = b, a
+	}
+	return len(a) >= minCommitPrefix && strings.HasPrefix(b, a)
 }
 
 func (m *Manager) modlog(ctx context.Context, database string, rec *Record, phase string) {

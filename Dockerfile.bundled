@@ -49,11 +49,16 @@ RUN --mount=type=cache,target=/go/pkg/mod \
 #
 # tag の意味は `Dockerfile` と同じ (#4468)。`nodynamic` で WebP のデコードを WASM に
 # 固定し、`webpnative` で WebP のエンコードだけを libwebp で行う。
+#
+# ビルドした revision は build-arg で渡す (`Dockerfile` と同じ)。渡さなければ空のまま
+# 埋まり、/about-elythia は表示を省き、復元の前の版の照合は commit を見ない。
 FROM plugingen AS builder
+ARG MKGO_COMMIT=
+ENV REVISION_LDFLAGS="-X github.com/elythia-network/elythia/internal/config.MkGoCommit=${MKGO_COMMIT}"
 RUN --mount=type=cache,target=/go/pkg/mod \
     --mount=type=cache,target=/root/.cache/go-build \
     CGO_ENABLED=0 go test -c -tags "nodynamic webpnative" -o /out/check/webpenc.test ./internal/misc/webpenc/ && \
-    CGO_ENABLED=0 go build -tags "nodynamic webpnative" -trimpath -ldflags="-s -w" -o /out/bin/elythia ./cmd/elythia && \
+    CGO_ENABLED=0 go build -tags "nodynamic webpnative" -trimpath -ldflags="-s -w $REVISION_LDFLAGS" -o /out/bin/elythia ./cmd/elythia && \
     ln -s elythia /out/bin/migrate
 
 # Stage 3: frontend

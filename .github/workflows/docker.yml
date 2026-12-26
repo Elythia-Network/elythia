@@ -91,6 +91,18 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
 
+      # ビルドする commit を image に埋める。Dockerfile の中では git を呼べない
+      # (`.dockerignore` が `.git` を落とす) ので build-arg で渡す。渡さないと、管理画面
+      # からのリストアの前の版の照合が commit を見ない。
+      # **`github.sha` を使わない。** tag を指定した手動実行では、checkout したものと
+      # 違う commit (default branch の先頭) を指す。
+      - name: Resolve commit
+        id: commit
+        run: |
+          set -eu
+          short=$(git rev-parse --short=10 HEAD)
+          echo "short=$short" >> "$GITHUB_OUTPUT"
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
@@ -148,6 +160,8 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            MKGO_COMMIT=${{ steps.commit.outputs.short }}
           # GHA の cache backend を使って layer を再利用し、build 時間を短縮する。
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -173,6 +187,18 @@ jobs:
           ref: ${{ inputs.tag || github.ref }}
           # publish する job なので認証情報を残さない (build-and-push と同じ理由)。
           persist-credentials: false
+
+      # ビルドする commit を image に埋める。Dockerfile の中では git を呼べない
+      # (`.dockerignore` が `.git` を落とす) ので build-arg で渡す。渡さないと、管理画面
+      # からのリストアの前の版の照合が commit を見ない。
+      # **`github.sha` を使わない。** tag を指定した手動実行では、checkout したものと
+      # 違う commit (default branch の先頭) を指す。
+      - name: Resolve commit
+        id: commit
+        run: |
+          set -eu
+          short=$(git rev-parse --short=10 HEAD)
+          echo "short=$short" >> "$GITHUB_OUTPUT"
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -218,6 +244,8 @@ jobs:
           push: ${{ github.event_name != 'pull_request' }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
+          build-args: |
+            MKGO_COMMIT=${{ steps.commit.outputs.short }}
           # **scope を分ける。** 既定の scope は build-and-push と共有で、並行して
           # 走る 2 つの job が書いた index を互いに上書きする。#3379 から frontend の
           # ビルド (#3379 の P4c で依存込みの層が約 1.2GB と実測。pnpm の store を

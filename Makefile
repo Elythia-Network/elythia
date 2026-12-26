@@ -278,7 +278,7 @@ pull: ## 本体とプラグインをまとめて pull
 # restart を明示したうえで、配信中の entry が実在するかまで見る。
 docker-rebuild: ## frontend と image をまとめてビルド (Docker Compose 構成)
 	$(MAKE) e2e-frontend-build
-	docker compose build
+	MKGO_COMMIT=$$(git rev-parse --short HEAD 2>/dev/null) docker compose build
 
 # **本番 UDS を動かしているホストで叩かないこと。** docker-compose.yml は
 # `name:` を持たないので project 名がディレクトリ名 `mk` になり、UDS 本番と
@@ -692,7 +692,7 @@ migrate-create-local: ## fork の系列 (migration/local/) に新規マイグレ
 ENTRY_CHECK_DOCKER_CONFIG=$(if $(wildcard .config/docker.yml),.config/docker.yml,.config/docker.yml.example)
 
 docker-build: ## Docker イメージをビルド
-	docker build -t mk-go .
+	docker build --build-arg MKGO_COMMIT=$$(git rev-parse --short HEAD 2>/dev/null) -t mk-go .
 
 docker-up: ## docker compose up -d
 	docker compose up -d
