@@ -42,7 +42,17 @@ type Options struct {
 	// SMTP greeting を受けてから STARTTLS にアップグレードする (= port
 	// 587 の submission 経路)。
 	Secure bool
+
+	// DialogTimeout bounds the whole conversation after the connection is
+	// made, from the greeting to the reply to the message. Zero means
+	// defaultDialogTimeout.
+	DialogTimeout time.Duration
 }
+
+// defaultDialogTimeout is the time one conversation may take. 本文は短いので
+// 普段は数秒で終わる。greeting を数十秒遅らせる相手や、本文の後の検査に時間を
+// かける相手を断らない長さにする。
+const defaultDialogTimeout = 2 * time.Minute
 
 // Message bundles the body parts of an email. Subject + Text are required;
 // HTML is optional. When HTML is set, SendMessage emits a multipart/alternative
@@ -100,19 +110,25 @@ func SendMessage(host string, port int, user, pass *string, from, to string, msg
 		return
 	}
 
+	// net/smtp は期限を持たないので、接続に会話全体の期限を置く (#4590)。無いと、
+	// 黙ったままの相手で goroutine と接続が残り続ける。STARTTLS の後も下の接続の
+	// 期限なので効き続ける。
+	dialogTimeout := opts.DialogTimeout
+	if dialogTimeout <= 0 {
+		dialogTimeout = defaultDialogTimeout
+	}
+	deadline := time.Now().Add(dialogTimeout)
+	_ = conn.SetDeadline(deadline)
+
 	// Implicit TLS (= smtps:// / port 465 etc.): SMTP greeting を受ける前に
-	// TCP connection を TLS で包む。handshake には dialSMTP と同じ 10s 上限
-	// を deadline で適用してから handshake 後にクリアする (= 以後の SMTP
-	// command は標準の wire timeout に従う)。
+	// TCP connection を TLS で包む。
 	if opts.Secure {
-		_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
-		tlsConn := tls.Client(conn, tlsConfig)
-		if err := tlsConn.Handshake(); err != nil {
+		tlsConn, err := secureConn(conn, tlsConfig, deadline)
+		if err != nil {
 			slog.Warn("email: implicit TLS handshake failed", "error", err, "host", host)
 			_ = conn.Close()
 			return
 		}
-		_ = tlsConn.SetDeadline(time.Time{})
 		conn = tlsConn
 	}
 
@@ -168,6 +184,21 @@ func SendMessage(host string, port int, user, pass *string, from, to string, msg
 	_ = c.Quit()
 
 	slog.Info("email sent", "to", to, "subject", subject)
+}
+
+// secureConn wraps conn in TLS. The handshake gets the same 10s limit as
+// dialSMTP; after it the connection is back on deadline, the limit of the
+// whole conversation.
+func secureConn(conn net.Conn, cfg *tls.Config, deadline time.Time) (net.Conn, error) {
+	if handshake := time.Now().Add(10 * time.Second); handshake.Before(deadline) {
+		_ = conn.SetDeadline(handshake)
+	}
+	tlsConn := tls.Client(conn, cfg)
+	if err := tlsConn.Handshake(); err != nil {
+		return nil, err
+	}
+	_ = tlsConn.SetDeadline(deadline)
+	return tlsConn, nil
 }
 
 // buildMessage assembles the RFC 5322 message body. text-only または
