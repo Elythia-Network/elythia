@@ -49,7 +49,8 @@ type Repository interface {
 	FindLatest(ctx context.Context, span Span, group string) (*Row, error)
 	// FindBefore returns the most recent row strictly before the given
 	// timestamp. Used by GetChart to anchor interpolation when the
-	// requested range starts in a gap.
+	// requested range starts in a gap. Like FindLatest and FindRange, the
+	// row comes without its unique-temp arrays.
 	FindBefore(ctx context.Context, span Span, group string, ts int64) (*Row, error)
 	// FindRange returns all rows whose timestamp lies in [gt, lt]
 	// inclusive, ordered date DESC. Used by GetChart for the bulk of
@@ -71,7 +72,7 @@ type Repository interface {
 	SetColumns(ctx context.Context, span Span, id int64, cols map[string]int64) error
 	// ResetUniqueTempColumns clears the listed unique-temp columns to
 	// the empty array for all rows whose timestamp falls in (gt, lt).
-	// Used by Clean().
+	// Used by Clean(). Rows that are already empty are left alone.
 	ResetUniqueTempColumns(ctx context.Context, span Span, gt, lt int64, columns []string) error
 }
 
@@ -179,12 +180,29 @@ func toInt64(v any) int64 {
 	}
 }
 
-// findOne runs a parameterised SELECT * query and returns the first row
+// allColumns selects the unique-temp arrays too. Only the writers read them.
+const allColumns = "*"
+
+// valueColumns lists the columns of a bucket without the unique-temp arrays.
+// 配列は直近の行に、その期間の利用者の ID を重複を除いて持つので、グラフを描くたびに
+// 読むと、利用者の数だけ転送と解析が増える (#4584)。
+func (r *gormRepository) valueColumns() string {
+	cols := []string{`"id"`, `"date"`}
+	if r.schema.Grouped {
+		cols = append(cols, `"group"`)
+	}
+	for _, c := range r.schema.Columns {
+		cols = append(cols, fmt.Sprintf(`"%s"`, toColumnName(c.Name)))
+	}
+	return strings.Join(cols, ",")
+}
+
+// findOne runs a parameterised SELECT of cols and returns the first row
 // or ErrRowNotFound. The callers always sort/filter so this helper does
 // not impose ordering.
-func (r *gormRepository) findOne(ctx context.Context, span Span, where string, args []any, order string) (*Row, error) {
+func (r *gormRepository) findOne(ctx context.Context, span Span, cols, where string, args []any, order string) (*Row, error) {
 	table := r.tableFor(span)
-	q := fmt.Sprintf(`SELECT * FROM "%s" WHERE %s ORDER BY %s LIMIT 1`, table, where, order)
+	q := fmt.Sprintf(`SELECT %s FROM "%s" WHERE %s ORDER BY %s LIMIT 1`, cols, table, where, order)
 	var rows []map[string]any
 	if err := r.db.WithContext(ctx).Raw(q, args...).Find(&rows).Error; err != nil {
 		return nil, err
@@ -197,23 +215,23 @@ func (r *gormRepository) findOne(ctx context.Context, span Span, where string, a
 
 func (r *gormRepository) FindCurrent(ctx context.Context, span Span, group string, ts int64) (*Row, error) {
 	if r.schema.Grouped {
-		return r.findOne(ctx, span, `"date" = ? AND "group" = ?`, []any{ts, group}, `"date" DESC`)
+		return r.findOne(ctx, span, allColumns, `"date" = ? AND "group" = ?`, []any{ts, group}, `"date" DESC`)
 	}
-	return r.findOne(ctx, span, `"date" = ?`, []any{ts}, `"date" DESC`)
+	return r.findOne(ctx, span, allColumns, `"date" = ?`, []any{ts}, `"date" DESC`)
 }
 
 func (r *gormRepository) FindLatest(ctx context.Context, span Span, group string) (*Row, error) {
 	if r.schema.Grouped {
-		return r.findOne(ctx, span, `"group" = ?`, []any{group}, `"date" DESC`)
+		return r.findOne(ctx, span, r.valueColumns(), `"group" = ?`, []any{group}, `"date" DESC`)
 	}
-	return r.findOne(ctx, span, `1 = 1`, nil, `"date" DESC`)
+	return r.findOne(ctx, span, r.valueColumns(), `1 = 1`, nil, `"date" DESC`)
 }
 
 func (r *gormRepository) FindBefore(ctx context.Context, span Span, group string, ts int64) (*Row, error) {
 	if r.schema.Grouped {
-		return r.findOne(ctx, span, `"date" < ? AND "group" = ?`, []any{ts, group}, `"date" DESC`)
+		return r.findOne(ctx, span, r.valueColumns(), `"date" < ? AND "group" = ?`, []any{ts, group}, `"date" DESC`)
 	}
-	return r.findOne(ctx, span, `"date" < ?`, []any{ts}, `"date" DESC`)
+	return r.findOne(ctx, span, r.valueColumns(), `"date" < ?`, []any{ts}, `"date" DESC`)
 }
 
 func (r *gormRepository) FindRange(ctx context.Context, span Span, group string, gt, lt int64) ([]*Row, error) {
@@ -223,10 +241,10 @@ func (r *gormRepository) FindRange(ctx context.Context, span Span, group string,
 		args []any
 	)
 	if r.schema.Grouped {
-		q = fmt.Sprintf(`SELECT * FROM "%s" WHERE "date" BETWEEN ? AND ? AND "group" = ? ORDER BY "date" DESC`, table)
+		q = fmt.Sprintf(`SELECT %s FROM "%s" WHERE "date" BETWEEN ? AND ? AND "group" = ? ORDER BY "date" DESC`, r.valueColumns(), table)
 		args = []any{gt, lt, group}
 	} else {
-		q = fmt.Sprintf(`SELECT * FROM "%s" WHERE "date" BETWEEN ? AND ? ORDER BY "date" DESC`, table)
+		q = fmt.Sprintf(`SELECT %s FROM "%s" WHERE "date" BETWEEN ? AND ? ORDER BY "date" DESC`, r.valueColumns(), table)
 		args = []any{gt, lt}
 	}
 	var raws []map[string]any
@@ -378,10 +396,15 @@ func (r *gormRepository) ResetUniqueTempColumns(ctx context.Context, span Span, 
 	}
 	table := r.tableFor(span)
 	sets := make([]string, 0, len(columns))
+	filled := make([]string, 0, len(columns))
 	for _, name := range columns {
-		sets = append(sets, fmt.Sprintf(`"%s" = '{}'::varchar[]`, toUniqueTempColumnName(name)))
+		col := toUniqueTempColumnName(name)
+		sets = append(sets, fmt.Sprintf(`"%s" = '{}'::varchar[]`, col))
+		filled = append(filled, fmt.Sprintf(`"%s" <> '{}'::varchar[]`, col))
 	}
-	q := fmt.Sprintf(`UPDATE "%s" SET %s WHERE "date" > ? AND "date" < ?`, table, strings.Join(sets, ","))
+	// 毎日 2 日分の範囲を見るので、前の日に空にした行は書き直さない (#4584)。
+	q := fmt.Sprintf(`UPDATE "%s" SET %s WHERE "date" > ? AND "date" < ? AND (%s)`,
+		table, strings.Join(sets, ","), strings.Join(filled, " OR "))
 	return r.db.WithContext(ctx).Exec(q, gt, lt).Error
 }
 
