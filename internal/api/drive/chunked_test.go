@@ -50,6 +50,7 @@ func newChunkedHandler(t *testing.T) (*Handler, *mockChunkedSessionRepo, *testut
 
 	svc := coredrive.NewService(fileRepo, folderRepo, storage, idGen, nil, &chunkedRoleChecker{}, nil, nil)
 	sessions := newMockChunkedSessionRepo()
+	sessions.Usage = fileRepo.UsageByUser
 	svc.SetChunkedUpload(sessions, func() coredrive.ChunkedUploadSettings {
 		return coredrive.ChunkedUploadSettings{
 			Enabled:                true,

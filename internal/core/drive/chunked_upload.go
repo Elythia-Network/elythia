@@ -263,46 +263,35 @@ func (s *Service) StartChunkedUpload(_ context.Context, in StartChunkedUploadInp
 		}
 	}
 
-	pending, err := s.chunkedRepo.PendingBytesByUser(in.User.ID, now)
-	if err != nil {
-		return nil, fmt.Errorf("count pending chunked uploads: %w", err)
-	}
-	if capacityBytes, ok := policyLimitBytes(policies["driveCapacityMb"]); ok {
-		usage, err := s.fileRepo.UsageByUser(in.User.ID)
-		if err != nil {
-			// Upload と同じ理由で握り潰さない。usage=0 として素通しにすると
-			// transient DB error のあいだ容量制限が事実上無効になる。
-			return nil, fmt.Errorf("calc drive usage: %w", err)
+	// 残りの 3 つ (容量・保留の合計・個数) は、セッションの行を足すのと同じ直列化の中で
+	// 確かめる。別々に数えると、同時に始めた要求がどれも同じ空きを見て通る。
+	admit := func(load repository.ChunkedUploadLoad) error {
+		if capacityBytes, ok := policyLimitBytes(policies["driveCapacityMb"]); ok {
+			// 未完了セッションの申告分も加算する。これが無いと「残容量ぎりぎりの
+			// セッションを複数開く」で driveCapacityMb を丸ごと迂回できる。
+			if safemath.SumExceedsInt64(capacityBytes, load.UsageBytes, load.PendingBytes, in.Size) {
+				return ErrNoFreeSpace
+			}
 		}
-		// 未完了セッションの申告分も加算する。これが無いと「残容量ぎりぎりの
-		// セッションを複数開く」で driveCapacityMb を丸ごと迂回できる。
-		if safemath.SumExceedsInt64(capacityBytes, usage, pending, in.Size) {
-			return nil, ErrNoFreeSpace
+		if maxPending, ok := policyMegabytes(policies[role.PolicyChunkedUploadMaxPendingMb]); ok {
+			if settings.MaxPendingBytesPerUser > 0 && maxPending > settings.MaxPendingBytesPerUser {
+				maxPending = settings.MaxPendingBytesPerUser
+			}
+			if safemath.SumExceedsInt64(maxPending, load.PendingBytes, in.Size) {
+				return ErrPendingUploadLimitExceeded
+			}
 		}
-	}
-
-	if maxPending, ok := policyMegabytes(policies[role.PolicyChunkedUploadMaxPendingMb]); ok {
-		if settings.MaxPendingBytesPerUser > 0 && maxPending > settings.MaxPendingBytesPerUser {
-			maxPending = settings.MaxPendingBytesPerUser
+		// 個数の policy も同じく小数を取りうる。int に丸めると 0.5 が 0 になり
+		// `limit > 0` を抜けて gate ごと消えるので、float のまま比較する。
+		if limit, ok := policyNumber(policies[role.PolicyChunkedUploadMaxConcurrentSessions]); ok && limit > 0 {
+			if cap := float64(settings.MaxSessionsPerUser); cap > 0 && limit > cap {
+				limit = cap
+			}
+			if float64(load.ActiveSessions) >= limit {
+				return ErrTooManyUploadSessions
+			}
 		}
-		if safemath.SumExceedsInt64(maxPending, pending, in.Size) {
-			return nil, ErrPendingUploadLimitExceeded
-		}
-	}
-
-	// 個数の policy も同じく小数を取りうる。int に丸めると 0.5 が 0 になり
-	// `limit > 0` を抜けて gate ごと消えるので、float のまま比較する。
-	if limit, ok := policyNumber(policies[role.PolicyChunkedUploadMaxConcurrentSessions]); ok && limit > 0 {
-		if cap := float64(settings.MaxSessionsPerUser); cap > 0 && limit > cap {
-			limit = cap
-		}
-		active, err := s.chunkedRepo.CountActiveByUser(in.User.ID, now)
-		if err != nil {
-			return nil, fmt.Errorf("count chunked upload sessions: %w", err)
-		}
-		if float64(active) >= limit {
-			return nil, ErrTooManyUploadSessions
-		}
+		return nil
 	}
 
 	// 宛先 folder は Upload と同じ扱い: 存在しない場合と他人所有の場合を
@@ -352,7 +341,7 @@ func (s *Service) StartChunkedUpload(_ context.Context, in StartChunkedUploadInp
 		RequestIP:      in.RequestIP,
 		RequestHeaders: in.RequestHeaders,
 	}
-	if err := s.chunkedRepo.Create(sess); err != nil {
+	if err := s.chunkedRepo.CreateAdmitted(sess, now, admit); err != nil {
 		return nil, fmt.Errorf("create chunked upload session: %w", err)
 	}
 	return sess, nil
