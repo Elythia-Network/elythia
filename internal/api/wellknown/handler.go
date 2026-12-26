@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"encoding/xml"
 	"errors"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -112,6 +113,12 @@ func (h *Handler) Webfinger(c *echo.Context) error {
 		bundle, err = h.userService.ShowByID(resolve.value)
 	} else {
 		bundle, err = h.userService.ShowByUsername(resolve.value, nil)
+	}
+	if err != nil && !errors.Is(err, user.ErrUserNotFound) {
+		// **DBの障害を404にしない** (#4577)。相手のサーバーは404を「利用者がいない」と
+		// 記録する。
+		slog.Error("webfinger: cannot look up the user", "resource", resource, "err", err)
+		return c.NoContent(http.StatusInternalServerError)
 	}
 	if err != nil {
 		return c.NoContent(http.StatusNotFound)
