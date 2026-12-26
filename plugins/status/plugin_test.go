@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -121,6 +122,21 @@ func TestSetAndShow(t *testing.T) {
 	m := res.(map[string]any)
 	if m["set"] != true || m["text"] != "作業中" {
 		t.Fatalf("想定と違う: %+v", m)
+	}
+}
+
+// NUL は保存できないので、DB に渡す前に 400 で断る。
+func TestRejectsNUL(t *testing.T) {
+	h, _ := setup(t, &stubAPI{})
+	for path, body := range map[string]string{
+		"POST /me/set": `{"text":"a\u0000b","duration":""}`,
+		"POST /show":   `{"userId":"u\u0000"}`,
+	} {
+		_, err := h.Call(t, path, plugintest.Request{UserID: "u1", Body: body})
+		var apiErr *plugin.StatusError
+		if !errors.As(err, &apiErr) || apiErr.Status != 400 {
+			t.Fatalf("%s: 400 で断るはず: %v", path, err)
+		}
 	}
 }
 

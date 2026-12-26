@@ -132,6 +132,10 @@ func routes(ctx plugin.Context, r plugin.Router) error {
 			return nil, plugin.Errorf(http.StatusBadRequest, "リクエストを読めません")
 		}
 
+		// PostgreSQL の text は NUL を持てない。
+		if strings.ContainsRune(body.Text, 0) {
+			return nil, plugin.Errorf(http.StatusBadRequest, "使えない文字が含まれています")
+		}
 		text := strings.TrimSpace(body.Text)
 		// 空文字は削除として扱う。UI から消せないと不便。
 		if text == "" {
@@ -174,7 +178,7 @@ func routes(ctx plugin.Context, r plugin.Router) error {
 		var body struct {
 			UserID string `json:"userId"`
 		}
-		if err := req.Bind(&body); err != nil || body.UserID == "" {
+		if err := req.Bind(&body); err != nil || body.UserID == "" || strings.ContainsRune(body.UserID, 0) {
 			return nil, plugin.Errorf(http.StatusBadRequest, "userId が必要です")
 		}
 
