@@ -1455,15 +1455,19 @@ func (h *Handler) Conversation(c *echo.Context) error {
 		}
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_NOTE", "No such note.", "e1035875-9551-45ec-afa8-1ded1fcb53c8"))
 	}
-	// Conversation は非可視な祖先も raw に返すので、ここで CanSee 判定して
+	// Conversation は非可視な祖先も raw に返すので、ここでまとめて判定して
 	// 非可視 note を hideNote stub する (upstream packMany(_, me) の hideNote 挙動、
 	// #1948-17)。note ID で突合する。
+	visible := make(map[string]struct{}, len(notes))
+	for _, n := range h.queryService.FilterVisible(viewer, notes) {
+		visible[n.ID] = struct{}{}
+	}
 	hidden := make(map[string]struct{})
 	byID := make(map[string]*model.Note, len(notes))
 	for _, n := range notes {
 		byID[n.ID] = n
 		// 祖先は会話の形を保つため落とさず、退会した利用者のものは本文を伏せる。
-		if !h.queryService.CanSee(viewer, n) || (!viewerIsMod && notesfilter.IsDeletedLocalAuthor(n.User)) {
+		if _, ok := visible[n.ID]; !ok || (!viewerIsMod && notesfilter.IsDeletedLocalAuthor(n.User)) {
 			hidden[n.ID] = struct{}{}
 		}
 	}

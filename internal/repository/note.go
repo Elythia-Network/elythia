@@ -120,6 +120,10 @@ type NoteRepository interface {
 	// generateUgcVisibilityQueryForVisitor).
 	ListLocalByChannelID(channelID, viewerID, untilID, sinceID string, limit int) ([]*model.Note, error)
 	FindManyByIDsWithUser(ids []string) ([]*model.Note, error)
+	// ListReplyChainIDs follows replyId upwards starting at noteID and returns
+	// up to limit ids nearest first, noteID included. The walk ends at a note
+	// without a row and at the first repeated id.
+	ListReplyChainIDs(noteID string, limit int) ([]string, error)
 	// FindManyByIDsWithKnownUsers is FindManyByIDsWithUser that takes the
 	// authors found in known instead of reading them again, and reads only the
 	// authors missing from it. The values of known must be full user rows read
@@ -915,6 +919,43 @@ func (r *noteRepository) ExistingNoteIDsOnPrimary(ids []string) ([]string, error
 		return nil, err
 	}
 	return found, nil
+}
+
+func (r *noteRepository) ListReplyChainIDs(noteID string, limit int) ([]string, error) {
+	if !storable(noteID) || limit <= 0 {
+		return nil, nil
+	}
+	var rows []struct {
+		ID      string  `gorm:"column:id"`
+		ReplyID *string `gorm:"column:replyId"`
+	}
+	// UNION は出た行をもう一度たどらないので、返信先が輪になっていても止まる。
+	// 並べ替えを付けないので、外側の LIMIT の件数でたどるのをやめる。
+	if err := r.db.Raw(`WITH RECURSIVE chain AS (
+			SELECT "id", "replyId" FROM "note" WHERE "id" = ?
+			UNION
+			SELECT p."id", p."replyId" FROM "note" p JOIN chain c ON p."id" = c."replyId"
+		) SELECT "id", "replyId" FROM chain LIMIT ?`, noteID, limit).Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	// SQL は順序を約束しないので、replyId をたどって並べる。
+	replyOf := make(map[string]*string, len(rows))
+	for _, row := range rows {
+		replyOf[row.ID] = row.ReplyID
+	}
+	ids := make([]string, 0, len(rows))
+	for id := noteID; ; {
+		reply, ok := replyOf[id]
+		if !ok {
+			return ids, nil
+		}
+		ids = append(ids, id)
+		delete(replyOf, id)
+		if reply == nil {
+			return ids, nil
+		}
+		id = *reply
+	}
 }
 
 // FindManyByIDsWithUser returns the requested notes preserving the order of `ids`.

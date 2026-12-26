@@ -2,6 +2,8 @@ package note
 
 import (
 	"context"
+	"slices"
+
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
 )
@@ -301,34 +303,40 @@ func (s *QueryService) Conversation(viewer *model.User, noteID string, limit, of
 		offset = 0
 	}
 
-	var ancestors []*model.Note
-	current := start
+	if start.ReplyID == nil {
+		return nil, nil
+	}
 	// 親をたどる。offset 件分の近い親を skip してから limit 件収集する
 	// (upstream conversation.ts: i を increment し i > offset のみ push、
-	// conversation.length == limit で停止)。サイクル回避のため訪問済みも記録。
-	visited := map[string]struct{}{current.ID: {}}
-	i := 0
-	for len(ancestors) < limit {
-		if current.ReplyID == nil {
+	// conversation.length == limit で停止)。id の並びを 1 回で引き、ノートは返す分だけを
+	// まとめて引く。
+	//
+	// offset は利用者の値なので足し算があふれうるが、負の件数は空で返る。チェーンの
+	// 長さを超える offset と同じ結果になる。
+	ids, err := s.noteRepo.ListReplyChainIDs(*start.ReplyID, offset+limit)
+	if err != nil {
+		return nil, err
+	}
+	// 返信先が輪になっていると、起点に戻る。起点は返さない。
+	if i := slices.Index(ids, start.ID); i >= 0 {
+		ids = ids[:i]
+	}
+	if offset >= len(ids) {
+		return nil, nil
+	}
+	ids = ids[offset:]
+	// 可視性で打ち切らない: 非可視な祖先も含めて返し、stub 化は呼び出し側に
+	// 委ねる (upstream packMany hideNote 挙動、#1948-17)。
+	ancestors, err := s.noteRepo.FindManyByIDsWithUser(ids)
+	if err != nil {
+		return nil, err
+	}
+	// 2つの問い合わせの間に消えたノートがあれば、その手前まで返す。
+	for i, n := range ancestors {
+		if n.ID != ids[i] {
+			ancestors = ancestors[:i]
 			break
 		}
-		parentID := *current.ReplyID
-		if _, dup := visited[parentID]; dup {
-			break
-		}
-		parent, err := s.noteRepo.FindByIDWithRelations(parentID)
-		if err != nil {
-			break
-		}
-		// 可視性で break しない: 非可視な祖先も含めて辿り、stub 化は呼び出し側に
-		// 委ねる (upstream packMany hideNote 挙動、#1948-17)。
-		visited[parentID] = struct{}{}
-		i++
-		// 最初の offset 件 (note に近い親) は skip する。
-		if i > offset {
-			ancestors = append(ancestors, parent)
-		}
-		current = parent
 	}
 	// upstream は nearest-first ([直接の親, ..., 最深] ) で返す。以前の
 	// reverseNotes(oldest-first) を削除 (#1948-17)。
