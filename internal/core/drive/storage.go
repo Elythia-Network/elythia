@@ -2,6 +2,7 @@
 package drive
 
 import (
+	"crypto/rand"
 	"errors"
 	"io"
 	"os"
@@ -40,20 +41,42 @@ func (s *LocalStorage) path(accessKey string) string {
 	return filepath.Join(s.rootDir, accessKey)
 }
 
-// Put writes body to disk and returns the public URL.
+// Put writes body to disk and returns the public URL. When it fails, no part of
+// body is left on disk and an object already stored under accessKey is kept.
+//
+// 同じディレクトリの一時ファイルへ書き切ってから改名する。accessKey のファイルへ
+// 直接書くと、途中で失敗したときに書きかけが残り、同じ key への書き直し
+// (オブジェクトストレージからの戻し) では、前からあった中身まで失う。
 func (s *LocalStorage) Put(accessKey string, body io.Reader) (string, error) {
 	if err := os.MkdirAll(s.rootDir, 0o755); err != nil {
 		return "", err
 	}
-	f, err := os.Create(s.path(accessKey))
-	if err != nil {
+	target := s.path(accessKey)
+	tmp := filepath.Join(filepath.Dir(target), ".put-"+rand.Text()+".tmp")
+	if err := writeNewFile(tmp, body); err != nil {
 		return "", err
 	}
-	defer f.Close()
-	if _, err := io.Copy(f, body); err != nil {
-		return "", err
+	if err := os.Rename(tmp, target); err != nil {
+		return "", errors.Join(err, os.Remove(tmp))
 	}
 	return s.baseURL + "/" + accessKey, nil
+}
+
+// writeNewFile creates path with the content of body, and removes it when the
+// content could not be written to the end.
+func writeNewFile(path string, body io.Reader) error {
+	// os.CreateTemp は 0600 で作るので使わない。ほかのプロセス (nginx など) が
+	// ファイルを直接読む構成のために、os.Create と同じ権限で作る。
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o666)
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(f, body)
+	// 書き込みの失敗は、閉じるときに初めて返ることがある。
+	if err = errors.Join(err, f.Close()); err != nil {
+		return errors.Join(err, os.Remove(path))
+	}
+	return nil
 }
 
 // Get returns a reader for the given object.
