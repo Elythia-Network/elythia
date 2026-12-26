@@ -367,6 +367,8 @@ func (h *Handler) Invitations(c *echo.Context) error {
 //
 // 同じ相手への招待は multiple=true でいくつでも作れるので、1 人が積んだだけで
 // 他の人からの招待が見えなくならないよう、1 ページで止めずに続きを読む。
+// それでも読むのは新しい順に 1000 件 (100 件 x 10 ページ) までで、それより古い
+// 招待は見えない (一覧に出ず、受けることも取り消すこともできない)。
 const (
 	pendingInvitationPage     = 100
 	pendingInvitationMaxPages = 10
@@ -771,6 +773,8 @@ func (h *Handler) CancelMatch(c *echo.Context) error {
 	}); err != nil {
 		return c.JSON(http.StatusInternalServerError, apierr.InternalError())
 	}
+	// 取り消せなかったものがあっても残りは続け、最後に 500 で知らせる。
+	failed := false
 	for _, g := range games {
 		// Elythia: 受けられた対局は取り消さない (#3949)。待機画面は離れるとき (リロード・
 		// 移動・タブを閉じる) に必ずここを呼ぶ。本家は招待を Redis にだけ置き、取り消しは
@@ -786,6 +790,7 @@ func (h *Handler) CancelMatch(c *echo.Context) error {
 				// 行が消えていれば、取り消すものも無い
 				if !errors.Is(err, corereversi.ErrGameNotFound) {
 					slog.Warn("reversi cancel-match: reload failed", "gameId", g.ID, "userId", user.ID, "err", err)
+					failed = true
 				}
 				continue
 			}
@@ -797,20 +802,25 @@ func (h *Handler) CancelMatch(c *echo.Context) error {
 			// 一覧を読んだ後に相手が ready / start させた場合、
 			// ErrAlreadyStarted で失敗する。その場合は進行中のゲームを
 			// 潰さないよう fedCache の掃除もせず skip する
-			// (#417 Devin review: TOCTOU)。ErrAlreadyStarted 以外の
-			// 想定外エラー (DB障害等) は observability のため WARN する。
+			// (#417 Devin review: TOCTOU)。行が消えていれば、取り消すものは無い。
+			// それ以外の想定外エラー (DB障害等) は WARN して 500 にする。
 			if err := h.svc.CancelGame(ctx, g.ID, user.ID); err != nil {
-				if !errors.Is(err, corereversi.ErrAlreadyStarted) {
+				if !errors.Is(err, corereversi.ErrAlreadyStarted) && !errors.Is(err, corereversi.ErrGameNotFound) {
 					slog.Warn("reversi cancel-match: cancel failed",
 						"gameId", g.ID, "userId", user.ID, "err", err)
+					failed = true
 				}
 				continue
 			}
-		} else {
-			_ = h.repo.Delete(g.ID)
+		} else if err := h.repo.Delete(g.ID); err != nil {
+			slog.Warn("reversi cancel-match: delete failed", "gameId", g.ID, "userId", user.ID, "err", err)
+			failed = true
 		}
 		// fedCache 片付けは Service.CancelGame が既に実行済み (#417 Devin
 		// review で全終了経路に統一)。
+	}
+	if failed {
+		return c.JSON(http.StatusInternalServerError, apierr.InternalError())
 	}
 	return c.NoContent(http.StatusNoContent)
 }
