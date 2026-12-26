@@ -192,6 +192,29 @@ func TestMessagesUpdate_TextLength(t *testing.T) {
 	}
 }
 
+// TestMessagesUpdate_OmittedTextKeepsTheText checks that omitting text (or
+// sending null) does not erase it, while an explicit empty string does.
+func TestMessagesUpdate_OmittedTextKeepsTheText(t *testing.T) {
+	for _, tc := range []struct{ name, body, want string }{
+		{"omitted", `{"messageId":"m1"}`, "old"},
+		{"null", `{"messageId":"m1","text":null}`, "old"},
+		{"empty string", `{"messageId":"m1","text":""}`, ""},
+	} {
+		for name, setup := range map[string]func() (*Handler, *testutil.MockChatRepository){
+			"service": newTestHandlerWithService, "legacy": newTestHandler,
+		} {
+			t.Run(name+"/"+tc.name, func(t *testing.T) {
+				h, repo := setup()
+				old, to := "old", u2.ID
+				repo.Messages["m1"] = &model.ChatMessage{ID: "m1", FromUserID: u1.ID, ToUserID: &to, Text: &old}
+				require.Equal(t, http.StatusNoContent, post(h.MessagesUpdate, tc.body, u1).Code)
+				require.NotNil(t, repo.Messages["m1"].Text)
+				assert.Equal(t, tc.want, *repo.Messages["m1"].Text)
+			})
+		}
+	}
+}
+
 // inboxRepo serves fixed rows from ListInvitationsByUser (the shared mock
 // returns none).
 type inboxRepo struct {

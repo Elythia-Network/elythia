@@ -73,7 +73,7 @@ func TestStreamMessage_UsersAreUserLiteFilledInOneBatch(t *testing.T) {
 		ID: "m1", FromUserID: "alice", FromUser: alice, ToUserID: &to, ToUser: bob, Text: &old,
 	}
 
-	_, err := svc.UpdateMessage(context.Background(), "alice", "m1", "new")
+	_, err := svc.UpdateMessage(context.Background(), "alice", "m1", new("new"))
 	require.NoError(t, err)
 	require.Len(t, pub.userCalls, 1)
 	body := jsonObject3438(t, pub.userCalls[0].body)

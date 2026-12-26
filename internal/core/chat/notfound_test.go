@@ -51,7 +51,7 @@ func TestChatService_DBFailureIsNotNotFound(t *testing.T) {
 		run  func(*corechat.Service) error
 	}{
 		{"UpdateMessage", func(s *corechat.Service) error {
-			_, err := s.UpdateMessage(ctx, "u1", "m1", "x")
+			_, err := s.UpdateMessage(ctx, "u1", "m1", new("x"))
 			return err
 		}},
 		{"DeleteMessage", func(s *corechat.Service) error {
