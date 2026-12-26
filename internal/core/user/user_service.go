@@ -279,6 +279,12 @@ func (s *Service) FindByID(id string) (*model.User, error) {
 	return s.userRepo.FindByID(id)
 }
 
+// FindByURI returns the bare User row of the remote user with the given AP URI.
+// Errors come from the repository unchanged, as with FindByID.
+func (s *Service) FindByURI(uri string) (*model.User, error) {
+	return s.userRepo.FindByURI(uri)
+}
+
 // ShowByID returns the user (and profile) for the given ID.
 func (s *Service) ShowByID(id string) (*UserWithProfile, error) {
 	u, err := s.userRepo.FindByID(id)

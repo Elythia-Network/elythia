@@ -990,6 +990,23 @@ func (h *Handler) APIShow(c *echo.Context) error {
 			}
 		}
 	}
+	// 取り込み済みのリモートの利用者も、文書を取りに行かずに解決へ進む (本家の
+	// fetchAny と同じ、#4585)。解決は DB の行を返し、古ければ取り直す。
+	if h.remoteResolver != nil {
+		known, err := h.userService.FindByURI(uri)
+		if err != nil && !lookupMiss(err) {
+			slog.Error("ap/show: find user by uri", "err", err)
+			return apierr.JSONInternalError(c)
+		}
+		if err == nil && known != nil && !known.IsLocal() {
+			if remoteUser, err := h.remoteResolver.ResolveActorAllowCrossHost(uri); err == nil {
+				return c.JSON(http.StatusOK, map[string]any{
+					"type":   "User",
+					"object": h.packUserForAPI(middleware.GetUser(c), remoteUser, h.userService.GetProfile(remoteUser.ID)),
+				})
+			}
+		}
+	}
 	if h.remoteFetcher != nil {
 		data, fetchErr := h.remoteFetcher.FetchObject(uri)
 		// instance actor に見せなかった (401 / 403 / 404) ものは、照会した人の鍵で
