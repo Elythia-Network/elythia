@@ -525,6 +525,19 @@ func TestCSPMediaExtras(t *testing.T) {
 			want: nil,
 		},
 		{
+			name: "enabled without a bucket ignores the endpoint",
+			cfg:  &config.Config{},
+			meta: &model.Meta{UseObjectStorage: true, ObjectStorageBucket: &empty, ObjectStorageEndpoint: &endpoint},
+			want: nil,
+		},
+		{
+			// bucket を空にしても、保存済みのファイルの url は baseUrl の配信元のまま。
+			name: "base url is added without a bucket",
+			cfg:  &config.Config{},
+			meta: &model.Meta{UseObjectStorage: true, ObjectStorageBucket: &empty, ObjectStorageBaseURL: &osBaseCopy},
+			want: []string{"https://s3.example.test"},
+		},
+		{
 			// baseUrl が空なら、ファイルの URL は endpoint と bucket から組まれる (#4581)。
 			name: "endpoint origin is added without a base url",
 			cfg:  &config.Config{},
