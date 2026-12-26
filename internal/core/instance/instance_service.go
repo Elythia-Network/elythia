@@ -96,6 +96,10 @@ type Service struct {
 	// (#4221)。配送と受信の 1 件ごとに一覧の長さに比例する照合を何度も回していた。
 	// 一覧が変わったかは写しと比べて決めるので、捨てる操作は要らない。
 	blocked atomic.Pointer[compiledBlockList]
+	// silenced / mediaSilenced は、meta.silencedHosts / mediaSilencedHosts の
+	// 同じもの (#4585)。
+	silenced      atomic.Pointer[compiledBlockList]
+	mediaSilenced atomic.Pointer[compiledBlockList]
 }
 
 // compiledBlockList is a BlockList with the list it was built from.
@@ -518,7 +522,7 @@ func (s *Service) IsSilenced(host string) bool {
 	if err != nil {
 		return false
 	}
-	return HostMatchesAny(meta.SilencedHosts, host)
+	return matchesCompiled(&s.silenced, meta.SilencedHosts, host)
 }
 
 // ProhibitedWords returns meta.prohibitedWords.
@@ -573,7 +577,7 @@ func (s *Service) IsMediaSilenced(host string) bool {
 	if err != nil {
 		return false
 	}
-	return HostMatchesAny(meta.MediaSilencedHosts, host)
+	return matchesCompiled(&s.mediaSilenced, meta.MediaSilencedHosts, host)
 }
 
 // FederationHostSets bundles the host lists that drive the federation panel's
@@ -939,13 +943,19 @@ func (s *Service) warnMetaFetchFailed(host string, err error) {
 // isBlockedHost is HostMatchesAny(meta.BlockedHosts, host) through the
 // compiled list.
 func (s *Service) isBlockedHost(meta *model.Meta, host string) bool {
-	if c := s.blocked.Load(); c != nil && slices.Equal(c.src, meta.BlockedHosts) {
+	return matchesCompiled(&s.blocked, meta.BlockedHosts, host)
+}
+
+// matchesCompiled is HostMatchesAny(patterns, host) through the list held in
+// p, which it rebuilds when patterns changed.
+func matchesCompiled(p *atomic.Pointer[compiledBlockList], patterns []string, host string) bool {
+	if c := p.Load(); c != nil && slices.Equal(c.src, patterns) {
 		return c.list.Matches(host)
 	}
 	// 写しを持つ。meta の一覧をそのまま持つと、一覧が書き換えられたときに比べる
 	// 相手も一緒に変わり、古い集合を使い続ける。
-	c := &compiledBlockList{src: slices.Clone(meta.BlockedHosts), list: idnhost.CompileBlockList(meta.BlockedHosts)}
-	s.blocked.Store(c)
+	c := &compiledBlockList{src: slices.Clone(patterns), list: idnhost.CompileBlockList(patterns)}
+	p.Store(c)
 	return c.list.Matches(host)
 }
 

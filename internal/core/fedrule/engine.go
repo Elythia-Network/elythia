@@ -86,6 +86,8 @@ type compiledRule struct {
 	patterns *keyword.Matcher
 	types    map[string]bool
 	tags     map[string]bool
+	// hosts は rule.Hosts を正規化した集合。受信のたびに正規化し直さない (#4585)。
+	hosts *idnhost.BlockList
 }
 
 // ruleSet is an immutable snapshot of the active rules in evaluation order.
@@ -106,7 +108,7 @@ func compileRules(rules []*model.FederationRule) *ruleSet {
 			// パターンだけ外して残すと、条件が緩んで想定外の投稿に当たる。
 			continue
 		}
-		c := &compiledRule{rule: r, patterns: m, types: map[string]bool{}, tags: map[string]bool{}}
+		c := &compiledRule{rule: r, patterns: m, types: map[string]bool{}, tags: map[string]bool{}, hosts: idnhost.CompileBlockList(r.Hosts)}
 		for _, t := range r.ActivityTypes {
 			c.types[strings.ToLower(t)] = true
 		}
@@ -135,7 +137,7 @@ func canonicalType(t string) string {
 
 func (c *compiledRule) matchesActor(host string, a Actor, now time.Time) bool {
 	r := c.rule
-	if len(r.Hosts) > 0 && (host == "" || !idnhost.MatchesBlockList(r.Hosts, host)) {
+	if len(r.Hosts) > 0 && (host == "" || !c.hosts.Matches(host)) {
 		return false
 	}
 	if r.IsBot != nil && (!a.Known || a.IsBot != *r.IsBot) {

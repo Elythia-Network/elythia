@@ -36,14 +36,16 @@ func ApplyBlockedHosts(notes []*model.Note, blockedHosts []string) []*model.Note
 	if len(notes) == 0 || len(blockedHosts) == 0 {
 		return notes
 	}
+	// 一覧の正規化は 1 回で済ませる (#4585)。
+	blocked := idnhost.CompileBlockList(blockedHosts)
 	out := make([]*model.Note, 0, len(notes))
 	for _, n := range notes {
 		if n == nil {
 			continue
 		}
-		if hostBlocked(n.UserHost, blockedHosts) ||
-			hostBlocked(n.ReplyUserHost, blockedHosts) ||
-			hostBlocked(n.RenoteUserHost, blockedHosts) {
+		if hostBlocked(n.UserHost, blocked) ||
+			hostBlocked(n.ReplyUserHost, blocked) ||
+			hostBlocked(n.RenoteUserHost, blocked) {
 			continue
 		}
 		out = append(out, n)
@@ -57,9 +59,9 @@ func ApplyBlockedHosts(notes []*model.Note, blockedHosts []string) []*model.Note
 // 判定は inbox / 配送側 (`instance.HostMatchesAny`) と同じ関数に寄せる。
 // 別実装のままだと、あちらでポート付き host (`evil.example:8443`) を塞いでも
 // 既に取り込まれたノートは一覧から消えない、という片側だけの修正になる。
-func hostBlocked(host *string, blockedHosts []string) bool {
+func hostBlocked(host *string, blocked *idnhost.BlockList) bool {
 	if host == nil {
 		return false
 	}
-	return idnhost.MatchesBlockList(blockedHosts, *host)
+	return blocked.Matches(*host)
 }
