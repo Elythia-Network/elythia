@@ -1235,10 +1235,10 @@ func TestIngestNote_APVoteRoutedToPollService(t *testing.T) {
 	assert.Equal(t, 1, voter.calls[0].Choice, "Banana = choice index 1")
 }
 
-// TestIngestNote_APVoteUnknownChoiceFallsThrough verifies that if the
-// `name` does NOT match any poll choice, IngestNote falls through to
-// regular reply processing instead of swallowing the note silently.
-func TestIngestNote_APVoteUnknownChoiceFallsThrough(t *testing.T) {
+// TestIngestNote_APVoteUnknownChoiceIsNotAReply verifies that a note with a
+// `name` that matches no poll choice is still a vote, as upstream treats it:
+// nothing is recorded and no reply note is created.
+func TestIngestNote_APVoteUnknownChoiceIsNotAReply(t *testing.T) {
 	repo := testutil.NewMockUserRepository()
 	noteRepo := testutil.NewMockNoteRepository()
 	noteRepo.Notes["pollNote"] = &model.Note{ID: "pollNote", UserID: "author", HasPoll: true, Visibility: model.NoteVisibilityPublic}
@@ -1263,10 +1263,9 @@ func TestIngestNote_APVoteUnknownChoiceFallsThrough(t *testing.T) {
 	}`)
 	got, err := r.IngestNote(body)
 	require.NoError(t, err)
-	require.NotNil(t, got, "unmatched choice falls through to reply note creation")
+	assert.Nil(t, got)
 	assert.Empty(t, voter.calls)
-	require.NotNil(t, got.ReplyID)
-	assert.Equal(t, "pollNote", *got.ReplyID)
+	assert.Len(t, noteRepo.Notes, 1, "no reply note is stored")
 }
 
 // TestIngestNote_NormalReplyToPollNotConfusedAsVote verifies that a reply
@@ -5693,10 +5692,12 @@ func ptrString(s string) *string { return &s }
 // resolver の cacheAssertionMethods / PublicKeyForKeyID 経路を unit test
 // から exercise するために使う (#1067 / #1070)。
 type stubPublickeyExtraRepo struct {
-	mu      sync.RWMutex
-	entries map[string]*model.UserPublickeyExtra // keyed by keyID
-	upserts []model.UserPublickeyExtra
-	failErr error
+	// upsertErr は Upsert だけを失敗させる。
+	upsertErr error
+	mu        sync.RWMutex
+	entries   map[string]*model.UserPublickeyExtra // keyed by keyID
+	upserts   []model.UserPublickeyExtra
+	failErr   error
 	// findErr は FindByUserAndKeyID にだけ not-found ではない DB 障害を注入する
 	// 口 (#3121)。failErr と分けてあるのは、既存のテストが Upsert /
 	// ListByUserID の失敗だけを注入しているため。
@@ -5708,6 +5709,9 @@ func (s *stubPublickeyExtraRepo) Upsert(pk *model.UserPublickeyExtra) error {
 	defer s.mu.Unlock()
 	if s.failErr != nil {
 		return s.failErr
+	}
+	if s.upsertErr != nil {
+		return s.upsertErr
 	}
 	if s.entries == nil {
 		s.entries = make(map[string]*model.UserPublickeyExtra)
