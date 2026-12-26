@@ -9,6 +9,7 @@ package redact
 
 import (
 	"net/url"
+	"regexp"
 	"strings"
 )
 
@@ -74,12 +75,23 @@ func Query(rawQuery string) (redacted string, ok bool) {
 	return values.Encode(), true
 }
 
-// URI returns rawURI with the values of sensitive query parameters replaced.
+// sensitivePathSegment matches the path prefixes whose next segment is a
+// one-time credential: the pages opened from e-mail, and MiAuth sessions
+// (including /api/miauth/:session/check).
+//
+// ページは frontend の router.definition.ts にある。足したらここと
+// deploy/uds/nginx/mkgo.conf の map の両方に足す。/auth/:token (古いアプリ認証) は
+// 入れない。引き換えに appSecret も要るので、これだけでは使えない。
+var sensitivePathSegment = regexp.MustCompile(`(/(?:reset-password|signup-complete|verify-email|miauth)/)[^/#]+`)
+
+// URI returns rawURI with one-time credentials in the path and the values of
+// sensitive query parameters replaced.
 // When the query cannot be parsed only the path is returned.
 func URI(rawURI string) string {
 	path, query, found := strings.Cut(rawURI, "?")
+	path = sensitivePathSegment.ReplaceAllString(path, "${1}"+Placeholder)
 	if !found {
-		return rawURI
+		return path
 	}
 	redacted, ok := Query(query)
 	if !ok {

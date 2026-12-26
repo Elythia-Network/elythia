@@ -287,3 +287,37 @@ func TestBundledNginxBoundsRequestBodies(t *testing.T) {
 		require.Equal(t, "2m", rest[0][1], "%s: 全体の client_max_body_size", path)
 	}
 }
+
+// 1 回だけ使える資格情報がパスに載るページを、アクセスログでも伏せること。
+//
+// 伏せるパスの一覧は internal/misc/redact と揃える。片方だけに足すと、もう片方の
+// ログに平文で残る。
+func TestBundledNginxLogFormatRedactsPathCredentials(t *testing.T) {
+	t.Parallel()
+
+	segRe := regexp.MustCompile(`/\(\?:([a-z|-]+)\)/\)`)
+	src, err := os.ReadFile("../misc/redact/redact.go")
+	require.NoError(t, err)
+	want := segRe.FindStringSubmatch(string(src))
+	require.NotNil(t, want, "redact.go から伏せるパスの一覧を拾えない")
+	require.Contains(t, want[1], "reset-password")
+
+	for _, path := range bundledNginxConfigs {
+		raw, err := os.ReadFile(path)
+		require.NoError(t, err)
+		body := stripNginxComments(string(raw))
+		format := regexp.MustCompile(`(?s)log_format\s+\w+\s+(.*?);`).FindStringSubmatch(body)
+		require.NotNil(t, format)
+		for _, v := range []string{"$uri", "$http_referer"} {
+			require.False(t, containsNginxVar(format[1], v), "%s: log_format が %s をそのまま出している", path, v)
+		}
+		for _, v := range []string{"$log_uri", "$log_referer"} {
+			require.True(t, containsNginxVar(format[1], v), "%s: log_format に %s が無い", path, v)
+		}
+		got := segRe.FindAllStringSubmatch(string(raw), -1)
+		require.Len(t, got, 2, "%s: パスを伏せる map が 2 つ無い", path)
+		for _, g := range got {
+			require.Equal(t, want[1], g[1], "%s: 伏せるパスの一覧が redact と違う", path)
+		}
+	}
+}

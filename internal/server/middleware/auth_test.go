@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -1325,11 +1326,19 @@ func TestAuthenticate_TransientTokenLookupFailureIsInternalError(t *testing.T) {
 		"access token": NewAuthMiddleware(testutil.NewMockUserRepository(), failingAccessTokenRepo{testutil.NewMockAccessTokenRepository()}),
 	} {
 		t.Run(name, func(t *testing.T) {
+			var logs bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+
 			e := echo.New()
-			req := httptest.NewRequest(http.MethodPost, "/", nil)
+			req := httptest.NewRequest(http.MethodPost, "/api/miauth/session-1/check", nil)
 			req.Header.Set("Authorization", "Bearer abcdefghijklmnop")
 			rec := httptest.NewRecorder()
 			c := e.NewContext(req, rec)
+			t.Cleanup(func() {
+				assert.Contains(t, logs.String(), "path=/api/miauth/REDACTED/check")
+			})
 
 			require.NoError(t, auth.Authenticate()(func(c *echo.Context) error {
 				t.Fatal("must not continue as an anonymous request")
