@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"sync"
+	"time"
 	"unicode/utf8"
 
 	corenote "github.com/elythia-network/elythia/internal/core/note"
@@ -131,11 +132,14 @@ type Dispatcher struct {
 	noteOrder   *list.List                // 購読した順 (先頭が最も古い)。値は noteID
 	noteElems   map[string]*list.Element  // noteID → noteOrder の要素
 	// noteFollowGates は、フォローしていることで見えているfollowersの
-	// ノートの購読(noteID → 投稿者のID)。イベントのたびに見え方を見直す。
-	noteFollowGates map[string]string
-	notifReader     NotificationReader
-	noteVisibility  NoteVisibilityChecker
-	ugcVisibility   UGCVisibilityLookup
+	// ノートの購読。イベントのたびに見え方を見直す。
+	noteFollowGates map[string]noteFollowGate
+	// noteRecheckWarnAt は、見直しの失敗を次にログへ出してよい時刻。
+	noteRecheckWarnAt time.Time
+	now               func() time.Time // テストで差し替える
+	notifReader       NotificationReader
+	noteVisibility    NoteVisibilityChecker
+	ugcVisibility     UGCVisibilityLookup
 }
 
 // NewDispatcher constructs a Dispatcher for the given connection. registry /
@@ -153,7 +157,8 @@ func NewDispatcher(conn *Connection, registry *Registry, bus PubSubBus) *Dispatc
 		noteOrder:   list.New(),
 		noteElems:   make(map[string]*list.Element),
 
-		noteFollowGates: make(map[string]string),
+		noteFollowGates: make(map[string]noteFollowGate),
+		now:             time.Now,
 	}
 }
 
@@ -435,7 +440,7 @@ func (d *Dispatcher) CloseAll() {
 	d.noteCancels = make(map[string]*pendingCancel)
 	d.noteOrder = list.New()
 	d.noteElems = make(map[string]*list.Element)
-	d.noteFollowGates = make(map[string]string)
+	d.noteFollowGates = make(map[string]noteFollowGate)
 	d.noteSubMu.Unlock()
 	for _, c := range cancels {
 		c()
@@ -750,7 +755,7 @@ func (d *Dispatcher) handleSubNote(body json.RawMessage) {
 		return
 	}
 	if needsFollowRecheck(viewer, n) {
-		d.noteFollowGates[req.ID] = n.UserID
+		d.noteFollowGates[req.ID] = noteFollowGate{authorID: n.UserID}
 	} else {
 		delete(d.noteFollowGates, req.ID)
 	}
@@ -883,6 +888,24 @@ func (d *Dispatcher) forwardNoteEvent(noteID string, payload []byte) {
 	})
 }
 
+// noteRecheckBackoff is how long a subscription whose visibility could not be
+// determined stays silent before the DB is asked again.
+//
+// DBの障害の間、残した購読の1つ1つがイベントのたびにDBを引いて、障害を重く
+// しないようにする。戻った後もこの間のイベントは届かないので、短くしておく。
+const noteRecheckBackoff = 3 * time.Second
+
+// noteRecheckWarnInterval is the minimum interval between the logs of failed
+// re-checks of one connection.
+const noteRecheckWarnInterval = time.Minute
+
+// noteFollowGate is a note subscription that is re-checked per event.
+type noteFollowGate struct {
+	authorID string
+	// retryAt は、前の見直しが失敗したときに、次にDBを引いてよい時刻。
+	retryAt time.Time
+}
+
 // needsFollowRecheck reports whether a subscription to n stays visible only
 // while the viewer follows the author, so each event must re-check it.
 //
@@ -910,18 +933,22 @@ func needsFollowRecheck(viewer *model.User, n *model.Note) bool {
 //
 // 判定できなかった (DBの一時的な失敗) ときは、そのイベントを送らないだけにして
 // 購読は残す。外すと、クライアントは外れたことを知らないので、DBが戻っても
-// 開き直すまでリアクションなどが届かなくなる。
+// 開き直すまでリアクションなどが届かなくなる。続けて失敗する間は、
+// noteRecheckBackoffごとにしかDBを引かない。
 func (d *Dispatcher) noteStillVisible(noteID string) bool {
 	d.noteSubMu.Lock()
-	authorID, gated := d.noteFollowGates[noteID]
+	gate, gated := d.noteFollowGates[noteID]
 	d.noteSubMu.Unlock()
 	if !gated {
 		return true
 	}
 	viewer := d.conn.User()
 	if viewer != nil {
-		if _, ok := d.conn.FollowingSnapshot()[authorID]; ok {
+		if _, ok := d.conn.FollowingSnapshot()[gate.authorID]; ok {
 			return true
+		}
+		if d.now().Before(gate.retryAt) {
+			return false
 		}
 		if d.noteVisibility != nil {
 			_, err := d.noteVisibility.RequireVisible(viewer, noteID)
@@ -929,13 +956,33 @@ func (d *Dispatcher) noteStillVisible(noteID string) bool {
 				return true
 			}
 			if !errors.Is(err, corenote.ErrNoteNotFound) {
-				slog.Warn("stream: note visibility re-check failed", "noteId", noteID, "err", err)
+				d.noteRecheckFailed(noteID, err)
 				return false
 			}
 		}
 	}
 	d.dropNoteSub(noteID)
 	return false
+}
+
+// noteRecheckFailed postpones the next re-check of noteID and logs the failure
+// at most once per noteRecheckWarnInterval.
+func (d *Dispatcher) noteRecheckFailed(noteID string, err error) {
+	now := d.now()
+	d.noteSubMu.Lock()
+	// DBを引いている間に購読が外れていたら、作り直さない。
+	if gate, ok := d.noteFollowGates[noteID]; ok {
+		gate.retryAt = now.Add(noteRecheckBackoff)
+		d.noteFollowGates[noteID] = gate
+	}
+	warn := !now.Before(d.noteRecheckWarnAt)
+	if warn {
+		d.noteRecheckWarnAt = now.Add(noteRecheckWarnInterval)
+	}
+	d.noteSubMu.Unlock()
+	if warn {
+		slog.Warn("stream: note visibility re-check failed", "noteId", noteID, "err", err)
+	}
 }
 
 // dropNoteSub removes a note subscription regardless of its refcount.
