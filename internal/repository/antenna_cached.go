@@ -29,11 +29,11 @@ const defaultAntennaCacheTTL = time.Minute
 // すべて実装しているので、AntennaRepository に新しい書き込みを足すと wrapper
 // 側もコンパイルエラーで気付ける。
 //
-// **ただし repository を経由しない書き込みは既に 1 つある。** `antenna.userId`
+// **ただし repository を経由しない書き込みは既に 2 つある。** `antenna.userId`
 // は `ON DELETE CASCADE` (migration 000007) なので、アカウントの hard delete
-// (`HardDeleteUser`) は antenna 行を消すがここを通らない。TS が作った DB では
-// `userListId` にも upstream の CASCADE が残るため、user list の削除でも同じ
-// 経路が開く (mk-go 生まれの DB にはこの FK が無い)。どちらも TTL が保険。
+// (`HardDeleteUser`) は antenna 行を消すがここを通らない。`userListId` も
+// `ON DELETE CASCADE` (migration 000210、本家と同じ) なので、user list の削除でも
+// 同じ経路が開く。どちらも TTL が保険。
 //
 // 返す slice と要素は**呼び出しごとの複製**。キャッシュ本体を渡すと、
 // antenna.Service の move 追随 (`a.Users = next`) のような呼び出し側の書き換えが
