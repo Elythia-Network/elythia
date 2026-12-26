@@ -1,12 +1,16 @@
 package urlpreview
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -125,6 +129,66 @@ func TestFetcher_RequireContentLength(t *testing.T) {
 	f := newTestFetcher(Config{Enabled: true, AllowRedirect: true, TimeoutMs: 5000, MaxContentLength: 1 << 20, RequireContentLength: true})
 	_, err := f.Fetch(context.Background(), srv.URL)
 	assert.ErrorIs(t, err, ErrTooLarge)
+}
+
+// A page sent with gzip is judged by the Content-Length the server sent, and
+// read after undoing the gzip (#4581).
+func TestFetcher_GzipContentLength(t *testing.T) {
+	const page = `<html><head><title>gzip page</title></head></html>`
+	gz := func(s string) []byte {
+		var buf bytes.Buffer
+		w := gzip.NewWriter(&buf)
+		_, _ = w.Write([]byte(s))
+		_ = w.Close()
+		return buf.Bytes()
+	}
+	fetch := func(t *testing.T, cfg Config, body []byte, sendLength bool) (*Result, error) {
+		t.Helper()
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			assert.Equal(t, "gzip", r.Header.Get("Accept-Encoding"))
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Content-Encoding", "gzip")
+			if sendLength {
+				w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+			}
+			_, _ = w.Write(body)
+			w.(http.Flusher).Flush()
+		}))
+		defer srv.Close()
+		cfg.Enabled, cfg.AllowRedirect, cfg.TimeoutMs = true, true, 5000
+		return newTestFetcher(cfg).Fetch(context.Background(), srv.URL)
+	}
+
+	t.Run("required length is present", func(t *testing.T) {
+		result, err := fetch(t, Config{MaxContentLength: 1 << 20, RequireContentLength: true}, gz(page), true)
+		require.NoError(t, err)
+		require.NotNil(t, result.Title)
+		assert.Equal(t, "gzip page", *result.Title)
+	})
+	t.Run("required length is missing", func(t *testing.T) {
+		_, err := fetch(t, Config{MaxContentLength: 1 << 20, RequireContentLength: true}, gz(page), false)
+		assert.ErrorIs(t, err, ErrTooLarge)
+	})
+	t.Run("announced length is over the limit", func(t *testing.T) {
+		_, err := fetch(t, Config{MaxContentLength: 10}, gz(page), true)
+		assert.ErrorIs(t, err, ErrTooLarge)
+	})
+	t.Run("limit applies to the decoded size", func(t *testing.T) {
+		body := gz("<html><head>" + strings.Repeat(" ", 1<<20) + "<title>too far</title></head></html>")
+		require.Less(t, len(body), 1<<16)
+		result, err := fetch(t, Config{MaxContentLength: 1 << 16}, body, true)
+		require.NoError(t, err)
+		assert.Nil(t, result.Title)
+	})
+	t.Run("empty body", func(t *testing.T) {
+		result, err := fetch(t, Config{MaxContentLength: 1 << 20}, nil, true)
+		require.NoError(t, err)
+		assert.Nil(t, result.Title)
+	})
+	t.Run("broken gzip", func(t *testing.T) {
+		_, err := fetch(t, Config{MaxContentLength: 1 << 20}, []byte("this is not gzip at all"), true)
+		assert.ErrorIs(t, err, ErrFetchFailed)
+	})
 }
 
 func TestFetcher_PrivateIP(t *testing.T) {
