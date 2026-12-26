@@ -363,9 +363,15 @@ func cspMediaExtras(cfg *config.Config, m *model.Meta) []string {
 	var out []string
 	// ファイルの URL を組むのと同じ関数で求める。baseUrl が空のときは endpoint と
 	// bucket から URL を組むので、baseUrl だけを見ると配信元が抜ける (#4581)。
-	// object storage を使っていない構成 (useObjectStorage が false、bucket が無い) では
-	// 空が返る。使っていない host を CSP に載せる必要は無い。
-	if origin := objectStorageOrigin(coredrive.PublicBaseURL(m)); origin != "" {
+	// object storage を使っていない構成 (useObjectStorage が false、bucket も baseUrl も
+	// 無い) では足さない。使っていない host を CSP に載せる必要は無い。
+	base := coredrive.PublicBaseURL(m)
+	if base == "" && m != nil && m.UseObjectStorage && m.ObjectStorageBaseURL != nil {
+		// bucket だけを空にすると新しいファイルはローカルに保存されるが、それまでの
+		// ファイルの URL は baseUrl の配信元のまま残る。
+		base = *m.ObjectStorageBaseURL
+	}
+	if origin := objectStorageOrigin(base); origin != "" {
 		out = append(out, origin)
 	}
 	// 外部 media proxy 構成では、リモート画像もカスタム絵文字も proxy の origin
