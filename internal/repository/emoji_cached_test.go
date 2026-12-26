@@ -138,6 +138,19 @@ func TestCachedEmojiRepository_UpdateInvalidatesCache(t *testing.T) {
 		"every mutating method should invalidate cache")
 }
 
+// Creating a remote emoji leaves the local list cached: inbound federation
+// creates them all the time and they never appear in the local list.
+func TestCachedEmojiRepository_RemoteCreateKeepsLocalList(t *testing.T) {
+	inner := &countingEmojiRepo{emojis: []*model.Emoji{{ID: "e1"}}}
+	cached := repository.NewCachedEmojiRepository(inner)
+
+	_, _ = cached.ListLocal() // warm
+	remote := "remote.example"
+	require.NoError(t, cached.Create(&model.Emoji{ID: "e2", Name: "blob", Host: &remote}))
+	_, _ = cached.ListLocal()
+	assert.Equal(t, int64(1), inner.listLocalCalls.Load())
+}
+
 // 失敗した mutation はキャッシュを invalidate しない (DB 状態が変わらないため)。
 func TestCachedEmojiRepository_FailedMutationDoesNotInvalidate(t *testing.T) {
 	inner := &countingEmojiRepo{

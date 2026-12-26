@@ -228,9 +228,13 @@ func (c *CachedEmojiRepository) Invalidate() {
 // ケース)。そこで残すと、消えた絵文字や古い URL を TTL の間出し続ける。
 // 落としすぎても次の読み込みで引き直すだけなので、こちらに倒す。
 // ListLocal は従来どおり成功時だけ落とす (TTL が 5 分と短い)。
+//
+// ListLocal は、ローカルに関わりうる書き込みのときだけ落とす
+// (ApplyRemoteInvalidation と同じ)。リモート絵文字の作成は連合の受信で頻繁に
+// 起きるので、そのたびに落とすと一覧をほとんど使い回せない。
 func (c *CachedEmojiRepository) afterWrite(ok bool, ev EmojiCacheInvalidation) {
 	c.keys.invalidate(ev)
-	if ok {
+	if ok && ev.MayAffectLocal() {
 		c.Invalidate()
 	}
 	if c.onInvalidate != nil {
