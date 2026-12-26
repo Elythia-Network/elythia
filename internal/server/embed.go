@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"html"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -184,13 +185,18 @@ func (h *embedHandlers) render(c *echo.Context, ctx *embedContext) error {
 	iconURL := "/favicon.ico"
 	appleTouchIconURL := "/apple-touch-icon.png"
 	themeColor := defaultThemeColor
-	metaJSON := "{}"
+	// meta を取れなかったら misskey_meta の要素を出さない。無ければ embed の
+	// frontend が /api/meta を取りに行く (server-metadata.ts)。空の object を埋めると、
+	// それをインスタンス情報として使ってしまう (#4581)。
+	metaJSON := ""
 
 	// CSP の media origin は object storage (meta 依存) から来るので、
 	// meta を取れたかどうかを外に持ち出す (#2789)。
 	var cspMeta *model.Meta
 
-	if m, err := h.metaRepo.Fetch(); err == nil && m != nil {
+	if m, err := h.metaRepo.Fetch(); err != nil {
+		slog.Error("embed shell: meta fetch failed", "err", err)
+	} else if m != nil {
 		cspMeta = m
 		if m.Name != nil && *m.Name != "" {
 			instanceName = *m.Name
@@ -235,7 +241,11 @@ func (h *embedHandlers) render(c *echo.Context, ctx *embedContext) error {
 	}
 	applyFrontendCSP(c, h.cfg.FrontendContentSecurityPolicy, cspExtra)
 
-	c.Response().Header().Set(echo.HeaderCacheControl, embedCacheControl)
+	cacheControl := embedCacheControl
+	if cspMeta == nil {
+		cacheControl = "no-store"
+	}
+	c.Response().Header().Set(echo.HeaderCacheControl, cacheControl)
 	return c.HTML(http.StatusOK, shell)
 }
 
