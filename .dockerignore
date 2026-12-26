@@ -9,7 +9,7 @@
 # 比較対象の本家 (make upstream-fetch、#3378)。node_modules 入りの木になるので必ず外す
 .cache
 .env
-.env.test
+.env.*
 built
 files
 node_modules
@@ -23,17 +23,17 @@ node_modules
 **/drive-files
 
 # operator-local な設定。**tracked なのは `*.example` だけ**で、これらは実運用の
-# DB / Redis のパスワードを持つ。`*.y*ml` は `*.yml.example` にマッチしないので、
-# Dockerfile が COPY する `.config/docker.yml.example` は残る (`config.Load` は
-# 拡張子を見ないので `.yaml` も設定ファイルになりうる。両方拾う)。
+# DB / Redis のパスワードを持つ。エディタの控えや写しも同じなので、名前を問わず
+# `*.example` 以外を除く。Dockerfile が COPY する `.config/docker.yml.example` は残る。
 # `.claude` は permission の allowlist などの operator-local (gitignored)。`rules/` だけは
 # 共有して git で追跡するが (#3248)、Claude Code 向けの文書なので image には要らない。
-.config/*.y*ml
 # age の秘密鍵 (age-keygen の出力、#3458)。docs/backup.md は .config の外に置くよう
 # 勧めているが、置かれても build context に入れない。
-.config/*.txt
-deploy/uds/config/*.y*ml
-compose.uds.yaml
+.config/*
+!.config/*.example
+deploy/uds/config/*
+!deploy/uds/config/*.example
+compose.uds.yaml*
 .claude
 
 # IDE / editor 設定 (image に焼き込む意味なし)
