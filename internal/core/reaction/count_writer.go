@@ -9,6 +9,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/elythia-network/elythia/internal/core/cache"
 	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/redis/go-redis/v9"
 )
@@ -341,17 +342,11 @@ func NewSwitchableWriter(rdb *redis.Client, noteRepo repository.NoteRepository, 
 // プロセスが並んで動く間は、古い版が書き続ける)。読みには足さない。足すと、別の
 // 書き方で同じ Redis を指している設定では、同じ差分を 2 回数えて見せる。
 func (w *SwitchableWriter) DrainFormerBuffer(rdb *redis.Client) {
-	if SameRedis(rdb, w.buffered.rdb) {
+	if cache.SameRedis(rdb, w.buffered.rdb) {
 		return
 	}
 	w.former = &bufferedWriter{rdb: rdb, noteRepo: w.buffered.noteRepo}
 	w.extendFormer()
-}
-
-// SameRedis reports whether a and b use the same database of the same address.
-func SameRedis(a, b *redis.Client) bool {
-	x, y := a.Options(), b.Options()
-	return x.Network == y.Network && x.Addr == y.Addr && x.DB == y.DB
 }
 
 func (w *SwitchableWriter) extendFormer() {

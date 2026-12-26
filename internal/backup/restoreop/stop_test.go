@@ -44,9 +44,9 @@ func stoppedEnv(t *testing.T, point string, n int, mutate ...func(*env)) (*env, 
 	var h *hookMaint
 	e := newEnv(t, withHook(&h), func(o *Options) {
 		clean, check := o.CleanRedis, o.Check
-		o.CleanRedis = func(ctx context.Context) error {
+		o.CleanRedis = func(ctx context.Context) ([]string, error) {
 			if err := s.hit("clean"); err != nil {
-				return err
+				return nil, err
 			}
 			return clean(ctx)
 		}

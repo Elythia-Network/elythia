@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/elythia-network/elythia/internal/core/cache"
-	corereaction "github.com/elythia-network/elythia/internal/core/reaction"
 )
 
 // reactionsRedisPingTimeout bounds the check of the reactions Redis at startup.
@@ -20,7 +19,7 @@ const reactionsRedisPingTimeout = 3 * time.Second
 // ある。バッファへ書けないとリアクションの数だけが黙って失われるので、ここで
 // 知らせる。バッファは無効のこともあるので、起動は止めない。
 func warnUnreachableReactionsRedis(clients *cache.RedisClients) {
-	if corereaction.SameRedis(clients.Default, clients.Reactions) {
+	if cache.SameRedis(clients.Default, clients.Reactions) {
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), reactionsRedisPingTimeout)

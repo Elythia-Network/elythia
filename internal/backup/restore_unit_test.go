@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -18,6 +19,8 @@ import (
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/elythia-network/elythia/internal/testutil"
 )
 
 func TestAlterDatabaseSetSQL(t *testing.T) {
@@ -555,6 +558,7 @@ func TestCleanRedisAfterRestore(t *testing.T) {
 		}
 	}
 	assert.Equal(t, total, res.Total())
+	assert.Empty(t, res.Warnings)
 
 	// 未配線の client は飛ばす。
 	_, err = CleanRedisAfterRestore(ctx, RedisCleanupTargets{})
@@ -563,6 +567,38 @@ func TestCleanRedisAfterRestore(t *testing.T) {
 	require.NoError(t, def.Close())
 	_, err = CleanRedisAfterRestore(ctx, RedisCleanupTargets{Default: RedisCleanupTarget{Client: def}})
 	assert.Error(t, err)
+}
+
+// redisForReactions にだけ繋がらなくても、ほかの後始末 (配送の job を含む) を
+// 済ませ、警告にして続ける。本体はその状態でも動くので、リストアを止めない。
+func TestCleanRedisAfterRestore_UnreachableReactionsIsAWarning(t *testing.T) {
+	rdb := rsStartRedis(t)
+	ctx := context.Background()
+	dead := redis.NewClient(&redis.Options{Addr: net.JoinHostPort("127.0.0.1", strconv.Itoa(testutil.DeadPort(t))), MaxRetries: -1})
+	t.Cleanup(func() { _ = dead.Close() })
+	require.NoError(t, rdb.Set(ctx, "bull:deliver:wait", "1", 0).Err())
+	require.NoError(t, rdb.Set(ctx, "reaction-buffer:n", "1", 0).Err())
+	targets := RedisCleanupTargets{
+		Default:   RedisCleanupTarget{Client: rdb},
+		Reactions: RedisCleanupTarget{Client: dead},
+		JobQueue:  RedisCleanupTarget{Client: rdb},
+	}
+	res, err := CleanRedisAfterRestore(ctx, targets)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), res.Total())
+	require.Len(t, res.Warnings, 1)
+	assert.Contains(t, res.Warnings[0], "redisForReactions ("+dead.Options().Addr+")")
+	assert.Contains(t, res.Warnings[0], "may be added to the restored notes later")
+
+	// 中断は警告にしない。
+	canceled, cancel := context.WithCancel(ctx)
+	cancel()
+	_, err = CleanRedisAfterRestore(canceled, RedisCleanupTargets{Reactions: targets.Reactions})
+	require.ErrorIs(t, err, context.Canceled)
+
+	// ほかの用途の失敗は、今までどおり止まる。
+	_, err = CleanRedisAfterRestore(ctx, RedisCleanupTargets{Default: targets.Default, JobQueue: targets.Reactions})
+	require.Error(t, err)
 }
 
 // 接頭辞の glob の記号は逃がして渡す。逃がさないと `a[b]:` が `ab:` の key まで消す。
