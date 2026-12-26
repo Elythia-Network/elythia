@@ -57,8 +57,9 @@ func (p *Processor) handleChatCreate(sender *model.User, noteURI, content, mfmSo
 	}
 	_, err = p.chatService.CreateMessageViaAP(context.Background(), noteURI, sender, recipient.ID, content, mfmSource)
 	// 列に収まらない uri は retry しても解決しないので drop する (#2726)。
-	if errors.Is(err, corechat.ErrInvalidTarget) {
-		slog.Warn("chat create: message cannot be stored", "actor", sender.ID)
+	// 受信者がロールでチャットを使えないときも、送り直されても結果は変わらない。
+	if errors.Is(err, corechat.ErrInvalidTarget) || errors.Is(err, corechat.ErrRecipientChatUnavailable) {
+		slog.Warn("chat create: message cannot be stored", "actor", sender.ID, "err", err)
 		return ErrUnsupportedActivity
 	}
 	return err
@@ -160,8 +161,9 @@ func (p *Processor) handleChatMessage(act genericActivity) error {
 	}
 	_, err = p.chatService.CreateMessageViaAP(context.Background(), act.ID, sender, recipient.ID, raw.Content, mfmSource)
 	// handleChatCreate と同じ理由で non-retry に落とす (#2726)。
-	if errors.Is(err, corechat.ErrInvalidTarget) {
-		slog.Warn("chat message: message cannot be stored", "actor", act.Actor)
+	// 受信者がロールでチャットを使えないときも、送り直されても結果は変わらない。
+	if errors.Is(err, corechat.ErrInvalidTarget) || errors.Is(err, corechat.ErrRecipientChatUnavailable) {
+		slog.Warn("chat message: message cannot be stored", "actor", act.Actor, "err", err)
 		return ErrUnsupportedActivity
 	}
 	return err
