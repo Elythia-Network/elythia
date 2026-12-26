@@ -45,7 +45,8 @@ type avatarUserLookup interface {
 //     is not leaked via mention probes.
 //
 // Sets Cache-Control: public, max-age=86400 so browsers do not run
-// the DB lookup for every mention chip (matches upstream).
+// the DB lookup for every mention chip (matches upstream). A failed
+// lookup is answered with 500 and no-store instead (#4581).
 func avatarHandler(pk *entity.Packer, userRepo avatarUserLookup, localHost string) echo.HandlerFunc {
 	return func(c *echo.Context) error {
 		// 304 / cache-hit でも返したい header なので Redirect 前に書く。
@@ -60,6 +61,13 @@ func avatarHandler(pk *entity.Packer, userRepo avatarUserLookup, localHost strin
 		}
 
 		user, err := userRepo.FindByUsernameLower(strings.ToLower(username), host)
+		if err != nil && !repository.IsNotFound(err) {
+			// DB 障害を「その利用者は居ない」に丸めない。上で張った max-age も
+			// 打ち消す。残すと、復旧した後も 1 日そのアバターだけ壊れて見える
+			// (emojiRedirectHandler と同じ、#4581)。
+			c.Response().Header().Set(echo.HeaderCacheControl, "no-store")
+			return echo.NewHTTPError(http.StatusInternalServerError, http.StatusText(http.StatusInternalServerError))
+		}
 		if err != nil || user == nil {
 			return c.Redirect(http.StatusFound, avatarStaticFallback)
 		}
