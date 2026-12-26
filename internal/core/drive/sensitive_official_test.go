@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/elythia-network/elythia/internal/model"
+	"github.com/elythia-network/elythia/internal/safehttp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -98,6 +99,10 @@ func TestOfficialDetector_DetectMany_FailOpen(t *testing.T) {
 	}{
 		{"http 500", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(500) }},
 		{"invalid json", func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("nope")) }},
+		{"oversized", func(w http.ResponseWriter, _ *http.Request) {
+			b, _ := json.Marshal(officialOKResponse([]Prediction{{ClassName: "Sexy", Probability: 0.8}}))
+			_, _ = w.Write(append(bytes.Repeat([]byte(" "), int(safehttp.DefaultThirdPartyAPILimit)), b...))
+		}},
 		{"success false", func(w http.ResponseWriter, _ *http.Request) {
 			_ = json.NewEncoder(w).Encode(map[string]any{"success": false, "error": map[string]any{"code": "AUTHENTICATION_REQUIRED", "message": "x"}})
 		}},

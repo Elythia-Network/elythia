@@ -3,7 +3,6 @@ package drive
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"log/slog"
 	"math"
@@ -180,7 +179,7 @@ func (d *OfficialDetector) detectChunk(ctx context.Context, target, apiKey strin
 	}
 
 	var body officialResponse
-	if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+	if err := decodeDetectorResponse(resp.Body, &body); err != nil {
 		slog.Warn("drive: sensitive-detector response parse failed", "err", err)
 		return out
 	}
