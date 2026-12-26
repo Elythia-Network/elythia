@@ -121,6 +121,11 @@ func (r *Resolver) ingestNoteWithCreated(body []byte, deliveringActorURI string,
 	if err != nil {
 		return nil, false, err
 	}
+	// 凍結した投稿者のノートは、他人のリノートや引用から辿っても取り込まない
+	// (本家 ApNoteService.createNote と同じ)。取り直しても変わらないので恒久の拒否にする。
+	if actor.IsSuspended {
+		return nil, false, ErrAuthorSuspended
+	}
 	// 遅延配送 / origin downtime 後の bulk push などで note が遅れて届くケース
 	// では AP の `published` を採用しないと timeline 上の並びが受信時刻順に
 	// なってしまい remote とずれる (#940)。time-based ID (aidx 等) なので
@@ -480,6 +485,20 @@ func (r *Resolver) ingestNoteWithCreated(body []byte, deliveringActorURI string,
 			if stored := storedRemoteNoteText(*textWithoutQuoteInline); stored != "" {
 				note.Text = &stored
 			}
+		}
+	}
+	// リノートだけのノートは、受信した Announce と同じ判定に掛ける (本家
+	// NoteCreateService.create と同じ)。投票と添付はまだ note に入って
+	// いない。添付は、保存するときに残るものだけを数える。
+	if quoted != nil && quoted.UserHost == nil && quoted.UserID != actor.ID && r.blockChecker != nil &&
+		corenote.IsPureRenote(note) && len(apNote.OneOf) == 0 && len(apNote.AnyOf) == 0 &&
+		len(applyRulesToAttachments(ruleDecision, extractAttachments(apNote.Attachment, apNote.Sensitive.Bool()))) == 0 {
+		blocked, err := r.blockChecker.IsBlocked(quoted.UserID, actor.ID)
+		if err != nil {
+			return nil, false, fmt.Errorf("ingest note: check blocking: %w", err)
+		}
+		if blocked {
+			return nil, false, fmt.Errorf("%w: renote by a user the author blocks", ErrInvalidNote)
 		}
 	}
 	// AP Note Tag配列からカスタム絵文字を抽出してDBにupsert

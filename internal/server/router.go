@@ -1104,6 +1104,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// 受信したノートの返信先 (ローカル) を、送り手が見られるかの判定に使う。
 	// 無いとフォロワー限定のノートへのフォロワーからの返信も受けなくなる。
 	federationResolver.SetFollowingRepo(followingRepo)
+	federationResolver.SetBlockChecker(blockingService)
 	federationResolver.SetEmojiRepo(emojiRepo)
 	federationResolver.SetDriveFileRepo(driveFileRepo)
 	federationResolver.SetAttachmentProbeClient(attachmentProbeClient)

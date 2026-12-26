@@ -1028,11 +1028,16 @@ func (h *Handler) APIShow(c *echo.Context) error {
 			// #2662)。
 			case "Note", "Question", "Article", "Audio", "Document", "Image", "Page", "Video", "Event":
 				if h.remoteResolver != nil {
-					if remoteNote, err := h.resolveRemoteNote(uri, viewerKey); err == nil {
+					remoteNote, err := h.resolveRemoteNote(uri, viewerKey)
+					if err == nil {
 						return c.JSON(http.StatusOK, map[string]any{
 							"type":   "Note",
 							"object": h.packNoteForAPI(middleware.GetUser(c), remoteNote),
 						})
+					}
+					// 凍結した投稿者の投稿は、下の生の文書でも見せない。
+					if errors.Is(err, corefederation.ErrAuthorSuspended) {
+						return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_OBJECT", "No such object.", "dc94d745-1262-4e63-a17d-fecaa57efc82"))
 					}
 				}
 				// Resolver 無し or ResolveNote 失敗時は raw AP JSON を返す。**返す前に、

@@ -231,6 +231,19 @@ func (p *Processor) handleAnnounce(act genericActivity, signer *model.User) erro
 		slog.Info("federation: skipping Announce of non-public note", "object", targetURI, "actor", act.Actor, "visibility", target.Visibility)
 		return nil
 	}
+	// 投稿者にブロックされている利用者のリノートは作らない (本家
+	// NoteCreateService.create と同じ)。リモートの投稿者のブロックは
+	// 持っていないので、ローカルの投稿だけを見る。
+	if p.blockingService != nil && target.UserHost == nil && target.UserID != announcer.ID {
+		blocked, err := p.blockingService.IsBlocked(target.UserID, announcer.ID)
+		if err != nil {
+			return fmt.Errorf("announce: check blocking: %w", err)
+		}
+		if blocked {
+			slog.Info("federation: skipping Announce from a blocked user", "object", targetURI, "actor", act.Actor)
+			return nil
+		}
+	}
 	// **ブースト対象そのものを antenna に載せる** (#2751)。hook に渡る renote 行は
 	// Text / CW を持たないので、キーワード指定または withFile の antenna は
 	// inbound Announce では原理的に 1 件もマッチしない (upstream は

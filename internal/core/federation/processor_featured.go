@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 
 	corechat "github.com/elythia-network/elythia/internal/core/chat"
 	"github.com/elythia-network/elythia/internal/model"
@@ -43,6 +44,10 @@ func (p *Processor) handleAdd(act genericActivity) error {
 			return ErrUnrelatedActivity
 		}
 		note, err = p.resolver.ResolveNoteForInbox(noteURI, inboundActorHost(act.Actor))
+		if isPermanentSkipError(err) {
+			slog.Info("federation: skipping Add (note unresolvable)", "object", noteURI, "actor", act.Actor, "err", err)
+			return nil
+		}
 		if err != nil {
 			return err
 		}

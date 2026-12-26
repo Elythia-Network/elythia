@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	corefederation "github.com/elythia-network/elythia/internal/core/federation"
 	"github.com/elythia-network/elythia/internal/misc/idnhost"
 )
 
@@ -96,4 +97,14 @@ func TestAPIShow_RawJSONIsGatedByDocumentIDHost(t *testing.T) {
 			assert.Contains(t, rec.Body.String(), "secret")
 		})
 	}
+}
+
+// 凍結した投稿者の投稿は、取り込みを断った後に生の文書でも見せない。
+func TestAPIShow_SuspendedAuthorIsNotShownRaw(t *testing.T) {
+	h, _, _, _ := newHandler(t)
+	h.SetRemote(&mockFetcher{data: []byte(`{"type":"Note","id":"https://remote.example/notes/1","content":"secret"}`)}, &mockResolver{noteErr: corefederation.ErrAuthorSuspended})
+	rec := postJSON(h.APIShow, `{"uri":"https://remote.example/notes/1"}`)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "NO_SUCH_OBJECT")
+	assert.NotContains(t, rec.Body.String(), "secret")
 }
