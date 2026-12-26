@@ -6,6 +6,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/api/apierr"
 	"github.com/elythia-network/elythia/internal/api/jsnum"
+	"github.com/elythia-network/elythia/internal/misc/jsdate"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/server/middleware"
 	"github.com/labstack/echo/v5"
@@ -69,6 +70,10 @@ func (h *Handler) MuteCreate(c *echo.Context) error {
 	if at := req.ExpiresAt.Int64Ptr(); at != nil && *at != 0 {
 		if *at <= time.Now().UnixMilli() {
 			return c.JSON(http.StatusBadRequest, apierr.Error("EXPIRES_AT_IS_PAST", `Cannot set past date to "expiresAt".`, "42b32236-df2c-a45f-fdbf-def67268f749"))
+		}
+		// 上限を超えると timestamptz に入らず 500 になるか、JSON にできない年が残る (#4575)。
+		if *at > jsdate.MaxStorableMillis {
+			return apierr.JSONInvalidParam(c)
 		}
 		t := time.UnixMilli(*at)
 		expires = &t

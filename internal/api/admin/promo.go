@@ -28,9 +28,8 @@ func (h *Handler) PromoCreate(c *echo.Context) error {
 	if err := c.Bind(&req); err != nil || req.NoteID == "" || req.ExpiresAt == nil {
 		return c.JSON(http.StatusBadRequest, apierr.Error("INVALID_PARAM", "noteId and expiresAt are required.", "3d81ceae-475f-4600-b2a8-2bc116157532"))
 	}
-	// JavaScript の Date で表せない日時は 400 にする (#3369)。本家は Invalid Date の
-	// まま書き込んで 500 になる。以前は桁あふれした日時をそのまま保存していた。
-	if !jsdate.ValidMillis(int64(*req.ExpiresAt)) {
+	// 保存できる範囲を外れた日時は 400 にする (AdCreate と同じ)。
+	if !jsdate.StorableMillis(int64(*req.ExpiresAt)) {
 		return apierr.JSONInvalidParam(c)
 	}
 

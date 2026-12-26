@@ -3,6 +3,8 @@ package note
 import (
 	"errors"
 	"time"
+
+	"github.com/elythia-network/elythia/internal/misc/jsdate"
 )
 
 // MaxPollExpiresAtUnixMilli is the latest poll deadline accepted, in Unix
@@ -10,13 +12,10 @@ import (
 // four-digit year in every time zone (UTC-12 to UTC+14).
 //
 // upstream は `new Date(Date.now() + expiredAfter)` で期限を作り、JS の Date の
-// 上限 (+275760-09-13) までは受け付ける。ただし 5 桁の年は Go では扱えない所が
-// 多い。time.Time の MarshalJSON は error を返し (notes のエクスポートが落ちる)、
-// API と AP の "2006-01-02T15:04:05.000Z" 形式は JS の Date が読めない文字列になり、
-// simple protocol の接続では読み戻しの parse にも失敗する。どれも UTC ではなく
-// プロセスや DB セッションの時刻帯で年を見るので、最も東の UTC+14 でも 9999 年に
-// 収まるよう、1 日手前を上限にする。これより手前の値は upstream と同じ期限になる (#3443)。
-const MaxPollExpiresAtUnixMilli int64 = 253_402_214_399_999
+// 上限 (+275760-09-13) までは受け付ける。5 桁の年を受けない理由と、上限を 1 日手前に
+// する理由は jsdate.MaxStorableMillis にある。これより手前の値は upstream と同じ期限に
+// なる (#3443)。
+const MaxPollExpiresAtUnixMilli = jsdate.MaxStorableMillis
 
 // ErrPollExpiryOutOfRange is returned when a poll deadline would be later than
 // MaxPollExpiresAtUnixMilli.

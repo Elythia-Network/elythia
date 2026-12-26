@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"sort"
@@ -19,6 +20,7 @@ import (
 	"github.com/elythia-network/elythia/internal/core/signup"
 	"github.com/elythia-network/elythia/internal/metasecret"
 	"github.com/elythia-network/elythia/internal/misc/id"
+	"github.com/elythia-network/elythia/internal/misc/jsdate"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/elythia-network/elythia/internal/server/middleware"
@@ -2142,6 +2144,26 @@ func TestRolesAssign_WithExpiry(t *testing.T) {
 	body := fmt.Sprintf(`{"userId":"u1","roleId":"r1","expiresAt":%d}`, future)
 	rec := doPost(h.RolesAssign, body, nil)
 	assert.Equal(t, http.StatusNoContent, rec.Code)
+}
+
+// 保存できる範囲を超えた期限は 400 にし、付与しない (#4575)。
+func TestRolesAssign_ExpiryOutOfRange(t *testing.T) {
+	for _, c := range []struct {
+		ms   int64
+		want int
+	}{
+		{jsdate.MaxStorableMillis, http.StatusNoContent},
+		{jsdate.MaxStorableMillis + 1, http.StatusBadRequest},
+		{math.MaxInt64, http.StatusBadRequest},
+	} {
+		h, userRepo, _, roleRepo, assignRepo := newTestHandlerWithAssign(t)
+		userRepo.Users["u1"] = &model.User{ID: "u1"}
+		roleRepo.Roles["r1"] = &model.Role{ID: "r1", CanEditMembersByModerator: true}
+		rec := doPost(h.RolesAssign, fmt.Sprintf(`{"userId":"u1","roleId":"r1","expiresAt":%d}`, c.ms), nil)
+		assert.Equal(t, c.want, rec.Code, "%d", c.ms)
+		exists, _ := assignRepo.Exists("u1", "r1")
+		assert.Equal(t, c.want == http.StatusNoContent, exists, "%d", c.ms)
+	}
 }
 
 // 過去 (現在以下) の expiresAt は upstream assign.ts:83-85 同様 no-op で 204 を

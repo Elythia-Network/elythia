@@ -16,6 +16,7 @@ import (
 	"github.com/elythia-network/elythia/internal/core/userpack"
 	"github.com/elythia-network/elythia/internal/entity"
 	"github.com/elythia-network/elythia/internal/misc/id"
+	"github.com/elythia-network/elythia/internal/misc/jsdate"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/elythia-network/elythia/internal/server/middleware"
@@ -92,6 +93,11 @@ func (h *Handler) Create(c *echo.Context) error {
 	// 204 を返すのにミュートを作らなかった。channels/mute/create も同じ扱い。
 	var expires *time.Time
 	if at := req.ExpiresAt.Int64Ptr(); at != nil && *at != 0 {
+		// 上限を超えると timestamptz に入らず 500 になるか、JSON にできない年が残る
+		// (#4575)。過去の側は、下で何もせずに 204 を返すので見ない。
+		if *at > jsdate.MaxStorableMillis {
+			return apierr.JSONInvalidParam(c)
+		}
 		t := time.UnixMilli(*at)
 		expires = &t
 	}

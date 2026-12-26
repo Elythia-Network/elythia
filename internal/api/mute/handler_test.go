@@ -2,6 +2,8 @@ package mute
 
 import (
 	"encoding/json"
+	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,6 +14,7 @@ import (
 	"github.com/elythia-network/elythia/internal/core/userpack"
 	"github.com/elythia-network/elythia/internal/entitycompat/shapetest"
 	"github.com/elythia-network/elythia/internal/misc/id"
+	"github.com/elythia-network/elythia/internal/misc/jsdate"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/server/middleware"
 	"github.com/elythia-network/elythia/internal/testutil"
@@ -496,4 +499,38 @@ func TestCreate_ExpiresAtAcceptsIntegerValuedFraction(t *testing.T) {
 	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
 	require.Len(t, resp, 1)
 	assert.Equal(t, "2033-05-18T03:33:20.000Z", resp[0]["expiresAt"])
+}
+
+// 保存できる範囲を超えた期限は 400 にし、ミュートを作らない。過去の側は本家と同じく
+// 何もせずに 204 を返す (#4575)。
+func TestCreate_ExpiresAtOutOfRange(t *testing.T) {
+	for _, c := range []struct {
+		ms    int64
+		want  int
+		muted bool
+	}{
+		{jsdate.MaxStorableMillis, http.StatusNoContent, true},
+		{jsdate.MaxStorableMillis + 1, http.StatusBadRequest, false},
+		{math.MaxInt64, http.StatusBadRequest, false},
+		{math.MinInt64, http.StatusNoContent, false},
+	} {
+		userRepo := testutil.NewMockUserRepository()
+		mutingRepo := testutil.NewMockMutingRepository()
+		idGen, err := id.NewGenerator("aidx")
+		require.NoError(t, err)
+		h := NewHandler(coremuting.NewService(userRepo, mutingRepo, idGen), userRepo, idGen, nil, nil)
+		addUser(userRepo, "alice")
+		addUser(userRepo, "bob")
+
+		req, rec := newReq(t, fmt.Sprintf(`{"userId":"bob","expiresAt":%d}`, c.ms))
+		setUser(req, "alice")
+		require.NoError(t, h.Create(req))
+		assert.Equal(t, c.want, rec.Code, "%d", c.ms)
+		if c.want == http.StatusBadRequest {
+			assert.Contains(t, rec.Body.String(), `"code":"INVALID_PARAM"`)
+		}
+		muted, err := mutingRepo.Exists("alice", "bob")
+		require.NoError(t, err)
+		assert.Equal(t, c.muted, muted, "%d", c.ms)
+	}
 }
