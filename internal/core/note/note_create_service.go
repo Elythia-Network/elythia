@@ -1170,7 +1170,7 @@ func (s *CreateService) Create(in CreateInput) (*model.Note, error) {
 	// userRepo 未配線の旧経路は noteRepo の同等メソッドにフォールバック。
 	safeGo(s.background, s.hookSlots, func() {
 		if s.userRepo != nil {
-			_ = s.userRepo.IncrementNotesCount(in.User.ID, 1)
+			_ = s.userRepo.IncrementNotesCount(in.User.ID, 1, time.Now())
 			return
 		}
 		_ = s.noteRepo.IncrementUserNotesCount(in.User.ID, 1)

@@ -27,7 +27,7 @@ func (r *notesCountRepo) FindByURI(uri string) (*model.User, error) {
 	return r.remoteInvUserRepo.FindByURI(uri)
 }
 
-func (r *notesCountRepo) IncrementNotesCount(id string, delta int) error {
+func (r *notesCountRepo) IncrementNotesCount(id string, delta int, _ time.Time) error {
 	u := *r.users[id]
 	u.NotesCount += delta
 	r.set(&u)
@@ -58,8 +58,8 @@ func TestCachedUserRepository_IncrementNotesCountKeepsTheEntries(t *testing.T) {
 	require.NoError(t, err)
 	inner.profiles["u1"] = nil
 
-	require.NoError(t, c.IncrementNotesCount("u1", 1))
-	require.NoError(t, c.IncrementNotesCount("u1", 1))
+	require.NoError(t, c.IncrementNotesCount("u1", 1, time.Now()))
+	require.NoError(t, c.IncrementNotesCount("u1", 1, time.Now()))
 	byURI, err := c.FindByURI(notesCountURI)
 	require.NoError(t, err)
 	byID, err := c.FindByID("u1")
@@ -74,7 +74,7 @@ func TestCachedUserRepository_IncrementNotesCountKeepsTheEntries(t *testing.T) {
 	assert.Equal(t, 1, before.NotesCount, "a row a reader holds is not changed")
 	assert.Len(t, hooked, 2, "the other processes are still told")
 
-	require.NoError(t, c.IncrementNotesCount("u1", -1))
+	require.NoError(t, c.IncrementNotesCount("u1", -1, time.Now()))
 	after, err := c.FindByID("u1")
 	require.NoError(t, err)
 	assert.Equal(t, 2, after.NotesCount)
@@ -88,7 +88,7 @@ func TestCachedUserRepository_IncrementNotesCountDropsRowsReadDuringTheWrite(t *
 		_, err := c.FindByURI(notesCountURI)
 		require.NoError(t, err)
 	}
-	require.NoError(t, c.IncrementNotesCount("u1", 1))
+	require.NoError(t, c.IncrementNotesCount("u1", 1, time.Now()))
 	for _, find := range []func() (*model.User, error){
 		func() (*model.User, error) { return c.FindByID("u1") },
 		func() (*model.User, error) { return c.FindByURI(notesCountURI) },
@@ -104,7 +104,7 @@ func TestCachedUserRepository_IncrementNotesCountDropsRowsReadDuringTheWrite(t *
 func TestCachedUserRepository_IncrementNotesCountKeepsOldReadsOut(t *testing.T) {
 	c, _ := newNotesCountCache(t)
 	readStart := time.Now()
-	require.NoError(t, c.IncrementNotesCount("u1", 1))
+	require.NoError(t, c.IncrementNotesCount("u1", 1, time.Now()))
 	c.storeUser("u1", &model.User{ID: "u1", NotesCount: 1}, readStart)
 	u, err := c.FindByID("u1")
 	require.NoError(t, err)

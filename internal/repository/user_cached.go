@@ -811,12 +811,12 @@ func (c *CachedUserRepository) IncrementFollowersCount(userID string, delta int)
 	return nil
 }
 
-func (c *CachedUserRepository) IncrementNotesCount(userID string, delta int) error {
+func (c *CachedUserRepository) IncrementNotesCount(userID string, delta int, at time.Time) error {
 	writeStart := time.Now()
-	if err := c.UserRepository.IncrementNotesCount(userID, delta); err != nil {
+	if err := c.UserRepository.IncrementNotesCount(userID, delta, at); err != nil {
 		return err
 	}
-	c.addNotesCountLocal(userID, delta, writeStart)
+	c.addNotesCountLocal(userID, delta, at, writeStart)
 	// 他のプロセスは、今までどおり行を捨てて読み直す。
 	c.notify(UserCacheInvalidation{IDs: []string{userID}})
 	return nil
@@ -831,17 +831,17 @@ func (c *CachedUserRepository) IncrementNotesCount(userID string, delta int) err
 //
 // **足してよいのは、書く前に積んだ行だけ。** 書いている間に積まれた行は、書いた後の
 // 値を読んだかもしれず、足すと二重になるので捨てる。飛んでいる読み込みは、
-// invalidate と同じ印で積ませない。行は読み手と共有しているので、複製してから変える。
-func (c *CachedUserRepository) addNotesCountLocal(userID string, delta int, writeStart time.Time) {
+// invalidate と同じ印で積ませない。updatedAt は DB に書いた値 (at) と同じにする。
+// 行は読み手と共有しているので、複製してから変える。
+func (c *CachedUserRepository) addNotesCountLocal(userID string, delta int, at, writeStart time.Time) {
 	if userID == "" {
 		return
 	}
-	now := time.Now()
 	bump := func(u *model.User) *model.User {
 		cp := *u
 		cp.NotesCount += delta
 		if delta > 0 {
-			cp.UpdatedAt = &now
+			cp.UpdatedAt = &at
 		}
 		return &cp
 	}
@@ -868,7 +868,7 @@ func (c *CachedUserRepository) addNotesCountLocal(userID string, delta int, writ
 		c.unindexURILocked(uri)
 		delete(c.byURI, uri)
 	}
-	c.markInvalidatedLocked(userID, now)
+	c.markInvalidatedLocked(userID, time.Now())
 }
 
 // FindManyByIDs delegates to the inner repo and warms the per-userID cache

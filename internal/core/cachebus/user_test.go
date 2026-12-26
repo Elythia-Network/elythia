@@ -225,7 +225,7 @@ func TestConnectUsers_Wire(t *testing.T) {
 	}()
 	defer func() { cancel(); <-done }()
 
-	require.NoError(t, c.IncrementNotesCount(id, 1))
+	require.NoError(t, c.IncrementNotesCount(id, 1, time.Now()))
 	require.Eventually(t, func() bool { return len(messages[repository.UserCacheInvalidation](t, bus, TopicUser)) == 1 }, 5*time.Second, time.Millisecond)
 	assert.Equal(t, Message[repository.UserCacheInvalidation]{From: "me", Inv: repository.UserCacheInvalidation{IDs: []string{id}}},
 		messages[repository.UserCacheInvalidation](t, bus, TopicUser)[0])
