@@ -1161,7 +1161,7 @@ func (h *Handler) FilesAttachedNotes(c *echo.Context) error {
 	}
 	notes, err := h.noteRepo.ListByFileID(req.FileID, sinceID, untilID, limit)
 	if err != nil {
-		return c.JSON(http.StatusOK, []any{})
+		return apierr.JSONInternalError(c)
 	}
 	// moderator が他人 file を照会する経路 (#1564) では note が viewer 自身の
 	// ものとは限らないため、可視性 filter を通す (followingRepo=nil の
