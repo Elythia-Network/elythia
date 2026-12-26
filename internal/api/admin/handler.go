@@ -10,6 +10,7 @@ import (
 	"github.com/elythia-network/elythia/internal/api/meself"
 	"github.com/elythia-network/elythia/internal/bgwork"
 	"github.com/elythia-network/elythia/internal/core/captcha"
+	coredrive "github.com/elythia-network/elythia/internal/core/drive"
 	"github.com/elythia-network/elythia/internal/core/iplookuplog"
 	"github.com/elythia-network/elythia/internal/core/moderationlog"
 	"github.com/elythia-network/elythia/internal/core/procstats"
@@ -177,7 +178,7 @@ type Handler struct {
 	objectStorageEnqueuer ObjectStorageEnqueuer
 	// restoredCopies deletes the copies a file moved back to the local storage
 	// left in object storage, when the bulk cleanups delete the file (#4197).
-	restoredCopies RestoredCopyReleaser
+	restoredCopies coredrive.RestoredCopiesReleaser
 	// captchaVerifierFactory builds a one-off captcha.Verifier for
 	// admin/captcha/save verification. nil uses the real providers; tests
 	// inject a stub to avoid external HTTP calls.
@@ -842,16 +843,10 @@ func (h *Handler) SetObjectStorageEnqueuer(e ObjectStorageEnqueuer) {
 	h.objectStorageEnqueuer = e
 }
 
-// RestoredCopyReleaser deletes the copies a drive file moved back to the
-// local storage left in object storage (coredrive.StorageMigrator, #4197).
-type RestoredCopyReleaser interface {
-	ReleaseRestoredCopies(ctx context.Context, fileID string)
-}
-
 // SetRestoredCopyReleaser wires what deletes the copies a deleted file left
 // in object storage when it was moved back (#4197). Optional — nil leaves
 // the copies to the cleanup of the migration.
-func (h *Handler) SetRestoredCopyReleaser(r RestoredCopyReleaser) {
+func (h *Handler) SetRestoredCopyReleaser(r coredrive.RestoredCopiesReleaser) {
 	h.restoredCopies = r
 }
 

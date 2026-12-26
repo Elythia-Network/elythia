@@ -50,12 +50,12 @@ type ObjectStorageProcessor struct {
 	fileRepo RemoteFileCleaner
 	// restoredCopies deletes the copies a file moved back to the local storage
 	// left in object storage (#4197). nil means never.
-	restoredCopies coredrive.RestoredCopyReleaser
+	restoredCopies coredrive.RestoredCopiesReleaser
 }
 
 // SetRestoredCopyReleaser wires what deletes the copies a cleaned file left
 // in object storage when it was moved back (#4197).
-func (p *ObjectStorageProcessor) SetRestoredCopyReleaser(r coredrive.RestoredCopyReleaser) {
+func (p *ObjectStorageProcessor) SetRestoredCopyReleaser(r coredrive.RestoredCopiesReleaser) {
 	p.restoredCopies = r
 }
 
@@ -143,10 +143,9 @@ func (p *ObjectStorageProcessor) HandleCleanRemoteFiles(ctx context.Context, _ d
 		// 写しを指すものが無くなるので、記録した写しを消す (#4197)。倒せた後で消す。先に消すと、
 		// 倒せなかったときに、ローカルを消した行の最後の実体まで無くなる。
 		if p.restoredCopies != nil {
-			for _, f := range files {
-				if f.StoredInternal && !f.IsLink {
-					p.restoredCopies.ReleaseRestoredCopies(ctx, f.ID)
-				}
+			// 写しの一覧はバッチで 1 回だけ引く (#4588)。
+			if restored := coredrive.RestorableFileIDs(files); len(restored) > 0 {
+				p.restoredCopies.ReleaseRestoredCopiesOfFiles(ctx, restored)
 			}
 		}
 		totalDeleted += deleted

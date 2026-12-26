@@ -263,10 +263,10 @@ func TestObjectStorageProcessor_HandleCleanRemoteFiles_DeletesTheLocalCopyOfAMig
 	assert.Equal(t, []string{"migrated", "migrated-thumb"}, local.keys())
 }
 
-type recordingCopyReleaser struct{ ids []string }
+type recordingCopyReleaser struct{ calls [][]string }
 
-func (r *recordingCopyReleaser) ReleaseRestoredCopies(_ context.Context, fileID string) {
-	r.ids = append(r.ids, fileID)
+func (r *recordingCopyReleaser) ReleaseRestoredCopiesOfFiles(_ context.Context, fileIDs []string) {
+	r.calls = append(r.calls, fileIDs)
 }
 
 // ローカルへ戻したキャッシュのファイル (#4183) を link 行へ倒すときは、記録した写しも消す
@@ -275,12 +275,13 @@ func TestObjectStorageProcessor_HandleCleanRemoteFiles_ReleasesTheRestoredCopies
 	repo := &fakeRemoteFileCleaner{batches: [][]*model.DriveFile{{
 		{ID: "f1", StoredInternal: true, AccessKey: strptr("restored")},
 		{ID: "f2", AccessKey: strptr("direct")},
+		{ID: "f3", StoredInternal: true, AccessKey: strptr("restored-too")},
 	}}}
 	p := processors.NewObjectStorageProcessor(&fakeObjectStorage{}, &fakeObjectStorage{}, repo)
 	r := &recordingCopyReleaser{}
 	p.SetRestoredCopyReleaser(r)
 	require.NoError(t, p.HandleCleanRemoteFiles(context.Background(), driver.RawTask{}))
-	assert.Equal(t, []string{"f1"}, r.ids)
+	assert.Equal(t, [][]string{{"f1", "f3"}}, r.calls, "the files of a batch are released at once")
 }
 
 // 行を link 行へ倒せなかったときは写しを消さない。
@@ -292,5 +293,5 @@ func TestObjectStorageProcessor_HandleCleanRemoteFiles_KeepsTheRestoredCopiesWhe
 	r := &recordingCopyReleaser{}
 	p.SetRestoredCopyReleaser(r)
 	require.Error(t, p.HandleCleanRemoteFiles(context.Background(), driver.RawTask{}))
-	assert.Empty(t, r.ids)
+	assert.Empty(t, r.calls)
 }

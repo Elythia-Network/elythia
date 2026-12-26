@@ -132,10 +132,11 @@ type DriveFileRepository interface {
 	// remote instance host. Returns affected count. Used by
 	// admin/federation/delete-all-files (#587)。
 	DeleteByHost(host string) (int64, error)
-	// ListByHost returns every drive_file whose userHost matches the given
-	// remote instance host. Used by the drive Service to physically delete each
-	// file's storage objects before the bulk row delete (#1772)。
-	ListByHost(host string) ([]*model.DriveFile, error)
+	// ListByHost returns up to limit drive_files whose userHost matches the
+	// given remote instance host and whose id is greater than afterID, in id
+	// order. Used by the drive Service to physically delete each file's storage
+	// objects before deleting its row (#1772)。
+	ListByHost(host, afterID string, limit int) ([]*model.DriveFile, error)
 }
 
 type driveFileRepository struct {
@@ -864,12 +865,12 @@ func (r *driveFileRepository) DeleteByHost(host string) (int64, error) {
 	return tx.RowsAffected, tx.Error
 }
 
-func (r *driveFileRepository) ListByHost(host string) ([]*model.DriveFile, error) {
+func (r *driveFileRepository) ListByHost(host, afterID string, limit int) ([]*model.DriveFile, error) {
 	if host == "" {
 		return nil, nil
 	}
 	var rows []*model.DriveFile
-	if err := r.db.Where(`"userHost" = ?`, host).Find(&rows).Error; err != nil {
+	if err := r.db.Where(`"userHost" = ? AND id > ?`, host, afterID).Order("id").Limit(limit).Find(&rows).Error; err != nil {
 		return nil, err
 	}
 	return rows, nil

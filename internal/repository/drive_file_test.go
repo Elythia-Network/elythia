@@ -1293,3 +1293,38 @@ func TestDriveFileRepository_FindReusableByURI(t *testing.T) {
 }
 
 func strPtrOf(s string) *string { return &s }
+
+// ListByHost はホストのファイルだけを、id の順に、渡した id より後から limit 件まで返す (#4588)。
+func TestDriveFileRepository_ListByHost(t *testing.T) {
+	repo := NewDriveFileRepository(testDB)
+	user := insertTestUser(t, "u_df_lbh", "dflbh")
+	defer cleanupUser(t, user.ID)
+	host, other := "lbh.example", "lbh-other.example"
+	for _, f := range []struct {
+		id   string
+		host *string
+	}{{"lbh_c", &host}, {"lbh_a", &host}, {"lbh_b", &host}, {"lbh_aa", &other}, {"lbh_ab", nil}} {
+		file := newTestDriveFile(f.id, user.ID, "md5_"+f.id, nil)
+		file.UserHost = f.host
+		require.NoError(t, repo.Create(file))
+		defer cleanupDriveFile(t, f.id)
+	}
+	ids := func(afterID string, limit int) []string {
+		files, err := repo.ListByHost(host, afterID, limit)
+		require.NoError(t, err)
+		out := make([]string, len(files))
+		for i, f := range files {
+			out[i] = f.ID
+		}
+		return out
+	}
+	assert.Equal(t, []string{"lbh_a", "lbh_b"}, ids("", 2))
+	assert.Equal(t, []string{"lbh_c"}, ids("lbh_b", 2))
+	assert.Empty(t, ids("lbh_c", 2))
+
+	files, err := repo.ListByHost("", "", 10)
+	require.NoError(t, err)
+	assert.Empty(t, files)
+	_, err = NewDriveFileRepository(cancelledDB(t)).ListByHost(host, "", 10)
+	require.Error(t, err)
+}
