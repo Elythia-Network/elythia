@@ -249,12 +249,24 @@ func TestExpire_StepNotWritten(t *testing.T) {
 
 // 記録が消えていれば、知らせて枠を返す。
 func TestExpire_RecordGone(t *testing.T) {
-	e := newEnv(t, func(o *Options) { o.ReadyTimeout = 200 * time.Millisecond })
-	rec, _ := e.prepare()
-	require.NoError(t, e.rdb.Del(context.Background(), "p:elythia:maintenance:restore:"+rec.OpID).Err())
+	e := newEnv(t, func(o *Options) { o.ReadyTimeout = 30 * time.Millisecond })
+	var opID atomic.Value
+	var gone atomic.Bool
+	e.interceptCmd(func(cmd redis.Cmder) error {
+		// 期限切れの段を送る直前に、1 回だけ記録を消す。
+		if stepScriptTo(cmd, StepAborting) && gone.CompareAndSwap(false, true) {
+			for opID.Load() == nil {
+				time.Sleep(time.Millisecond)
+			}
+			e.mr.Del("p:elythia:maintenance:restore:" + opID.Load().(string))
+		}
+		return nil
+	})
+	opID.Store(e.startPreparing().OpID)
 	require.Eventually(t, func() bool { return !e.slot.isHeld() }, 5*time.Second, 5*time.Millisecond)
 	e.mu.Lock()
 	defer e.mu.Unlock()
+	require.True(t, gone.Load())
 	require.Len(t, e.notes, 1)
 	assert.Contains(t, e.notes[0], "its record is gone")
 }
@@ -356,4 +368,115 @@ func TestSettle_ReasonIsNotARestart(t *testing.T) {
 	stop()
 	got := e.waitStep(rec.OpID, StepAborted)
 	assert.Equal(t, "the record could not be read or written before the switch", got.Error)
+}
+
+// readyUnknown prepares an operation whose ready was written while its reply
+// was lost and the journal cannot be read, until the returned function is
+// called.
+func (e *env) readyUnknown(start func() *Record) (rec *Record, readable func()) {
+	e.t.Helper()
+	e.replayStepTo(StepReady)
+	var reads atomic.Int32
+	var open atomic.Bool
+	e.interceptCmd(func(cmd redis.Cmder) error {
+		if cmd.Name() == "lrange" && !open.Load() {
+			reads.Add(1)
+			return errors.New("ERR not available")
+		}
+		return nil
+	})
+	rec = start()
+	// 1 回で諦めずに、確かめ続けている。
+	require.Eventually(e.t, func() bool { return reads.Load() >= 3 }, 5*time.Second, time.Millisecond)
+	require.True(e.t, e.replayed())
+	return rec, func() { open.Store(true) }
+}
+
+// ready が書けたか分からない間は、作った DB を消さず、操作を終わらせない。その間の
+// 確定は、そのまま最後まで進む (#4575)。
+func TestPrepare_ReadyOutcomeUnknown(t *testing.T) {
+	t.Run("restore confirmed meanwhile", func(t *testing.T) {
+		e := newEnv(t)
+		e.process("p1")
+		rec, readable := e.readyUnknown(e.startPreparing)
+		assert.Contains(t, e.db.names(), rec.Target)
+		require.NoError(t, e.m.Confirm(context.Background(), rec.OpID))
+		e.waitStep(rec.OpID, StepDone)
+		readable()
+		e.stop()
+		assert.Equal(t, StepDone, e.waitStep(rec.OpID, StepDone).Step)
+		assert.Contains(t, e.db.content(testDB), "restored:")
+		assert.Empty(t, e.db.drops)
+	})
+	t.Run("rollback confirmed meanwhile", func(t *testing.T) {
+		e := newEnv(t)
+		e.withKept()
+		e.process("p1")
+		kept := e.db.content(keptDB)
+		rec, readable := e.readyUnknown(func() *Record {
+			rec, _ := e.rollback()
+			return rec
+		})
+		require.NoError(t, e.m.Confirm(context.Background(), rec.OpID))
+		e.waitStep(rec.OpID, StepDone)
+		readable()
+		e.stop()
+		e.waitStep(rec.OpID, StepDone)
+		assert.Equal(t, kept, e.db.content(testDB))
+	})
+	t.Run("aborted meanwhile", func(t *testing.T) {
+		e := newEnv(t)
+		rec, readable := e.readyUnknown(e.startPreparing)
+		require.NoError(t, e.m.Abort(context.Background(), rec.OpID))
+		readable()
+		e.endedUnchanged(rec.OpID, StepAborted)
+	})
+	t.Run("expires once it is known", func(t *testing.T) {
+		e := newEnv(t, func(o *Options) { o.ReadyTimeout = 30 * time.Millisecond })
+		rec, readable := e.readyUnknown(e.startPreparing)
+		assert.Equal(t, StepReady, e.waitStep(rec.OpID, StepReady, StepFailed, StepAborted).Step)
+		readable()
+		e.endedUnchanged(rec.OpID, StepExpired)
+	})
+	t.Run("service stopped meanwhile", func(t *testing.T) {
+		e := newEnv(t)
+		rec, _ := e.readyUnknown(e.startPreparing)
+		e.stop()
+		// 何もせずに残し、起動時の回復に任せる。
+		assert.Equal(t, StepReady, e.waitStep(rec.OpID, StepReady).Step)
+		assert.Contains(t, e.db.names(), rec.Target)
+	})
+}
+
+// ready の段が書けていなければ、書けるまで続ける。
+func TestPrepare_ReadyNotWritten(t *testing.T) {
+	e := newEnv(t)
+	e.process("p1")
+	e.m.failStep = newFailOnce(StepReady).hook
+	rec, _ := e.prepare()
+	require.NoError(t, e.m.Confirm(context.Background(), rec.OpID))
+	e.waitStep(rec.OpID, StepDone)
+}
+
+// ready を書けない間に準備中の中止が来たら、作った DB を消して終わる。中止で準備の
+// ctx が止まっても、後始末をする者は準備の側にしかいない。
+func TestPrepare_AbortedWhileReadyCannotBeWritten(t *testing.T) {
+	e := newEnv(t)
+	var tries atomic.Int32
+	var writable atomic.Bool
+	e.m.failStep = func(to string) error {
+		if to == StepReady && !writable.Load() {
+			tries.Add(1)
+			return errors.New("redis: write failed")
+		}
+		return nil
+	}
+	rec := e.startPreparing()
+	require.Eventually(t, func() bool { return tries.Load() >= 2 }, 5*time.Second, time.Millisecond)
+	require.NoError(t, e.m.Abort(context.Background(), rec.OpID))
+	// 中止の後も、書けない間は確かめ続ける。
+	n := tries.Load()
+	require.Eventually(t, func() bool { return tries.Load() >= n+2 }, 5*time.Second, time.Millisecond)
+	writable.Store(true)
+	e.endedUnchanged(rec.OpID, StepAborted)
 }

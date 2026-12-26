@@ -601,18 +601,22 @@ func (m *Manager) prepare(ctx context.Context, rec *Record, work func(context.Co
 	if err == nil {
 		// ready の段と行は 1 つの script で書く。別々に書くと、ready を見た管理者の
 		// 中止・確定が先に結末の行を書き、その後に ready の行が入る (#3626)。
-		var w lineWrite
-		w, err = m.setStepWithLine(ctx, rec.OpID, StepPreparing, StepReady,
-			say(StepReady, "ready to switch; waiting for the confirmation"), "readyAt", formatTime(m.now()))
-		// 送り直しが返した ErrStep や結果の分からない誤りでも、行が入っていれば
-		// ready は書けている (Abort と同じ扱い)。
-		if m.wroteLine(ctx, w, err) {
-			err = nil
-		}
-		if err == nil {
+		//
+		// **ready が書けたか分からないまま後始末へ進まない。** 書けていれば管理者が確定
+		// できるので、作った DB を消すのと入れ替えるのが同時に進む。止めるのも ctx では
+		// なく base で見る。ctx は、ready を見た確定や中止も止める。その操作は確定や
+		// 中止の側が進めているので、ここで片付けてはいけない。
+		w := m.newLine(rec.OpID, say(StepReady, "ready to switch; waiting for the confirmation"))
+		err = m.writeStepUntilKnown(base, w, StepPreparing, StepReady, "readyAt", formatTime(m.now()))
+		switch {
+		case err == nil:
 			m.waitConfirmation(ctx, base, rec)
 			return
+		case !errors.Is(err, ErrStep) && !errors.Is(err, ErrNotFound):
+			// サービスが止まる。起動し直したときに Recover が記録の段から決める。
+			return
 		}
+		// 中止が先に進めたか、記録が消えている。ready にはなっていない。
 	}
 	// 作った DB だけを消す。今の DB には触れていない。作る前に落ちたとき (同じ名前の DB
 	// を確かめた後で別の作業が作った場合を含む) は、その名前の DB は自分のものではない
@@ -633,7 +637,8 @@ func (m *Manager) prepare(ctx context.Context, rec *Record, work func(context.Co
 		switch {
 		case werr != nil:
 			// 読めなければ、送り直しか中止の先行かが分からない。aborted へは進まず、
-			// failed の行を appendLine に任せる (段は記録のまま残る)。
+			// failed の行を appendLine に任せる (段は、この後の
+			// settleAfter が記録から決める)。
 			serr = fmt.Errorf("%w (and the journal could not be read: %w)", serr, werr)
 		case written:
 			// 送り直しが返した ErrStep。1 回目で failed と行が書けている。
@@ -705,43 +710,49 @@ func (m *Manager) waitConfirmation(ctx, base context.Context, rec *Record) {
 }
 
 // expireReady moves a ready operation nobody confirmed to aborting, and
-// reports whether it did. It tries again, Poll apart, until the step is
-// written, somebody else moved the operation on, or ctx is done (a
-// confirmation, an abort or the end of the service).
-//
-// **失敗を「確定か中止が先に進めた」とみなさない。** 書けていないなら期限を見る者が
-// いなくなり、応答だけが失われたのなら aborting のまま誰も片付けない。先に進められた
-// と分かるのは、段が違い (ErrStep)、自分の行も無いときだけ。同じ行で送り直すので、
-// 遅れて届いた書き込みも自分のものと分かる。
+// reports whether it did.
 func (m *Manager) expireReady(ctx, base context.Context, opID string) bool {
 	w := m.newLine(opID, say(StepReady, "the time to confirm ran out"))
+	err := m.writeStepUntilKnown(ctx, w, StepReady, StepAborting, "error", "nobody confirmed within the ready window")
+	if errors.Is(err, ErrNotFound) {
+		// 記録が消えている。settle が運営者に知らせて枠を返す。
+		m.settleAfter(base, opID, nil)
+	}
+	return err == nil
+}
+
+// writeStepUntilKnown is writeStep that tries again, Poll apart, until it
+// knows how the write ended. It returns nil when w was written, ErrStep when
+// somebody else moved the operation on, ErrNotFound when the record is gone,
+// and the error of ctx when it was stopped before it could tell.
+//
+// **失敗を「書けなかった」「先に進められた」とみなさない。** 応答だけが失われたのなら
+// 段は進んでいて、書けていないのなら進める者がいなくなる。先に進められたと分かるのは、
+// 段が違い (ErrStep)、自分の行も無いときだけ。同じ行で送り直すので、遅れて届いた
+// 書き込みも自分のものと分かる。
+func (m *Manager) writeStepUntilKnown(ctx context.Context, w lineWrite, from, to string, extra ...any) error {
 	for logged := false; ; {
-		err := m.writeStep(ctx, w, StepReady, StepAborting, "error", "nobody confirmed within the ready window")
-		if err == nil {
-			return true
-		}
-		if errors.Is(err, ErrNotFound) {
-			// 記録が消えている。settle が運営者に知らせて枠を返す。
-			m.settleAfter(base, opID, nil)
-			return false
+		err := m.writeStep(ctx, w, from, to, extra...)
+		if err == nil || errors.Is(err, ErrNotFound) {
+			return err
 		}
 		if !notSent(err) {
 			written, rerr := m.lineWritten(ctx, w)
 			if written {
 				m.logLine(w)
-				return true
+				return nil
 			}
 			if rerr == nil && errors.Is(err, ErrStep) {
-				return false
+				return err
 			}
 		}
 		if !logged {
-			m.log.Error("backup: cannot expire a restore nobody confirmed; retrying", "opId", opID, "err", err)
+			m.log.Error("backup: cannot tell whether the step of a restore was written; retrying", "opId", w.opID, "from", from, "to", to, "err", err)
 			logged = true
 		}
 		select {
 		case <-ctx.Done():
-			return false
+			return ctx.Err()
 		case <-time.After(m.o.Poll):
 		}
 	}
