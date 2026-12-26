@@ -775,7 +775,7 @@ func TestCaches_TimelineJSONOnlyWhenEnabled(t *testing.T) {
 }
 
 // adminStatsLineCaches are the caches of the admin and statistics line (#3738).
-var adminStatsLineCaches = []string{"driveUsage", "dbHealth", "statsCounts", "ipLogWindow"}
+var adminStatsLineCaches = []string{"driveUsage", "dbHealth", "statsCounts", "federationTotals", "ipLogWindow"}
 
 func TestCaches_AdminStatsLine(t *testing.T) {
 	h := newMetaRuntimeHarness(t)
@@ -784,7 +784,7 @@ func TestCaches_AdminStatsLine(t *testing.T) {
 
 	want := map[string]localCache{
 		"driveUsage": caches.driveUsage, "dbHealth": caches.dbHealth,
-		"statsCounts": caches.stats, "ipLogWindow": caches.ipLog,
+		"statsCounts": caches.stats, "federationTotals": caches.federationTotals, "ipLogWindow": caches.ipLog,
 	}
 	at := map[string]int{}
 	for i, p := range srv.caches.parts {
@@ -794,7 +794,7 @@ func TestCaches_AdminStatsLine(t *testing.T) {
 			assert.Same(t, v, p.cache, "cache %q is not the value the server uses", p.name)
 		}
 	}
-	// 4 つの間に順の制約は無い。投稿・タイムライン・通知の系統より後に、それらの
+	// これらの間に順の制約は無い。投稿・タイムライン・通知の系統より後に、それらの
 	// 元になるキャッシュを置かないため、その前に並ぶ。
 	for _, name := range adminStatsLineCaches {
 		require.Contains(t, at, name, "cache %q is not listed", name)
@@ -867,7 +867,14 @@ func TestCaches_AdminStatsLine(t *testing.T) {
 		return n
 	}
 
+	peers := func() string {
+		rec := h.get("/api/v1/instance/peers")
+		require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+		return rec.Body.String()
+	}
+
 	before := instances()
+	require.NotContains(t, peers(), instanceID)
 	driveUsageCached()
 	require.True(t, driveUsageCached(), "前提: 2 回目はキャッシュから返る")
 	reportAt := dbHealthAt()
@@ -879,6 +886,7 @@ func TestCaches_AdminStatsLine(t *testing.T) {
 	require.NoError(t, h.db.Create(&model.Instance{ID: instanceID, Host: instanceID + ".example", FirstRetrievedAt: time.Now()}).Error)
 	require.NoError(t, h.db.Where(`"userId" = ?`, userID).Delete(&model.UserIP{}).Error)
 	require.Equal(t, before, instances(), "前提: 捨てるまではキャッシュが返る")
+	require.NotContains(t, peers(), instanceID, "前提: 捨てるまではキャッシュが返る")
 	request()
 	// 前提の確認なので、書き込みの goroutine を待つのは短い時間だけにする。
 	time.Sleep(100 * time.Millisecond)
@@ -889,6 +897,7 @@ func TestCaches_AdminStatsLine(t *testing.T) {
 	srv.caches.dropAll()
 
 	assert.Equal(t, before+1, instances(), "the stats counts were not dropped")
+	assert.Contains(t, peers(), instanceID, "the peer list was not dropped")
 	assert.False(t, driveUsageCached(), "the drive usage was not dropped")
 	assert.NotEqual(t, reportAt, dbHealthAt(), "the database health was not dropped")
 	request()

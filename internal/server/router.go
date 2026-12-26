@@ -17,6 +17,7 @@ import (
 	apichat "github.com/elythia-network/elythia/internal/api/chat"
 	"github.com/elythia-network/elythia/internal/api/drive"
 	apiemojis "github.com/elythia-network/elythia/internal/api/emojis"
+	apifederation "github.com/elythia-network/elythia/internal/api/federation"
 	apifetchexternal "github.com/elythia-network/elythia/internal/api/fetchexternal"
 	apifetchrss "github.com/elythia-network/elythia/internal/api/fetchrss"
 	"github.com/elythia-network/elythia/internal/api/meself"
@@ -2365,6 +2366,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 		deliverProcessor:         deliverProcessor,
 		metaHandler:              metaHandler,
 		statsHandler:             statsHandler,
+		federationHandler:        federationHandler,
 		captchaSvc:               captchaSvc,
 		notesHandler:             notesHandler,
 		usersHandler:             usersHandler,
@@ -3104,7 +3106,9 @@ type crossProcessCaches struct {
 	driveUsage *driveusage.Service
 	dbHealth   *dbhealth.Service
 	stats      *stats.Handler
-	ipLog      *iplog.Service
+	// federationTotals は federation/stats の件数と v1/instance/peers の一覧 (#4584)。
+	federationTotals *apifederation.Handler
+	ipLog            *iplog.Service
 	// urlPreview / remoteStats / fetchRSS / pluginPeers / twemojiBadge は外部と
 	// ファイルの系統のキャッシュ (#3776)。キャッシュの一覧のテストが、登録した値と
 	// 同じかを見るため。RSS と peer のプラグイン一覧は setupRoutes で s.crossProcessCaches

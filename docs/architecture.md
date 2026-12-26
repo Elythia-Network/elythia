@@ -2978,7 +2978,7 @@ setupRoutes()
 | 連合 (その 1) | `instances` (`instance.Service`。ホストの停止の判定と応答の健全)・`instanceInfo` (`CachedInstanceRepository`。投稿と利用者に添えるインスタンスの表示用の値。1 分で切れ、ほかのプロセスには伝えない。#4590)・`relays` (`relay.Service`。承認済みの relay の一覧)・`fedRules` (`fedrule.Service`。連合のルールのスナップショット) | #3729 |
 | 連合 (その 2) | `deliverEd25519` (`DeliverService`。相手の Ed25519 の対応と、送る側の Ed25519 と RSA の鍵。RSA は #4221 から)・`federationPublicKeys` (`Resolver`。相手の公開鍵と、Ed25519 の鍵が無いことの記憶)・`deliverSigningKeys` (`DeliverProcessor` の解析済みの署名鍵)・`instanceActorSigner` (instance actor の秘密鍵)・`instanceOutboundPolicy` (`CachedInstanceOutboundPolicies`。連合先ごとの経路と IPv4/IPv6。捨てると全部の連合先が既定の経路に戻るので、捨てずにその場で読み直す。#4510) | #3732 |
 | 投稿・タイムライン・通知 | `antennas` (`CachedAntennaRepository`。有効なアンテナの全件)・`userWebhooks` (`CachedWebhookRepository`。有効な利用者の webhook の全件、#4218)・`pushSubscriptions` (`webpush.SubscriptionCache` のメモリの層)・`featuredNotes` (`notes.FeaturedRankingCache`。注目ノートの全体の順位)・`notePublisher` (`stream.NotePublisher`。配っているノートの pack 済みの JSON。1 分で切れる)・`timelineJSON` (`notes.TimelineJSONCache`。opt-in のタイムラインの最初の頁) | #3736 |
-| 管理画面と統計 | `driveUsage` (`driveusage.Service`。ドライブの使用量の集計)・`dbHealth` (`dbhealth.Service`。DB の統計)・`statsCounts` (`stats.Handler`。`/api/stats` の instance と note_reaction の総数)・`ipLogWindow` (`iplog.Service`。書いた (利用者, IP) の印) | #3738 |
+| 管理画面と統計 | `driveUsage` (`driveusage.Service`。ドライブの使用量の集計)・`dbHealth` (`dbhealth.Service`。DB の統計)・`statsCounts` (`stats.Handler`。`/api/stats` の instance と note_reaction の総数)・`federationTotals` (`federation.Handler`。`/api/federation/stats` の件数と `/api/v1/instance/peers` の一覧)・`ipLogWindow` (`iplog.Service`。書いた (利用者, IP) の印) | #3738 |
 | 外部とファイル | `urlPreview` (`urlpreview.Fetcher`。URL ごとのプレビュー)・`remoteStats` (`federation.RemoteStatsFetcher`。リモート利用者の統計の件数と作成日時)・`fetchRSS` (`fetchrss.Handler`。URL ごとの pack 済みの本文)・`pluginPeers` (`nodeInfoPeerLister`。相手の nodeinfo にあるプラグインの名前)・`twemojiBadge` (`twemojiBadgeHandler`。名前ごとの焼いた PNG) | #3776 |
 | 起動時の写し(段階4の最後) | `captcha`(captchaのproviderの組)・`reactionBuffering`(リアクションのバッファの切り替え)・`workersRelayDisabled`(中継Workerを管理者が止めたかの写し。#4358で足した。5秒ごとにも読み直す)。どれも捨てずにmetaから読み直す項目(`reloadOnDrop`) | #3777 |
 
@@ -3062,7 +3062,8 @@ setupRoutes()
   利用者・ロール・絵文字・デコレーション・インスタンスを含むので、先に捨てると、間に来た pack が古い元から
   作り直して積む。注目ノートの順位は Redis の順位から引いた ID だけを持ち、ノートは毎回 DB から読む。
   タイムラインの JSON は opt-in (`enableTimelineCache`) で、有効にしたときだけ登録する
-- 管理画面と統計の系統 (#3738) のうち、ドライブの使用量・DB の統計・`/api/stats` の件数は、どれも
+- 管理画面と統計の系統 (#3738) のうち、ドライブの使用量・DB の統計・`/api/stats` の件数・連合の件数と
+  peer の一覧 (#4584) は、どれも
   ロックの外で `singleflight` の中で読み、読み終えたら積む。世代の番号を足し、捨てる前に読み始めた値を
   積まないようにした。`singleflight` の鍵にも番号を含め、捨てた後の呼び出しが捨てる前の読み込みに
   相乗りしないようにした (`DeliverService` と同じ)。DB の統計の読み込みは呼び出し元の ctx から切り離して
@@ -3072,7 +3073,7 @@ setupRoutes()
   窓を捨てた時刻から数え直す。印はロックの中で付け、DB への書き込みはその後に行うので、番号は要らない。
   捨てる前に始まった書き込みが捨てた後に失敗すると、捨てた後に付けた同じ印を外すが、書き込みは (利用者,
   IP) で upsert するので、行は 1 つのまま観測の回数が 1 つ増えるだけになる
-- この 4 つは DB を直接読むか、DB へ書いたことの印を持つだけで、ほかのキャッシュの値を含まないので、
+- この 5 つは DB を直接読むか、DB へ書いたことの印を持つだけで、ほかのキャッシュの値を含まないので、
   捨てる順の制約は無い。投稿・タイムライン・通知の系統より後に、それらの pack の元になるキャッシュを
   置かないため、その前に登録する。
   ドライブの使用量は、管理画面の handler に渡す所の引数の中で作っていたのを、一覧に登録するために変数に
