@@ -1,6 +1,7 @@
 package urlpreview
 
 import (
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -366,6 +367,10 @@ func (f *Fetcher) fetchAndParse(ctx context.Context, rawURL string) (*Result, er
 	}
 	req.Header.Set("User-Agent", ua)
 	req.Header.Set("Accept", "text/html,*/*;q=0.5")
+	// gzip は自分で頼んで自分で伸長する (decodedBody)。http.Transport に任せると、
+	// 伸長した応答から Content-Length を落とすので、相手が付けていても無いのと
+	// 区別できず、下の 2 つの検査が gzip のページで働かない (#4581)。
+	req.Header.Set("Accept-Encoding", "gzip")
 
 	resp, err := f.client.Do(req)
 	if err != nil {
@@ -402,7 +407,12 @@ func (f *Fetcher) fetchAndParse(ctx context.Context, rawURL string) (*Result, er
 	// charset.NewReader が Content-Type の charset と HTML <meta charset> を
 	// 自動判定して UTF-8 に正規化する。Shift_JIS / EUC-JP / ISO-2022-JP の
 	// 日本語ページで title / description が文字化けする drift を解消 (#942)。
-	limited := io.LimitReader(resp.Body, f.cfg.MaxContentLength)
+	decoded, err := decodedBody(resp)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrFetchFailed, err)
+	}
+	// 上限は伸長した後の大きさに掛ける。
+	limited := io.LimitReader(decoded, f.cfg.MaxContentLength)
 	body, err := charset.NewReader(limited, ct)
 	if err != nil {
 		// charset 判定不能 / unsupported encoding は raw bytes でフォールバック。
@@ -420,6 +430,23 @@ func (f *Fetcher) fetchAndParse(ctx context.Context, rawURL string) (*Result, er
 		}
 	}
 	return result, nil
+}
+
+// decodedBody returns the body of resp with gzip undone. The caller bounds the
+// size.
+func decodedBody(resp *http.Response) (io.Reader, error) {
+	if !strings.EqualFold(resp.Header.Get("Content-Encoding"), "gzip") {
+		return resp.Body, nil
+	}
+	zr, err := gzip.NewReader(resp.Body)
+	if errors.Is(err, io.EOF) {
+		// 本文が空。gzip のヘッダも無いので、空のページとして読む。
+		return http.NoBody, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return zr, nil
 }
 
 // fetchViaProxy delegates to an external summarizer service.
