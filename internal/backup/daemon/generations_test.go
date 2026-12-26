@@ -3,7 +3,11 @@ package daemon
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -222,6 +226,49 @@ func TestPruneSkipsGenerationAlreadyGone(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, []string{old}, deleted, "the generation already gone is not reported as deleted")
 	assert.Equal(t, []string{gone, newer}, st.ids())
+}
+
+// gatedSigStorage makes every read of a signature wait until want of them are
+// running at once.
+type gatedSigStorage struct {
+	*memStorage
+	want    int32
+	running atomic.Int32
+	open    chan struct{}
+	once    sync.Once
+}
+
+func (g *gatedSigStorage) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+	if strings.HasSuffix(key, backup.MetaSigFile) {
+		if g.running.Add(1) == g.want {
+			g.once.Do(func() { close(g.open) })
+		}
+		defer g.running.Add(-1)
+		select {
+		case <-g.open:
+		case <-time.After(5 * time.Second):
+			return nil, errors.New("the other signatures are not being read")
+		}
+	}
+	return g.memStorage.Get(ctx, key)
+}
+
+// 世代の署名は並行に読む (#4588)。
+func TestScan_ReadsSignaturesConcurrently(t *testing.T) {
+	key := []byte(strings.Repeat("k", 32))
+	st := newMemStorage()
+	for i := range backup.GenerationReadConcurrency {
+		id := st.addGeneration(dayN(i), true, "ok")
+		st.set(backup.Key(id, backup.MetaSigFile), []byte(backup.SignMeta(key, id, mustGet(t, st, backup.Key(id, backup.MetaFile)))))
+	}
+	gens, err := Scan(context.Background(), &gatedSigStorage{
+		memStorage: st, want: backup.GenerationReadConcurrency, open: make(chan struct{}),
+	}, key)
+	require.NoError(t, err)
+	require.Len(t, gens, backup.GenerationReadConcurrency)
+	for _, g := range gens {
+		assert.True(t, g.Complete, g.ID)
+	}
 }
 
 // 鍵があれば、署名の合う世代だけを揃った世代として数えること。保存先に書ける者が

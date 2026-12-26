@@ -47,8 +47,8 @@ func (g Generation) Complete() bool {
 	return false
 }
 
-// generationReadConcurrency is how many objects ListGenerations reads at once.
-const generationReadConcurrency = 8
+// GenerationReadConcurrency is how many generations a listing reads at once.
+const GenerationReadConcurrency = 8
 
 // ListGenerations returns the generations in the storage, oldest first.
 func ListGenerations(ctx context.Context, st Storage) ([]Generation, error) {
@@ -73,7 +73,7 @@ func ListGenerations(ctx context.Context, st Storage) ([]Generation, error) {
 	// 世代ごとに meta.json と verify.json を読むので、1 つずつ読むと、S3 では世代の数 × 2 回の
 	// 往復を待つ (#4588)。読めなかったことは世代ごとに持ち、ほかの世代の読み取りは止めない。
 	var eg errgroup.Group
-	eg.SetLimit(generationReadConcurrency)
+	eg.SetLimit(GenerationReadConcurrency)
 	for _, g := range byID {
 		for _, o := range g.Objects {
 			switch o.Key {
