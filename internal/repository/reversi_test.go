@@ -462,6 +462,35 @@ func TestReversiRepository_FindPendingInvitation(t *testing.T) {
 		assert.Equal(t, "revfpi_a_pending", got.ID)
 	})
 
+	t.Run("一覧は招待だけを新しい順に返す", func(t *testing.T) {
+		mk("revfpi_zz_outgoing", invitee.ID, inviter.ID, false, false)
+		mk("revfpi_zz_self", invitee.ID, invitee.ID, false, false)
+		mk("revfpi_zz_started", inviter.ID, invitee.ID, true, false)
+		mk("revfpi_zz_ended", inviter.ID, invitee.ID, false, true)
+
+		got, err := repo.ListPendingInvitations(invitee.ID, "", "", 100)
+		require.NoError(t, err)
+		require.Len(t, got, 31)
+		assert.Equal(t, "revfpi_z_flood_29", got[0].ID)
+		assert.Equal(t, "revfpi_a_pending", got[30].ID)
+		require.NotNil(t, got[30].User1)
+		require.NotNil(t, got[30].User2)
+
+		got, err = repo.ListPendingInvitations(invitee.ID, "", "revfpi_z_flood_01", 100)
+		require.NoError(t, err)
+		require.Len(t, got, 2)
+		assert.Equal(t, "revfpi_z_flood_00", got[0].ID)
+
+		got, err = repo.ListPendingInvitations(invitee.ID, "", "", 1)
+		require.NoError(t, err)
+		assert.Len(t, got, 1)
+
+		got, err = repo.ListPendingInvitations(invitee.ID, inviter.ID, "", 100)
+		require.NoError(t, err)
+		require.Len(t, got, 1)
+		assert.Equal(t, "revfpi_a_pending", got[0].ID)
+	})
+
 	mk("revfpi_b_started", inviter.ID, invitee.ID, true, false)
 	mk("revfpi_c_ended", inviter.ID, invitee.ID, false, true)
 

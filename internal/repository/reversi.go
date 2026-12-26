@@ -39,6 +39,12 @@ type ReversiRepository interface {
 	// 破れ**、同じ相手からの再送が新しい行を作れるようになっていた
 	// (1 ペアあたりの上限が消える)。条件を SQL に渡せば窓に依存しない。
 	FindPendingInvitation(inviteeID, inviterID string) (*model.ReversiGame, error)
+	// ListPendingInvitations returns the not-yet-started invitations addressed
+	// to inviteeID, newest first, with User1 and User2 preloaded. A non-empty
+	// inviterID keeps only the ones that user sent, and a non-empty untilID only
+	// the ones older than it. 対局の一覧の窓の中を探すと、終わった対局などに
+	// 押し出された招待を見落とすので、条件を SQL に渡す。
+	ListPendingInvitations(inviteeID, inviterID, untilID string, limit int) ([]*model.ReversiGame, error)
 	// ListByUserCursor returns user's games (User1 or User2) with keyset
 	// pagination via sinceID / untilID。limit は上限 (0 → 10)。並び順は
 	// paginationOrder に従う (sinceID 単独指定のみ id 昇順)。
@@ -230,6 +236,25 @@ func (r *reversiRepository) FindPendingInvitation(inviteeID, inviterID string) (
 		return nil, err
 	}
 	return &game, nil
+}
+
+func (r *reversiRepository) ListPendingInvitations(inviteeID, inviterID, untilID string, limit int) ([]*model.ReversiGame, error) {
+	if !storable(inviteeID) || !storable(inviterID) || !storable(untilID) {
+		return nil, nil
+	}
+	q := r.db.Preload("User1").Preload("User2").
+		Where(`"user2Id" = ? AND "user1Id" <> "user2Id" AND "isStarted" = false AND "isEnded" = false`, inviteeID)
+	if inviterID != "" {
+		q = q.Where(`"user1Id" = ?`, inviterID)
+	}
+	if untilID != "" {
+		q = q.Where(`"id" < ?`, untilID)
+	}
+	var games []*model.ReversiGame
+	if err := q.Order(`"id" DESC`).Limit(limit).Find(&games).Error; err != nil {
+		return nil, err
+	}
+	return games, nil
 }
 
 func (r *reversiRepository) ListActive() ([]*model.ReversiGame, error) {

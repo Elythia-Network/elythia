@@ -325,34 +325,31 @@ func (h *Handler) Games(c *echo.Context) error {
 // 未開始 / 未終了 game の User1 を UserLite として返す。
 func (h *Handler) Invitations(c *echo.Context) error {
 	user := middleware.GetUser(c)
-	games, _ := h.repo.ListByUser(user.ID, 20)
 	inviters := make([]entity.UserLite, 0)
 	users := make([]*model.User, 0)
 	seen := make(map[string]struct{})
-	for _, g := range games {
-		if g.IsStarted || g.IsEnded {
-			continue
+	// 招待を受けている側 (User2) のみ対象。自分が招待側 (User1) のゲームは
+	// invitations UI の文脈的に表示しない。
+	err := h.eachPendingInvitation(user.ID, "", func(g *model.ReversiGame) bool {
+		if g.User1 == nil {
+			return true
 		}
-		// 招待を受けている側 (User2) のみ対象。自分が招待側 (User1) のゲームは
-		// invitations UI の文脈的に表示しない。
-		if g.User2ID != user.ID {
-			continue
+		if _, dup := seen[g.User1.ID]; dup {
+			return true
 		}
 		// Elythia: 受けた対局は招待として出さない (#3949)。本家は受けた時点で招待を
 		// 消す。受けた後に招待した人が去っても対局は残すので、ここで除かないと
 		// 招待一覧に出続ける
 		if h.svc != nil && h.svc.WasInvitationAccepted(c.Request().Context(), g) {
-			continue
-		}
-		if g.User1 == nil {
-			continue
-		}
-		if _, dup := seen[g.User1.ID]; dup {
-			continue
+			return true
 		}
 		seen[g.User1.ID] = struct{}{}
 		inviters = append(inviters, h.entityPacker.PackUserLite(g.User1))
 		users = append(users, g.User1)
+		return len(users) < maxListedInviters
+	})
+	if err != nil {
+		return c.JSON(http.StatusInternalServerError, apierr.InternalError())
 	}
 	if h.lites != nil {
 		ptrs := make([]*entity.UserLite, len(users))
@@ -362,6 +359,41 @@ func (h *Handler) Invitations(c *echo.Context) error {
 		h.lites.FillLites(users, ptrs)
 	}
 	return c.JSON(http.StatusOK, inviters)
+}
+
+// pendingInvitationPage and pendingInvitationMaxPages bound how many pending
+// invitations one request reads. maxListedInviters bounds the response of
+// reversi/invitations.
+//
+// 同じ相手への招待は multiple=true でいくつでも作れるので、1 人が積んだだけで
+// 他の人からの招待が見えなくならないよう、1 ページで止めずに続きを読む。
+const (
+	pendingInvitationPage     = 100
+	pendingInvitationMaxPages = 10
+	maxListedInviters         = 100
+)
+
+// eachPendingInvitation calls visit for the pending invitations addressed to
+// inviteeID, newest first, until visit returns false. A non-empty inviterID
+// keeps only the ones that user sent.
+func (h *Handler) eachPendingInvitation(inviteeID, inviterID string, visit func(*model.ReversiGame) bool) error {
+	untilID := ""
+	for range pendingInvitationMaxPages {
+		games, err := h.repo.ListPendingInvitations(inviteeID, inviterID, untilID, pendingInvitationPage)
+		if err != nil {
+			return err
+		}
+		for _, g := range games {
+			if !visit(g) {
+				return nil
+			}
+		}
+		if len(games) < pendingInvitationPage {
+			return nil
+		}
+		untilID = games[len(games)-1].ID
+	}
+	return nil
 }
 
 // ShowGame handles POST /api/reversi/show-game.
@@ -644,21 +676,23 @@ func (h *Handler) findInvitationFrom(c *echo.Context, viewerID, inviterID string
 	if newest == nil || !h.staleAccepted(c, newest) {
 		return newest
 	}
-	games, err := h.repo.ListByUser(viewerID, 20)
+	return h.firstLiveInvitation(c, viewerID, inviterID)
+}
+
+// firstLiveInvitation returns the newest pending invitation addressed to
+// viewerID that is not staleAccepted, or nil when there is none or the lookup
+// fails. An empty inviterID matches any inviter.
+func (h *Handler) firstLiveInvitation(c *echo.Context, viewerID, inviterID string) *model.ReversiGame {
+	var found *model.ReversiGame
+	err := h.eachPendingInvitation(viewerID, inviterID, func(g *model.ReversiGame) bool {
+		if h.staleAccepted(c, g) {
+			return true
+		}
+		found = g
+		return false
+	})
 	if err != nil {
 		return nil
-	}
-	var found *model.ReversiGame
-	for _, g := range games {
-		if g.IsStarted || g.IsEnded || g.User1ID != inviterID || g.User2ID != viewerID {
-			continue
-		}
-		if h.staleAccepted(c, g) {
-			continue
-		}
-		if found == nil || g.ID > found.ID {
-			found = g
-		}
 	}
 	return found
 }
@@ -729,16 +763,17 @@ func (h *Handler) CancelMatch(c *echo.Context) error {
 		}
 		return c.NoContent(http.StatusNoContent)
 	}
-	games, _ := h.repo.ListByUser(user.ID, 10)
+	// upstream matchSpecificUserCancel 互換 (cancel-match.ts:33-38): 自分が
+	// その相手に送った招待 (User1=自分, User2=相手) だけを取り消す。multiple=true
+	// で同じ相手に複数送れるので、最も新しい 1 件ではなくすべてを対象にする。
+	var games []*model.ReversiGame
+	if err := h.eachPendingInvitation(req.UserID, user.ID, func(g *model.ReversiGame) bool {
+		games = append(games, g)
+		return true
+	}); err != nil {
+		return c.JSON(http.StatusInternalServerError, apierr.InternalError())
+	}
 	for _, g := range games {
-		if g.IsStarted || g.IsEnded {
-			continue
-		}
-		// upstream matchSpecificUserCancel 互換 (cancel-match.ts:33-38): 自分が
-		// その相手に送った招待 (User1=自分, User2=相手) だけを取り消す。
-		if g.User1ID != user.ID || g.User2ID != req.UserID {
-			continue
-		}
 		// Elythia: 受けられた対局は取り消さない (#3949)。待機画面は離れるとき (リロード・
 		// 移動・タブを閉じる) に必ずここを呼ぶ。本家は招待を Redis にだけ置き、取り消しは
 		// それを消すだけで、受けた時点で作られた対局には触らない。Elythia は招待の時点で
@@ -761,7 +796,7 @@ func (h *Handler) CancelMatch(c *echo.Context) error {
 			}
 		}
 		if h.svc != nil {
-			// ListByUser snapshot 後に相手が ready / start させた場合、
+			// 一覧を読んだ後に相手が ready / start させた場合、
 			// ErrAlreadyStarted で失敗する。その場合は進行中のゲームを
 			// 潰さないよう fedCache の掃除もせず skip する
 			// (#417 Devin review: TOCTOU)。ErrAlreadyStarted 以外の
@@ -1018,17 +1053,5 @@ func (h *Handler) findPendingGameFor(userID string) *model.ReversiGame {
 // specific-match は相手が分かっているので FindPendingInvitation を使うが、
 // any-match は「誰でもいいから自分宛ての招待」を探す。
 func (h *Handler) findPendingInvitationTo(c *echo.Context, userID string) *model.ReversiGame {
-	games, err := h.repo.ListByUser(userID, 20)
-	if err != nil {
-		return nil
-	}
-	for _, g := range games {
-		if g.IsStarted || g.IsEnded {
-			continue
-		}
-		if g.User2ID == userID && g.User1ID != userID && !h.staleAccepted(c, g) {
-			return g
-		}
-	}
-	return nil
+	return h.firstLiveInvitation(c, userID, "")
 }

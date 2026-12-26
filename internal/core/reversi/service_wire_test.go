@@ -98,6 +98,10 @@ func (r *fakeRepo) UpdateReadyState(gameID string, user1 bool, ready bool) (*mod
 	return r.FindByID(gameID)
 }
 
+func (r *fakeRepo) ListPendingInvitations(_, _, _ string, _ int) ([]*model.ReversiGame, error) {
+	return nil, nil
+}
+
 // UpdateSetting mirrors the repository: the row is written only while it is
 // not started.
 func (r *fakeRepo) UpdateSetting(g *model.ReversiGame, _ string) (bool, error) {

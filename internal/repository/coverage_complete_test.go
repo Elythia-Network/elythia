@@ -303,6 +303,8 @@ func TestErrorPaths_CancelledContext(t *testing.T) {
 	_ = NewPromoReadRepository(db).IsRead("x", "y")
 	_, err = NewReversiRepository(db).ListByUser("x", 10)
 	assert.Error(t, err)
+	_, err = NewReversiRepository(db).ListPendingInvitations("x", "", "", 10)
+	assert.Error(t, err)
 	_, err = NewReversiRepository(db).ListActive()
 	assert.Error(t, err)
 	_, err = NewSystemWebhookRepository(db).List()

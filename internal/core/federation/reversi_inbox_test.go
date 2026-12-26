@@ -171,6 +171,10 @@ func (r *fedFakeReversiRepo) DeleteNotStarted(id string) (bool, error) {
 	return true, nil
 }
 
+func (r *fedFakeReversiRepo) ListPendingInvitations(_, _, _ string, _ int) ([]*model.ReversiGame, error) {
+	return nil, nil
+}
+
 func (r *fedFakeReversiRepo) UpdateSetting(g *model.ReversiGame, _ string) (bool, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()

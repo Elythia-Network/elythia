@@ -349,6 +349,12 @@ func TestNilContractLookupsKeepReturningNilNil(t *testing.T) {
 	game, err := NewReversiRepository(db).FindPendingInvitation(bad, bad)
 	require.NoError(t, err, "契約 (nil, nil) を破って error を返している")
 	assert.Nil(t, game)
+
+	for _, args := range [][3]string{{bad, "", ""}, {"a", bad, ""}, {"a", "", bad}} {
+		games, err := NewReversiRepository(db).ListPendingInvitations(args[0], args[1], args[2], 10)
+		require.NoError(t, err, "契約 (nil, nil) を破って error を返している")
+		assert.Empty(t, games)
+	}
 }
 
 // **guard を 1 つ残らず通す (#3025)。** gate は「guard が書いてあるか」を静的に
