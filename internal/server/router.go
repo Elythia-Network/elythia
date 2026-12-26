@@ -2694,7 +2694,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// bubble-game/versus/* — 1:1 の対戦 (mk-go 独自、#3230)
 	bubbleVersusHandler := apibubblegame.NewVersusHandler(bubbleVersusService, userRepo, entityPacker)
 	// 対戦の記録 (#3232)。見せる範囲は handler の canView が決める。
-	bubbleVersusHandler.SetRecords(bubbleVersusRecordRepo, blockingService)
+	bubbleVersusHandler.SetRecords(bubbleVersusRecordRepo, repository.NewBlockingAnchorFilter(s.db))
 
 	// chat/* — Misskey v2026 チャット機能 (実データ)
 	chatHandler := apichat.NewHandler(chatRepo, idGen, entityPacker,

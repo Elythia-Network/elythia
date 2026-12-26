@@ -10,7 +10,6 @@ import (
 
 	"github.com/elythia-network/elythia/internal/api/jsnum"
 	"github.com/elythia-network/elythia/internal/api/pagination"
-	"github.com/elythia-network/elythia/internal/core/bubbleversus"
 	"github.com/elythia-network/elythia/internal/entity"
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/model"
@@ -18,50 +17,90 @@ import (
 	"github.com/elythia-network/elythia/internal/server/middleware"
 )
 
-// SetRecords wires the match records and the block checker used to decide who
+// SetRecords wires the match records and the block lookup used to decide who
 // may see them (#3232).
-func (h *VersusHandler) SetRecords(records repository.BubbleVersusRepository, blocks bubbleversus.BlockChecker) {
+func (h *VersusHandler) SetRecords(records repository.BubbleVersusRepository, blocks repository.BlockingAnchorFilter) {
 	h.records = records
 	h.blocks = blocks
 }
 
 // canView reports whether viewer may see rec.
+func (h *VersusHandler) canView(viewerID string, rec *model.BubbleGameVersusRecord) (bool, error) {
+	visible, err := h.visibleRecords(viewerID, []*model.BubbleGameVersusRecord{rec})
+	return len(visible) > 0, err
+}
+
+// visibleRecords returns the records of recs viewer may see, in order. The
+// blocks of the whole list are read with one query per direction.
 //
 // 参加者は常に見られる。それ以外は、**両者が公開にした**対局だけを、閲覧者と
 // 参加者のどちらの向きにもブロックが無いときに見せる (#3232)。相手の盤面と
 // 得点も一緒に出るので、片方の意思だけでは公開しない。
-func (h *VersusHandler) canView(viewerID string, rec *model.BubbleGameVersusRecord) (bool, error) {
-	if viewerID == rec.User1ID || viewerID == rec.User2ID {
-		return true, nil
+func (h *VersusHandler) visibleRecords(viewerID string, recs []*model.BubbleGameVersusRecord) ([]*model.BubbleGameVersusRecord, error) {
+	isOwn := func(rec *model.BubbleGameVersusRecord) bool {
+		return viewerID == rec.User1ID || viewerID == rec.User2ID
 	}
+	var others []string
+	seen := map[string]bool{}
+	for _, rec := range recs {
+		if isOwn(rec) || !shownToOthers(rec) {
+			continue
+		}
+		for _, p := range []string{rec.User1ID, rec.User2ID} {
+			if !seen[p] {
+				seen[p] = true
+				others = append(others, p)
+			}
+		}
+	}
+	blocked, err := h.blockedWith(viewerID, others)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]*model.BubbleGameVersusRecord, 0, len(recs))
+	for _, rec := range recs {
+		// ブロックを判定できない (配線されていない) なら見せない。
+		if isOwn(rec) || (h.blocks != nil && shownToOthers(rec) && !blocked[rec.User1ID] && !blocked[rec.User2ID]) {
+			out = append(out, rec)
+		}
+	}
+	return out, nil
+}
+
+// shownToOthers reports whether rec may be shown to users who did not play it,
+// leaving the blocks aside.
+func shownToOthers(rec *model.BubbleGameVersusRecord) bool {
 	if !rec.User1Public || !rec.User2Public {
-		return false, nil
+		return false
 	}
 	// 退会の処理中 (isDeleted は立ったが行はまだある) と凍結された利用者の対局は、
 	// 参加者以外に見せない。行の削除 (CASCADE) は退会のジョブの最後なので、
 	// それまでの間に公開のまま出続ける。
 	for _, u := range []*model.User{rec.User1, rec.User2} {
 		if u == nil || u.IsDeleted || u.IsSuspended {
-			return false, nil
+			return false
 		}
 	}
-	// ブロックを判定できない (配線されていない) なら見せない。
-	if h.blocks == nil {
-		return false, nil
+	return true
+}
+
+// blockedWith returns the ids among userIDs with a block to or from viewer.
+func (h *VersusHandler) blockedWith(viewerID string, userIDs []string) (map[string]bool, error) {
+	if h.blocks == nil || len(userIDs) == 0 {
+		return nil, nil
 	}
-	for _, p := range []string{rec.User1ID, rec.User2ID} {
-		for _, pair := range [][2]string{{viewerID, p}, {p, viewerID}} {
-			blocked, err := h.blocks.IsBlocked(pair[0], pair[1])
-			if err != nil {
-				// 判定できないまま見せない (招待の checkBlocks と同じ fail-closed)。
-				return false, fmt.Errorf("bubble-game/versus: block check: %w", err)
-			}
-			if blocked {
-				return false, nil
-			}
+	blocked := map[string]bool{}
+	for _, filter := range []func(string, []string) ([]string, error){h.blocks.FilterBlockingFromAnchor, h.blocks.FilterBlockingToAnchor} {
+		ids, err := filter(viewerID, userIDs)
+		if err != nil {
+			// 判定できないまま見せない (招待の checkBlocks と同じ fail-closed)。
+			return nil, fmt.Errorf("bubble-game/versus: block check: %w", err)
+		}
+		for _, id := range ids {
+			blocked[id] = true
 		}
 	}
-	return true, nil
+	return blocked, nil
 }
 
 func timeISO(t time.Time) string { return t.UTC().Format("2006-01-02T15:04:05.000Z") }
@@ -171,17 +210,12 @@ func (h *VersusHandler) History(c *echo.Context) error {
 		if err != nil {
 			return h.fail(c, err)
 		}
-		for _, rec := range recs {
-			ok, err := h.canView(me.ID, rec)
-			if err != nil {
-				return h.fail(c, err)
-			}
-			if ok {
-				out = append(out, packRecord(h.entityPacker, rec, false))
-				if len(out) == limit {
-					break
-				}
-			}
+		visible, err := h.visibleRecords(me.ID, recs)
+		if err != nil {
+			return h.fail(c, err)
+		}
+		for _, rec := range visible[:min(len(visible), limit-len(out))] {
+			out = append(out, packRecord(h.entityPacker, rec, false))
 		}
 		if len(recs) < limit {
 			break

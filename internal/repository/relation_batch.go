@@ -3,6 +3,8 @@ package repository
 import (
 	"time"
 
+	"gorm.io/gorm"
+
 	"github.com/elythia-network/elythia/internal/model"
 )
 
@@ -67,6 +69,11 @@ func (r *followingRepository) ListFollowingRowsFromAnchor(anchorID string, candi
 		return nil, err
 	}
 	return rows, nil
+}
+
+// NewBlockingAnchorFilter creates a BlockingAnchorFilter reading db.
+func NewBlockingAnchorFilter(db *gorm.DB) BlockingAnchorFilter {
+	return &blockingRepository{db: db}
 }
 
 func (r *blockingRepository) FilterBlockingFromAnchor(anchorID string, candidateIDs []string) ([]string, error) {
