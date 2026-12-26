@@ -222,7 +222,7 @@ type Service struct {
 	// usedUsernameRepo は削除済 account の username 再利用を弾く (#2080)。
 	// optional (nil なら used_usernames チェックを skip、後方互換)。
 	usedUsernameRepo repository.UsedUsernameRepository
-	// db は PromotePending を transaction 化して partial failure rollback と
+	// db は Signup と PromotePending を transaction 化して partial failure rollback と
 	// invitation ticket の SELECT FOR UPDATE ロックを実現する用途。未設定 (nil)
 	// なら従来の repo-based 非 tx パスにフォールバックする (mock テスト用)。
 	db          *gorm.DB
@@ -234,7 +234,7 @@ type Service struct {
 
 // NewService creates a new SignupService.
 //
-// db runs PromotePending and SignupForApplication inside a transaction.
+// db runs Signup, PromotePending and SignupForApplication inside a transaction.
 // ticketRepo locks the invitation ticket (SELECT FOR UPDATE) and marks it used
 // in the same transaction (#604). appRepo settles the approved signup
 // application in the same transaction as the user creation (#2576). With a
@@ -481,77 +481,36 @@ func (s *Service) SignupWithHostAndFederationStatus(username, password string, i
 	// native token 生成 (16文字hex)
 	token := generateToken()
 
-	now := time.Now()
-	userID := s.idGen.Generate(now)
-	user := &model.User{
-		ID:                userID,
-		Username:          username,
-		UsernameLower:     lower,
-		Token:             &token,
-		IsExplorable:      true,
-		AvatarDecorations: []byte("[]"),
-		// drop-in 互換 (#785): Misskey TS と同じ意味で初回 signup user を
-		// isRoot=true でマークしておく。mk-go pure 経路では meta.rootUserId
-		// で root を判定するので冗長だが、TS から引き継いだ DB の root と同じ
-		// 形に揃えておく。
-		IsRoot:           isInitialSetup,
-		Host:             host,
-		FederationStatus: status,
+	in := createUserInput{
+		userID:           s.idGen.Generate(time.Now()),
+		username:         username,
+		lower:            lower,
+		host:             host,
+		isRoot:           isInitialSetup,
+		token:            token,
+		passwordHash:     hash,
+		federationStatus: status,
 	}
-	if host == nil && status == model.FederationStatusOn {
-		user.FederationEnabledAt = &now
+	var user *model.User
+	var profile *model.UserProfile
+	if s.db != nil {
+		// 1 つのトランザクションで作る。別々に書くと、途中で失敗したときに、プロフィールや
+		// 鍵の無い利用者が残り、その名前では登録し直せなくなる。
+		err = s.db.Transaction(func(tx *gorm.DB) error {
+			var err error
+			user, profile, err = s.createUserTx(tx, in)
+			return err
+		})
+	} else {
+		user, profile, err = s.createUserNoTx(in)
 	}
-	if err := s.userRepo.Create(user); err != nil {
+	if err != nil {
 		return nil, err
-	}
-
-	// user_profile 作成
-	hashStr := hash
-	profile := &model.UserProfile{
-		UserID:             userID,
-		Password:           &hashStr,
-		AutoAcceptFollowed: true,
-		PreventAiLearning:  true,
-		PublicReactions:    true,
-		// DB 側の default と同値。in-memory の profile をそのまま packer へ
-		// 渡すので、明示しないとレスポンスだけ false になる。
-		InjectFeaturedNote:       true,
-		ReceiveAnnouncementEmail: true,
-	}
-	if err := s.userRepo.CreateProfile(profile); err != nil {
-		return nil, err
-	}
-
-	// #2106 N23: upstream SignupService は全 signup で used_username に記録し、account
-	// 削除後も同名 username の再取得を恒久的に防ぐ (SignupService.ts:151-154)。
-	s.recordUsedUsername(lower)
-
-	// Federation keys are created only for accounts enabled at signup.
-	if status == model.FederationStatusOn {
-		// RSA keypair (federation 用)。keypairRepo が未設定の場合はスキップする
-		// (従来の単体テストのため)。
-		if s.keypairRepo != nil {
-			privPEM, pubPEM, err := activitypub.GenerateRSAKeypair()
-			if err != nil {
-				return nil, err
-			}
-			if err := s.keypairRepo.Create(&model.UserKeypair{
-				UserID:     userID,
-				PublicKey:  pubPEM,
-				PrivateKey: privPEM,
-			}); err != nil {
-				return nil, err
-			}
-		}
-		// Ed25519 keypair (FEP-521a Multikey 用)。keypairExtraRepo wire 時のみ。
-		if err := s.maybeCreateEd25519Keypair(nil, userID); err != nil {
-			return nil, err
-		}
 	}
 
 	// 初回セットアップの場合は rootUserId を設定
 	if isInitialSetup {
-		_ = s.metaRepo.Update(map[string]any{"rootUserId": userID})
+		_ = s.metaRepo.Update(map[string]any{"rootUserId": user.ID})
 	}
 
 	// システムWebhook発火（`userCreated` 相当）。ベストエフォート。
@@ -1157,9 +1116,12 @@ func (s *Service) SignupForApplicationWithFederationStatus(username, password, a
 
 // createUserInput carries everything createUserTx needs to build one account.
 type createUserInput struct {
-	userID        string
-	username      string
-	lower         string
+	userID   string
+	username string
+	lower    string
+	// host is set only for the remote users that TestMode creates.
+	host          *string
+	isRoot        bool
 	token         string
 	passwordHash  string
 	email         *string
@@ -1173,9 +1135,9 @@ type createUserInput struct {
 // createUserTx creates the user, profile, used_username entry and keypairs
 // inside the caller's transaction.
 //
-// **promotePendingTx と承認済み登録 (#2580) が共有する。** 生成の中身を経路ごとに
-// 書き写すと、片方だけ直したときに「この経路で作った account だけ鍵が無い」類の
-// ずれが生まれる。非 tx 経路 (Signup / promotePendingNoTx) は repo 越しなので
+// **db のある登録の経路は、すべてこれを使う** (Signup / promotePendingTx / 承認済み
+// 登録 #2580 / CreatePluginManaged)。生成の中身を経路ごとに書き写すと、片方だけ直したときに「この経路で作った account だけ鍵が無い」類の
+// ずれが生まれる。非 tx 経路 (createUserNoTx / promotePendingNoTx) は repo 越しなので
 // 別実装のままだが、**tx 経路はここ 1 本に集約する**。
 func (s *Service) createUserTx(tx *gorm.DB, in createUserInput) (*model.User, *model.UserProfile, error) {
 	// username collision チェック (tx の visibility で in-flight 行も見える)
@@ -1205,12 +1167,22 @@ func (s *Service) createUserTx(tx *gorm.DB, in createUserInput) (*model.User, *m
 		// 管理するアカウントは必ず bot として作る (#3468)。人が中に入らない
 		// アカウントなので、相手に bot であることを示す。
 		IsBot: in.managedByPlugin != nil,
+		// drop-in 互換 (#785): Misskey TS と同じ意味で初回 signup user を
+		// isRoot=true でマークしておく。mk-go pure 経路では meta.rootUserId
+		// で root を判定するので冗長だが、TS から引き継いだ DB の root と同じ
+		// 形に揃えておく。
+		IsRoot: in.isRoot,
+		Host:   in.host,
 	}
-	if status == model.FederationStatusOn {
+	if in.host == nil && status == model.FederationStatusOn {
 		enabledAt := time.Now()
 		user.FederationEnabledAt = &enabledAt
 	}
 	if err := tx.Create(user).Error; err != nil {
+		// 上の確認と INSERT の間に、同じ名前の登録が先に commit した。
+		if repository.IsUniqueViolation(err) {
+			return nil, nil, ErrUsernameAlreadyExists
+		}
 		return nil, nil, err
 	}
 
@@ -1268,6 +1240,73 @@ func (s *Service) createUserTx(tx *gorm.DB, in createUserInput) (*model.User, *m
 			if err := s.maybeCreateEd25519Keypair(tx, in.userID); err != nil {
 				return nil, nil, err
 			}
+		}
+	}
+	return user, profile, nil
+}
+
+// createUserNoTx is createUserTx through the repositories, for a service without
+// a database handle (mock tests). Keep the rows in step with createUserTx.
+func (s *Service) createUserNoTx(in createUserInput) (*model.User, *model.UserProfile, error) {
+	user := &model.User{
+		ID:                in.userID,
+		Username:          in.username,
+		UsernameLower:     in.lower,
+		Token:             &in.token,
+		IsExplorable:      true,
+		AvatarDecorations: []byte("[]"),
+		IsRoot:            in.isRoot,
+		Host:              in.host,
+		FederationStatus:  in.federationStatus,
+	}
+	if in.host == nil && in.federationStatus == model.FederationStatusOn {
+		now := time.Now()
+		user.FederationEnabledAt = &now
+	}
+	if err := s.userRepo.Create(user); err != nil {
+		return nil, nil, err
+	}
+
+	// user_profile 作成
+	profile := &model.UserProfile{
+		UserID:             in.userID,
+		Password:           &in.passwordHash,
+		AutoAcceptFollowed: true,
+		PreventAiLearning:  true,
+		PublicReactions:    true,
+		// DB 側の default と同値。in-memory の profile をそのまま packer へ
+		// 渡すので、明示しないとレスポンスだけ false になる。
+		InjectFeaturedNote:       true,
+		ReceiveAnnouncementEmail: true,
+	}
+	if err := s.userRepo.CreateProfile(profile); err != nil {
+		return nil, nil, err
+	}
+
+	// #2106 N23: upstream SignupService は全 signup で used_username に記録し、account
+	// 削除後も同名 username の再取得を恒久的に防ぐ (SignupService.ts:151-154)。
+	s.recordUsedUsername(in.lower)
+
+	// Federation keys are created only for accounts enabled at signup.
+	if in.federationStatus == model.FederationStatusOn {
+		// RSA keypair (federation 用)。keypairRepo が未設定の場合はスキップする
+		// (従来の単体テストのため)。
+		if s.keypairRepo != nil {
+			privPEM, pubPEM, err := activitypub.GenerateRSAKeypair()
+			if err != nil {
+				return nil, nil, err
+			}
+			if err := s.keypairRepo.Create(&model.UserKeypair{
+				UserID:     in.userID,
+				PublicKey:  pubPEM,
+				PrivateKey: privPEM,
+			}); err != nil {
+				return nil, nil, err
+			}
+		}
+		// Ed25519 keypair (FEP-521a Multikey 用)。keypairExtraRepo wire 時のみ。
+		if err := s.maybeCreateEd25519Keypair(nil, in.userID); err != nil {
+			return nil, nil, err
 		}
 	}
 	return user, profile, nil
