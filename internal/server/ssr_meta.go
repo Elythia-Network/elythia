@@ -34,6 +34,7 @@ import (
 //
 // 対象が見つからないときは meta 無しの素の shell を 200 で返す。upstream も
 // 同じで、404 にするのは frontend の役目 (ページ内で「見つかりません」を出す)。
+// DB の障害で読めないときは、noindex と no-store を付ける (renderUnavailable)。
 type ssrMetaHandler struct {
 	cfg           *config.Config
 	metaRepo      repository.MetaRepository
@@ -233,6 +234,26 @@ func (h *ssrMetaHandler) renderBareShell(c *echo.Context, remote bool) error {
 	return h.render(c, shellOverrides{NoIndex: remote})
 }
 
+// ssrReadFailed reports whether err is a failed read, not a missing row, and
+// logs it.
+func ssrReadFailed(what string, err error) bool {
+	if err == nil || repository.IsNotFound(err) {
+		return false
+	}
+	slog.Error("ssr: lookup failed", "what", what, "err", err)
+	return true
+}
+
+// renderUnavailable serves the shell for a page whose row could not be read
+// (#4581).
+//
+// 行が無いときの素の shell を返すと、公開・非公開やリモートかどうかが分からないまま
+// noindex の無い HTML が中継のキャッシュに残り、クローラがそれを覚える。中身は SPA が
+// API から描き直すので、status は 200 のままにする。
+func (h *ssrMetaHandler) renderUnavailable(c *echo.Context) error {
+	return h.render(c, shellOverrides{NoIndex: true, CacheControl: "no-store"})
+}
+
 // noteIsRemote reports whether the note came from another instance.
 //
 // **2 つのフィールドを見る (#3030)。** `note.User` は Preload 依存なので nil に
@@ -316,7 +337,7 @@ func (h *ssrMetaHandler) profileOf(userID string) *model.UserProfile {
 func userHead(u *model.User, p *model.UserProfile, forceNoindex bool) string {
 	var sb strings.Builder
 	// user が埋まっていなくても、robots の指示は出す (#3030、#4581)。`note.User` は
-	// Preload 依存で、clip などの作者は読めないと nil になるので、nil のときだけ
+	// Preload 依存で、clip などの作者は行が無いと nil になるので、nil のときだけ
 	// noindex や noai が落ちる、という経路差を作らない。
 	if u != nil {
 		sb.WriteString(metaTag("misskey:user-username", u.Username))
@@ -686,20 +707,21 @@ func displayName(u *model.User) string {
 	return handle
 }
 
-// lookupUserByAcct resolves `alice` / `alice@remote.example` to a user row.
-func (h *ssrMetaHandler) lookupUserByAcct(acct string) *model.User {
+// lookupUserByAcct resolves `alice` / `alice@remote.example` to a user row. It
+// returns nil when there is no such user, and failed when the read failed.
+func (h *ssrMetaHandler) lookupUserByAcct(acct string) (u *model.User, failed bool) {
 	if h.userRepo == nil || acct == "" {
-		return nil
+		return nil, false
 	}
 	name, _, _ := strings.Cut(strings.TrimPrefix(acct, "@"), "@")
 	if name == "" {
-		return nil
+		return nil, false
 	}
 	u, err := h.userRepo.FindByUsernameLower(strings.ToLower(name), h.acctHost(acct))
 	if err != nil {
-		return nil
+		return nil, ssrReadFailed("user", err)
 	}
-	return u
+	return u, false
 }
 
 // acctHost returns the host part of an acct, or nil when it names a local user.
@@ -720,7 +742,10 @@ func (h *ssrMetaHandler) acctHost(acct string) *string {
 
 // UserPage serves `/@:acct` and its sub paths (`/@:acct/notes` 等)。
 func (h *ssrMetaHandler) UserPage(c *echo.Context) error {
-	u := h.lookupUserByAcct(c.Param("acct"))
+	u, failed := h.lookupUserByAcct(c.Param("acct"))
+	if failed {
+		return h.renderUnavailable(c)
+	}
 	if u == nil {
 		return h.renderBareShell(c, remoteHost(h.acctHost(c.Param("acct"))))
 	}
@@ -766,7 +791,10 @@ func (h *ssrMetaHandler) UserPage(c *echo.Context) error {
 
 // UserPagePage serves `/@:acct/pages/:page`.
 func (h *ssrMetaHandler) UserPagePage(c *echo.Context) error {
-	u := h.lookupUserByAcct(c.Param("acct"))
+	u, failed := h.lookupUserByAcct(c.Param("acct"))
+	if failed {
+		return h.renderUnavailable(c)
+	}
 	if u == nil {
 		return h.renderBareShell(c, remoteHost(h.acctHost(c.Param("acct"))))
 	}
@@ -775,6 +803,9 @@ func (h *ssrMetaHandler) UserPagePage(c *echo.Context) error {
 	}
 	p := h.profileOf(u.ID)
 	page, err := h.pageRepo.FindByUserAndName(u.ID, c.Param("page"))
+	if ssrReadFailed("page", err) {
+		return h.renderUnavailable(c)
+	}
 	// private の Page は作者にしか見せない (#3479)。HTML は閲覧者を区別せずに
 	// 返すので、作者以外に題名・要約・ID を出さないよう「無い」ときと同じ応答に
 	// する (Cache-Control も同じにしないと、ヘッダーで存在が分かる)。作者は
@@ -816,6 +847,9 @@ func (h *ssrMetaHandler) NotePage(c *echo.Context) error {
 		return h.renderPlain(c)
 	}
 	note, err := primary.FindByIDWithUserOnPrimary(c.Param("id"))
+	if ssrReadFailed("note", err) {
+		return h.renderUnavailable(c)
+	}
 	if err != nil || note == nil {
 		return h.renderPlain(c)
 	}
@@ -920,10 +954,16 @@ func (h *ssrMetaHandler) ClipPage(c *echo.Context) error {
 		return h.renderPlain(c)
 	}
 	clip, err := h.clipRepo.FindByID(c.Param("clip"))
+	if ssrReadFailed("clip", err) {
+		return h.renderUnavailable(c)
+	}
 	if err != nil || clip == nil || !clip.IsPublic {
 		return h.renderPlain(c)
 	}
-	author := h.userByID(clip.UserID)
+	author, failed := h.userByID(clip.UserID)
+	if failed {
+		return h.renderUnavailable(c)
+	}
 	og := propertyTag("og:type", "article") +
 		propertyTag("og:title", clip.Name)
 	if clip.Description != nil {
@@ -949,6 +989,9 @@ func (h *ssrMetaHandler) FlashPage(c *echo.Context) error {
 		return h.renderPlain(c)
 	}
 	flash, err := h.flashRepo.FindByID(c.Param("id"))
+	if ssrReadFailed("flash", err) {
+		return h.renderUnavailable(c)
+	}
 	if err != nil || flash == nil {
 		return h.renderPlain(c)
 	}
@@ -959,7 +1002,10 @@ func (h *ssrMetaHandler) FlashPage(c *echo.Context) error {
 	if flash.Visibility != "" && flash.Visibility != "public" {
 		return h.renderPlain(c)
 	}
-	author := h.userByID(flash.UserID)
+	author, failed := h.userByID(flash.UserID)
+	if failed {
+		return h.renderUnavailable(c)
+	}
 	og := propertyTag("og:type", "article") +
 		propertyTag("og:title", flash.Title) +
 		propertyTag("og:description", flash.Summary) +
@@ -982,13 +1028,19 @@ func (h *ssrMetaHandler) GalleryPage(c *echo.Context) error {
 		return h.renderPlain(c)
 	}
 	posts, err := h.galleryRepo.FindPostsByIDs([]string{c.Param("post")})
+	if ssrReadFailed("gallery post", err) {
+		return h.renderUnavailable(c)
+	}
 	if err != nil || len(posts) == 0 {
 		return h.renderPlain(c)
 	}
 	post := posts[0]
 	author := post.User
 	if author == nil {
-		author = h.userByID(post.UserID)
+		var failed bool
+		if author, failed = h.userByID(post.UserID); failed {
+			return h.renderUnavailable(c)
+		}
 	}
 	// 退会したローカルの利用者の投稿は、gallery/posts/show と同じく無いものとして
 	// 扱い、題名・説明・画像・作者を出さない (#4385)。
@@ -1043,6 +1095,9 @@ func (h *ssrMetaHandler) ChannelPage(c *echo.Context) error {
 		return h.renderPlain(c)
 	}
 	ch, err := h.channelRepo.FindByID(c.Param("channel"))
+	if ssrReadFailed("channel", err) {
+		return h.renderUnavailable(c)
+	}
 	if err != nil || ch == nil {
 		return h.renderPlain(c)
 	}
@@ -1070,10 +1125,16 @@ func (h *ssrMetaHandler) ReversiGamePage(c *echo.Context) error {
 		return h.renderPlain(c)
 	}
 	game, err := h.reversiRepo.FindByID(c.Param("game"))
+	if ssrReadFailed("reversi game", err) {
+		return h.renderUnavailable(c)
+	}
 	if err != nil || game == nil {
 		return h.renderPlain(c)
 	}
-	title := h.reversiTitle(game)
+	title, failed := h.reversiTitle(game)
+	if failed {
+		return h.renderUnavailable(c)
+	}
 	// upstream は固定文言。対局内容は出さない。
 	const description = "⚫⚪Misskey Reversi⚪⚫"
 	og := propertyTag("og:type", "article") +
@@ -1091,18 +1152,22 @@ func (h *ssrMetaHandler) ReversiGamePage(c *echo.Context) error {
 }
 
 // reversiTitle mirrors upstream の `${user1.username} vs ${user2.username}`.
-// 対局者が引けなくても落とさず、空の側は空文字のままにする。
-func (h *ssrMetaHandler) reversiTitle(game *model.ReversiGame) string {
+// 対局者の行が無くても落とさず、空の側は空文字のままにする。failed reports that a
+// player's row could not be read.
+func (h *ssrMetaHandler) reversiTitle(game *model.ReversiGame) (title string, failed bool) {
 	name := func(embedded *model.User, id string) string {
 		if embedded != nil {
 			return embedded.Username
 		}
-		if u := h.userByID(id); u != nil {
-			return u.Username
+		u, readFailed := h.userByID(id)
+		failed = failed || readFailed
+		if u == nil {
+			return ""
 		}
-		return ""
+		return u.Username
 	}
-	return name(game.User1, game.User1ID) + " vs " + name(game.User2, game.User2ID)
+	title = name(game.User1, game.User1ID) + " vs " + name(game.User2, game.User2ID)
+	return title, failed
 }
 
 // AnnouncementPage serves `/announcements/:id` (upstream views/announcement.tsx)。
@@ -1111,6 +1176,9 @@ func (h *ssrMetaHandler) AnnouncementPage(c *echo.Context) error {
 		return h.renderPlain(c)
 	}
 	a, err := h.announceRepo.FindByID(c.Param("id"))
+	if ssrReadFailed("announcement", err) {
+		return h.renderUnavailable(c)
+	}
 	if err != nil || a == nil {
 		return h.renderPlain(c)
 	}
@@ -1149,15 +1217,17 @@ func announcementSummary(text string) string {
 	return string(runes[:limit]) + "…"
 }
 
-func (h *ssrMetaHandler) userByID(id string) *model.User {
+// userByID reads a user row. It returns nil when there is no such user, and
+// failed when the read failed.
+func (h *ssrMetaHandler) userByID(id string) (u *model.User, failed bool) {
 	if h.userRepo == nil || id == "" {
-		return nil
+		return nil, false
 	}
 	u, err := h.userRepo.FindByID(id)
 	if err != nil {
-		return nil
+		return nil, ssrReadFailed("user", err)
 	}
-	return u
+	return u, false
 }
 
 // prefersHTML reports whether the client asked for HTML rather than

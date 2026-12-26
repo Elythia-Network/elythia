@@ -1425,10 +1425,10 @@ func TestSSRPages_ProfileFailureKeepsRobotsDirectives(t *testing.T) {
 		assert.NotContains(t, rec.Body.String(), `property="og:description"`)
 		assertDirectives(t, clipPage(h))
 	})
-	t.Run("author read fails too", func(t *testing.T) {
+	t.Run("the author's row is missing too", func(t *testing.T) {
 		h, userRepo := newHandler()
 		userRepo.FindProfileErr = errors.New("db down")
-		userRepo.FindErr = errors.New("db down")
+		delete(userRepo.Users, "u1")
 		rec := clipPage(h)
 		assertDirectives(t, rec)
 		assert.NotContains(t, rec.Body.String(), "misskey:user-id")
@@ -1439,4 +1439,161 @@ func TestSSRPages_ProfileFailureKeepsRobotsDirectives(t *testing.T) {
 		assert.NotContains(t, rec.Body.String(), `name="robots"`)
 		assert.Empty(t, rec.Header().Values("X-Robots-Tag"))
 	})
+}
+
+// failingSSRRepos fail every read with err. 使う読み取りだけを持ち、ほかは埋め込みで
+// 型を満たす。
+type (
+	failingNoteSSRRepo struct {
+		*testutil.MockNoteRepository
+		err error
+	}
+	failingPageSSRRepo struct {
+		repository.PageRepository
+		err error
+	}
+	failingClipSSRRepo struct {
+		repository.ClipRepository
+		err error
+	}
+	failingFlashSSRRepo struct {
+		repository.FlashRepository
+		err error
+	}
+	failingChannelSSRRepo struct {
+		repository.ChannelRepository
+		err error
+	}
+	failingReversiSSRRepo struct {
+		repository.ReversiRepository
+		err error
+	}
+	failingAnnouncementSSRRepo struct {
+		repository.AnnouncementRepository
+		err error
+	}
+)
+
+func (r failingNoteSSRRepo) FindByIDWithUserOnPrimary(string) (*model.Note, error) {
+	return nil, r.err
+}
+func (r failingPageSSRRepo) FindByUserAndName(string, string) (*model.Page, error) {
+	return nil, r.err
+}
+func (r failingClipSSRRepo) FindByID(string) (*model.Clip, error)       { return nil, r.err }
+func (r failingFlashSSRRepo) FindByID(string) (*model.Flash, error)     { return nil, r.err }
+func (r failingChannelSSRRepo) FindByID(string) (*model.Channel, error) { return nil, r.err }
+func (r failingReversiSSRRepo) FindByID(string) (*model.ReversiGame, error) {
+	return nil, r.err
+}
+func (r failingAnnouncementSSRRepo) FindByID(string) (*model.Announcement, error) {
+	return nil, r.err
+}
+
+// A page whose row cannot be read is served without its content, with noindex
+// and no-store. A missing row keeps the plain shell (#4581).
+func TestSSRPages_ReadFailureIsNotIndexedNorKept(t *testing.T) {
+	const noindex = `<meta name="robots" content="noindex">`
+	get := func(page func(*ssrMetaHandler) echo.HandlerFunc, params map[string]string) func(*testing.T, *ssrMetaHandler) *httptest.ResponseRecorder {
+		return func(t *testing.T, h *ssrMetaHandler) *httptest.ResponseRecorder {
+			return ssrGet(t, page(h), "/", params)
+		}
+	}
+	userPage := get(func(h *ssrMetaHandler) echo.HandlerFunc { return h.UserPage }, map[string]string{"acct": "alice"})
+	pagePage := get(func(h *ssrMetaHandler) echo.HandlerFunc { return h.UserPagePage }, map[string]string{"acct": "alice", "page": "p"})
+	notePage := get(func(h *ssrMetaHandler) echo.HandlerFunc { return h.NotePage }, map[string]string{"id": "x"})
+	clipPage := get(func(h *ssrMetaHandler) echo.HandlerFunc { return h.ClipPage }, map[string]string{"clip": "x"})
+	flashPage := get(func(h *ssrMetaHandler) echo.HandlerFunc { return h.FlashPage }, map[string]string{"id": "x"})
+	galleryPage := get(func(h *ssrMetaHandler) echo.HandlerFunc { return h.GalleryPage }, map[string]string{"post": "x"})
+	channelPage := get(func(h *ssrMetaHandler) echo.HandlerFunc { return h.ChannelPage }, map[string]string{"channel": "x"})
+	reversiPage := get(func(h *ssrMetaHandler) echo.HandlerFunc { return h.ReversiGamePage }, map[string]string{"game": "x"})
+	announcementPage := get(func(h *ssrMetaHandler) echo.HandlerFunc { return h.AnnouncementPage }, map[string]string{"id": "x"})
+
+	failUser := func(_ *ssrMetaHandler, users *testutil.MockUserRepository, err error) {
+		users.FindByUsernameLowerFn = func(string, *string) (*model.User, error) { return nil, err }
+	}
+	tests := []struct {
+		name string
+		page func(*testing.T, *ssrMetaHandler) *httptest.ResponseRecorder
+		// setUp は、読み取りの 1 つが err を返すようにする。
+		setUp func(h *ssrMetaHandler, users *testutil.MockUserRepository, err error)
+		// contentWithoutRow は、その行が無くても中身を出すページ (作者や対局者の行)。
+		contentWithoutRow bool
+	}{
+		{name: "user", page: userPage, setUp: failUser},
+		{name: "user of a page", page: pagePage, setUp: failUser},
+		{name: "page", page: pagePage, setUp: func(h *ssrMetaHandler, _ *testutil.MockUserRepository, err error) {
+			h.pageRepo = failingPageSSRRepo{err: err}
+		}},
+		{name: "note", page: notePage, setUp: func(h *ssrMetaHandler, _ *testutil.MockUserRepository, err error) {
+			h.noteRepo = failingNoteSSRRepo{err: err}
+		}},
+		{name: "clip", page: clipPage, setUp: func(h *ssrMetaHandler, _ *testutil.MockUserRepository, err error) {
+			h.clipRepo = failingClipSSRRepo{err: err}
+		}},
+		{name: "clip author", page: clipPage, contentWithoutRow: true, setUp: func(h *ssrMetaHandler, users *testutil.MockUserRepository, err error) {
+			clips := testutil.NewMockClipRepository()
+			clips.Clips["x"] = &model.Clip{ID: "x", UserID: "u1", Name: "secret title", IsPublic: true}
+			h.clipRepo = clips
+			users.FindErr = err
+		}},
+		{name: "flash", page: flashPage, setUp: func(h *ssrMetaHandler, _ *testutil.MockUserRepository, err error) {
+			h.flashRepo = failingFlashSSRRepo{err: err}
+		}},
+		{name: "flash author", page: flashPage, contentWithoutRow: true, setUp: func(h *ssrMetaHandler, users *testutil.MockUserRepository, err error) {
+			flashes := testutil.NewMockFlashRepository()
+			flashes.Flashes["x"] = &model.Flash{ID: "x", UserID: "u1", Title: "secret title", Visibility: "public"}
+			h.flashRepo = flashes
+			users.FindErr = err
+		}},
+		{name: "gallery post", page: galleryPage, setUp: func(h *ssrMetaHandler, _ *testutil.MockUserRepository, err error) {
+			posts := testutil.NewMockGalleryRepository()
+			posts.Err = err
+			h.galleryRepo = posts
+		}},
+		{name: "gallery author", page: galleryPage, contentWithoutRow: true, setUp: func(h *ssrMetaHandler, users *testutil.MockUserRepository, err error) {
+			posts := testutil.NewMockGalleryRepository()
+			posts.Posts["x"] = &model.GalleryPost{ID: "x", UserID: "u1", Title: "secret title"}
+			h.galleryRepo = posts
+			users.FindErr = err
+		}},
+		{name: "channel", page: channelPage, setUp: func(h *ssrMetaHandler, _ *testutil.MockUserRepository, err error) {
+			h.channelRepo = failingChannelSSRRepo{err: err}
+		}},
+		{name: "reversi game", page: reversiPage, setUp: func(h *ssrMetaHandler, _ *testutil.MockUserRepository, err error) {
+			h.reversiRepo = failingReversiSSRRepo{err: err}
+		}},
+		{name: "reversi player", page: reversiPage, contentWithoutRow: true, setUp: func(h *ssrMetaHandler, users *testutil.MockUserRepository, err error) {
+			h.reversiRepo = &reversiSSRRepo{games: map[string]*model.ReversiGame{
+				"x": {ID: "x", User1ID: "u1", User2ID: "u2", User2: ssrTestUser("u2", "secret title")},
+			}}
+			users.FindErr = err
+		}},
+		{name: "announcement", page: announcementPage, setUp: func(h *ssrMetaHandler, _ *testutil.MockUserRepository, err error) {
+			h.announceRepo = failingAnnouncementSSRRepo{err: err}
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			serve := func(err error) *httptest.ResponseRecorder {
+				h, users, _ := newSSRTestHandler(t)
+				users.Users["u1"] = ssrTestUser("u1", "alice")
+				tt.setUp(h, users, err)
+				rec := tt.page(t, h)
+				require.Equal(t, http.StatusOK, rec.Code)
+				return rec
+			}
+
+			failed := serve(errors.New("db down"))
+			assert.Equal(t, "no-store", failed.Header().Get("Cache-Control"))
+			assert.Equal(t, 1, strings.Count(failed.Body.String(), noindex))
+			assert.NotContains(t, failed.Body.String(), "secret title")
+			assert.NotContains(t, failed.Body.String(), "misskey:user-id")
+
+			missing := serve(repository.ErrNotFound)
+			assert.Contains(t, missing.Header().Get("Cache-Control"), "public, max-age=")
+			assert.NotContains(t, missing.Body.String(), noindex)
+			assert.Equal(t, tt.contentWithoutRow, strings.Contains(missing.Body.String(), "secret title"))
+		})
+	}
 }
