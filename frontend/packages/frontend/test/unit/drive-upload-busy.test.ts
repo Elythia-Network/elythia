@@ -10,12 +10,15 @@ import { uploadFile } from '@/utility/drive.js';
 import { CHUNK_RETRY_DELAYS } from '@/utility/drive-chunk-retry.js';
 import { loadImage, uploadGameImage } from '@/utility/upload-game-image.js';
 
-const { capability } = vi.hoisted(() => ({ capability: { enabled: true } }));
+const { capability, policies } = vi.hoisted(() => ({
+	capability: { enabled: true },
+	policies: { maxFileSizeMb: 100, canUseChunkedUpload: true as boolean | undefined },
+}));
 
 vi.mock('@/os.js', () => ({ alert: vi.fn() }));
 vi.mock('@/stream.js', () => ({ useStream: vi.fn() }));
 vi.mock('@/preferences.js', () => ({ prefer: { s: {} } }));
-vi.mock('@/i.js', () => ({ $i: { token: 'token', policies: { maxFileSizeMb: 100, canUseChunkedUpload: true } } }));
+vi.mock('@/i.js', () => ({ $i: { token: 'token', policies } }));
 vi.mock('@/instance.js', () => ({
 	instance: {
 		maxFileSize: 100 * 1024 * 1024,
@@ -70,6 +73,7 @@ const apiError = (status: number, error: object): { status: number; body: string
 beforeEach(() => {
 	vi.useFakeTimers();
 	capability.enabled = true;
+	policies.canUseChunkedUpload = true;
 	replies = [];
 	sent = [];
 	calls = [];
@@ -220,6 +224,22 @@ describe('chunked upload', () => {
 });
 
 describe('single upload', () => {
+	// 分割のセッションは必ず断られるので、上限の内なら従来経路で上げられるようにする
+	test('is used when the role does not allow chunked uploads', async () => {
+		policies.canUseChunkedUpload = false;
+		replies = [ok];
+		expect(await upload()).toEqual(stored);
+		expect(sent.map(x => x.url)).toEqual([expect.stringContaining('drive/files/create')]);
+		expect(sent[0].index).toBeNull();
+	});
+
+	test('is not forced when the server does not tell the policy', async () => {
+		policies.canUseChunkedUpload = undefined;
+		replies = [ok, ok];
+		expect(await upload()).toEqual(stored);
+		expect(sent.map(x => x.index)).toEqual(['0', '1']);
+	});
+
 	test.each([
 		[503, () => i18n.ts._elythiaUpload.busy],
 		[502, () => `${i18n.ts.somethingHappened} (502)`],
