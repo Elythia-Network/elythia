@@ -241,6 +241,7 @@ func (h *Handler) fetchMuteeMap(ctx context.Context, viewer *model.User, rows []
 	}
 	iAmModerator := h.moderator != nil && viewerID != "" && h.moderator.IsModerator(viewerID)
 	packed := make([]entity.UserDetailed, len(users))
+	h.entityPacker.PrimePublicRoles(users)
 	for i, u := range users {
 		d := h.entityPacker.PackUserDetailed(u, profileByUser[u.ID], h.idGen)
 		// viewer-relation flag を付与 (#1912)。mute 一覧なので isMuted=true が出る。

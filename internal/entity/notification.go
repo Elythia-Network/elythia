@@ -309,6 +309,7 @@ func (pkr *Packer) PackNotifications(items []NotificationItem, idGen id.Generato
 	allUsers := make([]*model.User, 0, len(notifierUsers)+len(noteAuthors))
 	allUsers = append(allUsers, notifierUsers...)
 	allUsers = append(allUsers, noteAuthors...)
+	pkr.PrimeBadgeRoles(allUsers)
 	instResolver := NewInstanceResolver(instLookup, allUsers...)
 	emojiInput := append(append([]*model.Note(nil), flat...), syntheticUserOnlyNotes...)
 	emojiResolver := NewEmojiResolver(emojiLookup, emojiInput)

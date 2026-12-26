@@ -177,3 +177,23 @@ func TestDetailedMany_UsesBatchRelations(t *testing.T) {
 	p.DetailedMany(context.Background(), nil, users, profiles)
 	assert.Equal(t, "", rel.viewerID)
 }
+
+// primingRoles records the batches of users whose roles are read together.
+type primingRoles struct{ batches [][]string }
+
+func (p *primingRoles) LookupUserRoles(string) []*model.Role { return nil }
+func (p *primingRoles) PrimeUserRoles(ids []string)          { p.batches = append(p.batches, ids) }
+
+// UserDetailedのrolesはリモートの利用者にも出すので、badgeの設定によらず全員を温める。
+func TestDetailedMany_PrimesRolesInOneBatch(t *testing.T) {
+	idGen, _ := id.NewGenerator("aidx")
+	host := "remote.example"
+	users := []*model.User{{ID: "u1"}, {ID: "r1", Host: &host}, {ID: "u2"}}
+	ids := []string{"u1", "r1", "u2"}
+	for _, n := range []int{2, 3} {
+		roles := &primingRoles{}
+		p := userpack.New(entity.NewPacker(nil, entity.PackerDeps{UserRoles: roles}), userpack.Lookups{}, idGen)
+		require.Len(t, p.DetailedMany(context.Background(), nil, users[:n], nil), n)
+		assert.Equal(t, [][]string{ids[:n]}, roles.batches)
+	}
+}

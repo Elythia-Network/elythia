@@ -21,6 +21,23 @@ type UserRolesProvider interface {
 	GetUserRoles(userID string) ([]*model.Role, error)
 }
 
+// userRolesPrimer is implemented by role.Service: it caches the roles of
+// several users with one read.
+type userRolesPrimer interface {
+	PrimeUserRoles(userIDs []string)
+}
+
+// PrimeUserRoles lets the provider read the roles of userIDs together before
+// they are looked up one by one. Implements entity.UserRolesPrimer.
+func (a *UserRolesLookupAdapter) PrimeUserRoles(userIDs []string) {
+	if a == nil {
+		return
+	}
+	if p, ok := a.provider.(userRolesPrimer); ok {
+		p.PrimeUserRoles(userIDs)
+	}
+}
+
 // NewUserRolesLookup returns an entity.UserRolesLookup that resolves a
 // user's assigned roles via the role service. Wire it as
 // entity.PackerDeps.UserRoles. Passing nil provider yields an adapter that always returns nil

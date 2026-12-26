@@ -138,9 +138,13 @@ func (h *Handler) Reactions(c *echo.Context) error {
 	litePtrs := make([]*entity.UserLite, len(rows))
 	reactors := make([]*model.User, len(rows))
 	for i, r := range rows {
-		if r.User != nil {
-			lites[i] = h.entityPacker.PackUserLite(r.User)
-			litePtrs[i], reactors[i] = &lites[i], r.User
+		reactors[i] = r.User
+	}
+	h.entityPacker.PrimeBadgeRoles(reactors)
+	for i, u := range reactors {
+		if u != nil {
+			lites[i] = h.entityPacker.PackUserLite(u)
+			litePtrs[i] = &lites[i]
 		}
 	}
 	entity.FillUserLites(h.instanceLookup(), h.emojiLookup(), reactors, litePtrs)

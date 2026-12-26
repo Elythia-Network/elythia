@@ -86,6 +86,9 @@ type RoleAssignmentRepository interface {
 	// persistence failures are returned unchanged.
 	FindActive(userID, roleID string, at time.Time) (*model.RoleAssignment, error)
 	ListByUser(userID string) ([]*model.RoleAssignment, error)
+	// ListByUsers returns the rows ListByUser returns for each of userIDs, in
+	// one query and in no particular order.
+	ListByUsers(userIDs []string) ([]*model.RoleAssignment, error)
 	ListByRole(roleID string, untilID, sinceID string, limit int) ([]*model.RoleAssignment, error)
 	// ListVisibleByRole is ListByRole restricted to assignees that
 	// non-moderators may see: not suspended, and not a deleted local user
@@ -164,6 +167,22 @@ func (r *roleAssignmentRepository) ListByUser(userID string) ([]*model.RoleAssig
 	now := time.Now()
 	if err := r.db.Clauses(dbresolver.Write).Preload("Role").
 		Where("\"userId\" = ? AND (\"expiresAt\" IS NULL OR \"expiresAt\" > ?)", userID, now).
+		Find(&assignments).Error; err != nil {
+		return nil, err
+	}
+	return assignments, nil
+}
+
+func (r *roleAssignmentRepository) ListByUsers(userIDs []string) ([]*model.RoleAssignment, error) {
+	userIDs = storableIDs(userIDs)
+	if len(userIDs) == 0 {
+		return nil, nil
+	}
+	var assignments []*model.RoleAssignment
+	// レプリカから読まない理由は ListByUser と同じ。
+	now := time.Now()
+	if err := r.db.Clauses(dbresolver.Write).Preload("Role").
+		Where("\"userId\" IN ? AND (\"expiresAt\" IS NULL OR \"expiresAt\" > ?)", userIDs, now).
 		Find(&assignments).Error; err != nil {
 		return nil, err
 	}

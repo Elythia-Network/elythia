@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/datatypes"
 	"gorm.io/gorm"
 
 	"github.com/elythia-network/elythia/internal/model"
@@ -285,5 +286,57 @@ func TestNoteRepository_ListReplyChainIDs(t *testing.T) {
 		assert.Empty(t, got)
 	}
 	_, err = NewNoteRepository(canceledDB()).ListReplyChainIDs(chain[0], 10)
+	assert.Error(t, err)
+}
+
+func TestRoleAssignmentRepository_ListByUsers(t *testing.T) {
+	repo := NewRoleAssignmentRepository(testDB)
+	for _, uid := range []string{"br_ra_u1", "br_ra_u2", "br_ra_u3"} {
+		u := insertTestUser(t, uid, uid[:5]+uid[6:])
+		t.Cleanup(func() { cleanupUser(t, u.ID) })
+	}
+	now := time.Now()
+	past, future := now.Add(-time.Hour), now.Add(time.Hour)
+	for _, rid := range []string{"br_ra_r1", "br_ra_r2"} {
+		require.NoError(t, NewRoleRepository(testDB).Create(&model.Role{
+			ID: rid, UpdatedAt: now, LastUsedAt: now, Name: rid, Target: model.RoleTargetManual,
+			Policies: datatypes.JSON("{}"), CondFormula: datatypes.JSON("{}"),
+		}))
+		t.Cleanup(func() { cleanupRole(t, rid) })
+	}
+	createRows(t,
+		&model.RoleAssignment{ID: "br_ra_1", UserID: "br_ra_u1", RoleID: "br_ra_r1"},
+		&model.RoleAssignment{ID: "br_ra_2", UserID: "br_ra_u1", RoleID: "br_ra_r2", ExpiresAt: &past},
+		&model.RoleAssignment{ID: "br_ra_3", UserID: "br_ra_u2", RoleID: "br_ra_r1", ExpiresAt: &future},
+		&model.RoleAssignment{ID: "br_ra_4", UserID: "br_ra_u2", RoleID: "br_ra_r2"},
+		&model.RoleAssignment{ID: "br_ra_5", UserID: "br_ra_u3", RoleID: "br_ra_r1"},
+	)
+	idsOf := func(rows []*model.RoleAssignment) []string {
+		out := []string{}
+		for _, a := range rows {
+			require.NotNil(t, a.Role)
+			assert.Equal(t, a.RoleID, a.Role.ID)
+			out = append(out, a.ID)
+		}
+		return out
+	}
+
+	rows, err := repo.ListByUsers([]string{"br_ra_u1", "br_ra_u2", "br_ra_u1", "missing", "a\x00b"})
+	require.NoError(t, err)
+	assert.ElementsMatch(t, []string{"br_ra_1", "br_ra_3", "br_ra_4"}, idsOf(rows), "期限切れとほかの利用者の行は返さない")
+	var single []string
+	for _, uid := range []string{"br_ra_u1", "br_ra_u2"} {
+		one, err := repo.ListByUser(uid)
+		require.NoError(t, err)
+		single = append(single, idsOf(one)...)
+	}
+	assert.ElementsMatch(t, single, idsOf(rows), "1人ずつの版と同じ行")
+
+	for _, ids := range [][]string{nil, {"a\x00b"}} {
+		rows, err = repo.ListByUsers(ids)
+		require.NoError(t, err)
+		assert.Empty(t, rows)
+	}
+	_, err = NewRoleAssignmentRepository(canceledDB()).ListByUsers([]string{"br_ra_u1"})
 	assert.Error(t, err)
 }

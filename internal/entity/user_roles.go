@@ -19,6 +19,40 @@ type UserRolesLookup interface {
 	LookupUserRoles(userID string) []*model.Role
 }
 
+// UserRolesPrimer is optionally implemented by a UserRolesLookup that caches
+// roles per user: it reads the roles of several users at once.
+type UserRolesPrimer interface {
+	PrimeUserRoles(userIDs []string)
+}
+
+// PrimeBadgeRoles reads the roles PackUserLite needs for users in one batch.
+// Call it before packing a list; nil users are skipped.
+//
+// badge を出さないリモートの利用者のロールは PackUserLite も引かないので、除く。
+func (pkr *Packer) PrimeBadgeRoles(users []*model.User) {
+	pkr.primeRoles(users, pkr.resolveShowRemoteBadges())
+}
+
+// PrimePublicRoles is PrimeBadgeRoles for PackUserDetailed, whose `roles` field
+// is filled for remote users as well.
+func (pkr *Packer) PrimePublicRoles(users []*model.User) {
+	pkr.primeRoles(users, true)
+}
+
+func (pkr *Packer) primeRoles(users []*model.User, withRemote bool) {
+	p, ok := pkr.get().userRoles.(UserRolesPrimer)
+	if !ok {
+		return
+	}
+	ids := make([]string, 0, len(users))
+	for _, u := range users {
+		if u != nil && (u.Host == nil || withRemote) {
+			ids = append(ids, u.ID)
+		}
+	}
+	p.PrimeUserRoles(ids)
+}
+
 // resolveShowRemoteBadges reports whether remote users' badge roles should be
 // exposed, falling back to false (= local-only) when the lookup is unwired.
 func (pkr *Packer) resolveShowRemoteBadges() bool {

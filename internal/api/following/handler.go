@@ -371,9 +371,12 @@ func (h *Handler) packRequests(rows []*model.FollowRequest) []ListRequestsRespon
 	users := make([]*model.User, 0, len(bundles))
 	for _, b := range bundles {
 		if b != nil && b.User != nil {
-			lites = append(lites, h.entityPacker.PackUserLite(b.User))
 			users = append(users, b.User)
 		}
+	}
+	h.entityPacker.PrimeBadgeRoles(users)
+	for _, u := range users {
+		lites = append(lites, h.entityPacker.PackUserLite(u))
 	}
 	if h.packer != nil {
 		ptrs := make([]*entity.UserLite, len(users))
