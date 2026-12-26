@@ -376,6 +376,7 @@ func (pkr *Packer) PackNotes(ctx context.Context, notes []*model.Note, idGen id.
 	mergeBufferedReactions(ctx, flat, reactionReader)
 	instResolver := NewInstanceResolver(instLookup, CollectNoteAuthors(flat)...)
 	emojiResolver := NewEmojiResolver(emojiLookup, flat)
+	pkr.PrimeBadgeRoles(CollectNoteAuthors(flat))
 	out := make([]NoteEntity, 0, len(notes))
 	for _, n := range notes {
 		packed := pkr.PackNote(n, idGen)

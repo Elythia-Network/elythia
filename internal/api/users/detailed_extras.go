@@ -83,6 +83,7 @@ func (h *Handler) fillUserLites(users []*model.User, lites []*entity.UserLite) {
 func (h *Handler) packLites(users []*model.User) []entity.UserLite {
 	out := make([]entity.UserLite, len(users))
 	lites := make([]*entity.UserLite, len(users))
+	h.entityPacker.PrimeBadgeRoles(users)
 	for i, u := range users {
 		out[i] = h.entityPacker.PackUserLite(u)
 		lites[i] = &out[i]

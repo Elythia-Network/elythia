@@ -571,11 +571,7 @@ func (s *Service) resolveUserRoleSnapshot(userID string) (userRoleSnapshot, erro
 		return snapshot, nil
 	}
 	s.userRoleCacheMu.RUnlock()
-	s.userRoleCacheMu.Lock()
-	allEpoch := s.allUserRoleEpoch
-	userEpoch := s.userRoleEpoch[userID]
-	s.userRoleFlights[userID]++
-	s.userRoleCacheMu.Unlock()
+	epoch := s.beginUserRoleFlight(userID)
 	defer s.finishUserRoleFlight(userID)
 
 	// **唯一の読取点。** roles と activeAssignments はこの 1 回から共に作られる。
@@ -583,6 +579,101 @@ func (s *Service) resolveUserRoleSnapshot(userID string) (userRoleSnapshot, erro
 	if err != nil {
 		return userRoleSnapshot{}, err
 	}
+	return s.publishUserRoleSnapshot(userID, assignments, epoch), nil
+}
+
+// userRoleFlightEpoch is the invalidation state seen when a read started.
+type userRoleFlightEpoch struct {
+	all  uint64
+	user uint64
+}
+
+// beginUserRoleFlight records that a read of userID's assignments is starting.
+// The caller must call finishUserRoleFlight once the result is published.
+func (s *Service) beginUserRoleFlight(userID string) userRoleFlightEpoch {
+	s.userRoleCacheMu.Lock()
+	defer s.userRoleCacheMu.Unlock()
+	s.userRoleFlights[userID]++
+	return userRoleFlightEpoch{all: s.allUserRoleEpoch, user: s.userRoleEpoch[userID]}
+}
+
+// PrimeUserRoles fills the per-user role cache for the users of a list that are
+// not cached yet, reading their assignments with one query. A failed read
+// leaves the cache as it was; GetUserRoles then reads user by user and reports
+// the error.
+func (s *Service) PrimeUserRoles(userIDs []string) {
+	missing := s.uncachedRoleUsers(userIDs)
+	if len(missing) < 2 {
+		// 1 人なら GetUserRoles が引くのと同じ 1 本で済む。
+		return
+	}
+	epochs := make(map[string]userRoleFlightEpoch, len(missing))
+	for _, userID := range missing {
+		epochs[userID] = s.beginUserRoleFlight(userID)
+		defer s.finishUserRoleFlight(userID)
+	}
+	rows, err := s.assignmentRepo.ListByUsers(missing)
+	if err != nil {
+		slog.Warn("role: batch read of assignments failed", "users", len(missing), "err", err)
+		return
+	}
+	byUser := make(map[string][]*model.RoleAssignment, len(missing))
+	for _, a := range rows {
+		byUser[a.UserID] = append(byUser[a.UserID], a)
+	}
+	s.warmConditionalRoleUsers(missing)
+	for _, userID := range missing {
+		s.publishUserRoleSnapshot(userID, byUser[userID], epochs[userID])
+	}
+}
+
+// uncachedRoleUsers returns the distinct non-empty ids without a live cache entry.
+func (s *Service) uncachedRoleUsers(userIDs []string) []string {
+	now := time.Now()
+	missing := make([]string, 0, len(userIDs))
+	seen := make(map[string]struct{}, len(userIDs))
+	s.userRoleCacheMu.RLock()
+	defer s.userRoleCacheMu.RUnlock()
+	for _, userID := range userIDs {
+		if _, dup := seen[userID]; dup || userID == "" {
+			continue
+		}
+		seen[userID] = struct{}{}
+		if entry := s.userRoleCache[userID]; entry != nil && now.Before(entry.expiresAt) {
+			continue
+		}
+		missing = append(missing, userID)
+	}
+	return missing
+}
+
+// warmConditionalRoleUsers loads the users that evaluateConditionalRoles is
+// about to look up into the user cache with one query.
+//
+// 結果は直接使わない。まとめ読みはレプリカから読むことがあり、更新された直後の
+// 利用者を古い行で評価しないための判定は CachedUserRepository が持っている。
+func (s *Service) warmConditionalRoleUsers(userIDs []string) {
+	if s.userRepo == nil {
+		return
+	}
+	roles, err := s.listRolesCached()
+	if err != nil || !hasConditionalRole(roles) {
+		return
+	}
+	if _, err := s.userRepo.FindManyByIDs(userIDs); err != nil {
+		slog.Warn("role: batch read of users failed", "users", len(userIDs), "err", err)
+	}
+}
+
+func hasConditionalRole(roles []*model.Role) bool {
+	return slices.ContainsFunc(roles, func(r *model.Role) bool {
+		return r != nil && r.Target == model.RoleTargetConditional
+	})
+}
+
+// publishUserRoleSnapshot builds the snapshot from the active assignments of
+// userID and caches it unless an invalidation happened since epoch was taken.
+func (s *Service) publishUserRoleSnapshot(userID string, assignments []*model.RoleAssignment, epoch userRoleFlightEpoch) userRoleSnapshot {
 	assignedRoles := make([]*model.Role, 0, len(assignments))
 	for _, a := range assignments {
 		if a.Role != nil {
@@ -623,7 +714,7 @@ func (s *Service) resolveUserRoleSnapshot(userID string) (userRoleSnapshot, erro
 
 	snapshot := userRoleSnapshot{roles: roles, activeAssignments: activeAssignments, conditionalErr: conditionalErr}
 	s.userRoleCacheMu.Lock()
-	if s.allUserRoleEpoch == allEpoch && s.userRoleEpoch[userID] == userEpoch {
+	if s.allUserRoleEpoch == epoch.all && s.userRoleEpoch[userID] == epoch.user {
 		mayPublish := true
 		if conditionalErr != nil {
 			existing := s.userRoleCache[userID]
@@ -643,7 +734,7 @@ func (s *Service) resolveUserRoleSnapshot(userID string) (userRoleSnapshot, erro
 		}
 	}
 	s.userRoleCacheMu.Unlock()
-	return snapshot.clone(), nil
+	return snapshot.clone()
 }
 
 // trimUserRoleCacheLocked makes room for the entry of userID: it drops the
@@ -797,14 +888,7 @@ func (s *Service) evaluateConditionalRoles(userID string, assigned []*model.Role
 	// 早期 short-circuit: conditional role が 1 つも無いなら user fetch を
 	// 省略する (= upstream TS と同 optimization)。これで大多数のインスタンス
 	// では DB round-trip が 1 回減る。
-	hasCond := false
-	for _, r := range allRoles {
-		if r != nil && r.Target == model.RoleTargetConditional {
-			hasCond = true
-			break
-		}
-	}
-	if !hasCond {
+	if !hasConditionalRole(allRoles) {
 		return nil, nil
 	}
 	if s.userRepo == nil {

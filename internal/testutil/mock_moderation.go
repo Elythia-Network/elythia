@@ -527,6 +527,20 @@ func (m *MockRoleAssignmentRepository) ListByUser(userID string) ([]*model.RoleA
 	return result, nil
 }
 
+func (m *MockRoleAssignmentRepository) ListByUsers(userIDs []string) ([]*model.RoleAssignment, error) {
+	var result []*model.RoleAssignment
+	seen := make(map[string]struct{}, len(userIDs))
+	for _, uid := range userIDs {
+		if _, dup := seen[uid]; dup {
+			continue
+		}
+		seen[uid] = struct{}{}
+		rows, _ := m.ListByUser(uid)
+		result = append(result, rows...)
+	}
+	return result, nil
+}
+
 func (m *MockRoleAssignmentRepository) ListByRole(roleID string, untilID, sinceID string, limit int) ([]*model.RoleAssignment, error) {
 	return m.listByRole(roleID, untilID, sinceID, limit, false)
 }

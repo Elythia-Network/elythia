@@ -250,6 +250,7 @@ func (p *Packer) DetailedMany(ctx context.Context, viewer *model.User, users []*
 	iAmModerator := viewer != nil && p.lookups.Moderators != nil && p.lookups.Moderators.IsModerator(viewer.ID)
 	details := make([]*entity.UserDetailed, len(users))
 	profs := make([]*model.UserProfile, len(users))
+	p.entityPacker.PrimePublicRoles(users)
 	for i, u := range users {
 		profile := profiles[u.ID]
 		out[i] = p.entityPacker.PackUserDetailed(u, profile, p.idGen)

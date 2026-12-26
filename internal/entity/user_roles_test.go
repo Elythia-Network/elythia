@@ -1,8 +1,12 @@
 package entity
 
 import (
+	"context"
+	"slices"
 	"testing"
 
+	"github.com/elythia-network/elythia/internal/core/notification"
+	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -204,4 +208,91 @@ func TestPackUserLite_BadgeRolesEmptyWhenLookupUnwired(t *testing.T) {
 	lite := currentPacker().PackUserLite(&model.User{ID: "u1", Username: "alice"})
 	assert.NotNil(t, lite.BadgeRoles)
 	assert.Empty(t, lite.BadgeRoles)
+}
+
+// primingRolesLookup records the batches it is asked to read, and the lookups
+// of users that were in no batch.
+type primingRolesLookup struct {
+	batches  [][]string
+	unprimed []string
+}
+
+func (s *primingRolesLookup) PrimeUserRoles(userIDs []string) {
+	s.batches = append(s.batches, userIDs)
+}
+
+func (s *primingRolesLookup) LookupUserRoles(userID string) []*model.Role {
+	for _, b := range s.batches {
+		if slices.Contains(b, userID) {
+			return nil
+		}
+	}
+	s.unprimed = append(s.unprimed, userID)
+	return nil
+}
+
+func TestPackNotes_PrimesAuthorRolesInOneBatch(t *testing.T) {
+	host := "remote.example"
+	local := func(id string) *model.User { return &model.User{ID: id, Username: id} }
+	remote := &model.User{ID: "r1", Username: "r1", Host: &host}
+	gen, err := id.NewGenerator("aidx")
+	require.NoError(t, err)
+	small := []*model.Note{{ID: "n1", User: local("u1")}, {ID: "n2", User: remote}}
+	large := append(slices.Clone(small),
+		&model.Note{ID: "n3", User: local("u2"), Renote: &model.Note{ID: "n4", User: local("u3")}},
+		&model.Note{ID: "n5", User: local("u4"), Reply: &model.Note{ID: "n6", User: local("u5")}})
+	for _, tt := range []struct {
+		name         string
+		notes        []*model.Note
+		remoteBadges bool
+		want         []string
+	}{
+		{"small", small, false, []string{"u1"}},
+		{"embedded notes", large, false, []string{"u1", "u2", "u3", "u4", "u5"}},
+		{"remote badges", large, true, []string{"u1", "r1", "u2", "u3", "u4", "u5"}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			l := &primingRolesLookup{}
+			pkr := NewPacker(nil, PackerDeps{UserRoles: l, ShowRemoteBadges: func() bool { return tt.remoteBadges }})
+			require.Len(t, pkr.PackNotes(context.Background(), tt.notes, gen, nil, nil, nil), len(tt.notes))
+			require.Len(t, l.batches, 1)
+			assert.ElementsMatch(t, tt.want, l.batches[0])
+			assert.Empty(t, l.unprimed)
+		})
+	}
+}
+
+func TestPrimeRoles_LookupWithoutPrimer(t *testing.T) {
+	users := []*model.User{{ID: "u1"}, nil}
+	assert.NotPanics(t, func() {
+		(*Packer)(nil).PrimeBadgeRoles(users)
+		NewPacker(nil, PackerDeps{UserRoles: &stubRolesLookup{}}).PrimePublicRoles(users)
+	})
+	l := &primingRolesLookup{}
+	NewPacker(nil, PackerDeps{UserRoles: l}).PrimeBadgeRoles(users)
+	assert.Equal(t, [][]string{{"u1"}}, l.batches)
+}
+
+func TestPackNotifications_PrimesRolesInOneBatch(t *testing.T) {
+	gen, err := id.NewGenerator("aidx")
+	require.NoError(t, err)
+	var items []NotificationItem
+	var want []string
+	for _, n := range []string{"1", "2", "3", "4"} {
+		notifier, author := &model.User{ID: "u" + n}, &model.User{ID: "a" + n}
+		items = append(items, NotificationItem{
+			N:    &notification.Notification{ID: "n" + n, Type: notification.TypeReaction, NotifierID: notifier.ID, NoteID: "note" + n},
+			User: notifier,
+			Note: &model.Note{ID: "note" + n, UserID: author.ID, User: author},
+		})
+		want = append(want, notifier.ID, author.ID)
+	}
+	for _, n := range []int{1, 4} {
+		l := &primingRolesLookup{}
+		pkr := NewPacker(nil, PackerDeps{UserRoles: l})
+		require.Len(t, pkr.PackNotifications(items[:n], gen, nil, nil), n)
+		require.Len(t, l.batches, 1)
+		assert.ElementsMatch(t, want[:2*n], l.batches[0])
+		assert.Empty(t, l.unprimed)
+	}
 }

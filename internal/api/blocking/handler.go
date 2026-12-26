@@ -272,6 +272,7 @@ func (h *Handler) fetchBlockeeMap(ctx context.Context, viewer *model.User, rows 
 	}
 	iAmModerator := h.moderator != nil && viewerID != "" && h.moderator.IsModerator(viewerID)
 	packed := make([]entity.UserDetailed, len(users))
+	h.entityPacker.PrimePublicRoles(users)
 	for i, u := range users {
 		d := h.entityPacker.PackUserDetailed(u, profileByUser[u.ID], h.idGen)
 		// viewer->blockee の relation block を付与 (isBlocking=true 等)。Apply は
