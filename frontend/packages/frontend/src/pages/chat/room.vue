@@ -249,7 +249,14 @@ async function initialize() {
 				router.push('/chat');
 				return;
 			} else {
-				await os.apiWithDialog('chat/rooms/join', { roomId: r.id });
+				try {
+					await os.apiWithDialog('chat/rooms/join', { roomId: r.id });
+				} catch (err) {
+					// Elythia: 読み込み中のまま止めず、エラーを出す
+					fetchError.value = toFetchError(err);
+					initializing.value = false;
+					return;
+				}
 				initializing.value = false;
 				initialize();
 				return;
@@ -302,20 +309,24 @@ async function fetchMore() {
 
 	moreFetching.value = true;
 
-	const newMessages = props.userId ? await misskeyApi('chat/messages/user-timeline', {
-		userId: user.value!.id,
-		limit: LIMIT,
-		untilId: messages.value[messages.value.length - 1].id,
-	}) : await misskeyApi('chat/messages/room-timeline', {
-		roomId: room.value!.id,
-		limit: LIMIT,
-		untilId: messages.value[messages.value.length - 1].id,
-	});
+	try {
+		const newMessages = props.userId ? await misskeyApi('chat/messages/user-timeline', {
+			userId: user.value!.id,
+			limit: LIMIT,
+			untilId: messages.value[messages.value.length - 1].id,
+		}) : await misskeyApi('chat/messages/room-timeline', {
+			roomId: room.value!.id,
+			limit: LIMIT,
+			untilId: messages.value[messages.value.length - 1].id,
+		});
 
-	messages.value.push(...newMessages.map(x => normalizeMessage(x)));
+		messages.value.push(...newMessages.map(x => normalizeMessage(x)));
 
-	canFetchMore.value = newMessages.length === LIMIT;
-	moreFetching.value = false;
+		canFetchMore.value = newMessages.length === LIMIT;
+	} finally {
+		// Elythia: 失敗しても、もう一度押せるようにする
+		moreFetching.value = false;
+	}
 }
 
 function onMessage(message: Misskey.entities.ChatMessageLite) {
