@@ -1314,7 +1314,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	revokeQuoteApprovalProcessor := processors.NewRevokeQuoteApprovalProcessor(quoteRevoker)
 	// 配送は要求の外で積む (#4216)。
 	reactionService.SetFederationHook(asyncReactionFederationHook{
-		inner:  corefederation.NewReactionDeliveryHook(deliverService, apRenderer, apURLs, idGen, userRepo),
+		inner:  corefederation.NewReactionDeliveryHook(deliverService, apRenderer, apURLs, userRepo),
 		runner: newAsyncHookRunner(s.background, s.config.NoteHookConcurrency),
 	})
 	// local user が remote user を (un)block した際に Block / Undo(Block) を

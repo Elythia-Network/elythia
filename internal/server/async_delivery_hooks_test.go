@@ -46,11 +46,11 @@ func (h *gatedDeliveryHook) startedCalls() []string {
 	return append([]string(nil), h.started...)
 }
 
-func (h *gatedDeliveryHook) OnReactionAdded(_ *model.User, n *model.Note, _ string) {
+func (h *gatedDeliveryHook) OnReactionAdded(_ *model.User, n *model.Note, _ *model.NoteReaction) {
 	h.call("added:" + n.ID)
 }
 
-func (h *gatedDeliveryHook) OnReactionRemoved(_ *model.User, n *model.Note, _ string) {
+func (h *gatedDeliveryHook) OnReactionRemoved(_ *model.User, n *model.Note, _ *model.NoteReaction) {
 	h.call("removed:" + n.ID)
 }
 
@@ -105,8 +105,8 @@ func TestAsyncDeliveryHooksReturnBeforeTheInnerHook(t *testing.T) {
 	del := asyncNoteDeleteFederationHook{inner: inner, runner: runner}
 
 	returnsWithin(t, func() {
-		reaction.OnReactionAdded(localUser("u"), &model.Note{ID: "n1"}, ":like@.:")
-		reaction.OnReactionRemoved(localUser("u"), &model.Note{ID: "n2"}, ":like@.:")
+		reaction.OnReactionAdded(localUser("u"), &model.Note{ID: "n1"}, &model.NoteReaction{Reaction: ":like@.:"})
+		reaction.OnReactionRemoved(localUser("u"), &model.Note{ID: "n2"}, &model.NoteReaction{Reaction: ":like@.:"})
 		del.OnNoteDeleted(localUser("u"), &model.Note{ID: "n3"})
 	})
 	require.Eventually(t, func() bool { return len(inner.startedCalls()) == 3 }, 5*time.Second, 10*time.Millisecond)
@@ -123,8 +123,8 @@ func TestAsyncReactionHookKeepsTheOrderForOneNote(t *testing.T) {
 	hook := asyncReactionFederationHook{inner: inner, runner: newAsyncHookRunner(bgwork.New(), 0)}
 
 	returnsWithin(t, func() {
-		hook.OnReactionRemoved(localUser("u"), &model.Note{ID: "n1"}, ":old@.:")
-		hook.OnReactionAdded(localUser("u"), &model.Note{ID: "n1"}, ":new@.:")
+		hook.OnReactionRemoved(localUser("u"), &model.Note{ID: "n1"}, &model.NoteReaction{Reaction: ":old@.:"})
+		hook.OnReactionAdded(localUser("u"), &model.Note{ID: "n1"}, &model.NoteReaction{Reaction: ":new@.:"})
 	})
 	require.Eventually(t, func() bool { return len(inner.startedCalls()) == 1 }, 5*time.Second, 10*time.Millisecond)
 	// Undoが終わるまでLikeは始まらない。
@@ -144,8 +144,8 @@ func TestAsyncHookRunnerBoundsConcurrency(t *testing.T) {
 	hook := asyncReactionFederationHook{inner: inner, runner: runner}
 
 	returnsWithin(t, func() {
-		hook.OnReactionAdded(localUser("u"), &model.Note{ID: "n1"}, ":like@.:")
-		hook.OnReactionAdded(localUser("u"), &model.Note{ID: "n2"}, ":like@.:")
+		hook.OnReactionAdded(localUser("u"), &model.Note{ID: "n1"}, &model.NoteReaction{Reaction: ":like@.:"})
+		hook.OnReactionAdded(localUser("u"), &model.Note{ID: "n2"}, &model.NoteReaction{Reaction: ":like@.:"})
 	})
 	require.Eventually(t, func() bool { return len(inner.startedCalls()) == 1 }, 5*time.Second, 10*time.Millisecond)
 	time.Sleep(100 * time.Millisecond)
@@ -165,14 +165,14 @@ func TestAsyncDeliveryHooksSkipRemoteActors(t *testing.T) {
 	reaction := asyncReactionFederationHook{inner: inner, runner: runner}
 	del := asyncNoteDeleteFederationHook{inner: inner, runner: runner}
 
-	reaction.OnReactionAdded(remoteUser("r"), &model.Note{ID: "n1"}, ":like@.:")
-	reaction.OnReactionRemoved(remoteUser("r"), &model.Note{ID: "n1"}, ":like@.:")
+	reaction.OnReactionAdded(remoteUser("r"), &model.Note{ID: "n1"}, &model.NoteReaction{Reaction: ":like@.:"})
+	reaction.OnReactionRemoved(remoteUser("r"), &model.Note{ID: "n1"}, &model.NoteReaction{Reaction: ":like@.:"})
 	del.OnNoteDeleted(remoteUser("r"), &model.Note{ID: "n2"})
-	reaction.OnReactionAdded(localUser("u"), &model.Note{ID: "n3", LocalOnly: true}, ":like@.:")
-	reaction.OnReactionRemoved(localUser("u"), &model.Note{ID: "n3", LocalOnly: true}, ":like@.:")
+	reaction.OnReactionAdded(localUser("u"), &model.Note{ID: "n3", LocalOnly: true}, &model.NoteReaction{Reaction: ":like@.:"})
+	reaction.OnReactionRemoved(localUser("u"), &model.Note{ID: "n3", LocalOnly: true}, &model.NoteReaction{Reaction: ":like@.:"})
 	del.OnNoteDeleted(localUser("u"), &model.Note{ID: "n4", LocalOnly: true})
-	reaction.OnReactionAdded(nil, &model.Note{ID: "n5"}, ":like@.:")
-	reaction.OnReactionRemoved(localUser("u"), nil, ":like@.:")
+	reaction.OnReactionAdded(nil, &model.Note{ID: "n5"}, &model.NoteReaction{Reaction: ":like@.:"})
+	reaction.OnReactionRemoved(localUser("u"), nil, &model.NoteReaction{Reaction: ":like@.:"})
 	del.OnNoteDeleted(nil, &model.Note{ID: "n6"})
 
 	assert.Zero(t, g.Running())
@@ -189,8 +189,8 @@ func TestAsyncHookRunnerDoesNotWaitForAHookItDidNotStart(t *testing.T) {
 	runner := newAsyncHookRunner(g, 0)
 	hook := asyncReactionFederationHook{inner: newGatedDeliveryHook(), runner: runner}
 
-	hook.OnReactionRemoved(localUser("u"), &model.Note{ID: "n1"}, ":like@.:")
-	hook.OnReactionAdded(localUser("u"), &model.Note{ID: "n1"}, ":like@.:")
+	hook.OnReactionRemoved(localUser("u"), &model.Note{ID: "n1"}, &model.NoteReaction{Reaction: ":like@.:"})
+	hook.OnReactionAdded(localUser("u"), &model.Note{ID: "n1"}, &model.NoteReaction{Reaction: ":like@.:"})
 
 	runner.mu.Lock()
 	defer runner.mu.Unlock()
@@ -233,14 +233,14 @@ func TestAsyncHookRunnerKeepsTheOrderAfterTheFirstHookFinished(t *testing.T) {
 	inner := newGatedDeliveryHook("removed:n1", "added:n1")
 	hook := asyncReactionFederationHook{inner: inner, runner: newAsyncHookRunner(bgwork.New(), 0)}
 
-	hook.OnReactionRemoved(localUser("u"), &model.Note{ID: "n1"}, ":a@.:")
-	hook.OnReactionAdded(localUser("u"), &model.Note{ID: "n1"}, ":b@.:")
+	hook.OnReactionRemoved(localUser("u"), &model.Note{ID: "n1"}, &model.NoteReaction{Reaction: ":a@.:"})
+	hook.OnReactionAdded(localUser("u"), &model.Note{ID: "n1"}, &model.NoteReaction{Reaction: ":b@.:"})
 	require.Eventually(t, func() bool { return len(inner.startedCalls()) == 1 }, 5*time.Second, 10*time.Millisecond)
 	close(inner.gates["removed:n1"])
 	require.Eventually(t, func() bool { return len(inner.startedCalls()) == 2 }, 5*time.Second, 10*time.Millisecond)
 
 	// 2本目が走っている間に3本目を呼ぶ。
-	hook.OnReactionRemoved(localUser("u"), &model.Note{ID: "n1"}, ":b@.:")
+	hook.OnReactionRemoved(localUser("u"), &model.Note{ID: "n1"}, &model.NoteReaction{Reaction: ":b@.:"})
 	time.Sleep(100 * time.Millisecond)
 	assert.Len(t, inner.startedCalls(), 2)
 
@@ -258,9 +258,9 @@ func TestAsyncHookRunnerDropsWaitingHooksOnStop(t *testing.T) {
 		g := bgwork.New()
 		hook := asyncReactionFederationHook{inner: inner, runner: newAsyncHookRunner(g, 0)}
 
-		hook.OnReactionRemoved(localUser("u"), &model.Note{ID: "n1"}, ":a@.:")
-		hook.OnReactionAdded(localUser("u"), &model.Note{ID: "n1"}, ":b@.:")
-		hook.OnReactionRemoved(localUser("u"), &model.Note{ID: "n1"}, ":b@.:")
+		hook.OnReactionRemoved(localUser("u"), &model.Note{ID: "n1"}, &model.NoteReaction{Reaction: ":a@.:"})
+		hook.OnReactionAdded(localUser("u"), &model.Note{ID: "n1"}, &model.NoteReaction{Reaction: ":b@.:"})
+		hook.OnReactionRemoved(localUser("u"), &model.Note{ID: "n1"}, &model.NoteReaction{Reaction: ":b@.:"})
 		require.Eventually(t, func() bool { return len(inner.startedCalls()) == 1 }, 5*time.Second, 10*time.Millisecond)
 
 		ctx, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
@@ -278,7 +278,7 @@ type panickingDeliveryHook struct {
 	once sync.Once
 }
 
-func (h *panickingDeliveryHook) OnReactionRemoved(u *model.User, n *model.Note, r string) {
+func (h *panickingDeliveryHook) OnReactionRemoved(u *model.User, n *model.Note, r *model.NoteReaction) {
 	h.once.Do(func() { panic("boom") })
 	h.gatedDeliveryHook.OnReactionRemoved(u, n, r)
 }
@@ -290,8 +290,8 @@ func TestAsyncHookRunnerContinuesAfterAPanic(t *testing.T) {
 	runner := newAsyncHookRunner(bgwork.New(), 1)
 	hook := asyncReactionFederationHook{inner: inner, runner: runner}
 
-	hook.OnReactionRemoved(localUser("u"), &model.Note{ID: "n1"}, ":a@.:")
-	hook.OnReactionAdded(localUser("u"), &model.Note{ID: "n1"}, ":b@.:")
+	hook.OnReactionRemoved(localUser("u"), &model.Note{ID: "n1"}, &model.NoteReaction{Reaction: ":a@.:"})
+	hook.OnReactionAdded(localUser("u"), &model.Note{ID: "n1"}, &model.NoteReaction{Reaction: ":b@.:"})
 	require.Eventually(t, func() bool { return len(inner.startedCalls()) == 1 }, 5*time.Second, 10*time.Millisecond)
 	assert.Equal(t, []string{"added:n1"}, inner.startedCalls())
 }

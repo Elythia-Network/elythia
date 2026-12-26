@@ -4,12 +4,10 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
-	"time"
 
 	"gorm.io/gorm"
 
 	"github.com/elythia-network/elythia/internal/activitypub"
-	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
 )
@@ -34,7 +32,6 @@ type ReactionDeliveryHook struct {
 	deliver  *DeliverService
 	renderer *activitypub.Renderer
 	urls     *activitypub.URLBuilder
-	idGen    id.Generator
 	userRepo repository.UserRepository
 }
 
@@ -43,22 +40,20 @@ func NewReactionDeliveryHook(
 	deliver *DeliverService,
 	renderer *activitypub.Renderer,
 	urls *activitypub.URLBuilder,
-	idGen id.Generator,
 	userRepo repository.UserRepository,
 ) *ReactionDeliveryHook {
 	return &ReactionDeliveryHook{
 		deliver:  deliver,
 		renderer: renderer,
 		urls:     urls,
-		idGen:    idGen,
 		userRepo: userRepo,
 	}
 }
 
 // OnReactionAdded emits a Like activity to all instances that should observe
 // the reaction (note author + reactor's followers / specified recipients).
-func (h *ReactionDeliveryHook) OnReactionAdded(reactor *model.User, target *model.Note, reaction string) {
-	if !h.shouldDeliver(reactor, target) {
+func (h *ReactionDeliveryHook) OnReactionAdded(reactor *model.User, target *model.Note, reaction *model.NoteReaction) {
+	if reaction == nil || !h.shouldDeliver(reactor, target) {
 		return
 	}
 	like := h.buildLike(reactor, target, reaction)
@@ -67,8 +62,8 @@ func (h *ReactionDeliveryHook) OnReactionAdded(reactor *model.User, target *mode
 }
 
 // OnReactionRemoved emits an Undo Like activity with the same recipient set.
-func (h *ReactionDeliveryHook) OnReactionRemoved(reactor *model.User, target *model.Note, reaction string) {
-	if !h.shouldDeliver(reactor, target) {
+func (h *ReactionDeliveryHook) OnReactionRemoved(reactor *model.User, target *model.Note, reaction *model.NoteReaction) {
+	if reaction == nil || !h.shouldDeliver(reactor, target) {
 		return
 	}
 	like := h.buildLike(reactor, target, reaction)
@@ -201,11 +196,10 @@ func (h *ReactionDeliveryHook) shouldFanoutToFollowers(target *model.Note) bool 
 }
 
 // buildLike constructs the Like activity used both for create and undo paths.
-func (h *ReactionDeliveryHook) buildLike(reactor *model.User, target *model.Note, reaction string) *activitypub.Like {
+func (h *ReactionDeliveryHook) buildLike(reactor *model.User, target *model.Note, reaction *model.NoteReaction) *activitypub.Like {
 	targetURI := h.urls.NoteURI(target.ID)
 	if target.URI != nil && *target.URI != "" {
 		targetURI = *target.URI
 	}
-	likeID := h.urls.UserURI(reactor.ID) + "/likes/" + h.idGen.Generate(time.Now())
-	return h.renderer.RenderLike(reactor, targetURI, reaction, likeID)
+	return h.renderer.RenderLike(reactor, targetURI, reaction.Reaction, h.urls.LikeURI(reaction.ID))
 }

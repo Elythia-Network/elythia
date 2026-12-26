@@ -6,7 +6,6 @@ import (
 
 	"github.com/elythia-network/elythia/internal/activitypub"
 	"github.com/elythia-network/elythia/internal/core/federation"
-	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/testutil"
 	"github.com/stretchr/testify/assert"
@@ -27,9 +26,37 @@ func newReactionHook(t *testing.T) (
 	urls := activitypub.NewURLBuilder("https://example.com")
 	deliver := federation.NewDeliverService(enq, userRepo, followingRepo, keypairRepo, urls, nil)
 	renderer := activitypub.NewRenderer(urls)
-	idGen, _ := id.NewGenerator("aidx")
-	hook := federation.NewReactionDeliveryHook(deliver, renderer, urls, idGen, userRepo)
+	hook := federation.NewReactionDeliveryHook(deliver, renderer, urls, userRepo)
 	return hook, enq, userRepo, keypairRepo
+}
+
+// rx is the stored row of a reaction.
+func rx(reaction string) *model.NoteReaction {
+	return &model.NoteReaction{ID: "rx1", UserID: "alice", NoteID: "n1", Reaction: reaction}
+}
+
+// The Undo carries the id of the Like that was sent, which is made of the id of
+// the reaction row as upstream does.
+func TestReactionHook_UndoCarriesTheIDOfTheSentLike(t *testing.T) {
+	hook, enq, userRepo, keypairRepo := newReactionHook(t)
+	reactor := setupReactor(t, userRepo, keypairRepo)
+	_, target := remoteAuthor(userRepo)
+
+	hook.OnReactionAdded(reactor, target, rx("🎉"))
+	hook.OnReactionRemoved(reactor, target, rx("🎉"))
+	require.Len(t, enq.calls, 2)
+	var like struct {
+		ID string `json:"id"`
+	}
+	require.NoError(t, json.Unmarshal(enq.calls[0].Body, &like))
+	assert.Equal(t, "https://example.com/likes/rx1", like.ID)
+	var undo struct {
+		Object struct {
+			ID string `json:"id"`
+		} `json:"object"`
+	}
+	require.NoError(t, json.Unmarshal(enq.calls[1].Body, &undo))
+	assert.Equal(t, like.ID, undo.Object.ID)
 }
 
 func setupReactor(t *testing.T, userRepo *testutil.MockUserRepository, keypairRepo *testutil.MockUserKeypairRepository) *model.User {
@@ -56,7 +83,7 @@ func TestReactionHook_Added_RemoteAuthor(t *testing.T) {
 	reactor := setupReactor(t, userRepo, keypairRepo)
 	_, target := remoteAuthor(userRepo)
 
-	hook.OnReactionAdded(reactor, target, "🎉")
+	hook.OnReactionAdded(reactor, target, rx("🎉"))
 	require.Len(t, enq.calls, 1)
 	assert.Equal(t, "https://remote.example/users/bob/inbox", enq.calls[0].Inbox)
 
@@ -74,7 +101,7 @@ func TestReactionHook_Added_LocalAuthorSkipped(t *testing.T) {
 	userRepo.Users["bob"] = bob
 	target := &model.Note{ID: "n1", UserID: "bob"}
 
-	hook.OnReactionAdded(reactor, target, "🎉")
+	hook.OnReactionAdded(reactor, target, rx("🎉"))
 	assert.Empty(t, enq.calls)
 }
 
@@ -84,14 +111,14 @@ func TestReactionHook_Added_RemoteReactorSkipped(t *testing.T) {
 	reactor := &model.User{ID: "rem", Username: "rem", Host: &host}
 	target := &model.Note{ID: "n1", UserID: "bob"}
 
-	hook.OnReactionAdded(reactor, target, "🎉")
+	hook.OnReactionAdded(reactor, target, rx("🎉"))
 	assert.Empty(t, enq.calls)
 }
 
 func TestReactionHook_Added_NilArgs(t *testing.T) {
 	hook, enq, _, _ := newReactionHook(t)
-	hook.OnReactionAdded(nil, &model.Note{}, "x")
-	hook.OnReactionAdded(&model.User{}, nil, "x")
+	hook.OnReactionAdded(nil, &model.Note{}, rx("x"))
+	hook.OnReactionAdded(&model.User{}, nil, rx("x"))
 	assert.Empty(t, enq.calls)
 }
 
@@ -100,7 +127,7 @@ func TestReactionHook_Added_AuthorNotFound(t *testing.T) {
 	reactor := setupReactor(t, userRepo, keypairRepo)
 	target := &model.Note{ID: "n1", UserID: "ghost"}
 
-	hook.OnReactionAdded(reactor, target, "🎉")
+	hook.OnReactionAdded(reactor, target, rx("🎉"))
 	assert.Empty(t, enq.calls)
 }
 
@@ -109,7 +136,7 @@ func TestReactionHook_Removed_RemoteAuthor(t *testing.T) {
 	reactor := setupReactor(t, userRepo, keypairRepo)
 	_, target := remoteAuthor(userRepo)
 
-	hook.OnReactionRemoved(reactor, target, "🎉")
+	hook.OnReactionRemoved(reactor, target, rx("🎉"))
 	require.Len(t, enq.calls, 1)
 
 	var got map[string]any
@@ -126,7 +153,7 @@ func TestReactionHook_Removed_LocalAuthorSkipped(t *testing.T) {
 	userRepo.Users["bob"] = &model.User{ID: "bob", Username: "bob"}
 	target := &model.Note{ID: "n1", UserID: "bob"}
 
-	hook.OnReactionRemoved(reactor, target, "🎉")
+	hook.OnReactionRemoved(reactor, target, rx("🎉"))
 	assert.Empty(t, enq.calls)
 }
 
@@ -143,7 +170,7 @@ func TestReactionHook_LocalNoteFallbackURI(t *testing.T) {
 	userRepo.Users["bob"] = &model.User{ID: "bob", Username: "bob", Host: &host, URI: &uri, Inbox: &inbox}
 	target := &model.Note{ID: "n1", UserID: "bob"} // URI=nil
 
-	hook.OnReactionAdded(reactor, target, "🎉")
+	hook.OnReactionAdded(reactor, target, rx("🎉"))
 	require.Len(t, enq.calls, 1)
 	var got map[string]any
 	require.NoError(t, json.Unmarshal(enq.calls[0].Body, &got))
@@ -157,8 +184,8 @@ func TestReactionHook_DeliverErrorDoesNotPanic(t *testing.T) {
 	userRepo.Users["alice"] = reactor
 	_, target := remoteAuthor(userRepo)
 
-	hook.OnReactionAdded(reactor, target, "🎉")
-	hook.OnReactionRemoved(reactor, target, "🎉")
+	hook.OnReactionAdded(reactor, target, rx("🎉"))
+	hook.OnReactionRemoved(reactor, target, rx("🎉"))
 }
 
 // ---------------------------------------------------------------------------
@@ -182,8 +209,7 @@ func newReactionHookWithFollowers(t *testing.T, reactorID string, followerInboxe
 	urls := activitypub.NewURLBuilder("https://example.com")
 	deliver := federation.NewDeliverService(enq, userRepo, followingRepo, keypairRepo, urls, nil)
 	renderer := activitypub.NewRenderer(urls)
-	idGen, _ := id.NewGenerator("aidx")
-	hook := federation.NewReactionDeliveryHook(deliver, renderer, urls, idGen, userRepo)
+	hook := federation.NewReactionDeliveryHook(deliver, renderer, urls, userRepo)
 	if len(followerInboxes) > 0 {
 		followingRepo.RemoteInboxes[reactorID] = followerInboxes
 	}
@@ -209,7 +235,7 @@ func TestReactionHook_Added_PublicNote_FanoutToFollowers(t *testing.T) {
 	_, target := remoteAuthor(userRepo)
 	target.Visibility = model.NoteVisibilityPublic
 
-	hook.OnReactionAdded(reactor, target, "🎉")
+	hook.OnReactionAdded(reactor, target, rx("🎉"))
 	inboxes := collectInboxes(enq)
 	assert.Contains(t, inboxes, "https://remote.example/users/bob/inbox")
 	assert.Contains(t, inboxes, "https://c.example/users/charlie/inbox")
@@ -228,7 +254,7 @@ func TestReactionHook_Added_LocalAuthorPublicNote_FanoutToFollowersOnly(t *testi
 	userRepo.Users["bob"] = &model.User{ID: "bob", Username: "bob"} // local author
 	target := &model.Note{ID: "n1", UserID: "bob", Visibility: model.NoteVisibilityPublic}
 
-	hook.OnReactionAdded(reactor, target, "🎉")
+	hook.OnReactionAdded(reactor, target, rx("🎉"))
 	inboxes := collectInboxes(enq)
 	assert.Equal(t, []string{"https://c.example/users/charlie/inbox"}, inboxes)
 }
@@ -242,7 +268,7 @@ func TestReactionHook_Added_FollowersVisibility_FanoutsToFollowers(t *testing.T)
 	userRepo.Users["bob"] = &model.User{ID: "bob", Username: "bob"}
 	target := &model.Note{ID: "n1", UserID: "bob", Visibility: model.NoteVisibilityFollowers}
 
-	hook.OnReactionAdded(reactor, target, "🎉")
+	hook.OnReactionAdded(reactor, target, rx("🎉"))
 	assert.Equal(t, []string{"https://c.example/users/charlie/inbox"}, collectInboxes(enq))
 }
 
@@ -254,7 +280,7 @@ func TestReactionHook_Added_HomeVisibility_FanoutsToFollowers(t *testing.T) {
 	userRepo.Users["bob"] = &model.User{ID: "bob", Username: "bob"}
 	target := &model.Note{ID: "n1", UserID: "bob", Visibility: model.NoteVisibilityHome}
 
-	hook.OnReactionAdded(reactor, target, "🎉")
+	hook.OnReactionAdded(reactor, target, rx("🎉"))
 	assert.Equal(t, []string{"https://c.example/users/charlie/inbox"}, collectInboxes(enq))
 }
 
@@ -284,7 +310,7 @@ func TestReactionHook_Added_SpecifiedNote_DirectToVisibleRemoteUsers(t *testing.
 	noteURI := "https://remote.example/notes/n1"
 	target.URI = &noteURI
 
-	hook.OnReactionAdded(reactor, target, "🎉")
+	hook.OnReactionAdded(reactor, target, rx("🎉"))
 	inboxes := collectInboxes(enq)
 	assert.Contains(t, inboxes, "https://remote.example/users/bob/inbox")
 	assert.Contains(t, inboxes, "https://remote2.example/users/dave/inbox")
@@ -302,7 +328,7 @@ func TestReactionHook_Added_LocalOnlySkipped(t *testing.T) {
 	target.Visibility = model.NoteVisibilityPublic
 	target.LocalOnly = true
 
-	hook.OnReactionAdded(reactor, target, "🎉")
+	hook.OnReactionAdded(reactor, target, rx("🎉"))
 	assert.Empty(t, enq.calls)
 }
 
@@ -318,7 +344,7 @@ func TestReactionHook_Added_DuplicateInbox_Deduped(t *testing.T) {
 	_, target := remoteAuthor(userRepo)
 	target.Visibility = model.NoteVisibilityPublic
 
-	hook.OnReactionAdded(reactor, target, "🎉")
+	hook.OnReactionAdded(reactor, target, rx("🎉"))
 	require.Len(t, enq.calls, 1, "direct と follower の重複 inbox は送信側で 1 通にまとめられる")
 	for _, c := range enq.calls {
 		assert.Equal(t, "https://remote.example/users/bob/inbox", c.Inbox)
@@ -334,7 +360,7 @@ func TestReactionHook_Removed_DuplicateInbox_Deduped(t *testing.T) {
 	_, target := remoteAuthor(userRepo)
 	target.Visibility = model.NoteVisibilityPublic
 
-	hook.OnReactionRemoved(reactor, target, "🎉")
+	hook.OnReactionRemoved(reactor, target, rx("🎉"))
 	require.Len(t, enq.calls, 1, "Undo Like も重複 inbox は 1 通にまとめられる")
 	for _, c := range enq.calls {
 		assert.Equal(t, "https://remote.example/users/bob/inbox", c.Inbox)
@@ -368,7 +394,7 @@ func TestReactionHook_Added_SpecifiedNote_UnknownVisibleUserSkipped(t *testing.T
 	noteURI := "https://remote.example/notes/n1"
 	target.URI = &noteURI
 
-	hook.OnReactionAdded(reactor, target, "🎉")
+	hook.OnReactionAdded(reactor, target, rx("🎉"))
 	inboxes := collectInboxes(enq)
 	assert.Contains(t, inboxes, "https://remote.example/users/bob/inbox")
 	assert.Contains(t, inboxes, "https://remote2.example/users/dave/inbox")
@@ -391,7 +417,7 @@ func TestReactionHook_Added_SpecifiedNote_AuthorInVisibleListDeduped(t *testing.
 	noteURI := "https://remote.example/notes/n1"
 	target.URI = &noteURI
 
-	hook.OnReactionAdded(reactor, target, "🎉")
+	hook.OnReactionAdded(reactor, target, rx("🎉"))
 	inboxes := collectInboxes(enq)
 	assert.Equal(t, []string{"https://remote.example/users/bob/inbox"}, inboxes)
 }
@@ -405,7 +431,7 @@ func TestReactionHook_Removed_PublicNote_FanoutToFollowers(t *testing.T) {
 	_, target := remoteAuthor(userRepo)
 	target.Visibility = model.NoteVisibilityPublic
 
-	hook.OnReactionRemoved(reactor, target, "🎉")
+	hook.OnReactionRemoved(reactor, target, rx("🎉"))
 	inboxes := collectInboxes(enq)
 	assert.Contains(t, inboxes, "https://remote.example/users/bob/inbox")
 	assert.Contains(t, inboxes, "https://c.example/users/charlie/inbox")
@@ -433,7 +459,7 @@ func TestReactionHook_Added_SharedInboxFollower_Deduped(t *testing.T) {
 	bob.SharedInbox = &s
 	target.Visibility = model.NoteVisibilityPublic
 
-	hook.OnReactionAdded(reactor, target, "🎉")
+	hook.OnReactionAdded(reactor, target, rx("🎉"))
 	require.Len(t, enq.calls, 1,
 		"sharedInbox を持つフォロワー宛に同じ Like が 2 通出ている (exclude が効いていない)")
 	assert.Equal(t, shared, enq.calls[0].Inbox)

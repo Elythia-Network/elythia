@@ -532,14 +532,19 @@ func TestService_NotificationHook_SelfReactionSkipped(t *testing.T) {
 type recordingFederationHook struct {
 	added   []string // noteID:reaction
 	removed []string
+	// addedIDs and removedIDs are the ids of the reaction rows.
+	addedIDs   []string
+	removedIDs []string
 }
 
-func (h *recordingFederationHook) OnReactionAdded(_ *model.User, target *model.Note, rx string) {
-	h.added = append(h.added, target.ID+":"+rx)
+func (h *recordingFederationHook) OnReactionAdded(_ *model.User, target *model.Note, rx *model.NoteReaction) {
+	h.added = append(h.added, target.ID+":"+rx.Reaction)
+	h.addedIDs = append(h.addedIDs, rx.ID)
 }
 
-func (h *recordingFederationHook) OnReactionRemoved(_ *model.User, target *model.Note, rx string) {
-	h.removed = append(h.removed, target.ID+":"+rx)
+func (h *recordingFederationHook) OnReactionRemoved(_ *model.User, target *model.Note, rx *model.NoteReaction) {
+	h.removed = append(h.removed, target.ID+":"+rx.Reaction)
+	h.removedIDs = append(h.removedIDs, rx.ID)
 }
 
 func TestService_FederationHook_OnCreate(t *testing.T) {
@@ -567,6 +572,9 @@ func TestService_FederationHook_OnReplace(t *testing.T) {
 	// 置き換え時には Removed (古い) → Added (新しい) の順に発火
 	assert.Equal(t, []string{"n1:👍", "n1:🎉"}, hook.added)
 	assert.Equal(t, []string{"n1:👍"}, hook.removed)
+	// 消した行のIDは、配ったときの行のIDと同じ (LikeのidをこのIDから作る)。
+	require.NotEmpty(t, hook.addedIDs[0])
+	assert.Equal(t, hook.addedIDs[:1], hook.removedIDs)
 }
 
 func TestService_FederationHook_OnDelete(t *testing.T) {
@@ -579,6 +587,9 @@ func TestService_FederationHook_OnDelete(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, svc.Delete(&model.User{ID: "viewer"}, "n1"))
 	assert.Equal(t, []string{"n1:👍"}, hook.removed)
+	// 消した行のIDは、配ったときの行のIDと同じ (LikeのidをこのIDから作る)。
+	require.NotEmpty(t, hook.addedIDs[0])
+	assert.Equal(t, hook.addedIDs[:1], hook.removedIDs)
 }
 
 // recordingChartHook captures chart hook fires from the reaction
