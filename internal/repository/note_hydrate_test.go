@@ -271,11 +271,7 @@ func TestNoteRepository_HydrateMatchesPreload(t *testing.T) {
 		require.NoError(t, err)
 		assertMatchesPreload(t, "ListByUserIDFiltered", got, f.pollWindow)
 	}
-	got, err := repo.ListPublicNotesForFeed("u_hy3611_2", 20)
-	require.NoError(t, err)
-	assertMatchesPreload(t, "ListPublicNotesForFeed", got, f.pollWindow)
-
-	got, err = repo.ListRenotesOf(f.quote, "", "", "", 20)
+	got, err := repo.ListRenotesOf(f.quote, "", "", "", 20)
 	require.NoError(t, err)
 	assertMatchesPreload(t, "ListRenotesOf", got, f.pollWindow)
 	got, err = repo.ListRepliesOf(f.quote, "", "", "", 20)

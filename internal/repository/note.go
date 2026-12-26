@@ -591,6 +591,9 @@ func (r *noteRepository) ListPublicByUserID(userID string, untilID, sinceID stri
 // upstream FeedService と同じ条件: 自分のノートのうち renote を除き、可視性が
 // public / home のものを新しい順に取る。フォロワー限定・ダイレクトは公開
 // フィードに出してはいけない。
+//
+// 関係 (投稿者・返信先・投票) は配線しない。フィードはノートの行の値だけで組む
+// (#4584)。
 func (r *noteRepository) ListPublicNotesForFeed(userID string, limit int) ([]*model.Note, error) {
 	var notes []*model.Note
 	err := r.db.
@@ -603,7 +606,7 @@ func (r *noteRepository) ListPublicNotesForFeed(userID string, limit int) ([]*mo
 	if err != nil {
 		return nil, err
 	}
-	return r.hydrate(notes)
+	return notes, nil
 }
 
 func (r *noteRepository) ListByUserIDFiltered(userID, viewerID, untilID, sinceID string, limit int, withFiles, withReplies, withRenotes, withChannelNotes bool) ([]*model.Note, error) {

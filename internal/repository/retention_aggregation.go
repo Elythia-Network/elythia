@@ -12,6 +12,7 @@ import (
 
 // RetentionAggregationRepository provides data access for retention statistics.
 type RetentionAggregationRepository interface {
+	// ListRecent returns the newest rows without their UserIDs.
 	ListRecent(limit int) ([]*model.RetentionAggregation, error)
 	// ListSince returns retention rows whose createdAt is >= cutoff.
 	// Used by the daily aggregation job to update the trailing 31-day
@@ -41,7 +42,8 @@ func NewRetentionAggregationRepository(db *gorm.DB) RetentionAggregationReposito
 
 func (r *retentionAggregationRepository) ListRecent(limit int) ([]*model.RetentionAggregation, error) {
 	var records []*model.RetentionAggregation
-	if err := r.db.Order(`"id" DESC`).Limit(limit).Find(&records).Error; err != nil {
+	// userIds はその日に登録した利用者の全員で、グラフには使わない (#4584)。
+	if err := r.db.Omit("UserIDs").Order(`"id" DESC`).Limit(limit).Find(&records).Error; err != nil {
 		return nil, err
 	}
 	return records, nil
