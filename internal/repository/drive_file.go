@@ -346,6 +346,9 @@ func driveTypeFilter(q *gorm.DB, fileType string) (*gorm.DB, bool) {
 }
 
 func (r *driveFileRepository) ListByUser(userID string, folderID *string, anyFolder bool, fileType, sort, untilID, sinceID string, limit int) ([]*model.DriveFile, error) {
+	if folderID != nil && !storable(*folderID) {
+		return nil, nil
+	}
 	var rows []*model.DriveFile
 	q := r.db.Where("\"userId\" = ?", userID)
 	if !anyFolder {
@@ -405,6 +408,9 @@ func (r *driveFileRepository) ListByUser(userID string, folderID *string, anyFol
 }
 
 func (r *driveFileRepository) FindByName(userID, name string, folderID *string) ([]*model.DriveFile, error) {
+	if !storable(name) || (folderID != nil && !storable(*folderID)) {
+		return nil, nil
+	}
 	q := r.db.Where(`"userId" = ? AND "name" = ?`, userID, name)
 	if folderID != nil {
 		q = q.Where(`"folderId" = ?`, *folderID)
@@ -419,6 +425,9 @@ func (r *driveFileRepository) FindByName(userID, name string, folderID *string) 
 }
 
 func (r *driveFileRepository) ExistsByMD5(userID, md5 string) (bool, error) {
+	if !storable(md5) {
+		return false, nil
+	}
 	var count int64
 	if err := r.db.Model(&model.DriveFile{}).Where(`"userId" = ? AND "md5" = ?`, userID, md5).Count(&count).Error; err != nil {
 		return false, err
@@ -461,6 +470,10 @@ func (r *driveFileRepository) UsageByUser(userID string) (int64, error) {
 }
 
 func (r *driveFileRepository) UpdateBulkFolder(userID string, fileIDs []string, folderID *string) error {
+	fileIDs = storableIDs(fileIDs)
+	if len(fileIDs) == 0 {
+		return nil
+	}
 	// userId で絞ることで他人の DriveFile を移動できる IDOR を防ぐ (#parity)。
 	return r.db.Model(&model.DriveFile{}).
 		Where("id IN ?", fileIDs).

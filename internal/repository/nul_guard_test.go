@@ -412,9 +412,20 @@ func TestGuardedLookupsRejectUnstorableValues(t *testing.T) {
 		{"NewDriveFileRepository.FindByURI", func() error { _, err := NewDriveFileRepository(db).FindByURI(bad); return err }},
 		{"NewDriveFileRepository.FindByAccessKey", func() error { _, err := NewDriveFileRepository(db).FindByAccessKey(bad); return err }},
 		{"NewDriveFileRepository.FindByAnyAccessKey", func() error { _, err := NewDriveFileRepository(db).FindByAnyAccessKey(bad); return err }},
+		{"NewDriveFileRepository.ListByUser", func() error {
+			_, err := NewDriveFileRepository(db).ListByUser("u", &bad, false, "", "", "", "", 10)
+			return err
+		}},
+		{"NewDriveFileRepository.FindByName (name)", func() error { _, err := NewDriveFileRepository(db).FindByName("u", bad, nil); return err }},
+		{"NewDriveFileRepository.FindByName (folder)", func() error { _, err := NewDriveFileRepository(db).FindByName("u", "n", &bad); return err }},
+		{"NewDriveFileRepository.ExistsByMD5", func() error { _, err := NewDriveFileRepository(db).ExistsByMD5("u", bad); return err }},
+		{"NewDriveFileRepository.UpdateBulkFolder", func() error { return NewDriveFileRepository(db).UpdateBulkFolder("u", []string{bad}, nil) }},
 		{"NewDriveFileRepository.DeleteByIDs", func() error { _, err := NewDriveFileRepository(db).DeleteByIDs([]string{bad}); return err }},
 		{"NewDriveFolderRepository.FindByID", func() error { _, err := NewDriveFolderRepository(db).FindByID(bad); return err }},
 		{"NewDriveFolderRepository.FindByIDs", func() error { _, err := NewDriveFolderRepository(db).FindByIDs([]string{bad}); return err }},
+		{"NewDriveFolderRepository.ListByUser", func() error { _, err := NewDriveFolderRepository(db).ListByUser("u", &bad, "", "", 10); return err }},
+		{"NewDriveFolderRepository.FindByName (name)", func() error { _, err := NewDriveFolderRepository(db).FindByName("u", bad, nil); return err }},
+		{"NewDriveFolderRepository.FindByName (parent)", func() error { _, err := NewDriveFolderRepository(db).FindByName("u", "n", &bad); return err }},
 		{"NewEmojiRepository.FindByID", func() error { _, err := NewEmojiRepository(db).FindByID(bad); return err }},
 		{"NewEmojiRepository.FindManyByIDs", func() error { _, err := NewEmojiRepository(db).FindManyByIDs([]string{bad}); return err }},
 		{"NewEmojiRepository.FindByNameAndHost", func() error { _, err := NewEmojiRepository(db).FindByNameAndHost(bad, &bad); return err }},

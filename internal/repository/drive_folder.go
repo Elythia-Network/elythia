@@ -73,6 +73,9 @@ func (r *driveFolderRepository) Delete(f *model.DriveFolder) error {
 // ListByUser returns the user's folders. parentID=nil means root level
 // (parentId IS NULL); otherwise restricts to that parent.
 func (r *driveFolderRepository) ListByUser(userID string, parentID *string, untilID, sinceID string, limit int) ([]*model.DriveFolder, error) {
+	if parentID != nil && !storable(*parentID) {
+		return nil, nil
+	}
 	var rows []*model.DriveFolder
 	q := r.db.Where("\"userId\" = ?", userID)
 	if parentID == nil {
@@ -115,6 +118,9 @@ func (r *driveFolderRepository) HasChildren(folderID string) (bool, error) {
 }
 
 func (r *driveFolderRepository) FindByName(userID, name string, parentID *string) ([]*model.DriveFolder, error) {
+	if !storable(name) || (parentID != nil && !storable(*parentID)) {
+		return nil, nil
+	}
 	q := r.db.Where(`"userId" = ? AND "name" = ?`, userID, name)
 	if parentID != nil {
 		q = q.Where(`"parentId" = ?`, *parentID)
