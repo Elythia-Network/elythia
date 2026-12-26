@@ -127,7 +127,8 @@ func TestChatUnread_UsesUnreadIndex(t *testing.T) {
 	// 述語を000156と同じ式で書かないと、plannerは部分indexを使えず、受け取った
 	// DMを全部読む形に戻る。
 	db, m := openPerfIndexSchema(t, "chatunread4329")
-	require.NoError(t, runMigrate(func() error { return m.Migrate(156) }))
+	// /api/iの未読は1文で複数の表を引くので、後のmigrationの表も要る。
+	require.NoError(t, runMigrate(m.Up))
 	keepOnlyIndex(t, db, "chat_message", chatUnreadIndex)
 
 	sql, vars := recordSQL(t, db, func(s *gorm.DB) {

@@ -17,7 +17,7 @@ func eachMeUnreadFlags(t *testing.T, userID string) MeUnreadFlags {
 	require.NoError(t, err)
 	chat, err := NewChatRepository(testDB).CountUnread(userID)
 	require.NoError(t, err)
-	antenna, err := NewAntennaNoteUnreadRepository(testDB).HasAnyByUser(userID)
+	antenna, err := NewAntennaUnreadRepository(testDB).HasAnyByUser(userID)
 	require.NoError(t, err)
 	specified, err := NewNoteUnreadRepository(testDB).HasAnySpecified(userID)
 	require.NoError(t, err)
@@ -49,7 +49,7 @@ func TestMeUnreadFlagsRepository_MatchesPerTableQueries(t *testing.T) {
 	require.NoError(t, testDB.Create(otherAntenna).Error)
 	defer cleanupAntenna(t, otherAntenna.ID)
 	defer func() {
-		for _, table := range []string{"follow_request", "chat_message", "antenna_note_unread", "note_unread"} {
+		for _, table := range []string{"follow_request", "chat_message", "note_unread"} {
 			testDB.Exec(`DELETE FROM "` + table + `" WHERE id LIKE 'mu\_%'`)
 		}
 	}()
@@ -70,7 +70,7 @@ func TestMeUnreadFlagsRepository_MatchesPerTableQueries(t *testing.T) {
 	meID, otherID := me.ID, other.ID
 	require.NoError(t, testDB.Create(&model.ChatMessage{ID: "mu_chat_sent", FromUserID: me.ID, ToUserID: &otherID}).Error)
 	require.NoError(t, testDB.Create(&model.ChatMessage{ID: "mu_chat_read", FromUserID: other.ID, ToUserID: &meID, Reads: model.StringArray{me.ID}}).Error)
-	require.NoError(t, testDB.Create(&model.AntennaNoteUnread{ID: "mu_anu_o", UserID: other.ID, AntennaID: otherAntenna.ID, NoteID: note.ID}).Error)
+	require.NoError(t, testDB.Create(&model.AntennaUnread{UserID: other.ID, AntennaID: otherAntenna.ID}).Error)
 	// 言及だけの note_unread と、他人の specified の note_unread も数えない。
 	require.NoError(t, testDB.Create(&model.NoteUnread{ID: "mu_nu_mention", UserID: me.ID, NoteID: note.ID, NoteUserID: other.ID, IsMentioned: true}).Error)
 	require.NoError(t, testDB.Create(&model.NoteUnread{ID: "mu_nu_o", UserID: other.ID, NoteID: note.ID, NoteUserID: other.ID, IsSpecified: true}).Error)
@@ -84,7 +84,7 @@ func TestMeUnreadFlagsRepository_MatchesPerTableQueries(t *testing.T) {
 	want.HasUnreadChatMessages = true
 	check(want, "unread chat message")
 
-	require.NoError(t, testDB.Create(&model.AntennaNoteUnread{ID: "mu_anu", UserID: me.ID, AntennaID: antenna.ID, NoteID: note.ID}).Error)
+	require.NoError(t, testDB.Create(&model.AntennaUnread{UserID: me.ID, AntennaID: antenna.ID}).Error)
 	want.HasUnreadAntenna = true
 	check(want, "antenna unread")
 
@@ -94,13 +94,13 @@ func TestMeUnreadFlagsRepository_MatchesPerTableQueries(t *testing.T) {
 
 	// 1 つだけ立っている状態も見る (列の並びを取り違えると別の項目が立つ)。
 	testDB.Exec(`DELETE FROM "follow_request" WHERE id = 'mu_fr_recv'`)
-	testDB.Exec(`DELETE FROM "antenna_note_unread" WHERE id = 'mu_anu'`)
+	testDB.Exec(`DELETE FROM "antenna_unread" WHERE "antennaId" = 'mu_ant'`)
 	require.NoError(t, testDB.Exec(`UPDATE "note_unread" SET "isSpecified" = false WHERE id = 'mu_nu_mention'`).Error)
 	check(MeUnreadFlags{HasUnreadChatMessages: true}, "chat only")
 	testDB.Exec(`DELETE FROM "chat_message" WHERE id = 'mu_chat_unread'`)
-	require.NoError(t, testDB.Create(&model.AntennaNoteUnread{ID: "mu_anu", UserID: me.ID, AntennaID: antenna.ID, NoteID: note.ID}).Error)
+	require.NoError(t, testDB.Create(&model.AntennaUnread{UserID: me.ID, AntennaID: antenna.ID}).Error)
 	check(MeUnreadFlags{HasUnreadAntenna: true}, "antenna only")
-	testDB.Exec(`DELETE FROM "antenna_note_unread" WHERE id = 'mu_anu'`)
+	testDB.Exec(`DELETE FROM "antenna_unread" WHERE "antennaId" = 'mu_ant'`)
 	require.NoError(t, testDB.Exec(`UPDATE "note_unread" SET "isSpecified" = true WHERE id = 'mu_nu_mention'`).Error)
 	check(MeUnreadFlags{HasUnreadSpecifiedNotes: true}, "specified only")
 }

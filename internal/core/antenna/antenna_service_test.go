@@ -12,6 +12,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/model"
+	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/elythia-network/elythia/internal/testutil"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
@@ -550,7 +551,7 @@ func TestOnNoteCreated_HappyPath(t *testing.T) {
 func TestOnNoteCreated_InsertsUnreadRow(t *testing.T) {
 	svc, repo := newSvc(t)
 	repo.Antennas["a1"] = makeAntenna(t, "a1", "owner", [][]string{{"hit"}})
-	unread := testutil.NewMockAntennaNoteUnreadRepository()
+	unread := testutil.NewMockAntennaUnreadRepository()
 	svc.SetUnreadRepo(unread)
 
 	text := "hit this"
@@ -562,14 +563,20 @@ func TestOnNoteCreated_InsertsUnreadRow(t *testing.T) {
 	require.Len(t, unread.Rows, 1)
 	assert.Equal(t, "owner", unread.Rows[0].UserID)
 	assert.Equal(t, "a1", unread.Rows[0].AntennaID)
-	assert.Equal(t, "n1", unread.Rows[0].NoteID)
+
+	// 開かれないあいだに何件届いても、印は 1 つのまま (#4583)。
+	svc.OnNoteCreated(
+		&model.Note{ID: "n2", UserID: "author", Text: &text, Visibility: model.NoteVisibilityPublic},
+		&model.User{ID: "author", Username: "a"},
+	)
+	assert.Len(t, unread.Rows, 1)
 }
 
 func TestOnNoteCreated_SelfAuthoredSkipsUnread(t *testing.T) {
 	svc, repo := newSvc(t)
 	// antenna owner == note author → unread を出さない
 	repo.Antennas["a1"] = makeAntenna(t, "a1", "author", [][]string{{"hit"}})
-	unread := testutil.NewMockAntennaNoteUnreadRepository()
+	unread := testutil.NewMockAntennaUnreadRepository()
 	svc.SetUnreadRepo(unread)
 
 	text := "hit this"
@@ -1450,22 +1457,20 @@ func TestOnMoveAccount_NilArgs(t *testing.T) {
 // antenna の timeline を読んだらその antenna の未読行を消す (#2406)。
 //
 // **これが無いと `/api/i` の `hasUnreadAntenna` が一度 true になると永久に true**
-// のままになり、`antenna_note_unread` も単調増加する。matchNote 側が行を作る一方で
-// 消す経路がどこにも無かった。
+// のままになる。OnNoteCreated 側が印を付ける一方で消す経路がどこにも無かった。
 func TestNotes_ClearsUnreadRows(t *testing.T) {
 	svc, repo := newSvc(t)
-	unread := testutil.NewMockAntennaNoteUnreadRepository()
+	unread := testutil.NewMockAntennaUnreadRepository()
 	svc.SetUnreadRepo(unread)
 	repo.Antennas["a1"] = &model.Antenna{ID: "a1", UserID: "u1"}
 	repo.Antennas["a2"] = &model.Antenna{ID: "a2", UserID: "u1"}
 
-	unread.Rows = []*model.AntennaNoteUnread{
-		{UserID: "u1", AntennaID: "a1", NoteID: "n1"},
-		{UserID: "u1", AntennaID: "a1", NoteID: "n2"},
+	unread.Rows = []*model.AntennaUnread{
+		{UserID: "u1", AntennaID: "a1"},
 		// 別 antenna の未読は残す。
-		{UserID: "u1", AntennaID: "a2", NoteID: "n3"},
+		{UserID: "u1", AntennaID: "a2"},
 		// 別ユーザーの未読も残す。
-		{UserID: "u2", AntennaID: "a1", NoteID: "n4"},
+		{UserID: "u2", AntennaID: "a3"},
 	}
 
 	_, err := svc.Notes(context.Background(), "u1", "a1", 10, "", "")
@@ -1476,6 +1481,59 @@ func TestNotes_ClearsUnreadRows(t *testing.T) {
 		assert.False(t, r.UserID == "u1" && r.AntennaID == "a1",
 			"u1/a1 の未読は消えている (残: %+v)", r)
 	}
+}
+
+// orderedUnreadRepo runs a hook when the unread mark is set or cleared.
+type orderedUnreadRepo struct {
+	repository.AntennaUnreadRepository
+	onMark, onClear func()
+}
+
+func (r *orderedUnreadRepo) MarkUnread(userID, antennaID string) error {
+	if r.onMark != nil {
+		r.onMark()
+	}
+	return r.AntennaUnreadRepository.MarkUnread(userID, antennaID)
+}
+
+func (r *orderedUnreadRepo) DeleteByAntennaUser(userID, antennaID string) error {
+	if r.onClear != nil {
+		r.onClear()
+	}
+	return r.AntennaUnreadRepository.DeleteByAntennaUser(userID, antennaID)
+}
+
+// 印はアンテナごとに 1 つなので、既に未読のアンテナに届いたノートは何も書かない
+// (#4583)。読む側と重なっても未読のまま残らないよう、一覧に載せてから印を付け、
+// 印を消してから一覧を読む。
+func TestAntennaUnread_MarkAfterPushAndClearBeforeRead(t *testing.T) {
+	svc, repo := newSvc(t)
+	repo.Antennas["a1"] = makeAntenna(t, "a1", "owner", [][]string{{"hit"}})
+	ctx := context.Background()
+	text := "hit this"
+	arrive := func(id string) {
+		svc.OnNoteCreated(
+			&model.Note{ID: id, UserID: "author", Text: &text, Visibility: model.NoteVisibilityPublic},
+			&model.User{ID: "author", Username: "a"},
+		)
+	}
+	unread := &orderedUnreadRepo{AntennaUnreadRepository: testutil.NewMockAntennaUnreadRepository()}
+	svc.SetUnreadRepo(unread)
+
+	var listed []string
+	unread.onMark = func() {
+		rows, err := svc.Notes(ctx, "owner", "a1", 10, "", "")
+		require.NoError(t, err)
+		listed = rows
+	}
+	arrive("n1")
+	assert.Equal(t, []string{"n1"}, listed, "the note must be listed before the mark is set")
+
+	unread.onMark = nil
+	unread.onClear = func() { arrive("n2") }
+	rows, err := svc.Notes(ctx, "owner", "a1", 10, "", "")
+	require.NoError(t, err)
+	assert.Equal(t, []string{"n2", "n1"}, rows, "a note that arrives before the mark is cleared must be listed")
 }
 
 // unreadRepo 未配線でも timeline 取得は動く (既存の best-effort と同じ扱い)。
@@ -1492,11 +1550,11 @@ func TestNotes_WithoutUnreadRepo(t *testing.T) {
 // 他人の antenna を読もうとした場合は所有者チェックで弾かれ、未読行にも触らない。
 func TestNotes_ForeignAntennaDoesNotClearUnread(t *testing.T) {
 	svc, repo := newSvc(t)
-	unread := testutil.NewMockAntennaNoteUnreadRepository()
+	unread := testutil.NewMockAntennaUnreadRepository()
 	svc.SetUnreadRepo(unread)
 	repo.Antennas["a1"] = &model.Antenna{ID: "a1", UserID: "owner"}
-	unread.Rows = []*model.AntennaNoteUnread{
-		{UserID: "owner", AntennaID: "a1", NoteID: "n1"},
+	unread.Rows = []*model.AntennaUnread{
+		{UserID: "owner", AntennaID: "a1"},
 	}
 
 	_, err := svc.Notes(context.Background(), "intruder", "a1", 10, "", "")

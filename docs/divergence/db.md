@@ -12,13 +12,14 @@
 
 **消した利用者の、利用者別のチャートの行を消す (#4335)。** 本家はチャートの表の行を消さない。Elythia は毎日の `clean` のジョブで、利用者別のチャート 5 種 (`perUserNotes` / `perUserDrive` / `perUserFollowing` / `perUserPv` / `perUserReaction`) の時間と日の表 10 本から、`group` が存在しない利用者か削除済み (`isDeleted`) の利用者の行を消す (`repository.PerUserChartTables`)。表は利用者が動いた時間ごとに 1 行ずつ増え続け、消した利用者の分も残るため。**`charts/user/*` は利用者の有無も可視性も見ないので、id を指定すれば消した利用者のチャートも読め、本家では過去の値が出て、Elythia では掃除の翌日から 0 になる** (応答の形は変わらない)。画面で見える例は、プロフィールが `users/show` や検索に出るリモートの削除済みの利用者と、モデレーターから見たローカルの消した利用者 (モデレーター以外には表示されない)。利用者を消すたびに消さないのは、`group` から始まる索引が無く、1 人ごとに表を全部読むことになるため (PostgreSQL 18 の skip scan も選ばれなかった)。毎日まとめて、残っている利用者との anti join で 1 表につき 1 回だけ読む。どの経路で消した利用者も、この処理を入れる前に消した利用者も、同じ処理で消える。退会の後に動く削除のジョブがチャートを記録すると、消した利用者の行がもう一度作られることがあるが、翌日の掃除で消える。消した後に `charts/user/*` で読むと、行の無い期間と同じく 0 になる。TS へ戻しても消した行は戻らないが、TS も行の無い期間を 0 として描くので壊れない。
 
-### 2-1. Elythia 独自テーブル (28)
+### 2-1. Elythia 独自テーブル (29)
 
 | テーブル | 由来 | 理由 |
 |---|---|---|
 | `user_keypair_extra` | Elythia 独自 | local user の Ed25519 鍵ペア。既存 `user_keypair` (RSA) を touch せず別テーブルに分離し、**TS へ swap back しても壊れない**設計 |
 | `user_publickey_extra` | Elythia 独自 | remote user の追加公開鍵。actor JSON の `assertionMethod[]` (FEP-521a Multikey) を keyId 単位で保持 |
-| `antenna_note_unread` | Elythia 独自 | per-user per-note の antenna 未読 |
+| `antenna_unread` | Elythia 独自 | アンテナの未読の印 (#4583)。未読のあるアンテナに 1 行だけ持ち、持ち主がアンテナを開くと消す。読むのは「未読があるか」(`/api/i` の `hasUnreadAntenna`) だけなので、どのノートが未読かは持たない。そのため、未読だったノートがすべて消えても、アンテナを開くまで未読のまま |
+| `antenna_note_unread` | Elythia 独自 | アンテナの未読をノートごとに 1 行持っていた。開かれないアンテナの行が増え続けるので、#4583 で `antenna_unread` に替え、書くのも読むのもやめた。表と索引は残し、行は `000221` で移して消した。表を落とすかは後のリリースで決める |
 | `hashtag_user` | Elythia 独自 | ハッシュタグを使った利用者の一覧 (`kind` 0 がノートで使った、1 がプロフィールに書いた。`isLocal` はローカルの数に数えたか)。本家は `hashtag` の行の配列 (`mentionedUserIds` など 6 本) に持ち、新しい利用者のたびに配列を丸ごと書き直していた。人気のタグで書き込みが利用者数に比例し、その間ずっと行を握って同じタグの処理を待たせるので、別の表に分けた (#4333)。配列の列は残し、`000192` の時点の中身から移した後は書かない。TS へ戻すと数が膨らむ ([migration-from-ts.md](../migration-from-ts.md#戻らなくなったもの)) |
 | `channel_note_unread` | Elythia 独自 | channel follower の未読追跡に使っていた。既読にする経路が無く行が増え続け、`/api/i` の `hasUnreadChannel` も一度 true になると戻らなかったので、#4328 で書くのも読むのもやめた (`hasUnreadChannel` は本家と同じく常に false)。表と索引は残し、行は `000152` で消した。表を落とすかは後のリリースで決める |
 | `chunked_upload_session` | Elythia 独自 | 分割アップロード (#2313) の進行中セッション。S3 の `UploadId` はここでだけ保持しクライアントには露出しない。`user` への FK は張らない — CASCADE で行だけ消えると `AbortMultipartUpload` されない未完了マルチパートアップロードが孤児として課金され続けるため、期限切れ GC に回収させる。ストレージ側で既に消えたアップロード (`NoSuchUpload`) の行は、期限から 1 日たったら消す。結合だけ済んで `finish` が落ちたときのオブジェクトも、`drive_file` のどの行からも指されていないと確かめてから一緒に消す (#4578) |

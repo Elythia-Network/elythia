@@ -569,8 +569,8 @@ func (h *Handler) antennaToMap(a *model.Antenna) map[string]any {
 	// 非null String として cast するため ISO ms 形式で出す (#1244)。
 	// hasUnreadNote は misskey_dart が非null bool として cast する (#1244)。
 	//
-	// 未読そのものは追跡している (#2406。matchNote が `antenna_note_unread` に
-	// 行を作り、antenna timeline の閲覧で消す)。false 固定なのは **antenna 個別**
+	// 未読そのものは追跡している (#2406。OnNoteCreated が `antenna_unread` に
+	// 印を付け、antenna timeline の閲覧で消す)。false 固定なのは **antenna 個別**
 	// の未読を算出していないためで、user 全体の `hasUnreadAntenna` (`/api/i`) は
 	// 実際に DB を引いている。upstream も `AntennaEntityService` が
 	// `false, // TODO` なのでここは一致している (docs/divergence.md)。

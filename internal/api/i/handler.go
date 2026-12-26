@@ -529,7 +529,7 @@ type AchievementNotifier interface {
 }
 
 // AntennaUnreadSource reports whether a user has any unread antenna notes.
-// Satisfied by repository.AntennaNoteUnreadRepository.
+// Satisfied by repository.AntennaUnreadRepository.
 type AntennaUnreadSource interface {
 	HasAnyByUser(userID string) (bool, error)
 }
@@ -660,7 +660,7 @@ func (h *Handler) SetChatRepo(r ChatUnreadSource) {
 	h.chatRepo = r
 }
 
-// SetAntennaUnreadRepo wires the antenna_note_unread repository used to
+// SetAntennaUnreadRepo wires the antenna_unread repository used to
 // populate hasUnreadAntenna on /api/i. Optional — nil leaves the field
 // false (current behaviour).
 func (h *Handler) SetAntennaUnreadRepo(r AntennaUnreadSource) {

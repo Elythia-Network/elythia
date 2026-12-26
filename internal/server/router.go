@@ -189,7 +189,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	clipFavoriteRepo := w.repos.clipFavorite
 	userListFavoriteRepo := w.repos.userListFavorite
 	retentionRepo := w.repos.retention
-	antennaNoteUnreadRepo := w.repos.antennaNoteUnread
+	antennaUnreadRepo := w.repos.antennaUnread
 	chunkedUploadSessionRepo := w.repos.chunkedUploadSession
 	publickeyRepo := w.repos.publickey
 	goneInstanceRepo := w.repos.goneInstance
@@ -642,7 +642,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	antennaService.SetPrimaryNoteExistence(noteRepo)
 	// Phase 7-2 follow-up (#271): antenna 着信時に所有者の unread row を
 	// 作成して /api/i の hasUnreadAntenna に反映する。
-	antennaService.SetUnreadRepo(antennaNoteUnreadRepo)
+	antennaService.SetUnreadRepo(antennaUnreadRepo)
 	noteCreateService.SetAntennaHook(coreantenna.NewNoteCreateHook(antennaService))
 
 	// Clips (Phase 4.4) の rolePolicyProvider と streamPublisher は、buildCore で構築子に
@@ -2042,7 +2042,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 		chatRepo:                   chatRepo,
 		clipFavoriteRepo:           clipFavoriteRepo,
 		userListFavoriteRepo:       userListFavoriteRepo,
-		antennaNoteUnreadRepo:      antennaNoteUnreadRepo,
+		antennaUnreadRepo:          antennaUnreadRepo,
 		signinRepo:                 signinRepo,
 		avatarDecorationRepo:       avatarDecorationRepo,
 		moveSystemAccountRepo:      moveSystemAccountRepo,

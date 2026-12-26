@@ -122,7 +122,7 @@ func BenchmarkMeUnreadFlags(b *testing.B) {
 	db, viewerID, _ := benchDB(b)
 	fr := repository.NewFollowRequestRepository(db)
 	chat := repository.NewChatRepository(db)
-	antenna := repository.NewAntennaNoteUnreadRepository(db)
+	antenna := repository.NewAntennaUnreadRepository(db)
 	noteUnread := repository.NewNoteUnreadRepository(db)
 	reader := repository.NewMeUnreadFlagsRepository(db)
 	b.Run("PerTable", func(b *testing.B) {
