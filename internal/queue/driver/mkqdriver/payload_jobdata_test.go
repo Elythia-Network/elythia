@@ -56,6 +56,7 @@ func TestFramedPayload_MarshalJobDataWritesWhatJSONMarshalWrites(t *testing.T) {
 			"trusted": trustedFramedPayload, "legacy": legacyFramedPayload,
 		} {
 			f := frame("ap:deliver", payload)
+			f.Delayed = len(payload)%2 == 0
 			if f.trusted && !(json.Valid(payload) && driver.IsVerbatimJSONWithin(payload, driver.MaxFramedJSONDepth)) {
 				// 約束を破った印は検査しない (下のテスト)。配送と受信の payload は
 				// 約束を守る。
@@ -160,4 +161,27 @@ func TestFramedPayload_UnmarshalJobDataDoesNotValidateThePayload(t *testing.T) {
 	require.NoError(t, got.UnmarshalJobData(d))
 	assert.Equal(t, "ap:deliver", got.Type)
 	assert.Equal(t, `{"a":}`, string(got.payload()))
+}
+
+// 遅延の印は往復で残り、bodyJson を最後の欄に保つ (検査せずに切り出す読み方が
+// 使える)。印の無い job の data は今までと同じ。
+func TestFramedPayload_DelayedMark(t *testing.T) {
+	for name, frame := range map[string]func(string, []byte) framedPayload{
+		"compact": compactFramedPayload, "trusted": trustedFramedPayload, "legacy": legacyFramedPayload,
+	} {
+		f := frame("t", []byte(`{"a":1}`))
+		plain, err := f.MarshalJobData()
+		require.NoError(t, err, name)
+		assert.NotContains(t, string(plain), "delayed", name)
+
+		f.Delayed = true
+		data, err := f.MarshalJobData()
+		require.NoError(t, err, name)
+		assert.Contains(t, string(data), `{"type":"t","delayed":true,"body`, name)
+		var back framedPayload
+		require.NoError(t, back.UnmarshalJobData(data), name)
+		require.NoError(t, back.readErr, name)
+		assert.True(t, back.Delayed, name)
+		assert.Equal(t, `{"a":1}`, string(back.payload()), name)
+	}
 }

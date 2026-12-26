@@ -61,7 +61,12 @@ var (
 // JobDataMarshaler / JobDataUnmarshaler (MarshalJobData / UnmarshalJobData) で
 // 受ける (#4274)。
 type framedPayload struct {
-	Type     string          `json:"type"`
+	Type string `json:"type"`
+	// Delayed marks a job enqueued with a delay (driver.WithProcessIn), whose
+	// wait is not congestion (newDispatchHandler). mkq は Job に delay を出さず、
+	// Redis の delay も wait へ移すときに 0 になるので、積む側で印を付ける。
+	// 知らない版は無視する。bodyJson を最後の欄に保つため、その前に置く。
+	Delayed  bool            `json:"delayed,omitempty"`
 	Body     []byte          `json:"body,omitempty"`
 	BodyJSON json.RawMessage `json:"bodyJson,omitempty"`
 
@@ -94,6 +99,9 @@ func (f framedPayload) MarshalJobData() ([]byte, error) {
 		return nil, err
 	}
 	out := append([]byte(`{"type":`), typ...)
+	if f.Delayed {
+		out = append(out, `,"delayed":true`...)
+	}
 	out = append(out, `,"bodyJson":`...)
 	// 容量を足し算で求めると CodeQL が overflow を指摘する
 	// (go/allocation-size-overflow、queue の appendActivityBody と同じ)。

@@ -716,6 +716,25 @@ func TestDispatchHandler_SkipsWaitOnRetry(t *testing.T) {
 	assert.Len(t, obs.procs, 1)
 }
 
+// 遅延を付けて積んだ job と cron の発火は、意図して待たせた時間なので dispatch
+// wait に数えない。処理時間は観測する。
+func TestDispatchHandler_SkipsIntendedWait(t *testing.T) {
+	for name, job := range map[string]*mkq.Job[framedPayload]{
+		"enqueued with a delay": {ID: "12", Data: framedPayload{Type: "t", Delayed: true}},
+		"fired by a schedule":   {ID: "repeat:t:1800000000000", Data: framedPayload{Type: "t"}},
+	} {
+		obs := &recordingObserver{}
+		dispatch := newDispatchHandler(map[string]driver.HandlerFunc{
+			"t": func(context.Context, driver.Task) error { return nil },
+		}, "system", obs, -1, nil)
+		job.Timestamp = time.Now().Add(-time.Hour)
+		_, err := dispatch(context.Background(), job)
+		require.NoError(t, err, name)
+		assert.Empty(t, obs.waits, name)
+		assert.Len(t, obs.procs, 1, name)
+	}
+}
+
 // Timestamp が zero の job では dispatch wait を観測しない (誤った巨大値を
 // 出さない)。処理時間は観測する。
 func TestDispatchHandler_SkipsWaitWithoutTimestamp(t *testing.T) {
