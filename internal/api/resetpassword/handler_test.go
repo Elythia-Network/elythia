@@ -95,6 +95,8 @@ func (m *mockUserRepo) FindProfileByUserID(userID string) (*model.UserProfile, e
 	return p, nil
 }
 
+func (m *mockUserRepo) ConfirmEmail(string, string) error { return errMock }
+
 func (m *mockUserRepo) FindProfileByVerifyCode(string) (*model.UserProfile, error) {
 	return nil, errMock
 }

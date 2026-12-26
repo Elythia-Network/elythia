@@ -1205,6 +1205,12 @@ func (s *Service) RemoveBackupCode(userID, code string) error {
 	return s.userRepo.RemoveBackupCode(userID, code)
 }
 
+// ConfirmEmail marks the user's email as verified with the code that was
+// mailed to it. See repository.UserRepository for the errors.
+func (s *Service) ConfirmEmail(userID, code string) error {
+	return s.userRepo.ConfirmEmail(userID, code)
+}
+
 // FindProfileByVerifyCode looks up a profile by emailVerifyCode.
 func (s *Service) FindProfileByVerifyCode(code string) (*model.UserProfile, error) {
 	return s.userRepo.FindProfileByVerifyCode(code)

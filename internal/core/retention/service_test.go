@@ -70,6 +70,7 @@ func (s *stubUserRepo) CreateProfile(*model.UserProfile) error                 {
 func (s *stubUserRepo) ListUsers(model.UserListFilter) ([]*model.User, error)  { return nil, nil }
 func (s *stubUserRepo) ListRelatedRemoteInboxes() ([]model.RemoteInbox, error) { return nil, nil }
 func (s *stubUserRepo) IsFollowedByLocal(string) (bool, error)                 { return false, nil }
+func (s *stubUserRepo) ConfirmEmail(string, string) error                      { return nil }
 func (s *stubUserRepo) FindProfileByVerifyCode(string) (*model.UserProfile, error) {
 	return nil, nil
 }

@@ -459,6 +459,8 @@ func (h *Handler) SignupPending(c *echo.Context) error {
 			return apierr.FastifyReply(c, http.StatusBadRequest, "EXPIRED")
 		case coresignup.ErrUsernameAlreadyExists:
 			return duplicatedUsernameError(c)
+		case coresignup.ErrEmailAlreadyUsed:
+			return apierr.FastifyReply(c, http.StatusBadRequest, "UNAVAILABLE")
 		case coresignup.ErrInvitationAlreadyUsed:
 			return apierr.FastifyReply(c, http.StatusBadRequest, "INVITATION_ALREADY_USED")
 		case coresignup.ErrApplicationNotApproved:

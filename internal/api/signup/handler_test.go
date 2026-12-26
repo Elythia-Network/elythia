@@ -1228,3 +1228,21 @@ func TestSignup_UsernameTooShort(t *testing.T) {
 		assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	})
 }
+
+// 確認メールを送った後に、同じアドレスが別のアカウントで確認済みになった。
+func TestSignupPending_EmailAlreadyUsed(t *testing.T) {
+	userRepo := testutil.NewMockUserRepository()
+	metaRepo := testutil.NewMockMetaRepository()
+	metaRepo.Meta = &model.Meta{ID: "x", EmailRequiredForSignup: true}
+	idGen, _ := id.NewGenerator("aidx")
+	svc := coresignup.NewService(userRepo, metaRepo, idGen, nil, nil, nil)
+	svc.SetUserPendingRepo(testutil.NewMockUserPendingRepository())
+	h := apisignup.NewHandler(svc, metaRepo, idGen, nil, nil, nil)
+	email := "same@example.com"
+	row, err := svc.CreatePending("late", email, "pw", nil)
+	require.NoError(t, err)
+	userRepo.Profiles["other"] = &model.UserProfile{UserID: "other", Email: &email, EmailVerified: true}
+
+	rec := doPost(h.SignupPending, `{"code":"`+row.Code+`"}`)
+	testutil.AssertFastifyError(t, rec, http.StatusBadRequest, "UNAVAILABLE")
+}

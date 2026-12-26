@@ -711,6 +711,15 @@ func (c *CachedUserRepository) UpdateProfile(userID string, fields map[string]an
 	return nil
 }
 
+// ConfirmEmail invalidates the cached profile after the confirmation.
+func (c *CachedUserRepository) ConfirmEmail(userID, code string) error {
+	if err := c.UserRepository.ConfirmEmail(userID, code); err != nil {
+		return err
+	}
+	c.invalidate(userID)
+	return nil
+}
+
 // RemoveBackupCode invalidates the cache after consuming a 2FA backup code.
 //
 // **override しないと消したコードがまた通る** (#2862)。profile はここで 5 分
