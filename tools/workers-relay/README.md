@@ -10,7 +10,9 @@ make workers-relay-test
 
 ## 置き方
 
-1. `wrangler.toml`の`name`を自分のものに変える
+1. `wrangler.toml`の`name`を、推測できないものに変える(例: `elythia-relay-`の後に`openssl rand -hex 8`の出力)。WorkerのURLは公開しない。知られると、1日の件数を他人の要求に使われることがある
+   - より確実にするなら、自分のゾーンのカスタムドメインに置いて`workers_dev = false`にし、WAFのルールで自分のサーバーの出口のIP(`viaProxy: true`ならプロキシのIP。IPv6で出るならその範囲も)以外を断る。ドメインは`wrangler.toml`に`routes = [{ pattern = "<ドメイン>", custom_domain = true }]`と書いて割り当て、手順4と5のURLはそのドメインに読み替える。手順4の確認は、許可したIPから流す
+   - 置いた後で`name`を変えると、別のWorkerになる。シークレットを入れ直し、Elythiaの設定の`endpoint`を書き換え、古いWorkerを消す
 2. Cloudflareにログインする。ブラウザの無いサーバーでは`npx wrangler login`がブラウザを開けずに止まるので、ダッシュボードの「My Profile → API Tokens」でテンプレート「Edit Cloudflare Workers」のトークンを作り、環境変数で渡す。アカウントが複数あるときは、同じように`CLOUDFLARE_ACCOUNT_ID`も渡す
 
    ```bash
@@ -52,7 +54,7 @@ make workers-relay-test
 
    取得(`fetch`)にも使うときは、`purposes: [deliver, fetch]`を足す。用途ごとに中継を先に使うかは`preferFor`で選ぶ(#4413)。たとえば上の設定の`workersRelay`に`purposes: [deliver, fetch]`と`preferFor: [deliver]`を足すと、配送は中継が先、取得はプロキシが先で中継が予備になる
 
-無料プランの上限は1日10万リクエストで、UTCの0時に戻ります。Elythiaは自分で数え、`dailyLimit`(既定は90,000)を超えたら0時まで使いません。上限を超えたWorkerには、Cloudflareが要求を届けません(Error 1027)。Elythiaはこれを見分けて次の経路へ回します。
+無料プランの上限は1日10万リクエストで、UTCの0時に戻ります。Elythiaは自分で数え、`dailyLimit`(既定は90,000)を超えたら0時まで使いません。上限を超えたWorkerには、Cloudflareが要求を届けません(Error 1027)。Elythiaはこれを見分けて次の経路へ回します。止めたときの警告には、Elythiaが数えた件数(`sent`)も出ます。数え損ねの警告が出ていないのに上限よりずっと少なければ、同じCloudflareアカウントの別のWorkerか、Elythia以外からの要求で使われています。
 
 ### シークレットの入れ替え
 

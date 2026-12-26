@@ -298,7 +298,7 @@ id: 'aidx'
 #  - http://proxy-a.example:3128
 #  - workers
 #workersRelay:
-#  endpoint: https://elythia-relay.example.workers.dev
+#  endpoint: https://elythia-relay-<推測できない文字列>.example.workers.dev
 #  secrets:
 #    - <the RELAY_SECRET of the Worker>
 #  purposes: [deliver]
