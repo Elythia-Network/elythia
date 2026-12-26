@@ -295,7 +295,8 @@ func (r *Resolver) UpdateRemoteNote(body []byte, actorURI string, inboundSourceH
 	// 混ざって以後の編集が全部弾かれた (#3090 の敵対的レビューで実測)。ルールの
 	// CW は、当たれば下で付け直す。
 	effectiveCW := newCW
-	if r.containsProhibitedWords(effectiveText, effectiveCW, nil) {
+	keywordFields := mfm.NewKeywordFields(effectiveText, effectiveCW)
+	if r.containsProhibitedWords(keywordFields, nil) {
 		slog.Info("federation: dropping inbound note update containing prohibited words",
 			"uri", truncateRunes(apNote.ID, noteURIMaxRunes), "noteId", existing.ID)
 		return existing, nil
@@ -336,7 +337,7 @@ func (r *Resolver) UpdateRemoteNote(body []byte, actorURI string, inboundSourceH
 			return nil, fmt.Errorf("update remote note: rule author: %w", aerr)
 		}
 		hasAttachment := len(extractAttachments(apNote.Attachment, apNote.Sensitive.Bool())) > 0
-		in := noteRuleFacts(author, effectiveText, effectiveCW, &apNote, hasAttachment)
+		in := noteRuleFacts(author, effectiveText, effectiveCW, keywordFields, &apNote, hasAttachment)
 		if in.Host == "" && existing.UserHost != nil {
 			in.Host = strings.ToLower(*existing.UserHost)
 		}
@@ -365,7 +366,7 @@ func (r *Resolver) UpdateRemoteNote(body []byte, actorURI string, inboundSourceH
 	// canPublicNote も同じく見る (#3369。作った後にロールで止められた投稿者が、編集で
 	// public のまま本文を差し替え続けられないように)。
 	if existing.Visibility == model.NoteVisibilityPublic &&
-		(r.containsSensitiveWords(effectiveText, effectiveCW) || r.authorCannotPublicNote(existing.UserID)) {
+		(r.containsSensitiveWords(keywordFields) || r.authorCannotPublicNote(existing.UserID)) {
 		fields["visibility"] = model.NoteVisibilityHome
 		existing.Visibility = model.NoteVisibilityHome
 	}

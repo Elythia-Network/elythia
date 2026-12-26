@@ -229,7 +229,9 @@ func (r *Resolver) ingestNoteWithCreated(body []byte, deliveringActorURI string,
 	// 戻すので、error にすると同じ note が 8 回配送し直されて dead letter に積まれる。
 	// note を作らずに抜ける形は AP vote 経路が既に使っており、呼び出し側は
 	// nil note を扱える (ResolveNoteWithCreated だけは ErrInvalidNote に倒す)。
-	if r.containsProhibitedWords(fullText, note.CW, apPollChoices(&apNote)) {
+	// 本文の解析は、以下の 3 つの判定で 1 回だけにする (#4585)。
+	keywordFields := mfm.NewKeywordFields(fullText, note.CW)
+	if r.containsProhibitedWords(keywordFields, apPollChoices(&apNote)) {
 		slog.Info("federation: dropping inbound note containing prohibited words",
 			"uri", truncateRunes(apNote.ID, noteURIMaxRunes), "actor", actor.ID)
 		return nil, false, nil
@@ -240,7 +242,7 @@ func (r *Resolver) ingestNoteWithCreated(body []byte, deliveringActorURI string,
 	// 判定する)。編集 (Update) の取り込みでも同じ判定で降格する (UpdateRemoteNote)。
 	// 当たらなければ、本家と同じく投稿者のロールの canPublicNote でも降格する (#3369)。
 	if note.Visibility == model.NoteVisibilityPublic &&
-		(r.containsSensitiveWords(fullText, note.CW) || r.authorCannotPublicNote(actor.ID)) {
+		(r.containsSensitiveWords(keywordFields) || r.authorCannotPublicNote(actor.ID)) {
 		note.Visibility = model.NoteVisibilityHome
 	}
 	// 連合のルール (#3090)。禁止語と同じく**行を作る前**に評価する。ここより後ろは
@@ -250,7 +252,7 @@ func (r *Resolver) ingestNoteWithCreated(body []byte, deliveringActorURI string,
 	var ruleDecision fedrule.Decision
 	if r.rules != nil && r.rules.HasNoteRules() {
 		hasAttachment := len(extractAttachments(apNote.Attachment, apNote.Sensitive.Bool())) > 0
-		in := noteRuleFacts(actor, fullText, note.CW, &apNote, hasAttachment)
+		in := noteRuleFacts(actor, fullText, note.CW, keywordFields, &apNote, hasAttachment)
 		in.Actor = r.rules.ActorFacts(actor)
 		ruleDecision = r.rules.EvaluateNote(in)
 		if ruleDecision.Reject {

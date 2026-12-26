@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	apmfm "github.com/elythia-network/elythia/internal/activitypub/mfm"
 	"github.com/elythia-network/elythia/internal/misc/hashtag"
 	"github.com/elythia-network/elythia/internal/misc/jsstr"
 	"github.com/elythia-network/elythia/internal/model"
@@ -130,7 +131,8 @@ func (s *CreateService) Edit(in EditInput) (*model.Note, error) {
 	if poll != nil {
 		pollChoices = poll.Choices
 	}
-	if err := checkProhibitedWords(meta, in.Text, in.CW, pollChoices); err != nil {
+	keywordFields := apmfm.NewKeywordFields(in.Text, in.CW)
+	if err := checkProhibitedWords(meta, keywordFields, pollChoices); err != nil {
 		return nil, err
 	}
 
@@ -236,7 +238,7 @@ func (s *CreateService) Edit(in EditInput) (*model.Note, error) {
 	// 公開のタイムラインに出し続けられる。**狭める方向だけ** (リモートの編集の
 	// 取り込みと同じ)。チャンネルのノートは作成でも降格しない。
 	if target.Visibility == model.NoteVisibilityPublic && target.ChannelID == nil &&
-		(matchesSensitiveWords(meta, in.Text, in.CW) || (s.silencingProvider != nil && s.silencingProvider.IsSilenced(in.User.ID))) {
+		(matchesSensitiveWords(meta, keywordFields) || (s.silencingProvider != nil && s.silencingProvider.IsSilenced(in.User.ID))) {
 		fields["visibility"] = model.NoteVisibilityHome
 	}
 	// 行が無ければ (読んだ後に消された) 見つからないとして返す。編集日時を条件に

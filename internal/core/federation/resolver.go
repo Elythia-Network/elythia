@@ -916,15 +916,12 @@ func (r *Resolver) sensitiveWords() []string {
 // ローカル投稿 (`core/note.matchesSensitiveWords`) と同じく、cw と text を別々に
 // 判定し (#1106)、欄の中の URL を表示される形に直したもの (mfm.KeywordCheckTarget)
 // も同じ欄の一部として見る。
-func (r *Resolver) containsSensitiveWords(text, cw *string) bool {
+func (r *Resolver) containsSensitiveWords(fields *mfm.KeywordFields) bool {
 	words := r.sensitiveWords()
 	if len(words) == 0 {
 		return false
 	}
-	if cw != nil && *cw != "" && keyword.IsKeyWordIncluded(mfm.KeywordCheckTarget(*cw), words) {
-		return true
-	}
-	return text != nil && *text != "" && keyword.IsKeyWordIncluded(mfm.KeywordCheckTarget(*text), words)
+	return keyword.IsKeyWordIncluded(fields.CW(), words) || keyword.IsKeyWordIncluded(fields.Text(), words)
 }
 
 // prohibitedWords returns the configured meta.prohibitedWords, or nil when no
@@ -946,15 +943,12 @@ func (r *Resolver) prohibitedWords() []string {
 // 検査対象の 3 つ (cw / text / poll choices) も upstream の
 // `checkProhibitedWordsContain` と同じ。cw と text は、欄の中の URL を表示される形に
 // 直したもの (mfm.KeywordCheckTarget) も同じ欄の一部として判定する (本家と同じ)。
-func (r *Resolver) containsProhibitedWords(text, cw *string, pollChoices []string) bool {
+func (r *Resolver) containsProhibitedWords(fields *mfm.KeywordFields, pollChoices []string) bool {
 	words := r.prohibitedWords()
 	if len(words) == 0 {
 		return false
 	}
-	if cw != nil && *cw != "" && keyword.IsKeyWordIncluded(mfm.KeywordCheckTarget(*cw), words) {
-		return true
-	}
-	if text != nil && *text != "" && keyword.IsKeyWordIncluded(mfm.KeywordCheckTarget(*text), words) {
+	if keyword.IsKeyWordIncluded(fields.CW(), words) || keyword.IsKeyWordIncluded(fields.Text(), words) {
 		return true
 	}
 	for _, choice := range pollChoices {

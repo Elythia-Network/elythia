@@ -75,7 +75,7 @@ func (p *Processor) activityRejectedByRules(act genericActivity, signer *model.U
 // noteRuleFacts builds what the note rules see. tags は note.tags と同じ規則で
 // 本文 / CW / AP の tag 配列から抜く (取り込み本体より前に評価するので、ここで
 // 同じ計算をする)。
-func noteRuleFacts(actor *model.User, text, cw *string, apNote *activitypub.Note, hasAttachment bool) fedrule.NoteInput {
+func noteRuleFacts(actor *model.User, text, cw *string, fields *mfm.KeywordFields, apNote *activitypub.Note, hasAttachment bool) fedrule.NoteInput {
 	// 投票の選択肢もパターンの対象にする (禁止語と同じ)。見ないと、本文を
 	// 無害にして選択肢に書くだけで素通りできる。
 	in := fedrule.NoteInput{HasAttachment: hasAttachment, Subject: apNote.ID, PollChoices: apPollChoices(apNote)}
@@ -86,11 +86,11 @@ func noteRuleFacts(actor *model.User, text, cw *string, apNote *activitypub.Note
 	// 表示される形に直したものも同じ欄の一部として見る。タグは元の本文から取る。
 	sources := extractHashtagTagNames(apNote.Tag)
 	if text != nil {
-		in.Text = mfm.KeywordCheckTarget(*text)
+		in.Text = fields.Text()
 		sources = append(sources, *text)
 	}
 	if cw != nil {
-		in.CW = mfm.KeywordCheckTarget(*cw)
+		in.CW = fields.CW()
 		sources = append(sources, *cw)
 	}
 	// **件数で打ち切らない。** note.tags は 32 個までしか持たないが、判定にそれを

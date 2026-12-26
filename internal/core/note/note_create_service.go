@@ -639,6 +639,8 @@ func (s *CreateService) Create(in CreateInput) (*model.Note, error) {
 		}
 	}
 
+	// センシティブ語と禁止語の両方で使う。本文の解析を 1 回で済ませる (#4585)。
+	keywordFields := apmfm.NewKeywordFields(in.Text, in.CW)
 	// meta.sensitiveWords にマッチする text / CW を持つ public note は home に
 	// 降格する (upstream Misskey TS NoteCreateService.ts:467-471 と同一挙動 +
 	// PR #1106 で CW/text 独立 check に強化済)。channel 内は降格対象外
@@ -647,7 +649,7 @@ func (s *CreateService) Create(in CreateInput) (*model.Note, error) {
 	// ワード設定が実機で効くようにする (drop-in regression fix)。upstream と
 	// 同じく filter は `/regex/flags` または space 区切り AND match。
 	if visibility == model.NoteVisibilityPublic && effectiveChannelID == nil {
-		if matchesSensitiveWords(meta, in.Text, in.CW) {
+		if matchesSensitiveWords(meta, keywordFields) {
 			visibility = model.NoteVisibilityHome
 		}
 	}
@@ -827,7 +829,7 @@ func (s *CreateService) Create(in CreateInput) (*model.Note, error) {
 	if in.Poll != nil {
 		prohibitedPollChoices = in.Poll.Choices
 	}
-	if err := checkProhibitedWords(meta, in.Text, in.CW, prohibitedPollChoices); err != nil {
+	if err := checkProhibitedWords(meta, keywordFields, prohibitedPollChoices); err != nil {
 		return nil, err
 	}
 
@@ -1461,18 +1463,12 @@ func normalizeChannelID(id *string) *string {
 //
 // 本家と同じく、欄の中の URL を表示される形に直したもの (apmfm.KeywordCheckTarget)
 // も同じ欄の一部として判定する。
-func matchesSensitiveWords(meta *model.Meta, text, cw *string) bool {
+func matchesSensitiveWords(meta *model.Meta, fields *apmfm.KeywordFields) bool {
 	if meta == nil || len(meta.SensitiveWords) == 0 {
 		return false
 	}
 	words := []string(meta.SensitiveWords)
-	if cw != nil && *cw != "" && keyword.IsKeyWordIncluded(apmfm.KeywordCheckTarget(*cw), words) {
-		return true
-	}
-	if text != nil && *text != "" && keyword.IsKeyWordIncluded(apmfm.KeywordCheckTarget(*text), words) {
-		return true
-	}
-	return false
+	return keyword.IsKeyWordIncluded(fields.CW(), words) || keyword.IsKeyWordIncluded(fields.Text(), words)
 }
 
 // checkProhibitedWords scans cw + text + poll choices for any word listed in
@@ -1489,15 +1485,12 @@ func matchesSensitiveWords(meta *model.Meta, text, cw *string) bool {
 // 独立に渡すのは sensitiveWords (#1106) と同方針 (concat 案は改行越境 match で挙動が読みにくい)。
 // cw と text は、欄の中の URL を表示される形に直したもの (apmfm.KeywordCheckTarget) も
 // 同じ欄の一部として判定する (本家 checkProhibitedWordsContain と同じく URL も見る)。
-func checkProhibitedWords(meta *model.Meta, text, cw *string, pollChoices []string) error {
+func checkProhibitedWords(meta *model.Meta, fields *apmfm.KeywordFields, pollChoices []string) error {
 	if meta == nil || len(meta.ProhibitedWords) == 0 {
 		return nil
 	}
 	words := []string(meta.ProhibitedWords)
-	if cw != nil && *cw != "" && keyword.IsKeyWordIncluded(apmfm.KeywordCheckTarget(*cw), words) {
-		return ErrContainsProhibitedWords
-	}
-	if text != nil && *text != "" && keyword.IsKeyWordIncluded(apmfm.KeywordCheckTarget(*text), words) {
+	if keyword.IsKeyWordIncluded(fields.CW(), words) || keyword.IsKeyWordIncluded(fields.Text(), words) {
 		return ErrContainsProhibitedWords
 	}
 	for _, choice := range pollChoices {

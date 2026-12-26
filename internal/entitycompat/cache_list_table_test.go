@@ -250,6 +250,8 @@ var cacheEntries = map[string]cacheEntry{
 		[]string{"counter", "mu", "nodeID"}, nil},
 	"internal/misc/webpenc.loadNative": {kindNotCache, "実行環境のlibwebpを1回だけ開き、関数の場所を覚える。DBから読んだ値ではない (#4468)",
 		nil, nil},
+	"internal/misc/keyword.regexCache": {kindContentKeyed, "正規表現の文字列とフラグをそのまま鍵にして、コンパイルの結果を覚える。設定が変われば別の鍵を引く (#4585)",
+		[]string{"RWMutex", "m"}, nil},
 	"internal/misc/semverrange.rangeCache": {kindContentKeyed, "範囲の文字列をそのまま鍵にして、解析した範囲を覚える。設定が変われば別の鍵を引く",
 		[]string{"Mutex", "m"}, nil},
 	"internal/queue.CronRuns": {kindNotCache, "このプロセスが登録したcronの種類と式の一覧(#3050)。コードとプラグインの登録から決まり、DBから読んだ値ではない。記録はRedisへ書くだけで持たない。failedは登録に失敗したcronがあったかの印",
