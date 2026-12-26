@@ -257,6 +257,19 @@ func (s *stubFiles) FindByID(string) (*model.DriveFile, error) {
 	return s.file, nil
 }
 
+func (s *stubFiles) FindByIDs(ids []string) ([]*model.DriveFile, error) {
+	if s.err != nil || s.file == nil {
+		return nil, s.err
+	}
+	var out []*model.DriveFile
+	for _, id := range ids {
+		row := *s.file
+		row.ID = id
+		out = append(out, &row)
+	}
+	return out, nil
+}
+
 // **残りの error を種別ごとに落とす。** すべて 400 INVALID_PARAM に丸めると、
 // 利用者には「何か間違っている」としか伝わらない。
 func TestCreateErrorMapping(t *testing.T) {

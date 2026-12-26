@@ -51,6 +51,28 @@ func (p *previewEmojis) FindByNameAndHost(name string, host *string) (*model.Emo
 	return p.byName, nil
 }
 
+func (p *previewEmojis) FindManyByIDs(ids []string) ([]*model.Emoji, error) {
+	var out []*model.Emoji
+	for _, id := range ids {
+		if e, err := p.FindByID(id); err == nil {
+			out = append(out, e)
+		}
+	}
+	return out, p.idErr
+}
+
+func (p *previewEmojis) FindManyByKeys(keys []model.EmojiKey) ([]*model.Emoji, error) {
+	var out []*model.Emoji
+	for _, k := range keys {
+		if e, err := p.FindByNameAndHost(k.Name, &k.Host); err == nil {
+			row := *e
+			row.Name, row.Host = k.Name, &k.Host
+			out = append(out, &row)
+		}
+	}
+	return out, p.nameErr
+}
+
 // previewOf runs ListMine for one row and returns its preview object.
 func previewOf(t *testing.T, app model.EmojiApplication, files emojiapplications.DriveFileLookup, emojis emojiapplications.EmojiLookup) map[string]any {
 	t.Helper()

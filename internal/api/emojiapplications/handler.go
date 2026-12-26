@@ -31,7 +31,7 @@ type Handler struct {
 	// second round trip.
 	//
 	// **広い interface を取らない。** repository.DriveFileRepository は CRUD を
-	// 一式持つが、ここで要るのは 1 件の解決だけ。狭く取ると依存の実態が読んで
+	// 一式持つが、ここで要るのは id での解決だけ。狭く取ると依存の実態が読んで
 	// 分かり、テストの偽物が本物の面を全部埋める必要も無くなる。
 	files DriveFileLookup
 	// emojis resolves the emoji rows the preview needs (#2989)。承認済みの
@@ -41,18 +41,22 @@ type Handler struct {
 	emojis EmojiLookup
 }
 
-// DriveFileLookup resolves a drive file for the preview image.
+// DriveFileLookup resolves the drive files of the preview images. FindByIDs
+// leaves out ids without a row.
 type DriveFileLookup interface {
 	FindByID(id string) (*model.DriveFile, error)
+	FindByIDs(ids []string) ([]*model.DriveFile, error)
 }
 
 // EmojiLookup resolves the emoji rows the preview needs (#2989).
 //
 // **狭く取る。** repository.EmojiRepository は CRUD を一式持つが、ここで要るのは
-// 2 つの引き方だけ。
+// 2 つの引き方と、一覧のためにそれぞれをまとめて引く版だけ。
 type EmojiLookup interface {
 	FindByID(id string) (*model.Emoji, error)
 	FindByNameAndHost(name string, host *string) (*model.Emoji, error)
+	FindManyByIDs(ids []string) ([]*model.Emoji, error)
+	FindManyByKeys(keys []model.EmojiKey) ([]*model.Emoji, error)
 }
 
 // SetEmojiLookup wires the emoji resolver used by the preview (#2989).
@@ -117,7 +121,7 @@ func (h *Handler) Create(c *echo.Context) error {
 	if err != nil {
 		return h.createError(c, err)
 	}
-	return c.JSON(http.StatusOK, h.pack(app))
+	return c.JSON(http.StatusOK, h.pack(app, h.directSource()))
 }
 
 // createError maps service errors onto the wire.
@@ -237,8 +241,9 @@ func (h *Handler) ListMine(c *echo.Context) error {
 		return apierr.JSONInternalError(c)
 	}
 	out := make([]map[string]any, 0, len(rows))
+	src := h.batchSource(rows)
 	for i := range rows {
-		out = append(out, h.pack(&rows[i]))
+		out = append(out, h.pack(&rows[i], src))
 	}
 	return c.JSON(http.StatusOK, out)
 }
@@ -320,7 +325,7 @@ func (h *Handler) quotaExceeded(c *echo.Context, q *emojiapplication.QuotaExceed
 //
 // **却下理由は出すが、審査したモデレーターは出さない。** 誰が押したかは監査用で、
 // 申請者に見せると個人への抗議に繋がりやすい (upstream の通報処理も同じ扱い)。
-func (h *Handler) pack(app *model.EmojiApplication) map[string]any {
+func (h *Handler) pack(app *model.EmojiApplication, src previewSource) map[string]any {
 	out := map[string]any{
 		"id":          app.ID,
 		"kind":        app.Kind,
@@ -351,22 +356,22 @@ func (h *Handler) pack(app *model.EmojiApplication) map[string]any {
 	// 区別できず、クライアントが推測することになる。この endpoint は mk-go
 	// 固有で、読んでいるのは同梱 frontend だけ (しかも #2989 以前は `url` を
 	// 使っていなかった)。
-	out["preview"] = h.resolvePreview(app)
+	out["preview"] = src.resolve(app)
 	return out
 }
 
-// resolvePreview decides which image to show for one application (#2989).
+// resolve decides which image to show for one application (#2989).
 //
 // **画像が無くても一覧は落とさない。** 画像が消えても申請の経緯 (名前・日時・
 // 却下理由) は読めるべきなので、理由を state に入れて返す。
-func (h *Handler) resolvePreview(app *model.EmojiApplication) Preview {
+func (s previewSource) resolve(app *model.EmojiApplication) Preview {
 	switch previewSourceFor(app) {
 	case PreviewSourceApprovedEmoji:
-		return h.approvedPreview(app)
+		return s.approvedPreview(app)
 	case PreviewSourceRemoteEmoji:
-		return h.remotePreview(app)
+		return s.remotePreview(app)
 	default:
-		return h.applicationFilePreview(app)
+		return s.applicationFilePreview(app)
 	}
 }
 
@@ -376,15 +381,15 @@ func (h *Handler) resolvePreview(app *model.EmojiApplication) Preview {
 // 複製されるので、申請者が元ファイルを消してもアカウントを消しても出せる。
 // **#2966 以前に承認された行は `elythia backfill emoji-system-file` (#2990) を流すまで
 // 成り立たない** (申請者所有のファイルを参照したまま)。
-func (h *Handler) approvedPreview(app *model.EmojiApplication) Preview {
+func (s previewSource) approvedPreview(app *model.EmojiApplication) Preview {
 	out := Preview{Source: PreviewSourceApprovedEmoji}
-	if h.emojis == nil || app.EmojiID == nil || *app.EmojiID == "" {
+	if s.emojiByID == nil || app.EmojiID == nil || *app.EmojiID == "" {
 		// 承認済みなのに emojiId が無い行は、承認の記録として壊れている。
 		// 「消えた」と断定できないので unknown。
 		out.State = PreviewStateUnknown
 		return out
 	}
-	e, err := h.emojis.FindByID(*app.EmojiID)
+	e, err := s.emojiByID(*app.EmojiID)
 	if err != nil && !repository.IsNotFound(err) {
 		// **DB 障害を「削除済み」に丸めない (#2792)。**
 		out.State = PreviewStateUnknown
@@ -404,13 +409,13 @@ func (h *Handler) approvedPreview(app *model.EmojiApplication) Preview {
 }
 
 // remotePreview resolves the remote emoji an unapproved remote request points at.
-func (h *Handler) remotePreview(app *model.EmojiApplication) Preview {
+func (s previewSource) remotePreview(app *model.EmojiApplication) Preview {
 	out := Preview{Source: PreviewSourceRemoteEmoji}
-	if h.emojis == nil {
+	if s.emojiByKey == nil {
 		out.State = PreviewStateUnknown
 		return out
 	}
-	e, err := h.emojis.FindByNameAndHost(*app.RemoteName, app.RemoteHost)
+	e, err := s.emojiByKey(*app.RemoteName, app.RemoteHost)
 	if err != nil && !repository.IsNotFound(err) {
 		out.State = PreviewStateUnknown
 		return out
@@ -429,13 +434,13 @@ func (h *Handler) remotePreview(app *model.EmojiApplication) Preview {
 }
 
 // applicationFilePreview resolves the drive file the applicant uploaded.
-func (h *Handler) applicationFilePreview(app *model.EmojiApplication) Preview {
+func (s previewSource) applicationFilePreview(app *model.EmojiApplication) Preview {
 	out := Preview{Source: PreviewSourceApplicationFile}
-	if h.files == nil || app.FileID == nil || *app.FileID == "" {
+	if s.file == nil || app.FileID == nil || *app.FileID == "" {
 		out.State = PreviewStateUnknown
 		return out
 	}
-	f, err := h.files.FindByID(*app.FileID)
+	f, err := s.file(*app.FileID)
 	if err != nil && !repository.IsNotFound(err) {
 		out.State = PreviewStateUnknown
 		return out
