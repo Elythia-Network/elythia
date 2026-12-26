@@ -450,6 +450,12 @@ func (p *pluginPeer) deliverOnce(job peerJob) error {
 			return fmt.Errorf("%w: %w", driver.ErrSkipRetry, err)
 		}
 	}
+	if errors.Is(err, errPeerReplyTooLarge) {
+		// 相手は 2xx を返しているので、要求は届いて処理されている。積み直すと
+		// 同じ要求を相手にもう一度処理させ、応答はまた上限を超える。
+		p.logger.Warn("peer の応答を捨てました (再送しません)", "host", job.Host, "id", job.SendID, "err", err)
+		return fmt.Errorf("%w: %w", driver.ErrSkipRetry, err)
+	}
 	// 一時的な失敗。キューが間隔を置いて積み直す。
 	p.logger.Warn("peer への送信に失敗しました", "host", job.Host, "id", job.SendID, "err", err)
 	return err
@@ -466,6 +472,10 @@ func (p *pluginPeer) peerJobHandler() driver.HandlerFunc {
 		return p.deliverOnce(job)
 	}
 }
+
+// errPeerReplyTooLarge is returned by post when a 2xx reply exceeds maxBody.
+// The peer has already handled the request.
+var errPeerReplyTooLarge = errors.New("応答が大きすぎます")
 
 func (p *pluginPeer) post(url string, body []byte) (json.RawMessage, error) {
 	key, err := p.deps.signer.Signer()
@@ -508,7 +518,7 @@ func (p *pluginPeer) post(url string, body []byte) (json.RawMessage, error) {
 		return nil, err
 	}
 	if int64(len(reply)) > p.maxBody {
-		return nil, fmt.Errorf("応答が大きすぎます (上限 %d bytes)", p.maxBody)
+		return nil, fmt.Errorf("%w (上限 %d bytes)", errPeerReplyTooLarge, p.maxBody)
 	}
 	if len(reply) == 0 {
 		return nil, nil

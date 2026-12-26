@@ -17,6 +17,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/config"
 	"github.com/elythia-network/elythia/internal/misc/id"
+	"github.com/elythia-network/elythia/internal/queue/driver"
 	"github.com/elythia-network/elythia/plugin"
 )
 
@@ -181,6 +182,11 @@ func TestPluginPeer_RejectsOversizedReply(t *testing.T) {
 	_, err := p.post(srv.URL+peerAPIPrefix+"demo"+peerPath, []byte(`{"id":"i","payload":1}`))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "応答が大きすぎます")
+
+	// 相手は受け取って 2xx を返しているので、キューに積み直させない。
+	err = p.deliverOnce(peerJob{Host: "other.example", SendID: "i", Envelope: []byte(`{"id":"i","payload":1}`)})
+	require.ErrorIs(t, err, driver.ErrSkipRetry)
+	assert.ErrorIs(t, err, errPeerReplyTooLarge)
 
 	select {
 	case <-called:
