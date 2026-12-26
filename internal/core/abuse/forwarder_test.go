@@ -161,8 +161,10 @@ func TestForwardReport_RemoteWithoutInboxIsNoop(t *testing.T) {
 	report := &model.AbuseUserReport{ID: "r3", TargetUser: &model.User{ID: "u", Host: &host, URI: &uri}}
 	deliver := &spyDeliverer{}
 
-	f := abuse.NewForwarder(&stubReportStore{report: report}, &stubSystemActor{}, &stubRenderer{}, deliver)
+	store := &stubReportStore{report: report}
+	f := abuse.NewForwarder(store, &stubSystemActor{}, &stubRenderer{}, deliver)
 	require.NoError(t, f.ForwardReport("r3"))
+	assert.Equal(t, map[string]any{"forwarded": true}, store.updated)
 	assert.Equal(t, 0, deliver.called)
 }
 
@@ -179,6 +181,7 @@ func TestForwardReport_SystemActorErrorPropagates(t *testing.T) {
 	sys := &stubSystemActor{err: errors.New("no actor")}
 	f := abuse.NewForwarder(store, sys, &stubRenderer{}, &spyDeliverer{})
 	assert.Error(t, f.ForwardReport("r"))
+	assert.Nil(t, store.updated, "送れなかった通報を転送済みにしない")
 }
 
 func TestForwardReport_DelivererErrorPropagates(t *testing.T) {
@@ -188,20 +191,24 @@ func TestForwardReport_DelivererErrorPropagates(t *testing.T) {
 	deliver := &spyDeliverer{err: errors.New("redis down")}
 	f := abuse.NewForwarder(store, sys, &stubRenderer{}, deliver)
 	assert.Error(t, f.ForwardReport("r"))
+	assert.Nil(t, store.updated, "送れなかった通報を転送済みにしない")
 }
 
 func TestForwardReport_UpdateErrorPropagates(t *testing.T) {
 	report := &model.AbuseUserReport{ID: "r", TargetUser: remoteTarget()}
 	store := &stubReportStore{report: report, updateEr: errors.New("db locked")}
-	f := abuse.NewForwarder(store, &stubSystemActor{}, &stubRenderer{}, &spyDeliverer{})
-	assert.Error(t, f.ForwardReport("r"))
+	sys := &stubSystemActor{actor: &model.User{ID: "instance"}}
+	f := abuse.NewForwarder(store, sys, &stubRenderer{}, &spyDeliverer{})
+	assert.ErrorContains(t, f.ForwardReport("r"), "db locked")
 }
 
 func TestForwardReport_NilTargetIsNoop(t *testing.T) {
 	report := &model.AbuseUserReport{ID: "r", TargetUser: nil}
 	deliver := &spyDeliverer{}
-	f := abuse.NewForwarder(&stubReportStore{report: report}, &stubSystemActor{}, &stubRenderer{}, deliver)
+	store := &stubReportStore{report: report}
+	f := abuse.NewForwarder(store, &stubSystemActor{}, &stubRenderer{}, deliver)
 	require.NoError(t, f.ForwardReport("r"))
+	assert.Equal(t, map[string]any{"forwarded": true}, store.updated)
 	assert.Equal(t, 0, deliver.called)
 }
 
@@ -209,17 +216,21 @@ func TestForwardReport_RemoteWithoutURIIsNoop(t *testing.T) {
 	host := "remote.example"
 	report := &model.AbuseUserReport{ID: "r", TargetUser: &model.User{ID: "u", Host: &host}}
 	deliver := &spyDeliverer{}
-	f := abuse.NewForwarder(&stubReportStore{report: report}, &stubSystemActor{}, &stubRenderer{}, deliver)
+	store := &stubReportStore{report: report}
+	f := abuse.NewForwarder(store, &stubSystemActor{}, &stubRenderer{}, deliver)
 	require.NoError(t, f.ForwardReport("r"))
+	assert.Equal(t, map[string]any{"forwarded": true}, store.updated)
 	assert.Equal(t, 0, deliver.called)
 }
 
 // systemSvc が nil actor + nil err を返す異常系のガード。
 func TestForwardReport_NilSystemActorReturnsError(t *testing.T) {
 	report := &model.AbuseUserReport{ID: "r", TargetUser: remoteTarget()}
-	f := abuse.NewForwarder(&stubReportStore{report: report}, &stubSystemActor{actor: nil}, &stubRenderer{}, &spyDeliverer{})
+	store := &stubReportStore{report: report}
+	f := abuse.NewForwarder(store, &stubSystemActor{actor: nil}, &stubRenderer{}, &spyDeliverer{})
 	err := f.ForwardReport("r")
 	require.Error(t, err)
+	assert.Nil(t, store.updated)
 }
 
 // Inbox 不在なら SharedInbox へ倒す (preferredInbox のフォールバック)。
