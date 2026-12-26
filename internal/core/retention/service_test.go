@@ -51,6 +51,8 @@ func (s *stubUserRepo) FindByUsernameLower(string, *string) (*model.User, error)
 func (s *stubUserRepo) FindProfileByUserID(string) (*model.UserProfile, error)   { return nil, nil }
 func (s *stubUserRepo) IncrementFollowingCount(string, int) error                { return nil }
 func (s *stubUserRepo) IncrementFollowersCount(string, int) error                { return nil }
+func (s *stubUserRepo) IncrementFollowingCounts([]string, int) error             { return nil }
+func (s *stubUserRepo) IncrementFollowersCounts([]string, int) error             { return nil }
 func (s *stubUserRepo) SearchUsers(string, string, int, int, string) ([]*model.User, error) {
 	return nil, nil
 }

@@ -52,6 +52,10 @@ type UserRepository interface {
 	FindManyByUsernamesAndHost(usernames []string, host *string) ([]*model.User, error)
 	IncrementFollowingCount(userID string, delta int) error
 	IncrementFollowersCount(userID string, delta int) error
+	// IncrementFollowingCounts and IncrementFollowersCounts adjust the counter
+	// of every listed user by delta in one statement. Callers split long lists.
+	IncrementFollowingCounts(userIDs []string, delta int) error
+	IncrementFollowersCounts(userIDs []string, delta int) error
 	// IncrementNotesCount atomically adjusts user.notesCount by delta.
 	// 旧来は noteRepository.IncrementUserNotesCount が直接 user 行を
 	// UPDATE していたが、CachedUserRepository wrapper の invalidate を
@@ -367,6 +371,28 @@ func (r *userRepository) IncrementFollowersCount(userID string, delta int) error
 	return r.db.Model(&model.User{}).
 		Where("id = ?", userID).
 		UpdateColumn("followersCount", gorm.Expr("\"followersCount\" + ?", delta)).Error
+}
+
+func (r *userRepository) IncrementFollowingCounts(userIDs []string, delta int) error {
+	return r.incrementCounts("followingCount", userIDs, delta)
+}
+
+func (r *userRepository) IncrementFollowersCounts(userIDs []string, delta int) error {
+	return r.incrementCounts("followersCount", userIDs, delta)
+}
+
+// incrementCounts adds delta to column for every user in userIDs.
+//
+// 行のロックは id の順に取る。UPDATE に任せると順が決まらず、同じ利用者を含む 2 つの
+// 文が逆の順で取り合うと、片方がデッドロックで失敗して全員ぶんが抜ける。
+func (r *userRepository) incrementCounts(column string, userIDs []string, delta int) error {
+	if len(userIDs) == 0 {
+		return nil
+	}
+	return r.db.Exec(`
+		WITH locked AS (SELECT id FROM "user" WHERE id = ANY(?) ORDER BY id FOR NO KEY UPDATE)
+		UPDATE "user" u SET "`+column+`" = u."`+column+`" + ? FROM locked WHERE u.id = locked.id`,
+		model.StringArray(userIDs), delta).Error
 }
 
 func (r *userRepository) IncrementNotesCount(userID string, delta int, at time.Time) error {

@@ -225,6 +225,18 @@ func (c *CachedUserRepository) invalidate(userID string) {
 	c.notify(UserCacheInvalidation{IDs: []string{userID}})
 }
 
+// invalidateMany drops the entries of userIDs and reports them to the hook in
+// one call.
+func (c *CachedUserRepository) invalidateMany(userIDs []string) {
+	if len(userIDs) == 0 {
+		return
+	}
+	for _, id := range userIDs {
+		c.invalidateLocal(id)
+	}
+	c.notify(UserCacheInvalidation{IDs: slices.Clone(userIDs)})
+}
+
 // invalidateLocal drops this process's entries for userID without calling the
 // hook.
 func (c *CachedUserRepository) invalidateLocal(userID string) {
@@ -862,6 +874,22 @@ func (c *CachedUserRepository) IncrementFollowersCount(userID string, delta int)
 		return err
 	}
 	c.invalidate(userID)
+	return nil
+}
+
+func (c *CachedUserRepository) IncrementFollowingCounts(userIDs []string, delta int) error {
+	if err := c.UserRepository.IncrementFollowingCounts(userIDs, delta); err != nil {
+		return err
+	}
+	c.invalidateMany(userIDs)
+	return nil
+}
+
+func (c *CachedUserRepository) IncrementFollowersCounts(userIDs []string, delta int) error {
+	if err := c.UserRepository.IncrementFollowersCounts(userIDs, delta); err != nil {
+		return err
+	}
+	c.invalidateMany(userIDs)
 	return nil
 }
 

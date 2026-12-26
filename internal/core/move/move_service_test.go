@@ -3,6 +3,7 @@ package move_test
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -481,6 +482,41 @@ func TestMove_AdjustsCountsWithoutUnfollowing(t *testing.T) {
 	assert.Len(t, followingRepo.Followings, 2, "following rows must NOT be removed")
 }
 
+// countCallsUserRepo records how many users each count update covers.
+type countCallsUserRepo struct {
+	*testutil.MockUserRepository
+	following, followers []int
+}
+
+func (r *countCallsUserRepo) IncrementFollowingCounts(ids []string, delta int) error {
+	r.following = append(r.following, len(ids))
+	return r.MockUserRepository.IncrementFollowingCounts(ids, delta)
+}
+
+func (r *countCallsUserRepo) IncrementFollowersCounts(ids []string, delta int) error {
+	r.followers = append(r.followers, len(ids))
+	return r.MockUserRepository.IncrementFollowersCounts(ids, delta)
+}
+
+// 人数ぶんの UPDATE を流さない (#4584)。
+func TestMove_AdjustsCountsInBatches(t *testing.T) {
+	userRepo := &countCallsUserRepo{MockUserRepository: testutil.NewMockUserRepository()}
+	userRepo.Users["src"] = &model.User{ID: "src"}
+	followingRepo := testutil.NewMockFollowingRepository()
+	for i := range 1001 {
+		id := fmt.Sprintf("local%d", i)
+		userRepo.Users[id] = &model.User{ID: id, FollowingCount: 1, FollowersCount: 1}
+		putLocalFollowing(followingRepo, id, "src")
+		putLocalFollowing(followingRepo, "src", id)
+	}
+	require.NoError(t, moveWithRepos(t, userRepo, followingRepo, &fakeFollowQueue{}))
+	assert.Equal(t, []int{1000, 1}, userRepo.following)
+	assert.Equal(t, []int{1000, 1}, userRepo.followers)
+	for id, u := range userRepo.Users {
+		assert.Zero(t, u.FollowingCount+u.FollowersCount, id)
+	}
+}
+
 // フォロワーが 1 人も居ない移行ではカウント調整も enqueue も行わない。
 func TestMove_NoFollowersSkipsMigration(t *testing.T) {
 	resolver := &fakeResolver{}
@@ -545,11 +581,11 @@ func (f *countFailUserRepo) UpdateUser(userID string, fields map[string]any) err
 	return f.MockUserRepository.UpdateUser(userID, fields)
 }
 
-func (f *countFailUserRepo) IncrementFollowingCount(string, int) error {
+func (f *countFailUserRepo) IncrementFollowingCounts([]string, int) error {
 	return errors.New("decrement following boom")
 }
 
-func (f *countFailUserRepo) IncrementFollowersCount(string, int) error {
+func (f *countFailUserRepo) IncrementFollowersCounts([]string, int) error {
 	return errors.New("decrement followers boom")
 }
 
