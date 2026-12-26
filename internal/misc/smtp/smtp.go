@@ -155,8 +155,16 @@ func SendMessage(host string, port int, user, pass *string, from, to string, msg
 		slog.Warn("email: DATA failed", "error", err)
 		return
 	}
-	_, _ = w.Write([]byte(body))
-	_ = w.Close()
+	// 本文を受け取ったかどうかは、終端を送った後の応答 (Close の戻り値) で決まる。
+	// 容量の超過や迷惑メールの判定は、ここで断られることが多い。
+	if _, err := w.Write([]byte(body)); err != nil {
+		slog.Warn("email: sending the message body failed", "error", err)
+		return
+	}
+	if err := w.Close(); err != nil {
+		slog.Warn("email: message was not accepted", "error", err)
+		return
+	}
 	_ = c.Quit()
 
 	slog.Info("email sent", "to", to, "subject", subject)
