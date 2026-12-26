@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"log/slog"
+	"time"
 
 	"github.com/elythia-network/elythia/internal/activitypub"
 	corenote "github.com/elythia-network/elythia/internal/core/note"
@@ -43,6 +44,44 @@ type NoteDeliveryHook struct {
 	quotes QuoteApprovalRequester
 	// rules はプラグインが絞った配送先 (#4199)。nil なら絞らない。
 	rules *notedelivery.Registry
+	// renderRetryDelays は renderForDelivery の待ち時間。
+	renderRetryDelays []time.Duration
+}
+
+// defaultRenderRetryDelays are the waits before each new attempt to render a
+// note for delivery. hookの枠を握ったまま待つので、短い瞬断を越えられる長さに留める。
+var defaultRenderRetryDelays = []time.Duration{500 * time.Millisecond, 2 * time.Second}
+
+// renderForDelivery renders an activity of a local note, trying again after a
+// failed read. It reports false when there is nothing to deliver.
+//
+// **描画に失敗したら、欠けたまま配らずにやり直す。** 添付や返信先の抜けたノートを
+// 配ると、相手はそれを正しい中身として保存する。このhookには再試行の仕組みが無い
+// ので、ここで少し待ってやり直し、それでも読めなければ配らない (本家もrenderNoteの
+// 例外で配送をやめる)。
+func renderForDelivery[T any](h *NoteDeliveryHook, noteID string, render func() (T, error)) (T, bool) {
+	var zero T
+	activity, err := render()
+	if err == nil {
+		return activity, true
+	}
+	for _, delay := range h.renderRetryDelays {
+		slog.Warn("note delivery: rendering failed; retrying", "noteId", noteID, "delay", delay, "err", err)
+		time.Sleep(delay)
+		if activity, err = render(); err != nil {
+			continue
+		}
+		// 待つ間にノートが消されていたら配らない。Deleteを先に受け取った相手に、
+		// 消したノートが後から届いて残ってしまう。
+		found, ferr := h.noteRepo.ExistingNoteIDsOnPrimary([]string{noteID})
+		if ferr != nil {
+			err = ferr
+			continue
+		}
+		return activity, len(found) > 0
+	}
+	slog.Error("note delivery: rendering failed; not federating the note", "noteId", noteID, "err", err)
+	return zero, false
 }
 
 // ruleFor returns the delivery rule of a local note.
@@ -139,6 +178,8 @@ func NewNoteDeliveryHook(
 		userRepo: userRepo,
 		noteRepo: noteRepo,
 		rules:    rules,
+
+		renderRetryDelays: defaultRenderRetryDelays,
 	}
 }
 
@@ -180,7 +221,12 @@ func (h *NoteDeliveryHook) OnNoteCreated(note *model.Note, author *model.User) {
 		}
 	}
 
-	create := h.renderer.RenderCreate(note, h.idGen)
+	create, ok := renderForDelivery(h, note.ID, func() (*activitypub.Create, error) {
+		return h.renderer.RenderCreate(note, h.idGen)
+	})
+	if !ok {
+		return
+	}
 	// renderer 由来の Create は string/[]string/Note (string fields のみ) で
 	// 構成されるため json.Marshal が失敗するケースは存在しない。
 	body, _ := json.Marshal(create)
@@ -451,7 +497,11 @@ func (h *NoteDeliveryHook) SendQuoteRequest(note *model.Note, quotedURI string, 
 	if !h.QuoteRequestAllowed(note, quotedAuthor) {
 		return nil
 	}
-	body, err := json.Marshal(h.renderer.RenderQuoteRequest(note, quotedURI, h.idGen))
+	req, err := h.renderer.RenderQuoteRequest(note, quotedURI, h.idGen)
+	if err != nil {
+		return err
+	}
+	body, err := json.Marshal(req)
 	if err != nil {
 		return err
 	}
@@ -471,10 +521,11 @@ func (h *NoteDeliveryHook) OnNoteEdited(note *model.Note, author *model.User, be
 		return
 	}
 	// 承認を引けなければ作らない (承認の抜けた Update は、相手側で承認済みの引用を
-	// 未承認に戻す)。編集は配られないまま残るので、警告で残す。
-	update, err := h.renderer.RenderNoteUpdate(note, h.idGen)
-	if err != nil {
-		slog.Warn("note delivery: render edit update failed", "noteId", note.ID, "err", err)
+	// 未承認に戻す)。
+	update, ok := renderForDelivery(h, note.ID, func() (*activitypub.Update, error) {
+		return h.renderer.RenderNoteUpdate(note, h.idGen)
+	})
+	if !ok {
 		return
 	}
 	body, err := json.Marshal(update)

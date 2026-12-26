@@ -158,7 +158,7 @@ func TestRenderNote_SimpleQuoteEmitsSource(t *testing.T) {
 	text := "hi" // mfm.IsSimple が true になる素の本文
 	renoteID := "renote-target"
 	n := &model.Note{ID: idGen.Generate(time.Now()), UserID: "u1", Visibility: model.NoteVisibilityPublic, Text: &text, RenoteID: &renoteID}
-	out := r.RenderNote(n, idGen)
+	out := mustRenderNote(t, r, n, idGen)
 	assert.Equal(t, "hi", out.MisskeyContent.String(), "simple quote renote でも _misskey_content を出す (#1948-11)")
 	require.NotNil(t, out.Source, "simple quote renote でも source を出す (#1948-11)")
 	assert.Equal(t, "text/x.misskeymarkdown", out.Source.MediaType)
@@ -166,7 +166,7 @@ func TestRenderNote_SimpleQuoteEmitsSource(t *testing.T) {
 
 	// 対照: quote なしの simple text は従来どおり source/_misskey_content を省略。
 	n2 := &model.Note{ID: idGen.Generate(time.Now()), UserID: "u1", Visibility: model.NoteVisibilityPublic, Text: &text}
-	out2 := r.RenderNote(n2, idGen)
+	out2 := mustRenderNote(t, r, n2, idGen)
 	assert.Empty(t, out2.MisskeyContent, "quote なし simple text は _misskey_content を出さない")
 	assert.Nil(t, out2.Source, "quote なし simple text は source を出さない")
 }
@@ -177,7 +177,7 @@ func TestRenderNote_PublishedMillis(t *testing.T) {
 	idGen := newIDGen(t)
 	text := "hello"
 	n := &model.Note{ID: idGen.Generate(time.Now()), UserID: "u1", Visibility: model.NoteVisibilityPublic, Text: &text}
-	out := r.RenderNote(n, idGen)
+	out := mustRenderNote(t, r, n, idGen)
 	assert.Regexp(t, millisZ, out.Published, "Note.published は .000Z (#1948-11)")
 }
 

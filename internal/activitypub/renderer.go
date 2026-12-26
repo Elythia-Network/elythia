@@ -22,6 +22,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/elythia-network/mfm"
+	"gorm.io/gorm"
 )
 
 // publishedLayout is the millisecond ISO8601 layout (JS Date.toISOString()) used
@@ -279,7 +280,7 @@ var ErrMentionUserNotFound = errors.New("mention user not found")
 // 戻り値:
 //   - 成功: name, uri, nil
 //   - ユーザー未存在: "", "", ErrMentionUserNotFound (skip)
-//   - DB 障害等: "", "", <DB error> (skip + log; 将来 retry 可能)
+//   - DB 障害等: "", "", <DB error> (ノートの描画を失敗にする)
 //
 // uri はローカルユーザーなら urls.UserURI(user.ID)、リモートユーザーなら
 // user.URI を返す。name は Misskey 互換で "@username" / "@username@host"。
@@ -690,7 +691,9 @@ func (r *Renderer) RenderPerson(u *model.User, profile *model.UserProfile, publi
 
 	// ユーザーのカスタム絵文字をEmoji tagとして追加
 	// 上限の前に保存された行も、Person には先頭の MaxUserEmojis 件だけを載せる。
-	r.addEmojiTags(&p.Tag, u.Emojis, nil, model.MaxUserEmojis)
+	if err := r.addEmojiTags(&p.Tag, u.Emojis, nil, model.MaxUserEmojis); err != nil {
+		slog.Warn("activitypub: emoji lookup failed; rendering the actor without them", "userId", u.ID, "err", err)
+	}
 	// user.tags を Hashtag として追加 (#1560、upstream renderHashtag)。
 	// href/name 形式は RenderNote の Hashtag と揃える。
 	for _, tag := range u.Tags {
@@ -765,7 +768,11 @@ func (r *Renderer) enrichPersonFromProfile(p *Person, profile *model.UserProfile
 // 引用の承認を引けなかったときは、承認の無い引用として描画する (取得や Create を
 // 止めない)。承認済みの引用を配り直す Update は RenderNoteUpdate を使うこと —
 // 承認の抜けた Update は、相手側で承認済みの引用を未承認に戻す。
-func (r *Renderer) RenderNote(n *model.Note, idGen id.Generator) *Note {
+//
+// それ以外の読み取り (添付・返信先・引用先・メンション・絵文字・投票) に失敗したら
+// error を返す。欠けた Note を渡すと、相手はそれを正しい中身として保存し、取り直しに
+// 来ない。行が無いだけなら error にせず、その欄を省く (本家の renderNote と同じ)。
+func (r *Renderer) RenderNote(n *model.Note, idGen id.Generator) (*Note, error) {
 	return r.renderNote(n, idGen, r.lenientQuoteApproval)
 }
 
@@ -794,7 +801,7 @@ func (r *Renderer) strictQuoteApproval(n *model.Note) (func(*model.Note) string,
 	return func(*model.Note) string { return approval }, nil
 }
 
-func (r *Renderer) renderNote(n *model.Note, idGen id.Generator, approvalOf func(*model.Note) string) *Note {
+func (r *Renderer) renderNote(n *model.Note, idGen id.Generator, approvalOf func(*model.Note) string) (*Note, error) {
 	text := stringValue(n.Text)
 
 	// MFM → HTML変換
@@ -832,7 +839,11 @@ func (r *Renderer) renderNote(n *model.Note, idGen id.Generator, approvalOf func
 	// quote renote の URI を先に解決する (gate と quote-inline span の両方で使う)。
 	var quoteURI string
 	if IsQuote(n) {
-		quoteURI = r.resolveNoteURI(*n.RenoteID)
+		uri, err := r.lookupNoteURI(*n.RenoteID)
+		if err != nil {
+			return nil, fmt.Errorf("render note: quoted note: %w", err)
+		}
+		quoteURI = uri
 	}
 
 	// _misskey_content / source: 標準ノードのみなら省略 (TS版 noMisskeyContent)。
@@ -865,7 +876,11 @@ func (r *Renderer) renderNote(n *model.Note, idGen id.Generator, approvalOf func
 		// 指すべき。mk-go の local URL (`https://<self>/notes/<id>`) に
 		// してしまうと連合先が `inReplyTo` を解決できず reply chain が切れる
 		// (drop-in #369 で発覚)。
-		out.InReplyTo = APLenientID(r.resolveNoteURI(*n.ReplyID))
+		uri, err := r.lookupNoteURI(*n.ReplyID)
+		if err != nil {
+			return nil, fmt.Errorf("render note: reply target: %w", err)
+		}
+		out.InReplyTo = APLenientID(uri)
 	}
 
 	// 引用には _misskey_quote + quoteUrl を付ける
@@ -893,7 +908,9 @@ func (r *Renderer) renderNote(n *model.Note, idGen id.Generator, approvalOf func
 	out.InteractionPolicy = r.quotePolicy(n)
 
 	// 添付ファイル
-	r.addAttachments(out, n)
+	if err := r.addAttachments(out, n); err != nil {
+		return nil, fmt.Errorf("render note: attachments: %w", err)
+	}
 
 	// Hashtag tags
 	for _, tag := range n.Tags {
@@ -901,7 +918,9 @@ func (r *Renderer) renderNote(n *model.Note, idGen id.Generator, approvalOf func
 	}
 
 	// Custom emoji tags
-	r.addEmojiTags(&out.Tag, n.Emojis, nil, 0)
+	if err := r.addEmojiTags(&out.Tag, n.Emojis, nil, 0); err != nil {
+		return nil, fmt.Errorf("render note: emojis: %w", err)
+	}
 
 	to, cc := r.addressing(n)
 
@@ -929,11 +948,7 @@ func (r *Renderer) renderNote(n *model.Note, idGen id.Generator, approvalOf func
 				// ユーザー削除済 / ID 不整合 — silent skip
 				continue
 			default:
-				// DB 障害等 — log を残して skip。retry 戦略は caller (deliver
-				// queue) 側に委ねる。
-				slog.Warn("renderer: mention resolution failed",
-					"userId", uid, "noteId", n.ID, "err", err)
-				continue
+				return nil, fmt.Errorf("render note: mention: %w", err)
 			}
 			if uri == "" {
 				continue
@@ -958,13 +973,17 @@ func (r *Renderer) renderNote(n *model.Note, idGen id.Generator, approvalOf func
 	// が設定されている場合、Note type を "Question" に変更し、選択肢を oneOf/anyOf
 	// として出力する。upstream renderNote の asPoll 部分と同等。
 	if n.HasPoll && r.pollResolver != nil {
-		if poll, err := r.pollResolver.FindByNoteID(n.ID); err == nil {
+		poll, err := r.pollResolver.FindByNoteID(n.ID)
+		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("render note: poll: %w", err)
+		}
+		if err == nil {
 			r.applyPoll(out, poll)
 		}
 	}
 
 	AddContext(out)
-	return out
+	return out, nil
 }
 
 // applyPoll converts a Note into a Question by changing the type and populating
@@ -1005,14 +1024,13 @@ func (r *Renderer) applyPoll(out *Note, poll *model.Poll) {
 }
 
 // addAttachments loads drive files and adds Document entries to the note.
-func (r *Renderer) addAttachments(out *Note, n *model.Note) {
+func (r *Renderer) addAttachments(out *Note, n *model.Note) error {
 	if r.fileResolver == nil || len(n.FileIDs) == 0 {
-		return
+		return nil
 	}
 	files, err := r.fileResolver.FindByIDs(n.FileIDs)
 	if err != nil {
-		slog.Warn("renderer: failed to load drive files", "noteId", n.ID, "err", err)
-		return
+		return err
 	}
 	// FindByIDs の返す順は決まっていないので、本家と同じく fileIds の順に並べる。
 	byID := make(map[string]*model.DriveFile, len(files))
@@ -1056,6 +1074,7 @@ func (r *Renderer) addAttachments(out *Note, n *model.Note) {
 			out.Sensitive = true
 		}
 	}
+	return nil
 }
 
 // driveImageDimensions extracts width/height from a drive_file.properties jsonb
@@ -1075,24 +1094,43 @@ func driveImageDimensions(props []byte) (int, int) {
 }
 
 // resolveNoteURI returns the canonical URI for a note (remote URI or local).
+// 引けなければローカルの URI を返す。Note の描画には lookupNoteURI を使う。
 func (r *Renderer) resolveNoteURI(noteID string) string {
-	if r.noteResolver != nil {
-		if note, err := r.noteResolver.FindByID(noteID); err == nil {
-			if note.URI != nil && *note.URI != "" {
-				return *note.URI
-			}
-		}
+	if uri, err := r.lookupNoteURI(noteID); err == nil && uri != "" {
+		return uri
 	}
 	return r.urls.NoteURI(noteID)
+}
+
+// lookupNoteURI returns the canonical URI for a note, or "" when the note is
+// gone. A failed read is an error.
+//
+// 行の無いノートにローカルの URI を作らない。リモートのノートだったかもしれず、
+// 相手には解決できない URI が載る。
+func (r *Renderer) lookupNoteURI(noteID string) (string, error) {
+	if r.noteResolver == nil {
+		return r.urls.NoteURI(noteID), nil
+	}
+	note, err := r.noteResolver.FindByID(noteID)
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return "", nil
+	}
+	if err != nil {
+		return "", err
+	}
+	if note.URI != nil && *note.URI != "" {
+		return *note.URI, nil
+	}
+	return r.urls.NoteURI(noteID), nil
 }
 
 // addEmojiTags resolves custom emoji names and appends EmojiTag entries.
 //
 // 名前は重複を除き、limit が正ならその件数で打ち切る。絵文字はまとめて 1 回で
 // 引く (以前は名前ごとに 1 回引いていて、名前の多い Person の描画が重かった)。
-func (r *Renderer) addEmojiTags(tags *APObjectList, emojiNames []string, host *string, limit int) {
+func (r *Renderer) addEmojiTags(tags *APObjectList, emojiNames []string, host *string, limit int) error {
 	if r.emojiResolver == nil || len(emojiNames) == 0 {
-		return
+		return nil
 	}
 	names := make([]string, 0, len(emojiNames))
 	seen := make(map[string]struct{}, len(emojiNames))
@@ -1108,7 +1146,7 @@ func (r *Renderer) addEmojiTags(tags *APObjectList, emojiNames []string, host *s
 	}
 	found, err := r.emojiResolver.FindManyByNamesAndHost(names, host)
 	if err != nil {
-		return
+		return err
 	}
 	byName := make(map[string]*model.Emoji, len(found))
 	for _, e := range found {
@@ -1167,6 +1205,7 @@ func (r *Renderer) addEmojiTags(tags *APObjectList, emojiNames []string, host *s
 		tag.License = &MisskeyLicense{FreeText: emoji.License}
 		*tags = append(*tags, tag)
 	}
+	return nil
 }
 
 // RenderQuestionUpdate builds the AP `Update(Question)` activity broadcast to
@@ -1189,14 +1228,17 @@ func (r *Renderer) RenderQuestionUpdate(n *model.Note, idGen id.Generator) (*Upd
 // 保存済みの編集日時なので、Mastodon は新しい編集日時の Update だけを編集として扱い、
 // 付随情報の配り直しは編集として扱わない。
 //
-// 引用の承認を引けなければ error を返す。承認の抜けた Update を受けた Mastodon は、
+// 引用の承認や、RenderNote が要る行を引けなければ error を返す。承認の抜けた Update を受けた Mastodon は、
 // 承認済みの引用を未承認に戻す (承認 URI が変わったとみなす)。
 func (r *Renderer) RenderNoteUpdate(n *model.Note, idGen id.Generator) (*Update, error) {
 	approvalOf, err := r.strictQuoteApproval(n)
 	if err != nil {
 		return nil, err
 	}
-	obj := r.renderNote(n, idGen, approvalOf)
+	obj, err := r.renderNote(n, idGen, approvalOf)
+	if err != nil {
+		return nil, err
+	}
 	// inner Note / Question の @context は outer Update に集約する (RenderCreate /
 	// RenderUpdate と同じパターン、#2510)。
 	obj.Context = nil
@@ -1269,8 +1311,12 @@ type voteNote struct {
 }
 
 // RenderCreate wraps a Note into a Create activity addressed to the same audience.
-func (r *Renderer) RenderCreate(n *model.Note, idGen id.Generator) *Create {
-	note := r.RenderNote(n, idGen)
+// It fails when RenderNote does.
+func (r *Renderer) RenderCreate(n *model.Note, idGen id.Generator) (*Create, error) {
+	note, err := r.RenderNote(n, idGen)
+	if err != nil {
+		return nil, err
+	}
 	// inner Note の @context は outer Create に集約するため除去する (upstream
 	// renderNote は bare object を返し、@context は top-level のみ。
 	// RenderUpdate と同じパターン、#2510)。
@@ -1289,7 +1335,7 @@ func (r *Renderer) RenderCreate(n *model.Note, idGen id.Generator) *Create {
 		Object: note,
 	}
 	AddContext(c)
-	return c
+	return c, nil
 }
 
 // RenderFollow returns a Follow activity from follower → followeeURI.
@@ -1537,8 +1583,11 @@ func (r *Renderer) RenderQuoteRequestReject(note *model.Note, requestID, quoting
 // author of the remote note it quotes (FEP-044f、#3234)。instrument に引用する
 // 投稿を埋め込む — Mastodon は届いていない投稿を取りに来ずにそれを取り込める
 // (Create より先に届いても答えられる)。
-func (r *Renderer) RenderQuoteRequest(n *model.Note, quotedURI string, idGen id.Generator) *QuoteRequest {
-	instrument := r.RenderNote(n, idGen)
+func (r *Renderer) RenderQuoteRequest(n *model.Note, quotedURI string, idGen id.Generator) (*QuoteRequest, error) {
+	instrument, err := r.RenderNote(n, idGen)
+	if err != nil {
+		return nil, err
+	}
 	instrument.Context = nil
 	q := &QuoteRequest{
 		Activity: Activity{
@@ -1552,7 +1601,7 @@ func (r *Renderer) RenderQuoteRequest(n *model.Note, quotedURI string, idGen id.
 		Instrument: instrument,
 	}
 	AddContext(q)
-	return q
+	return q, nil
 }
 
 func (r *Renderer) quoteRequestObject(note *model.Note, a *model.NoteQuoteAuthorization, quoterURI string) map[string]any {
@@ -1735,7 +1784,9 @@ func (r *Renderer) RenderLike(reactor *model.User, targetURI string, reaction st
 			h := host
 			hostPtr = &h
 		}
-		r.addEmojiTags(&l.Tag, []string{name}, hostPtr, 0)
+		if err := r.addEmojiTags(&l.Tag, []string{name}, hostPtr, 0); err != nil {
+			slog.Warn("activitypub: emoji lookup failed; rendering the reaction without it", "likeId", likeID, "err", err)
+		}
 	}
 	AddContext(l)
 	return l

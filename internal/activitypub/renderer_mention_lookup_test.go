@@ -54,13 +54,13 @@ func TestRenderer_WithMentionUserLookup(t *testing.T) {
 		})
 		require.NotSame(t, r, scoped)
 
-		out := scoped.RenderNote(n, idGen)
+		out := mustRenderNote(t, scoped, n, idGen)
 		require.Len(t, out.Tag, 1)
 		assert.Equal(t, "@memo", out.Tag[0].(Mention).Name)
 		assert.Equal(t, []string{"uA"}, looked)
 
 		// 共有の renderer は差し替わらない (並行する別の要求に漏れない)。
-		out = r.RenderNote(n, idGen)
+		out = mustRenderNote(t, r, n, idGen)
 		require.Len(t, out.Tag, 1)
 		assert.Equal(t, "@shared", out.Tag[0].(Mention).Name)
 		assert.Equal(t, []string{"uA"}, looked)

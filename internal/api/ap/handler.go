@@ -1154,7 +1154,11 @@ func (h *Handler) resolveLocal(uri string) (any, error) {
 		if n.UserHost != nil && *n.UserHost != "" {
 			return nil, http.ErrNotSupported
 		}
-		return h.renderer.RenderNote(n, h.idGen), nil
+		note, err := h.renderer.RenderNote(n, h.idGen)
+		if err != nil {
+			return nil, err
+		}
+		return note, nil
 	}
 	if userID := h.localObjectID(uri, "users"); userID != "" {
 		bundle, err := h.userService.ShowByID(userID)
@@ -1351,7 +1355,11 @@ func (h *Handler) Note(c *echo.Context) error {
 	if status := h.deliveryRuleStatus(c, n); status != 0 {
 		return c.NoContent(status)
 	}
-	note := h.referenceRenderer(c).RenderNote(n, h.idGen)
+	note, err := h.referenceRenderer(c).RenderNote(n, h.idGen)
+	if err != nil {
+		slog.Error("ap: render note", "noteId", n.ID, "err", err)
+		return c.NoContent(http.StatusInternalServerError)
+	}
 	return h.writeAPJSON(c, note)
 }
 
@@ -1413,7 +1421,11 @@ func (h *Handler) Featured(c *echo.Context) error {
 		if hidden[n.ID] {
 			continue
 		}
-		rn := renderer.RenderNote(n, h.idGen)
+		rn, err := renderer.RenderNote(n, h.idGen)
+		if err != nil {
+			slog.Error("ap: render featured note", "noteId", n.ID, "err", err)
+			return c.NoContent(http.StatusInternalServerError)
+		}
 		available, err := h.validateAPReferences(c, rn)
 		if err != nil {
 			slog.Error("ap: validate featured note references", "noteId", n.ID, "err", err)
@@ -1768,7 +1780,11 @@ func (h *Handler) Outbox(c *echo.Context) error {
 			continue
 		}
 		h.seedAPNote(c, n)
-		item := h.packOutboxActivity(c, bundle.User, n)
+		item, err := h.packOutboxActivity(c, bundle.User, n)
+		if err != nil {
+			slog.Error("ap: render outbox item", "noteId", n.ID, "err", err)
+			return c.NoContent(http.StatusInternalServerError)
+		}
 		available, err := h.validateAPReferences(c, item)
 		if err != nil {
 			slog.Error("ap: validate outbox item references", "noteId", n.ID, "err", err)
@@ -1856,7 +1872,11 @@ func (h *Handler) NoteActivity(c *echo.Context) error {
 		// preload が無い経路でも activity は author の ID しか使わない。
 		author = &model.User{ID: n.UserID}
 	}
-	activity := h.packOutboxActivity(c, author, n)
+	activity, err := h.packOutboxActivity(c, author, n)
+	if err != nil {
+		slog.Error("ap: render note activity", "noteId", n.ID, "err", err)
+		return c.NoContent(http.StatusInternalServerError)
+	}
 	// 単体で返すので @context を付け直す (outbox 埋め込みでは外している)。
 	activitypub.AddContext(activity)
 	return h.writeAPJSON(c, activity)
@@ -1865,38 +1885,51 @@ func (h *Handler) NoteActivity(c *echo.Context) error {
 // packOutboxActivity renders an outbox item: a pure renote becomes an Announce,
 // everything else a Create (upstream packActivity, #1878)。embed するので
 // per-activity @context は外す (collection 側が持つ)。
-func (h *Handler) packOutboxActivity(c *echo.Context, author *model.User, n *model.Note) any {
+func (h *Handler) packOutboxActivity(c *echo.Context, author *model.User, n *model.Note) (any, error) {
 	if corenote.IsPureRenote(n) && n.RenoteID != nil && *n.RenoteID != "" {
-		if targetURI := h.renoteTargetURI(c, *n.RenoteID); targetURI != "" {
+		targetURI, err := h.renoteTargetURI(c, *n.RenoteID)
+		if err != nil {
+			return nil, err
+		}
+		if targetURI != "" {
 			ann := h.renderer.RenderAnnounce(author, n.ID, targetURI, n.Visibility, h.idGen)
 			ann.Context = nil
-			return ann
+			return ann, nil
 		}
 		// target を解決できないときは Create にフォールバック (shape は valid のまま)。
 	}
-	create := h.referenceRenderer(c).RenderCreate(n, h.idGen)
+	create, err := h.referenceRenderer(c).RenderCreate(n, h.idGen)
+	if err != nil {
+		return nil, err
+	}
 	create.Context = nil
-	return create
+	return create, nil
 }
 
 // renoteTargetURI resolves a renote target note id to its AP URI
 // (local → /notes/<id>, remote → stored uri)。
-func (h *Handler) renoteTargetURI(c *echo.Context, targetID string) string {
+//
+// 読み取りの失敗は error で返す。「無い」と同じに扱うと、リノートを本文の空な
+// ノートの Create として返してしまう。
+func (h *Handler) renoteTargetURI(c *echo.Context, targetID string) (string, error) {
 	// 未配線なら解決不能として扱う (呼び出し側が Create にフォールバックする)。
 	// panic で 500 になるより shape の valid な Create を返す方が良い。
 	if h.noteRepo == nil {
-		return ""
+		return "", nil
 	}
 	t, err := h.noteRepo.FindByID(targetID)
+	if err != nil && !repository.IsNotFound(err) {
+		return "", err
+	}
 	if err != nil || t == nil {
-		return ""
+		return "", nil
 	}
 	h.seedAPNote(c, t)
 	if t.UserHost == nil || *t.UserHost == "" {
-		return h.renderer.URLs().NoteURI(t.ID)
+		return h.renderer.URLs().NoteURI(t.ID), nil
 	}
 	if t.URI != nil {
-		return *t.URI
+		return *t.URI, nil
 	}
-	return ""
+	return "", nil
 }

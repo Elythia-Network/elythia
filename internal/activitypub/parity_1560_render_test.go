@@ -16,13 +16,13 @@ func TestRenderNote_EmptyCWZWSP(t *testing.T) {
 	idGen := newIDGen(t)
 	empty := ""
 	n := &model.Note{ID: idGen.Generate(time.Now()), UserID: "u1", Visibility: model.NoteVisibilityPublic, CW: &empty}
-	out := r.RenderNote(n, idGen)
+	out := mustRenderNote(t, r, n, idGen)
 	assert.Equal(t, "\u200b", out.Summary.String(), "empty CW must render ZWSP summary")
 	assert.True(t, out.Sensitive.Bool(), "any non-nil CW (incl empty) must set sensitive=true")
 
 	// CW=nil は summary 無し / sensitive=false
 	n2 := &model.Note{ID: idGen.Generate(time.Now()), UserID: "u1", Visibility: model.NoteVisibilityPublic}
-	out2 := r.RenderNote(n2, idGen)
+	out2 := mustRenderNote(t, r, n2, idGen)
 	assert.Empty(t, out2.Summary)
 	assert.False(t, out2.Sensitive.Bool())
 }
@@ -35,7 +35,7 @@ func TestRenderNote_QuoteInlineHTML(t *testing.T) {
 	text := "my comment"
 	renoteID := "rt1"
 	n := &model.Note{ID: idGen.Generate(time.Now()), UserID: "u1", Visibility: model.NoteVisibilityPublic, Text: &text, RenoteID: &renoteID}
-	out := r.RenderNote(n, idGen)
+	out := mustRenderNote(t, r, n, idGen)
 	assert.Contains(t, out.Content, `<span class="quote-inline">RE: <a href="https://remote.example/notes/orig">https://remote.example/notes/orig</a></span>`)
 	assert.Equal(t, "https://remote.example/notes/orig", out.QuoteURL.String())
 }
@@ -51,7 +51,7 @@ func TestRenderNote_QuoteInlineEscapesLikeUpstream(t *testing.T) {
 	text := "my comment"
 	renoteID := "rt1"
 	n := &model.Note{ID: idGen.Generate(time.Now()), UserID: "u1", Visibility: model.NoteVisibilityPublic, Text: &text, RenoteID: &renoteID}
-	out := r.RenderNote(n, idGen)
+	out := mustRenderNote(t, r, n, idGen)
 	const esc = `https://remote.example/notes/a&#039;b&quot;c&amp;d`
 	assert.Contains(t, out.Content, `<span class="quote-inline">RE: <a href="`+esc+`">`+esc+`</a></span>`)
 }
