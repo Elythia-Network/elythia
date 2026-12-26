@@ -129,7 +129,9 @@ func TestService_StartGame_MarkStartedErrorPropagates(t *testing.T) {
 // losing the started claim neither errors nor double-publishes (#1626).
 func TestService_StartGame_ClaimLostIsSilentNoop(t *testing.T) {
 	ctx := context.Background()
-	game, _, pub, svc := newPendingGame(t)
+	game, repo, pub, svc := newPendingGame(t)
+	game.User1Ready, game.User2Ready = true, true
+	require.NoError(t, repo.Update(game))
 
 	require.NoError(t, svc.StartGame(ctx, game))
 

@@ -294,6 +294,48 @@ func TestReversiRepository_UpdateReadyState_ConcurrentNoLostUpdate(t *testing.T)
 	}
 }
 
+// TestReversiRepository_MarkStarted_RequiresBothReady checks that a game whose
+// ready flags were cleared by a setting change is not started (#4576).
+func TestReversiRepository_MarkStarted_RequiresBothReady(t *testing.T) {
+	repo := NewReversiRepository(testDB)
+	u1 := insertTestUser(t, "u_revmr_1", "reversimr1")
+	defer cleanupUser(t, u1.ID)
+	u2 := insertTestUser(t, "u_revmr_2", "reversimr2")
+	defer cleanupUser(t, u2.ID)
+
+	const gameID = "rev_mrr_1"
+	require.NoError(t, repo.Create(&model.ReversiGame{
+		ID: gameID, User1ID: u1.ID, User2ID: u2.ID, User1Ready: true, User2Ready: true,
+		Map: model.StringArray{"--------"}, BW: "1", TimeLimitForEachTurn: 90, Logs: datatypes.JSON("[]"),
+	}))
+	defer func() { _ = repo.Delete(gameID) }()
+
+	black := 1
+	now := time.Now()
+	claim := &model.ReversiGame{ID: gameID, BW: "2", Black: &black, StartedAt: &now}
+	changed, err := repo.UpdateSetting(claim, "bw")
+	require.NoError(t, err)
+	require.True(t, changed)
+
+	for _, tc := range []struct{ user1, user2, want bool }{
+		{false, false, false},
+		{true, false, false},
+		{false, true, false},
+		{true, true, true},
+	} {
+		for user1, ready := range map[bool]bool{true: tc.user1, false: tc.user2} {
+			_, err := repo.UpdateReadyState(gameID, user1, ready)
+			require.NoError(t, err)
+		}
+		ok, err := repo.MarkStarted(claim)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, ok, "ready = %v, %v", tc.user1, tc.user2)
+		got, err := repo.FindByID(gameID)
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, got.IsStarted)
+	}
+}
+
 // TestReversiRepository_MarkStarted_SingleWinner verifies the started claim is
 // won by exactly one concurrent caller (#1626).
 func TestReversiRepository_MarkStarted_SingleWinner(t *testing.T) {
@@ -306,7 +348,7 @@ func TestReversiRepository_MarkStarted_SingleWinner(t *testing.T) {
 	for i := 0; i < 10; i++ {
 		gameID := fmt.Sprintf("rev_mrk_%02d", i)
 		game := &model.ReversiGame{
-			ID: gameID, User1ID: u1.ID, User2ID: u2.ID,
+			ID: gameID, User1ID: u1.ID, User2ID: u2.ID, User1Ready: true, User2Ready: true,
 			Map: model.StringArray{"--------"}, BW: "random", TimeLimitForEachTurn: 90, Logs: datatypes.JSON("[]"),
 		}
 		require.NoError(t, repo.Create(game))
