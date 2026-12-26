@@ -15,6 +15,12 @@
 -- アンテナはその id を使わずに動いているので、消さずに id だけを外す。空文字の id は
 -- リストを消した跡ではないので、同じく id だけを外す。
 
+--
+-- 片付けてから張るまでの間に、動いている旧版がリストを消すと検証に失敗するので、
+-- ADD CONSTRAINT が取るのと同じ強さの lock を先に取る。
+
+LOCK TABLE "user_list", "antenna" IN SHARE ROW EXCLUSIVE MODE;
+
 DELETE FROM "antenna"
 WHERE "src" = 'list'
   AND "userListId" <> ''
