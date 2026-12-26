@@ -8,10 +8,12 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/json"
+	"errors"
 	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"testing"
 	"time"
 
@@ -64,15 +66,41 @@ func TestCheckTLS_NearExpiryWarns(t *testing.T) {
 
 // 期限切れは fail。連合が TLS の時点で全滞留する状態なので警告では足りない。
 func TestCheckTLS_ExpiredFails(t *testing.T) {
-	c := tlsServerWithExpiry(t, time.Now().Add(-24*time.Hour))
-	// 期限切れ証明書は TLS handshake 自体が失敗するので、検証を緩めて
-	// 「証明書は読めるが期限切れ」の状態を作る。
-	c.client.Transport = &http.Transport{
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}, //nolint:gosec // 期限切れ分岐の検証のため
+	// 本番と同じく検証は緩めない。期限切れの証明書では接続そのものが失敗する (#4575)。
+	// 切れて 1 日に満たないものも期限切れと言う。
+	for _, ago := range []time.Duration{time.Minute, 24 * time.Hour} {
+		c := tlsServerWithExpiry(t, time.Now().Add(-ago))
+		got := c.CheckTLS(context.Background())
+		require.Equal(t, StatusFail, got.Status, got.Detail)
+		assert.Equal(t, "証明書が期限切れ", got.Detail)
+		assert.Contains(t, got.Hint, "至急")
 	}
+}
+
+// 信頼できない証明書も fail。連合先も同じ理由で接続できない。
+func TestCheckTLS_UntrustedFails(t *testing.T) {
+	c := tlsServerWithExpiry(t, time.Now().Add(90*24*time.Hour))
+	c.client.Transport = &http.Transport{TLSClientConfig: &tls.Config{RootCAs: x509.NewCertPool(), MinVersion: tls.VersionTLS12}}
 	got := c.CheckTLS(context.Background())
 	require.Equal(t, StatusFail, got.Status, got.Detail)
-	assert.Contains(t, got.Hint, "至急")
+	assert.Contains(t, got.Detail, "検証できない")
+}
+
+func TestCertFailure(t *testing.T) {
+	wrap := func(err error) error {
+		return &url.Error{Op: "Get", URL: "https://a.example", Err: &tls.CertificateVerificationError{Err: err}}
+	}
+	future := &x509.Certificate{NotBefore: time.Now().Add(time.Hour), NotAfter: time.Now().Add(48 * time.Hour)}
+	r, ok := certFailure("tls", wrap(x509.CertificateInvalidError{Cert: future, Reason: x509.Expired}))
+	require.True(t, ok)
+	assert.Equal(t, StatusFail, r.Status)
+	assert.Contains(t, r.Detail, "始まっていない")
+
+	// 検査する側に CA の一覧が無いだけなら、証明書のせいにしない。
+	_, ok = certFailure("tls", wrap(x509.SystemRootsError{Err: errors.New("no roots")}))
+	assert.False(t, ok)
+	_, ok = certFailure("tls", errors.New("connection refused"))
+	assert.False(t, ok)
 }
 
 // http なら対象外。

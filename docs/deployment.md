@@ -915,7 +915,7 @@ warn は「見ておくべき」であって「壊れている」ではないた
 | `webfinger` | **公開 URL 経由**で `acct:instance.actor@<host>` が引けるか |
 | `nodeinfo` | discovery から本体まで辿れるか |
 | `actor` | `application/activity+json` で返るか、`publicKey` / `assertionMethod` が載っているか、`id` の host が `url` と一致するか |
-| `tls` | 証明書の残り日数 |
+| `tls` | 証明書の残り日数。期限切れや、検証できない証明書 (ホスト名の違い、中間証明書の配信漏れなど) は FAIL |
 
 **要点は「内部から叩かない」こと。** リバースプロキシの転送漏れは内部からは正常に
 見えるので、必ず `url` の外形 URL 経由で確かめる。
