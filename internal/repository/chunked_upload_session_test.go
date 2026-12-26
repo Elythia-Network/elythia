@@ -1,6 +1,9 @@
 package repository
 
 import (
+	"errors"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 
@@ -228,4 +231,119 @@ func TestChunkedUploadSessionRepository_SurvivesUserDeletion(t *testing.T) {
 	got, err := repo.FindByID(s.ID)
 	require.NoError(t, err, "session must outlive its user so the GC can abort the multipart upload")
 	assert.Equal(t, u.ID, got.UserID)
+}
+
+// 同時に始めたアップロードが、同じ空きを見て揃って通らないこと。
+func TestChunkedUploadSessionRepository_CreateAdmittedIsSerializedPerUser(t *testing.T) {
+	repo := NewChunkedUploadSessionRepository(testDB)
+	u := insertTestUser(t, "cus_admit", "cusadmit")
+	defer cleanupUser(t, u.ID)
+	now := time.Now()
+	full := errors.New("full")
+
+	var wg sync.WaitGroup
+	errs := make([]error, 8)
+	for i := range errs {
+		id := fmt.Sprintf("cusadm%d", i)
+		t.Cleanup(func() { _ = repo.Delete(id) })
+		wg.Go(func() {
+			errs[i] = repo.CreateAdmitted(newChunkedSession(id, u.ID, now.Add(time.Hour)), now, func(l ChunkedUploadLoad) error {
+				// 検査と挿入の間を広げる。
+				time.Sleep(20 * time.Millisecond)
+				if l.ActiveSessions >= 2 {
+					return full
+				}
+				return nil
+			})
+		})
+	}
+	wg.Wait()
+	admitted := 0
+	for _, err := range errs {
+		if err == nil {
+			admitted++
+			continue
+		}
+		require.ErrorIs(t, err, full)
+	}
+	assert.Equal(t, 2, admitted)
+	n, err := repo.CountActiveByUser(u.ID, now)
+	require.NoError(t, err)
+	assert.EqualValues(t, 2, n)
+}
+
+// admit に渡す値は、本人の期限内のセッションと保存済みのファイルだけを数える。
+func TestChunkedUploadSessionRepository_CreateAdmittedLoad(t *testing.T) {
+	repo := NewChunkedUploadSessionRepository(testDB)
+	u := insertTestUser(t, "cus_load", "cusload")
+	defer cleanupUser(t, u.ID)
+	other := insertTestUser(t, "cus_load2", "cusload2")
+	defer cleanupUser(t, other.ID)
+	now := time.Now()
+	insertChunkedSession(t, repo, "cusl1", u.ID, now.Add(time.Hour))
+	insertChunkedSession(t, repo, "cusl2", u.ID, now.Add(-time.Hour))
+	insertChunkedSession(t, repo, "cusl3", other.ID, now.Add(time.Hour))
+	file := &model.DriveFile{ID: "cuslf1", UserID: &u.ID, Name: "a", MD5: "m", Type: "text/plain", Size: 7, URL: "https://example.com/a"}
+	require.NoError(t, testDB.Create(file).Error)
+	t.Cleanup(func() { testDB.Delete(&model.DriveFile{}, "id = ?", file.ID) })
+
+	t.Cleanup(func() { _ = repo.Delete("cusl4") })
+	var got ChunkedUploadLoad
+	require.NoError(t, repo.CreateAdmitted(newChunkedSession("cusl4", u.ID, now.Add(time.Hour)), now, func(l ChunkedUploadLoad) error {
+		got = l
+		return nil
+	}))
+	assert.Equal(t, ChunkedUploadLoad{ActiveSessions: 1, PendingBytes: 100, UsageBytes: 7}, got)
+}
+
+// 超えていると分かる要求は、同じ利用者の処理が終わるのを待たずに断る。
+func TestChunkedUploadSessionRepository_CreateAdmittedRefusesWithoutWaiting(t *testing.T) {
+	repo := NewChunkedUploadSessionRepository(testDB)
+	u := insertTestUser(t, "cus_wait", "cuswait")
+	defer cleanupUser(t, u.ID)
+	now := time.Now()
+	full := errors.New("full")
+
+	tx := testDB.Begin()
+	require.NoError(t, tx.Error)
+	defer tx.Rollback()
+	require.NoError(t, tx.Exec(`SELECT pg_advisory_xact_lock(?, hashtext(?))`, chunkedUploadLockNamespace, u.ID).Error)
+
+	done := make(chan error, 1)
+	go func() {
+		done <- repo.CreateAdmitted(newChunkedSession("cusw1", u.ID, now.Add(time.Hour)), now, func(ChunkedUploadLoad) error { return full })
+	}()
+	select {
+	case err := <-done:
+		require.ErrorIs(t, err, full)
+	case <-time.After(3 * time.Second):
+		t.Fatal("waited for the lock")
+	}
+}
+
+// 待つ間は接続を使うので、いつまでも待たない。
+func TestChunkedUploadSessionRepository_CreateAdmittedGivesUpWaiting(t *testing.T) {
+	old := chunkedUploadLockTimeout
+	chunkedUploadLockTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { chunkedUploadLockTimeout = old })
+	repo := NewChunkedUploadSessionRepository(testDB)
+	u := insertTestUser(t, "cus_giveup", "cusgiveup")
+	defer cleanupUser(t, u.ID)
+	now := time.Now()
+
+	tx := testDB.Begin()
+	require.NoError(t, tx.Error)
+	defer tx.Rollback()
+	require.NoError(t, tx.Exec(`SELECT pg_advisory_xact_lock(?, hashtext(?))`, chunkedUploadLockNamespace, u.ID).Error)
+
+	done := make(chan error, 1)
+	go func() {
+		done <- repo.CreateAdmitted(newChunkedSession("cusg1", u.ID, now.Add(time.Hour)), now, func(ChunkedUploadLoad) error { return nil })
+	}()
+	select {
+	case err := <-done:
+		require.ErrorContains(t, err, "55P03")
+	case <-time.After(3 * time.Second):
+		t.Fatal("kept waiting for the lock")
+	}
 }

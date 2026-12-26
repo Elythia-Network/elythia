@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"fmt"
 	"time"
 
 	"github.com/elythia-network/elythia/internal/model"
@@ -12,6 +13,12 @@ import (
 // `chunked_upload_session` table (#2313).
 type ChunkedUploadSessionRepository interface {
 	Create(s *model.ChunkedUploadSession) error
+	// CreateAdmitted inserts s when admit accepts the owner's current load. The
+	// load is read and the row inserted one owner at a time, so concurrent calls
+	// cannot each pass on the same remaining room. An error from admit is
+	// returned as is and nothing is inserted. admit is also called once before
+	// waiting for other calls, with UsageBytes 0.
+	CreateAdmitted(s *model.ChunkedUploadSession, now time.Time, admit func(ChunkedUploadLoad) error) error
 	// FindByID returns the session, or gorm.ErrRecordNotFound. Ownership and
 	// expiry are the caller's responsibility.
 	FindByID(id string) (*model.ChunkedUploadSession, error)
@@ -46,9 +53,24 @@ type ChunkedUploadSessionRepository interface {
 	ListExpired(now time.Time, limit int) ([]*model.ChunkedUploadSession, error)
 }
 
+// ChunkedUploadLoad is what a user currently holds against their upload limits.
+type ChunkedUploadLoad struct {
+	ActiveSessions int64 // non-expired sessions
+	PendingBytes   int64 // declared size of those sessions
+	UsageBytes     int64 // stored drive files
+}
+
 type chunkedUploadSessionRepository struct {
 	db *gorm.DB
 }
+
+// chunkedUploadLockNamespace keeps the advisory lock key of CreateAdmitted
+// from colliding with other features that lock on a hashed string.
+const chunkedUploadLockNamespace = 2313
+
+// chunkedUploadLockTimeout bounds how long CreateAdmitted waits for another
+// call of the same user. Replaced by tests.
+var chunkedUploadLockTimeout = 5 * time.Second
 
 // NewChunkedUploadSessionRepository constructs the default repository.
 func NewChunkedUploadSessionRepository(db *gorm.DB) ChunkedUploadSessionRepository {
@@ -57,6 +79,56 @@ func NewChunkedUploadSessionRepository(db *gorm.DB) ChunkedUploadSessionReposito
 
 func (r *chunkedUploadSessionRepository) Create(s *model.ChunkedUploadSession) error {
 	return r.db.Create(s).Error
+}
+
+func (r *chunkedUploadSessionRepository) CreateAdmitted(s *model.ChunkedUploadSession, now time.Time, admit func(ChunkedUploadLoad) error) error {
+	// 明らかに超えている要求は、ロックを待たせずに断る。使用量は数えない (重いので)。
+	// 通ったものは、ロックの中で数え直して決める。
+	load, err := r.sessionLoad(s.UserID, now)
+	if err != nil {
+		return err
+	}
+	if err := admit(load); err != nil {
+		return err
+	}
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		// 待つ間は接続を 1 本使うので、長くは待たせない。
+		if err := tx.Exec(fmt.Sprintf(`SET LOCAL lock_timeout = %d`, chunkedUploadLockTimeout.Milliseconds())).Error; err != nil {
+			return err
+		}
+		// 数えてから行を足すまでを、利用者ごとに直列にする。commit / rollback で外れる。
+		if err := tx.Exec(`SELECT pg_advisory_xact_lock(?, hashtext(?))`,
+			chunkedUploadLockNamespace, s.UserID).Error; err != nil {
+			return err
+		}
+		locked := &chunkedUploadSessionRepository{db: tx}
+		// セッションを使用量より先に読む。間に完了したセッションは両方に数えられ、
+		// 少なく見積もることは無い。
+		load, err := locked.sessionLoad(s.UserID, now)
+		if err != nil {
+			return err
+		}
+		if load.UsageBytes, err = NewDriveFileRepository(tx).UsageByUser(s.UserID); err != nil {
+			return fmt.Errorf("calc drive usage: %w", err)
+		}
+		if err := admit(load); err != nil {
+			return err
+		}
+		return locked.Create(s)
+	})
+}
+
+// sessionLoad reads the session part of the user's load. UsageBytes is left 0.
+func (r *chunkedUploadSessionRepository) sessionLoad(userID string, now time.Time) (ChunkedUploadLoad, error) {
+	var load ChunkedUploadLoad
+	var err error
+	if load.PendingBytes, err = r.PendingBytesByUser(userID, now); err != nil {
+		return load, fmt.Errorf("count pending chunked uploads: %w", err)
+	}
+	if load.ActiveSessions, err = r.CountActiveByUser(userID, now); err != nil {
+		return load, fmt.Errorf("count chunked upload sessions: %w", err)
+	}
+	return load, nil
 }
 
 func (r *chunkedUploadSessionRepository) FindByID(id string) (*model.ChunkedUploadSession, error) {

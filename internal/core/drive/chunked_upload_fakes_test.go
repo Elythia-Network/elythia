@@ -208,6 +208,9 @@ type mockChunkedSessionRepo struct {
 	// OnSetUploadID fires once, immediately before SetUploadID evaluates its
 	// guard, so tests can simulate a concurrent first append.
 	OnSetUploadID func()
+
+	// Usage reports the stored drive bytes of a user. nil means none.
+	Usage func(userID string) (int64, error)
 }
 
 func newMockChunkedSessionRepo() *mockChunkedSessionRepo {
@@ -223,6 +226,26 @@ func (r *mockChunkedSessionRepo) Create(s *model.ChunkedUploadSession) error {
 	cp := *s
 	r.sessions[s.ID] = &cp
 	return nil
+}
+
+func (r *mockChunkedSessionRepo) CreateAdmitted(s *model.ChunkedUploadSession, now time.Time, admit func(repository.ChunkedUploadLoad) error) error {
+	var load repository.ChunkedUploadLoad
+	var err error
+	if load.PendingBytes, err = r.PendingBytesByUser(s.UserID, now); err != nil {
+		return err
+	}
+	if load.ActiveSessions, err = r.CountActiveByUser(s.UserID, now); err != nil {
+		return err
+	}
+	if r.Usage != nil {
+		if load.UsageBytes, err = r.Usage(s.UserID); err != nil {
+			return err
+		}
+	}
+	if err := admit(load); err != nil {
+		return err
+	}
+	return r.Create(s)
 }
 
 func (r *mockChunkedSessionRepo) FindByID(id string) (*model.ChunkedUploadSession, error) {

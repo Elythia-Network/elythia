@@ -56,6 +56,7 @@ func newChunkedFixture(t *testing.T) *chunkedFixture {
 	svc.SetRoleCheckerForTest(roles)
 
 	sessions := newMockChunkedSessionRepo()
+	sessions.Usage = fileRepo.UsageByUser
 	f := &chunkedFixture{
 		svc:      svc,
 		storage:  storage,
