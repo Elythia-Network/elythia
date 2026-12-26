@@ -6,10 +6,12 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/elythia-network/elythia/internal/model"
+	"github.com/elythia-network/elythia/internal/safehttp"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -287,4 +289,27 @@ func TestDetectSensitive_DetectorError(t *testing.T) {
 		Detection: "all", Sensitivity: "medium", SetFlagAutomatically: true,
 	})
 	assert.False(t, s.detectSensitive(context.Background(), &model.User{}, []byte("data"), "image/png"))
+}
+
+// 応答は上限まで読んで断る。2xx 以外は、読めても点数にしない。
+func TestHTTPDetector_RefusesOversizedAndErrorResponses(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		h    http.HandlerFunc
+	}{
+		{"oversized", func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte(`{"score":0.9` + strings.Repeat(" ", int(safehttp.DefaultThirdPartyAPILimit)) + `}`))
+		}},
+		{"http 500", func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusInternalServerError)
+			_, _ = w.Write([]byte(`{"score":0.9}`))
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv := httptest.NewServer(tt.h)
+			defer srv.Close()
+			_, err := NewHTTPDetector(srv.URL, nil).Detect(context.Background(), []byte("x"), "image/png")
+			assert.Error(t, err)
+		})
+	}
 }

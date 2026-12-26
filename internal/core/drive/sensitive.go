@@ -5,11 +5,13 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"time"
 
 	"github.com/elythia-network/elythia/internal/misc/idnhost"
+	"github.com/elythia-network/elythia/internal/safehttp"
 )
 
 // SensitiveDetector scores media content for NSFW likelihood.
@@ -168,11 +170,25 @@ func (d *HTTPDetector) Detect(ctx context.Context, body []byte, mime string) (fl
 	}
 	defer resp.Body.Close()
 
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return 0, fmt.Errorf("sensitive: detector responded with status %d", resp.StatusCode)
+	}
+
 	var result struct {
 		Score float64 `json:"score"`
 	}
-	if err := json.NewDecoder(resp.Body).Decode(&result); err != nil {
+	if err := decodeDetectorResponse(resp.Body, &result); err != nil {
 		return 0, fmt.Errorf("sensitive: parse response: %w", err)
 	}
 	return result.Score, nil
+}
+
+// decodeDetectorResponse decodes the JSON response of a detector, reading at
+// most safehttp.DefaultThirdPartyAPILimit bytes.
+func decodeDetectorResponse(r io.Reader, v any) error {
+	b, err := safehttp.ReadAllLimit(r, safehttp.DefaultThirdPartyAPILimit)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(b, v)
 }
