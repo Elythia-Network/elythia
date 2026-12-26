@@ -97,6 +97,40 @@ func TestQueryService_RequireVisible_VisibleToFollower(t *testing.T) {
 	assert.Equal(t, "n1", got.ID)
 }
 
+// failingExistsFollowingRepo cannot look the follow relation up.
+type failingExistsFollowingRepo struct {
+	*testutil.MockFollowingRepository
+	err error
+}
+
+func (r *failingExistsFollowingRepo) Exists(string, string) (bool, error) { return false, r.err }
+
+// フォローを引けなかったときは、「見えない」ではなくその失敗を返す。streamingの
+// 購読は「見えない」のときだけ外すので、混ぜると一時的な失敗で外れる (#4580)。
+func TestQueryService_RequireVisible_FollowLookupFailure(t *testing.T) {
+	noteRepo := testutil.NewMockNoteRepository()
+	noteRepo.Notes["n1"] = &model.Note{ID: "n1", UserID: "author", Visibility: model.NoteVisibilityFollowers}
+	noteRepo.Notes["n2"] = &model.Note{ID: "n2", UserID: "author", Visibility: model.NoteVisibilitySpecified}
+	lookupErr := errors.New("connection refused")
+	svc := note.NewQueryService(noteRepo, &failingExistsFollowingRepo{MockFollowingRepository: testutil.NewMockFollowingRepository(), err: lookupErr})
+
+	_, err := svc.RequireVisible(&model.User{ID: "viewer"}, "n1")
+	require.ErrorIs(t, err, lookupErr)
+	assert.NotErrorIs(t, err, note.ErrNoteNotFound)
+
+	// フォローを見なくても決まるものは、これまでどおり。
+	_, err = svc.RequireVisible(&model.User{ID: "viewer"}, "n2")
+	require.ErrorIs(t, err, note.ErrNoteNotFound)
+}
+
+func TestQueryService_RequireVisible_NoFollowingRepo(t *testing.T) {
+	noteRepo := testutil.NewMockNoteRepository()
+	noteRepo.Notes["n1"] = &model.Note{ID: "n1", UserID: "author", Visibility: model.NoteVisibilityFollowers}
+	svc := note.NewQueryService(noteRepo, nil)
+	_, err := svc.RequireVisible(&model.User{ID: "viewer"}, "n1")
+	require.ErrorIs(t, err, note.ErrNoteNotFound)
+}
+
 func TestQueryService_RequireVisible_PublicVisibleToAnonymous(t *testing.T) {
 	svc, noteRepo, _ := newQueryService(t)
 	noteRepo.Notes["n1"] = &model.Note{ID: "n1", UserID: "author", Visibility: model.NoteVisibilityPublic}

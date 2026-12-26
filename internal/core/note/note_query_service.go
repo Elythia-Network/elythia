@@ -202,7 +202,21 @@ func (s *QueryService) requireVisible(viewer *model.User, noteID string) (*model
 		}
 		return nil, ErrNoteNotFound
 	}
-	if !CanSeeNote(viewer, n, s.followingRepo) {
+	// **フォローを引けなかったことを「見えない」に丸めない** (#4580)。CanSeeNote は
+	// 判定できないとfalseを返すので、理由を受け取って分ける。
+	var followErr error
+	var follows func(viewerID, authorID string) bool
+	if s.followingRepo != nil {
+		follows = func(viewerID, authorID string) bool {
+			ok, err := s.followingRepo.Exists(viewerID, authorID)
+			followErr = err
+			return err == nil && ok
+		}
+	}
+	if !CanSeeNoteFunc(viewer, n, follows) {
+		if followErr != nil {
+			return nil, followErr
+		}
 		return nil, ErrNoteNotFound
 	}
 	return n, nil
