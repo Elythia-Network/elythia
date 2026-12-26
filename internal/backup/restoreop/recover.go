@@ -70,11 +70,19 @@ func (m *Manager) recoverOnStart(ctx context.Context, held func()) {
 	stopJudge := m.runJudge(ctx)
 	defer stopJudge()
 	m.journal(ctx, rec.OpID, rec.Step, "the backup service restarted at step %s; recovering", rec.Step)
-	m.recoverRecord(ctx, rec)
-	m.settle(ctx, rec.OpID)
+	m.recoverRecord(ctx, rec, whyRestarted)
+	m.settle(ctx, rec.OpID, nil)
 }
 
-func (m *Manager) recoverRecord(ctx context.Context, rec *Record) {
+// Why an operation is being recovered, as it starts the error of the record.
+const (
+	whyRestarted = "the backup service restarted"
+	whyStalled   = "the record could not be read or written"
+)
+
+// recoverRecord finishes the operation of rec from the step it is at. why
+// (whyRestarted or whyStalled) tells the administrator what stopped it.
+func (m *Manager) recoverRecord(ctx context.Context, rec *Record, why string) {
 	if err := checkRecordNames(rec, m.o.Database); err != nil {
 		m.giveUp(ctx, rec, rec.Step, err)
 		return
@@ -129,19 +137,12 @@ func (m *Manager) recoverRecord(ctx context.Context, rec *Record) {
 		if rec.Step == StepPreparing {
 			final = StepFailed
 		}
-		extra := []any{"error", "the backup service restarted before the switch"}
-		if rec.Error != "" {
-			// 中止した理由が既に書いてある。
-			extra = nil
+		reason := rec.Error
+		if reason == "" {
+			reason = why + " before the switch"
 		}
-		w, err := m.setStepWithLine(ctx, rec.OpID, rec.Step, final,
-			say(final, "%s; the current database %s was not changed", targetFate(rec), rec.Database), extra...)
-		if err != nil && !m.wroteLine(ctx, w, err) {
-			// 書けなければ、書けるまで settle が繰り返す。途中の段のまま終えると、次の
-			// 復元を始められない。
-			m.log.Error("backup: cannot record the end of a restore; retrying", "opId", rec.OpID, "err", err)
-			m.stalled.Store(true)
-		}
+		_, _ = m.endOrStall(ctx, rec.OpID, rec.Step, final,
+			say(final, "%s; the current database %s was not changed", targetFate(rec), rec.Database), "error", reason)
 		return
 	case StepResuming:
 		// 名前の組が入れ替えた後のものか確かめる。記録だけを信じると、戻す処理の記録が
@@ -194,9 +195,9 @@ func (m *Manager) recoverRecord(ctx context.Context, rec *Record) {
 				return
 			}
 			inMaintenance := st != nil && st.OpID == rec.OpID
-			m.abortBeforeSwitch(ctx, rec, errors.New("the backup service restarted before the switch"), inMaintenance)
+			m.abortBeforeSwitch(ctx, rec, errors.New(why+" before the switch"), inMaintenance)
 		case swapped:
-			m.revert(ctx, rec, StepEntering, errors.New("the backup service restarted after the switch"))
+			m.revert(ctx, rec, StepEntering, errors.New(why+" after the switch"))
 		default:
 			m.giveUp(ctx, rec, rec.Step, errors.New("the database names match neither before nor after the switch"))
 		}
@@ -205,7 +206,7 @@ func (m *Manager) recoverRecord(ctx context.Context, rec *Record) {
 			m.giveUp(ctx, rec, rec.Step, errors.New("the database names do not match the recorded switch"))
 			return
 		}
-		m.revert(ctx, rec, StepSwitched, errors.New("the backup service restarted after the switch"))
+		m.revert(ctx, rec, StepSwitched, errors.New(why+" after the switch"))
 	case StepReverting:
 		switch {
 		case rec.Aside != "" && has[rec.Aside] && !has[rec.Before] && has[rec.Database]:

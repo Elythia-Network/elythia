@@ -263,19 +263,31 @@ type lineWrite struct {
 // journal before any line of the next step (#3626). It returns the line for
 // appendLine.
 func (m *Manager) setStepWithLine(ctx context.Context, opID, from, to string, l journalLine, extra ...any) (lineWrite, error) {
-	w := lineWrite{opID: opID, entry: normalizeEntry(JournalEntry{At: m.now(), Step: l.step, Message: l.msg})}
+	w := m.newLine(opID, l)
+	return w, m.writeStep(ctx, w, from, to, extra...)
+}
+
+// newLine makes the journal line of a write that has not been sent yet.
+func (m *Manager) newLine(opID string, l journalLine) lineWrite {
+	return lineWrite{opID: opID, entry: normalizeEntry(JournalEntry{At: m.now(), Step: l.step, Message: l.msg})}
+}
+
+// writeStep is setStepWithLine with a line made before (newLine), so that the
+// same write can be sent again: the script writes the line only when it moves
+// the step.
+func (m *Manager) writeStep(ctx context.Context, w lineWrite, from, to string, extra ...any) error {
 	if m.failStep != nil {
 		if err := m.failStep(to); err != nil {
-			return w, fmt.Errorf("%w: %w", errStepHook, err)
+			return fmt.Errorf("%w: %w", errStepHook, err)
 		}
 	}
-	if err := m.o.Store.setStepJournal(context.WithoutCancel(ctx), opID, from, to, m.now(), &w.entry, extra...); err != nil {
-		return w, err
+	if err := m.o.Store.setStepJournal(context.WithoutCancel(ctx), w.opID, from, to, m.now(), &w.entry, extra...); err != nil {
+		return err
 	}
 	// ログは書けた後に出す。書けなかった段のログを残さない (送り直しで書けて
 	// いたときは wroteLine が、行だけを書き直すときは appendLine が出す)。
 	m.logLine(w)
-	return w, nil
+	return nil
 }
 
 // logLine logs the line of w as written.
@@ -323,6 +335,21 @@ func (m *Manager) recordWithLine(ctx context.Context, opID, from, to string, l j
 		m.log.Error("backup: cannot record the step of a restore", "opId", opID, "from", from, "to", to, "err", err)
 		m.appendLine(ctx, w, err)
 	}
+}
+
+// endOrStall writes the final step to with its line. When it cannot, it sets
+// stalled, so that settle, which the caller runs next, keeps at it.
+//
+// 途中の段のまま終えると、確定も中止もできず、次のリストアも始められない操作が、
+// 起動し直すまで残る。
+func (m *Manager) endOrStall(ctx context.Context, opID, from, to string, l journalLine, extra ...any) (lineWrite, error) {
+	w, err := m.setStepWithLine(ctx, opID, from, to, l, extra...)
+	if err == nil || m.wroteLine(ctx, w, err) {
+		return w, nil
+	}
+	m.log.Error("backup: cannot record the end of a restore; retrying", "opId", opID, "from", from, "to", to, "err", err)
+	m.stalled.Store(true)
+	return w, err
 }
 
 // lineWritten reports whether the line of w is in the journal: whether a
@@ -419,7 +446,7 @@ func (m *Manager) Prepare(ctx context.Context, req PrepareRequest) (*Record, str
 	go func() {
 		defer m.wg.Done()
 		defer cancel()
-		m.prepare(pctx, rec, func(ctx context.Context) error { return m.restoreInto(ctx, rec, plan, opts) }, live)
+		m.prepare(pctx, rec, func(ctx context.Context) error { return m.restoreInto(ctx, rec, plan, opts) })
 	}()
 	return rec, ticket, nil
 }
@@ -566,7 +593,10 @@ func (m *Manager) modlog(ctx context.Context, database string, rec *Record, phas
 
 // prepare runs work (restoring into the new database, or migrating the kept
 // database of a rollback) and moves the operation to ready.
-func (m *Manager) prepare(ctx context.Context, rec *Record, work func(context.Context) error, live *liveOp) {
+func (m *Manager) prepare(ctx context.Context, rec *Record, work func(context.Context) error) {
+	m.mu.Lock()
+	base := m.base
+	m.mu.Unlock()
 	err := work(ctx)
 	if err == nil {
 		// ready の段と行は 1 つの script で書く。別々に書くと、ready を見た管理者の
@@ -580,16 +610,18 @@ func (m *Manager) prepare(ctx context.Context, rec *Record, work func(context.Co
 			err = nil
 		}
 		if err == nil {
-			m.waitConfirmation(ctx, rec, live)
+			m.waitConfirmation(ctx, base, rec)
 			return
 		}
 	}
 	// 作った DB だけを消す。今の DB には触れていない。作る前に落ちたとき (同じ名前の DB
 	// を確かめた後で別の作業が作った場合を含む) は、その名前の DB は自分のものではない
 	// ので消さない。ロールバックの戻す先は、dropTarget が消さない。
-	if !errors.Is(err, backup.ErrRestoreNotCreated) {
-		m.dropTarget(ctx, rec)
-	}
+	// rec は Prepare の呼び出し元も持っているので、写しに書く。
+	own := *rec
+	rec = &own
+	rec.notCreated = errors.Is(err, backup.ErrRestoreNotCreated)
+	m.dropTarget(ctx, rec)
 	msg := err.Error()
 	if rec.Kind == KindRollback {
 		msg += "; " + targetFate(rec)
@@ -614,8 +646,15 @@ func (m *Manager) prepare(ctx context.Context, rec *Record, work func(context.Co
 		}
 	}
 	if serr != nil {
-		m.log.Error("backup: cannot record the end of a restore", "opId", rec.OpID, "err", serr)
+		m.log.Error("backup: cannot record the end of a restore; retrying", "opId", rec.OpID, "err", serr)
 		m.appendLine(ctx, w, serr)
+		m.settleAfter(base, rec.OpID, func(r *Record) {
+			r.notCreated = rec.notCreated
+			if r.Error == "" {
+				r.Error = err.Error()
+			}
+		})
+		return
 	}
 	m.finishLive(rec.OpID)
 }
@@ -641,7 +680,7 @@ func (m *Manager) restoreInto(ctx context.Context, rec *Record, plan *backup.Res
 
 // waitConfirmation drops the prepared database when nobody confirms within
 // ReadyTimeout.
-func (m *Manager) waitConfirmation(ctx context.Context, rec *Record, live *liveOp) {
+func (m *Manager) waitConfirmation(ctx, base context.Context, rec *Record) {
 	timer := time.NewTimer(m.o.ReadyTimeout)
 	defer timer.Stop()
 	select {
@@ -651,14 +690,61 @@ func (m *Manager) waitConfirmation(ctx context.Context, rec *Record, live *liveO
 		return
 	case <-timer.C:
 	}
-	if err := m.setStep(ctx, rec.OpID, StepReady, StepAborting, "error", "nobody confirmed within the ready window"); err != nil {
-		// 確定か中止が先に進めた。
+	if !m.expireReady(ctx, base, rec.OpID) {
 		return
 	}
 	m.dropTarget(ctx, rec)
-	m.recordWithLine(ctx, rec.OpID, StepAborting, StepExpired,
+	w, err := m.endOrStall(ctx, rec.OpID, StepAborting, StepExpired,
 		say(StepExpired, "%s: nobody confirmed within %s", targetFate(rec), m.o.ReadyTimeout))
+	if err != nil {
+		m.appendLine(ctx, w, err)
+		m.settleAfter(base, rec.OpID, nil)
+		return
+	}
 	m.finishLive(rec.OpID)
+}
+
+// expireReady moves a ready operation nobody confirmed to aborting, and
+// reports whether it did. It tries again, Poll apart, until the step is
+// written, somebody else moved the operation on, or ctx is done (a
+// confirmation, an abort or the end of the service).
+//
+// **失敗を「確定か中止が先に進めた」とみなさない。** 書けていないなら期限を見る者が
+// いなくなり、応答だけが失われたのなら aborting のまま誰も片付けない。先に進められた
+// と分かるのは、段が違い (ErrStep)、自分の行も無いときだけ。同じ行で送り直すので、
+// 遅れて届いた書き込みも自分のものと分かる。
+func (m *Manager) expireReady(ctx, base context.Context, opID string) bool {
+	w := m.newLine(opID, say(StepReady, "the time to confirm ran out"))
+	for logged := false; ; {
+		err := m.writeStep(ctx, w, StepReady, StepAborting, "error", "nobody confirmed within the ready window")
+		if err == nil {
+			return true
+		}
+		if errors.Is(err, ErrNotFound) {
+			// 記録が消えている。settle が運営者に知らせて枠を返す。
+			m.settleAfter(base, opID, nil)
+			return false
+		}
+		if !notSent(err) {
+			written, rerr := m.lineWritten(ctx, w)
+			if written {
+				m.logLine(w)
+				return true
+			}
+			if rerr == nil && errors.Is(err, ErrStep) {
+				return false
+			}
+		}
+		if !logged {
+			m.log.Error("backup: cannot expire a restore nobody confirmed; retrying", "opId", opID, "err", err)
+			logged = true
+		}
+		select {
+		case <-ctx.Done():
+			return false
+		case <-time.After(m.o.Poll):
+		}
+	}
 }
 
 // dropTarget drops the new database of a restore. It never drops the
@@ -672,6 +758,10 @@ func (m *Manager) dropTarget(ctx context.Context, rec *Record) {
 	if rec.Kind == KindRollback {
 		// 戻す先をどうしたかは、呼び出し元が最後の行に targetFate で書く (ここでも
 		// 書くと、同じ行が2つ並ぶ)。
+		return
+	}
+	if rec.notCreated {
+		// 作る前に落ちた。その名前の DB があれば、別の作業のもの。
 		return
 	}
 	if keptName(rec.Target, rec.Database) || keptName(rec.Target, m.o.Database) || !isRestoreName(m.o.Database, rec.Target) {
@@ -692,6 +782,9 @@ func (m *Manager) dropTarget(ctx context.Context, rec *Record) {
 func targetFate(rec *Record) string {
 	if rec.Kind == KindRollback {
 		return "kept " + rec.Target + " as it is"
+	}
+	if rec.notCreated {
+		return rec.Target + " was not created"
 	}
 	return "dropped " + rec.Target
 }
@@ -768,13 +861,19 @@ func keptName(name, database string) bool {
 }
 
 func (m *Manager) finishLive(opID string) {
-	m.mu.Lock()
-	live := m.ops[opID]
-	delete(m.ops, opID)
-	m.mu.Unlock()
-	if live != nil {
+	if live := m.detach(opID); live != nil {
 		live.done()
 	}
+}
+
+// detach takes opID out of the operations a request can move on, and returns
+// it (nil when it is not there). The job slot stays taken until live.done.
+func (m *Manager) detach(opID string) *liveOp {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	live := m.ops[opID]
+	delete(m.ops, opID)
+	return live
 }
 
 // CheckTicket returns the record of opID when ticket and token are the ones
@@ -852,7 +951,11 @@ func (m *Manager) Confirm(ctx context.Context, opID string) error {
 	}
 	// 行は段と 1 つの script で書く。応答だけが失われたときに、書けたかを行で確かめる。
 	w, err := m.setStepWithLine(ctx, opID, StepReady, StepEntering, say(StepEntering, "confirmed; entering the maintenance"))
-	if err := m.movedOn(ctx, base, live, w, err); err != nil {
+	endIt := func() {
+		live.cancelPrepare()
+		m.settleAfter(base, opID, nil)
+	}
+	if err := m.movedOn(ctx, base, w, err, endIt); err != nil {
 		return err
 	}
 	// 確定したので、準備の待ち (期限) は止める。
@@ -862,7 +965,7 @@ func (m *Manager) Confirm(ctx context.Context, opID string) error {
 	rec, err := m.o.Store.Get(context.WithoutCancel(ctx), opID)
 	if err != nil {
 		m.log.Error("backup: cannot read the record of a confirmed restore; ending it", "opId", opID, "err", err)
-		m.settleAfter(base, opID)
+		m.settleAfter(base, opID, nil)
 		return err
 	}
 	if err := checkRecordNames(rec, m.o.Database); err != nil {
@@ -882,13 +985,13 @@ func (m *Manager) Confirm(ctx context.Context, opID string) error {
 
 // movedOn returns nil when the step of w was written (err is what
 // setStepWithLine returned), and err otherwise. When it cannot tell, it keeps
-// looking in the background, and ends the operation if the step was written
-// after all: the caller, who gets the error, does not go on with it.
+// looking in the background, and calls late if the step was written after
+// all: the caller, who gets the error, does not go on with it.
 //
 // 応答が失われただけで段が書けていると、この操作を進める者がいなくなる。記録の段では
 // なく自分の行で確かめるのは、別の要求 (二重の確定) が進めた段を、自分のものと取り
 // 違えて終わらせないため。
-func (m *Manager) movedOn(ctx, base context.Context, live *liveOp, w lineWrite, err error) error {
+func (m *Manager) movedOn(ctx, base context.Context, w lineWrite, err error, late func()) error {
 	if err == nil || notSent(err) {
 		return err
 	}
@@ -918,10 +1021,7 @@ func (m *Manager) movedOn(ctx, base context.Context, live *liveOp, w lineWrite, 
 				continue
 			}
 			if written {
-				if live != nil {
-					live.cancelPrepare()
-				}
-				m.settleAfter(base, w.opID)
+				late()
 			}
 			return
 		}
@@ -929,20 +1029,28 @@ func (m *Manager) movedOn(ctx, base context.Context, live *liveOp, w lineWrite, 
 	return err
 }
 
-// settleAfter ends, in the background, an operation whose request failed
-// after it had moved the step: nobody else goes on with it (settle).
-func (m *Manager) settleAfter(base context.Context, opID string) {
+// settleAfter ends, in the background, an operation nobody else goes on with,
+// because the step it is at could not be read or written (settle). The slot
+// is given back when it has ended. amend is the one of settle.
+func (m *Manager) settleAfter(base context.Context, opID string, amend func(*Record)) {
+	// 先に外す。片付けている間に、確定が同じ操作を進め始めないため。
+	live := m.detach(opID)
 	if base == nil {
+		if live != nil {
+			live.done()
+		}
 		return
 	}
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
-		defer m.finishLive(opID)
+		if live != nil {
+			defer live.done()
+		}
 		stopJudge := m.runJudge(base)
 		defer stopJudge()
 		m.stalled.Store(true)
-		m.settle(base, opID)
+		m.settle(base, opID, amend)
 	}()
 }
 
@@ -955,7 +1063,7 @@ func (m *Manager) Abort(ctx context.Context, opID string) error {
 	switch rec.Step {
 	case StepPreparing:
 		m.mu.Lock()
-		live := m.ops[opID]
+		base, live := m.base, m.ops[opID]
 		m.mu.Unlock()
 		if live == nil {
 			return ErrStep
@@ -966,10 +1074,9 @@ func (m *Manager) Abort(ctx context.Context, opID string) error {
 		// 準備の goroutine が先に aborted の結末の行を書き、その後にこの行が入る (#3626)。
 		w, err := m.setStepWithLine(ctx, opID, StepPreparing, StepAborting,
 			say(StepPreparing, "abort requested"), "error", "aborted by the administrator")
-		if m.wroteLine(ctx, w, err) {
-			err = nil
-		}
-		if err != nil {
+		// 書けたか確かめられないうちは準備を止めない。準備が先に ready にしていると、
+		// 止めたことで期限を見る者がいなくなる。書けていたと分かれば裏で止める。
+		if err := m.movedOn(ctx, base, w, err, live.cancelPrepare); err != nil {
 			return err
 		}
 		live.cancelPrepare()
@@ -980,7 +1087,13 @@ func (m *Manager) Abort(ctx context.Context, opID string) error {
 		m.mu.Unlock()
 		w, err := m.setStepWithLine(ctx, opID, StepReady, StepAborting,
 			say(StepReady, "abort requested"), "error", "aborted by the administrator")
-		if err := m.movedOn(ctx, base, live, w, err); err != nil {
+		endIt := func() {
+			if live != nil {
+				live.cancelPrepare()
+			}
+			m.settleAfter(base, opID, nil)
+		}
+		if err := m.movedOn(ctx, base, w, err, endIt); err != nil {
 			return err
 		}
 		if live != nil {
@@ -996,7 +1109,7 @@ func (m *Manager) Abort(ctx context.Context, opID string) error {
 		if err != nil {
 			// aborting のまま返すと、確定も中止もできず、枠も返らない。
 			m.log.Error("backup: cannot record the end of an aborted restore; retrying", "opId", opID, "err", err)
-			m.settleAfter(base, opID)
+			m.settleAfter(base, opID, nil)
 			return err
 		}
 		m.finishLive(opID)

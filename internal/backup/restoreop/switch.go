@@ -49,7 +49,10 @@ const stalledNotifyAfter = time.Minute
 // 止まったまま返すと、名前を入れ替えた後でもメンテナンスのまま、起動し直すまで
 // 誰も続きを決めない。回復の中で記録が書けなかったときも、ここで繰り返す
 // (呼び出しを重ねない)。
-func (m *Manager) settle(ctx context.Context, opID string) {
+//
+// amend, when not nil, adds to the record what the caller knows and could not
+// write.
+func (m *Manager) settle(ctx context.Context, opID string, amend func(*Record)) {
 	notified := false
 	since := m.now()
 	// 読めない間だけでなく、読めるが書けない間 (maxmemory の OOM など) も、回復を
@@ -88,8 +91,11 @@ func (m *Manager) settle(ctx context.Context, opID string) {
 			return
 		}
 		notify(errors.New("a step could not be written"))
-		m.journal(ctx, opID, rec.Step, "a step could not be written; recovering from step %s", rec.Step)
-		m.recoverRecord(ctx, rec)
+		m.journal(ctx, opID, rec.Step, "the record could not be read or written; recovering from step %s", rec.Step)
+		if amend != nil {
+			amend(rec)
+		}
+		m.recoverRecord(ctx, rec, whyStalled)
 	}
 }
 
@@ -181,7 +187,7 @@ func (m *Manager) switchOver(ctx context.Context, rec *Record) {
 	stopJudge := m.runJudge(ctx)
 	defer stopJudge()
 	m.switchSteps(ctx, rec)
-	m.settle(ctx, rec.OpID)
+	m.settle(ctx, rec.OpID, nil)
 }
 
 func (m *Manager) switchSteps(ctx context.Context, rec *Record) {
@@ -340,7 +346,8 @@ func (m *Manager) abortBeforeSwitch(ctx context.Context, rec *Record, cause erro
 	if rec.Kind == KindRollback {
 		l = say(StepAborted, "the current database %s was not changed; %s", rec.Database, targetFate(rec))
 	}
-	m.recordWithLine(ctx, rec.OpID, StepAborting, StepAborted, l)
+	// 書けなければ、呼び出し元の settle が aborting から続ける。
+	_, _ = m.endOrStall(ctx, rec.OpID, StepAborting, StepAborted, l)
 }
 
 // resumeCurrent lets the processes come back and waits for them (best

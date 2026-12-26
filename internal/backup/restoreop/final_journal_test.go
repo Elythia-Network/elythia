@@ -121,19 +121,20 @@ func TestFinalStep_CarriesItsEnding(t *testing.T) {
 // TestFinalStep_NotWrittenStillJournalsTheEnding checks that the ending line
 // is appended on its own, exactly once, when the final step cannot be
 // written: through recordWithLine (the expiry) and through prepare (a
-// failed preparation).
+// failed preparation). The operation then ends all the same, with its reason
+// (#4575).
 func TestFinalStep_NotWrittenStillJournalsTheEnding(t *testing.T) {
 	ctx := context.Background()
 	cases := []struct {
-		name, to, want string
-		start          func(e *env) string
+		name, to, want, ended, reason string
+		start                         func(e *env) string
 	}{
-		{"recordWithLine", StepExpired, "nobody confirmed within", func(e *env) string {
+		{"expired", StepExpired, "nobody confirmed within", StepAborted, "nobody confirmed within the ready window", func(e *env) string {
 			rec, _, err := e.m.Prepare(ctx, PrepareRequest{GenerationID: "20261010T120000Z", UserID: "u1", Token: "t"})
 			require.NoError(e.t, err)
 			return rec.OpID
 		}},
-		{"prepare", StepFailed, "restoreInto failed", func(e *env) string {
+		{"prepare", StepFailed, "restoreInto failed", StepFailed, "restoreInto failed", func(e *env) string {
 			e.db.fail["restoreInto"] = errors.New("restoreInto failed")
 			rec, _, err := e.m.Prepare(ctx, PrepareRequest{GenerationID: "20261010T120000Z", UserID: "u1", Token: "t"})
 			require.NoError(e.t, err)
@@ -147,11 +148,10 @@ func TestFinalStep_NotWrittenStillJournalsTheEnding(t *testing.T) {
 			e.m.failStep = f.hook
 			opID := c.start(e)
 			f.wait(t)
-			// 段は書けていないので、終わりを待つ代わりに操作の goroutine を止めて待つ。
+			got := e.waitStep(opID, c.ended)
+			assert.Equal(t, c.reason, got.Error)
+			e.endedUnchanged(opID, c.ended)
 			e.stop()
-			got, err := e.store.Get(ctx, opID)
-			require.NoError(t, err)
-			assert.NotEqual(t, c.to, got.Step, "the step was not written")
 			j, err := e.store.Journal(ctx, opID)
 			require.NoError(t, err)
 			n := 0
@@ -321,8 +321,8 @@ func TestAbort_ReplayedScript(t *testing.T) {
 }
 
 // TestAbort_LostScript checks that an abort whose script was never run (a
-// timeout before sending) reports the error and leaves the step at
-// aborting: the line is not in the journal, so it was not written.
+// timeout before sending) reports the error, since the line is not in the
+// journal, and that the operation is ended in the background.
 func TestAbort_LostScript(t *testing.T) {
 	ctx := context.Background()
 	e := newEnv(t)
@@ -336,9 +336,7 @@ func TestAbort_LostScript(t *testing.T) {
 	})
 	assert.ErrorContains(t, e.m.Abort(ctx, rec.OpID), "i/o timeout")
 	require.True(t, dropped.Load(), "the script was not dropped")
-	got, err := e.store.Get(ctx, rec.OpID)
-	require.NoError(t, err)
-	assert.Equal(t, StepAborting, got.Step)
+	e.endedUnchanged(rec.OpID, StepAborted)
 }
 
 // TestStepLine_NothingAfterTheEnding checks that the line of a step another
