@@ -87,7 +87,7 @@ func (s *stubUserRepo) FilterExistingIDsOnPrimary([]string) ([]string, error) { 
 func (s *stubUserRepo) FindManyByUsernamesAndHost([]string, *string) ([]*model.User, error) {
 	return nil, nil
 }
-func (s *stubUserRepo) IncrementNotesCount(string, int) error                        { return nil }
+func (s *stubUserRepo) IncrementNotesCount(string, int, time.Time) error             { return nil }
 func (s *stubUserRepo) FindProfilesByUserIDs([]string) ([]*model.UserProfile, error) { return nil, nil }
 
 type stubRetentionRepo struct {

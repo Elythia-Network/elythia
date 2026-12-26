@@ -621,7 +621,7 @@ func (r *Resolver) incrementAuthorNotesCount(userID string) {
 	if r.userRepo == nil {
 		return
 	}
-	if err := r.userRepo.IncrementNotesCount(userID, 1); err != nil {
+	if err := r.userRepo.IncrementNotesCount(userID, 1, time.Now()); err != nil {
 		slog.Warn("federation: failed to increment notesCount", "user", userID, "err", err)
 	}
 }

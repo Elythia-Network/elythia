@@ -72,7 +72,7 @@ func (r *remoteInvUserRepo) Create(u *model.User) error {
 
 func (r *remoteInvUserRepo) UpdateUser(string, map[string]any) error { return nil }
 
-func (r *remoteInvUserRepo) IncrementNotesCount(string, int) error { return nil }
+func (r *remoteInvUserRepo) IncrementNotesCount(string, int, time.Time) error { return nil }
 
 // set replaces the stored row, as another process's write would.
 func (r *remoteInvUserRepo) set(u *model.User) { r.users[u.ID] = u }

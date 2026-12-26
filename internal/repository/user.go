@@ -56,7 +56,10 @@ type UserRepository interface {
 	// 旧来は noteRepository.IncrementUserNotesCount が直接 user 行を
 	// UPDATE していたが、CachedUserRepository wrapper の invalidate を
 	// 通すため userRepo 経由に統一する (Devin review #552 BUG-2)。
-	IncrementNotesCount(userID string, delta int) error
+	//
+	// at is written to user.updatedAt when delta is positive. CachedUserRepository が
+	// 積んである行にも同じ値を入れるので、書く側で時刻を取り直さない (#4585)。
+	IncrementNotesCount(userID string, delta int, at time.Time) error
 	// SearchUsers は display name / username / description で user を検索する
 	// (upstream UserSearchService 相当、#1939)。origin は SearchOriginLocal /
 	// SearchOriginRemote / SearchOriginCombined。空文字列 / 未知値は Combined 扱い。
@@ -366,15 +369,15 @@ func (r *userRepository) IncrementFollowersCount(userID string, delta int) error
 		UpdateColumn("followersCount", gorm.Expr("\"followersCount\" + ?", delta)).Error
 }
 
-func (r *userRepository) IncrementNotesCount(userID string, delta int) error {
+func (r *userRepository) IncrementNotesCount(userID string, delta int, at time.Time) error {
 	q := r.db.Model(&model.User{}).Where("id = ?", userID)
 	if delta > 0 {
 		// upstream incNotesCountOfUser は notesCount の増分と同時に
-		// updatedAt を現在時刻で書く。削除側 (delta < 0) では触らない
+		// updatedAt を現在時刻 (at) で書く。削除側 (delta < 0) では触らない
 		// ので、ここも増分時のみ更新する (#2285)。
 		return q.UpdateColumns(map[string]any{
 			"notesCount": gorm.Expr("\"notesCount\" + ?", delta),
-			"updatedAt":  time.Now(),
+			"updatedAt":  at,
 		}).Error
 	}
 	return q.UpdateColumn("notesCount", gorm.Expr("\"notesCount\" + ?", delta)).Error

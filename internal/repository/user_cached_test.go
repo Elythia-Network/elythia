@@ -157,7 +157,7 @@ func (c *countingUserRepo) IncrementFollowersCount(_ string, _ int) error {
 	return c.incFollowersErr
 }
 
-func (c *countingUserRepo) IncrementNotesCount(_ string, _ int) error {
+func (c *countingUserRepo) IncrementNotesCount(_ string, _ int, _ time.Time) error {
 	return nil
 }
 
@@ -513,7 +513,7 @@ func TestCachedUserRepository_IncrementNotesCountUpdatesTheEntry(t *testing.T) {
 	cached := repository.NewCachedUserRepository(inner)
 
 	_, _ = cached.FindByID("u1")
-	require.NoError(t, cached.IncrementNotesCount("u1", 1))
+	require.NoError(t, cached.IncrementNotesCount("u1", 1, time.Now()))
 	u, err := cached.FindByID("u1")
 	require.NoError(t, err)
 	assert.Equal(t, 1, u.NotesCount)
