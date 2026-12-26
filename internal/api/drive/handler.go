@@ -959,7 +959,11 @@ func (h *Handler) Usage(c *echo.Context) error {
 	user := middleware.GetUser(c)
 	var usage int64
 	if h.fileRepo != nil {
-		usage, _ = h.fileRepo.UsageByUser(user.ID)
+		var err error
+		if usage, err = h.fileRepo.UsageByUser(user.ID); err != nil {
+			// **DBの障害を使用量0にしない** (#4577)。
+			return apierr.JSONInternalError(c)
+		}
 	}
 	// upstream drive.ts:49-53 は driveCapacityMb role policy から capacity を
 	// 算出する (1024*1024*driveCapacityMb)。以前は 1GiB ハードコードで policy /
@@ -1019,7 +1023,8 @@ func (h *Handler) FilesList(c *echo.Context) error {
 	}
 	files, err := h.fileRepo.ListByUser(user.ID, emptyFolderIDToNil(req.FolderID), false, req.Type, req.Sort, untilID, sinceID, limit)
 	if err != nil {
-		return c.JSON(http.StatusOK, []any{})
+		// **DBの障害を空の一覧にしない** (#4577)。
+		return apierr.JSONInternalError(c)
 	}
 	// upstream files.ts は packMany(files, {detail:false, self:true}) =
 	// folder/user null, userId は owner ID (#1564)。
@@ -1057,7 +1062,8 @@ func (h *Handler) FilesFind(c *echo.Context) error {
 	}
 	files, err := h.fileRepo.FindByName(user.ID, req.Name, emptyFolderIDToNil(req.FolderID))
 	if err != nil {
-		return c.JSON(http.StatusOK, []any{})
+		// **DBの障害を空の一覧にしない** (#4577)。
+		return apierr.JSONInternalError(c)
 	}
 	out := make([]entity.DriveFileEntity, 0, len(files))
 	for _, f := range files {
@@ -1081,7 +1087,11 @@ func (h *Handler) FilesCheckExistence(c *echo.Context) error {
 	if h.fileRepo == nil {
 		return c.JSON(http.StatusOK, false)
 	}
-	exists, _ := h.fileRepo.ExistsByMD5(user.ID, *req.MD5)
+	exists, err := h.fileRepo.ExistsByMD5(user.ID, *req.MD5)
+	if err != nil {
+		// **DBの障害を「無い」にしない** (#4577)。
+		return apierr.JSONInternalError(c)
+	}
 	return c.JSON(http.StatusOK, exists)
 }
 
@@ -1261,7 +1271,10 @@ func (h *Handler) FilesMoveBulk(c *echo.Context) error {
 	}
 	if h.fileRepo != nil {
 		// userId scope で IDOR を防ぐ (他人の DriveFile は移動されない)。
-		_ = h.fileRepo.UpdateBulkFolder(user.ID, req.FileIDs, req.FolderID)
+		if err := h.fileRepo.UpdateBulkFolder(user.ID, req.FileIDs, req.FolderID); err != nil {
+			// **移動できていないのに204を返さない** (#4577)。
+			return apierr.JSONInternalError(c)
+		}
 	}
 	return c.NoContent(http.StatusNoContent)
 }
@@ -1299,7 +1312,8 @@ func (h *Handler) Stream(c *echo.Context) error {
 	// upstream stream.ts は folder 条件を付けず全 folder 横断 (#1564)。
 	files, err := h.fileRepo.ListByUser(user.ID, nil, true, req.Type, "", untilID, sinceID, limit)
 	if err != nil {
-		return c.JSON(http.StatusOK, []any{})
+		// **DBの障害を空の一覧にしない** (#4577)。
+		return apierr.JSONInternalError(c)
 	}
 	// upstream stream.ts も packMany(files, {detail:false, self:true}) (#1564)。
 	out := make([]entity.DriveFileEntity, 0, len(files))
@@ -1337,7 +1351,8 @@ func (h *Handler) FoldersList(c *echo.Context) error {
 	}
 	folders, err := h.folderRepo.ListByUser(user.ID, emptyFolderIDToNil(req.FolderID), untilID, sinceID, limit)
 	if err != nil {
-		return c.JSON(http.StatusOK, []any{})
+		// **DBの障害を空の一覧にしない** (#4577)。
+		return apierr.JSONInternalError(c)
 	}
 	// upstream folders.ts は pack(folder) を返すため createdAt を含む
 	// (#1564 で手組み 3 field map から修正)。
@@ -1365,7 +1380,8 @@ func (h *Handler) FoldersFind(c *echo.Context) error {
 	}
 	folders, err := h.folderRepo.FindByName(user.ID, req.Name, req.ParentID)
 	if err != nil {
-		return c.JSON(http.StatusOK, []any{})
+		// **DBの障害を空の一覧にしない** (#4577)。
+		return apierr.JSONInternalError(c)
 	}
 	// upstream folders/find.ts も pack(folder) を返すため createdAt を含む
 	// (#1564)。
