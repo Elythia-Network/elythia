@@ -190,8 +190,16 @@ func (h *Handler) SetLocalFederationObserver(observer activitypub.LocalFederatio
 	h.localFederationObserver = observer
 }
 
+// gateRemoteNoteAction reports whether user may act on noteID. It writes the
+// error response and returns false when the account does not federate and the
+// note is remote.
 func (h *Handler) gateRemoteNoteAction(c *echo.Context, user *model.User, noteID string) bool {
 	if h.localFederationObserver == nil || user == nil || !user.IsLocal() || h.noteRepo == nil {
+		return true
+	}
+	// 連合できるアカウントは、どのサーバーのノートにも操作できる。ノートを読むのは、
+	// できないアカウントで相手がリモートかを確かめるときだけにする。
+	if h.localFederationObserver.IsExternallyAvailable(user) {
 		return true
 	}
 	n, err := h.noteRepo.FindByID(noteID)
@@ -205,11 +213,8 @@ func (h *Handler) gateRemoteNoteAction(c *echo.Context, user *model.User, noteID
 	if n == nil || n.UserHost == nil || *n.UserHost == "" {
 		return true
 	}
-	if !h.localFederationObserver.IsExternallyAvailable(user) {
-		_ = c.JSON(http.StatusBadRequest, apierr.Error("FEDERATION_DISABLED", "This account cannot perform remote actions.", "abdc2832-1f6d-4a33-8a10-b5731ca33884"))
-		return false
-	}
-	return true
+	_ = c.JSON(http.StatusBadRequest, apierr.Error("FEDERATION_DISABLED", "This account cannot perform remote actions.", "abdc2832-1f6d-4a33-8a10-b5731ca33884"))
+	return false
 }
 
 // SetNoteDeliveryRules wires the plugins that receive notes/create
