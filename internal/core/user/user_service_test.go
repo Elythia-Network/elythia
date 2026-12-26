@@ -978,6 +978,25 @@ func TestService_UnpinNote_NotFound(t *testing.T) {
 	assert.True(t, errors.Is(err, user.ErrPinNotFound))
 }
 
+func TestService_UnpinNote_NotOwner(t *testing.T) {
+	svc, _, noteRepo, _ := newFullSvc(t)
+	noteRepo.Notes["n1"] = &model.Note{ID: "n1", UserID: "other"}
+
+	assert.ErrorIs(t, svc.UnpinNote("u1", "n1"), user.ErrPinNotFound)
+}
+
+// 本家と同じく、ピン留めしていない自分のノートを外す要求は成功にする。
+func TestService_UnpinNote_NotPinnedSucceeds(t *testing.T) {
+	svc, repo, noteRepo, _ := newFullSvc(t)
+	repo.Users["u1"] = &model.User{ID: "u1", Username: "alice"}
+	noteRepo.Notes["n1"] = &model.Note{ID: "n1", UserID: "u1"}
+	pub := &stubMainStreamPublisher{}
+	svc.SetMainStreamPublisher(pub)
+
+	require.NoError(t, svc.UnpinNote("u1", "n1"))
+	assert.Empty(t, pub.calls, "nothing changed, so nothing is published")
+}
+
 func TestService_PinNote_PublishesMeUpdated(t *testing.T) {
 	svc, repo, noteRepo, _ := newFullSvc(t)
 	repo.Users["u1"] = &model.User{ID: "u1", Username: "alice"}

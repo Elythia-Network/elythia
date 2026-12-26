@@ -52,6 +52,7 @@ func newHandlerWithFailingUnpinDelete(t *testing.T) (*Handler, *testutil.MockUse
 	mock := testutil.NewMockUserNotePiningRepository()
 	piningRepo := &failingPiningDeleteRepo{MockUserNotePiningRepository: mock}
 	idGen, _ := id.NewGenerator("aidx")
+	noteRepo.Notes["n1"] = &model.Note{ID: "n1", UserID: "user1"}
 	svc := coreuser.NewService(userRepo, noteRepo, piningRepo, idGen, nil)
 	return NewHandler(svc, idGen, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil), mock
 }
@@ -2379,6 +2380,16 @@ func TestUnpin_NotFound(t *testing.T) {
 
 	rec := post(h.Unpin, `{"noteId": "n1"}`, user)
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
+}
+
+func TestUnpin_NotPinnedOwnNote(t *testing.T) {
+	h, repo, noteRepo, _ := newTestHandler(t)
+	user := &model.User{ID: "user1", AvatarDecorations: datatypes.JSON([]byte("[]"))}
+	repo.Users["user1"] = user
+	noteRepo.Notes["n1"] = &model.Note{ID: "n1", UserID: "user1"}
+
+	rec := post(h.Unpin, `{"noteId": "n1"}`, user)
+	assert.Equal(t, http.StatusOK, rec.Code)
 }
 
 func TestUnpin_InvalidParam(t *testing.T) {
