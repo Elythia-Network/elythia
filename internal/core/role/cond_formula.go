@@ -2,6 +2,7 @@ package role
 
 import (
 	"encoding/json"
+	"math"
 	"time"
 
 	"github.com/elythia-network/elythia/internal/misc/id"
@@ -180,7 +181,7 @@ func evalCondAt(user *model.User, assignedRoles []*model.Role, formula CondFormu
 		if err != nil {
 			return false
 		}
-		return t.After(now.Add(-time.Duration(formula.Sec) * time.Second))
+		return t.After(createdThreshold(now, formula.Sec))
 	case CondTypeCreatedMoreThan:
 		if idGen == nil {
 			return false
@@ -189,7 +190,7 @@ func evalCondAt(user *model.User, assignedRoles []*model.Role, formula CondFormu
 		if err != nil {
 			return false
 		}
-		return t.Before(now.Add(-time.Duration(formula.Sec) * time.Second))
+		return t.Before(createdThreshold(now, formula.Sec))
 	case CondTypeFollowersLessThanOrEq:
 		return int64(user.FollowersCount) <= formula.NumValue
 	case CondTypeFollowersMoreThanOrEq:
@@ -418,4 +419,18 @@ func CondReferencedRoleIDs(f CondFormula) []string {
 		ids = append(ids, CondReferencedRoleIDs(v)...)
 	}
 	return ids
+}
+
+// maxThresholdSec is the largest number of whole seconds a time.Duration
+// holds (about 292 years).
+const maxThresholdSec = int64(math.MaxInt64 / time.Second)
+
+// createdThreshold returns now - sec, with sec limited to what a
+// time.Duration holds.
+//
+// 掛け算が溢れると符号が変わり、判定が逆になる。上限の約 292 年は、どの利用者の
+// 作成時刻よりも前 (負の側は後) なので、そこで止めても判定は変わらない。
+func createdThreshold(now time.Time, sec int64) time.Time {
+	sec = max(-maxThresholdSec, min(sec, maxThresholdSec))
+	return now.Add(-time.Duration(sec) * time.Second)
 }
