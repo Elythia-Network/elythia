@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"time"
 	"unicode/utf8"
 
@@ -44,7 +45,7 @@ type ScheduledNoteDraftRepo interface {
 // 配線するべき。
 type ScheduledNoteLock interface {
 	// TryAcquire returns (true, nil) when this caller is the first to claim
-	// the lock for draftID (= publish に進める), or (false, nil) when another
+	// the lock for key (= publish に進める), or (false, nil) when another
 	// retry already holds it (= silent skip). err != nil なら lock backend
 	// 自体の障害なので caller は retry に任せる。
 	//
@@ -55,7 +56,7 @@ type ScheduledNoteLock interface {
 	// 成功扱いになる** (#3116 が潰した形の再発)。解放の口を足して落とす案は
 	// 採らない — 解放が 1 度失敗するだけで同じ結末になるうえ、TTL より初回の
 	// backoff (約 60 秒) のほうが短いので TTL は救いにならない。
-	TryAcquire(ctx context.Context, draftID string) (bool, error)
+	TryAcquire(ctx context.Context, key string) (bool, error)
 }
 
 // ScheduledNoteUserRepo abstracts the single user lookup needed to call
@@ -273,7 +274,7 @@ func (p *PostScheduledNoteProcessor) Handle(ctx context.Context, task driver.Tas
 	// **ここまで下げてあるのは #3121。** 手前の lookup が失敗したときは lock を
 	// 握っていないので、retry が素直に掴み直せる (`ScheduledNoteLock` の doc)。
 	if p.lock != nil {
-		ok, lockErr := p.lock.TryAcquire(ctx, payload.NoteDraftID)
+		ok, lockErr := p.lock.TryAcquire(ctx, scheduledNoteLockKey(draft))
 		if lockErr != nil {
 			// lock backend error は retry に任せる (queue が backoff で
 			// 再試行する)。返した error は queue 側で log される。
@@ -333,6 +334,17 @@ func (p *PostScheduledNoteProcessor) Handle(ctx context.Context, task driver.Tas
 			"noteDraftId", payload.NoteDraftID, "err", err)
 	}
 	return nil
+}
+
+// scheduledNoteLockKey identifies one scheduled publish of draft, which must
+// have ScheduledAt set.
+//
+// 予約の時刻も含める。lock は publish に失敗しても残るので、下書きの ID だけだと、
+// 失敗した下書きを TTL の内の時刻に予約し直したとき、その job が「公開済み」とみなされて
+// 黙って飛ばされる。同じ予約の job が二重に届いたときは、時刻も同じなので従来どおり
+// 1 回になる。
+func scheduledNoteLockKey(draft *model.NoteDraft) string {
+	return draft.ID + ":" + strconv.FormatInt(draft.ScheduledAt.UnixMilli(), 10)
 }
 
 // errScheduledNoteAuthorSuspended is the publish failure for a draft whose

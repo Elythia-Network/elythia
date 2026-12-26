@@ -74,11 +74,13 @@ func (s *stubUserRepo) FindByID(id string) (*model.User, error) {
 }
 
 type stubPublisher struct {
-	calls []note.CreateInput
-	err   error
+	calls    []note.CreateInput
+	attempts int
+	err      error
 }
 
 func (s *stubPublisher) Create(in note.CreateInput) (*model.Note, error) {
+	s.attempts++
 	if s.err != nil {
 		return nil, s.err
 	}
@@ -318,6 +320,38 @@ func TestPostScheduledNote_LockAcquired_PublishesOnce(t *testing.T) {
 	require.NoError(t, p.Handle(context.Background(), taskFor("d1")))
 	assert.Equal(t, 1, lock.calls, "lock は 1 度だけ取得試行")
 	require.Len(t, pub.calls, 1, "占有成功なら publish")
+}
+
+// keyedLock refuses a key that was already acquired, like the Redis lock within
+// its TTL.
+type keyedLock map[string]bool
+
+func (l keyedLock) TryAcquire(_ context.Context, key string) (bool, error) {
+	if l[key] {
+		return false, nil
+	}
+	l[key] = true
+	return true, nil
+}
+
+// 投稿に失敗した下書きを、lock が残っている間に予約し直しても、もう一度投稿を試みる。
+// 同じ予約の job が二重に届いたときは、従来どおり 1 回しか試みない。
+func TestPostScheduledNote_RescheduledAfterFailureIsPublished(t *testing.T) {
+	first := time.Now().Add(-2 * time.Minute)
+	draft := &model.NoteDraft{ID: "d1", UserID: "u1", Visibility: "public", IsActuallyScheduled: true, ScheduledAt: &first}
+	p, _, pub := newProcessor(map[string]*model.NoteDraft{"d1": draft}, map[string]*model.User{"u1": {ID: "u1"}})
+	p.lock = keyedLock{}
+	pub.err = errors.New("publish failed")
+
+	require.NoError(t, p.Handle(context.Background(), taskFor("d1")))
+	require.NoError(t, p.Handle(context.Background(), taskFor("d1")))
+	require.Equal(t, 1, pub.attempts, "the same schedule is tried once")
+
+	second := first.Add(time.Minute)
+	draft.ScheduledAt = &second
+	pub.err = nil
+	require.NoError(t, p.Handle(context.Background(), taskFor("d1")))
+	assert.Len(t, pub.calls, 1, "the new schedule must not be skipped by the old lock")
 }
 
 func TestPostScheduledNote_LockBusy_SkipsPublish(t *testing.T) {
