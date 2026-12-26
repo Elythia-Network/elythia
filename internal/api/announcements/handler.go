@@ -207,12 +207,12 @@ func (h *Handler) List(c *echo.Context) error {
 	if user != nil {
 		viewerID = user.ID
 	}
+	read := h.readSet(user, items)
 	result := make([]map[string]any, 0, len(items))
 	for _, a := range items {
 		item := packAnnouncement(h.entityPacker, a, h.idGen, viewerID)
 		if user != nil {
-			read, _ := h.repo.IsRead(user.ID, a.ID)
-			item["isRead"] = read
+			item["isRead"] = read[a.ID]
 		} else {
 			// 匿名 (requireCredential:false) では upstream pack() が isRead を
 			// undefined にし key ごと省略する。mk-go の packAnnouncement は常に
@@ -222,6 +222,24 @@ func (h *Handler) List(c *echo.Context) error {
 		result = append(result, item)
 	}
 	return c.JSON(http.StatusOK, result)
+}
+
+// readSet returns the ids among items that user has read, resolved with one
+// query. A failed lookup reports every item as unread.
+func (h *Handler) readSet(user *model.User, items []*model.Announcement) map[string]bool {
+	if user == nil || len(items) == 0 {
+		return nil
+	}
+	ids := make([]string, 0, len(items))
+	for _, a := range items {
+		ids = append(ids, a.ID)
+	}
+	readIDs, _ := h.repo.ListReadIDs(user.ID, ids)
+	read := make(map[string]bool, len(readIDs))
+	for _, id := range readIDs {
+		read[id] = true
+	}
+	return read
 }
 
 // ReadAnnouncement handles POST /api/i/read-announcement.

@@ -39,6 +39,9 @@ type AnnouncementRepository interface {
 	// Read management
 	MarkRead(read *model.AnnouncementRead) error
 	IsRead(userID, announcementID string) (bool, error)
+	// ListReadIDs returns the subset of announcementIDs that userID has read,
+	// in one query. Used to fill isRead of every row of /api/announcements.
+	ListReadIDs(userID string, announcementIDs []string) ([]string, error)
 	UnreadForUser(userID string) ([]*model.Announcement, error)
 	// ArchiveExpired sets isActive to false on every active announcement
 	// whose autoArchiveAt is at or before now, and returns how many rows it
@@ -266,6 +269,20 @@ func (r *announcementRepository) IsRead(userID, announcementID string) (bool, er
 		Where("\"userId\" = ? AND \"announcementId\" = ?", userID, announcementID).
 		Count(&count).Error
 	return count > 0, err
+}
+
+func (r *announcementRepository) ListReadIDs(userID string, announcementIDs []string) ([]string, error) {
+	announcementIDs = storableIDs(announcementIDs)
+	if !storable(userID) || len(announcementIDs) == 0 {
+		return nil, nil
+	}
+	var ids []string
+	if err := r.db.Model(&model.AnnouncementRead{}).
+		Where(`"userId" = ? AND "announcementId" IN ?`, userID, announcementIDs).
+		Pluck(`"announcementId"`, &ids).Error; err != nil {
+		return nil, err
+	}
+	return ids, nil
 }
 
 func (r *announcementRepository) UnreadForUser(userID string) ([]*model.Announcement, error) {
