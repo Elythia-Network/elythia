@@ -26,6 +26,10 @@ func (h *Handler) UnsetUserAvatar(c *echo.Context) error {
 		return apierr.JSONInvalidParam(c)
 	}
 	user, err := h.userRepo.FindByID(req.UserID)
+	if err != nil && !repository.IsNotFound(err) {
+		// **DBの障害を「居ない」に丸めない** (#4577)。
+		return apierr.JSONInternalError(c)
+	}
 	if err != nil || user == nil || (user.AvatarID == nil && (user.AvatarURL == nil || *user.AvatarURL == "")) {
 		// 既に未設定 / 不在なら no-op (upstream は avatarId==null で early-return)。
 		return c.NoContent(http.StatusNoContent)
@@ -37,12 +41,14 @@ func (h *Handler) UnsetUserAvatar(c *echo.Context) error {
 	if user.AvatarID != nil {
 		fileID = *user.AvatarID
 	}
-	if err := h.userRepo.UpdateUser(req.UserID, map[string]any{"avatarId": nil, "avatarUrl": nil, "avatarBlurhash": nil}); err == nil {
-		info := moderationlog.UserInfo(user)
-		info["fileId"] = fileID
-		h.logModeration(c, moderationlog.LogUnsetUserAvatar, info)
-		h.publishUserImageUnset(user)
+	if err := h.userRepo.UpdateUser(req.UserID, map[string]any{"avatarId": nil, "avatarUrl": nil, "avatarBlurhash": nil}); err != nil {
+		// **外せていないのに204を返さない** (#4577)。
+		return apierr.JSONInternalError(c)
 	}
+	info := moderationlog.UserInfo(user)
+	info["fileId"] = fileID
+	h.logModeration(c, moderationlog.LogUnsetUserAvatar, info)
+	h.publishUserImageUnset(user)
 	return c.NoContent(http.StatusNoContent)
 }
 
@@ -58,6 +64,10 @@ func (h *Handler) UnsetUserBanner(c *echo.Context) error {
 		return apierr.JSONInvalidParam(c)
 	}
 	user, err := h.userRepo.FindByID(req.UserID)
+	if err != nil && !repository.IsNotFound(err) {
+		// **DBの障害を「居ない」に丸めない** (#4577)。
+		return apierr.JSONInternalError(c)
+	}
 	// リモートの人は bannerId を持たず bannerUrl だけを持つ (#3526)。bannerId だけを
 	// 見ると、表示されているリモートの人のバナーを外せない。
 	if err != nil || user == nil || (user.BannerID == nil && (user.BannerURL == nil || *user.BannerURL == "")) {
@@ -68,12 +78,14 @@ func (h *Handler) UnsetUserBanner(c *echo.Context) error {
 	if user.BannerID != nil {
 		fileID = *user.BannerID
 	}
-	if err := h.userRepo.UpdateUser(req.UserID, map[string]any{"bannerId": nil, "bannerUrl": nil, "bannerBlurhash": nil}); err == nil {
-		info := moderationlog.UserInfo(user)
-		info["fileId"] = fileID
-		h.logModeration(c, moderationlog.LogUnsetUserBanner, info)
-		h.publishUserImageUnset(user)
+	if err := h.userRepo.UpdateUser(req.UserID, map[string]any{"bannerId": nil, "bannerUrl": nil, "bannerBlurhash": nil}); err != nil {
+		// **外せていないのに204を返さない** (#4577)。
+		return apierr.JSONInternalError(c)
 	}
+	info := moderationlog.UserInfo(user)
+	info["fileId"] = fileID
+	h.logModeration(c, moderationlog.LogUnsetUserBanner, info)
+	h.publishUserImageUnset(user)
 	return c.NoContent(http.StatusNoContent)
 }
 

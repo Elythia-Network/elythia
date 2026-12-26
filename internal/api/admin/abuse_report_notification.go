@@ -8,6 +8,7 @@ import (
 	"github.com/elythia-network/elythia/internal/api/apierr"
 	"github.com/elythia-network/elythia/internal/core/moderationlog"
 	"github.com/elythia-network/elythia/internal/entity"
+	"github.com/elythia-network/elythia/internal/misc/colfit"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/labstack/echo/v5"
@@ -152,11 +153,21 @@ func (h *Handler) AbuseReportNotificationRecipientDelete(c *echo.Context) error 
 	if err := c.Bind(&req); err != nil {
 		return apierr.JSONInvalidParam(c)
 	}
-	if req.ID == "" {
+	// 列に入らないidに当たる行は無いので、引かずに「行が無い」と同じに扱う。
+	if req.ID == "" || !colfit.Storable(req.ID) {
 		return c.NoContent(http.StatusNoContent)
 	}
-	snapshot, _ := h.recipientRepo.FindByID(req.ID)
-	if err := h.recipientRepo.Delete(req.ID); err == nil && snapshot != nil {
+	snapshot, err := h.recipientRepo.FindByID(req.ID)
+	if err != nil && !repository.IsNotFound(err) {
+		// **DBの障害を「行が無い」に丸めない** (#4577)。丸めると、消した記録が
+		// モデレーションログに残らない。
+		return apierr.JSONInternalError(c)
+	}
+	if err := h.recipientRepo.Delete(req.ID); err != nil {
+		// **消せていないのに204を返さない** (#4577)。
+		return apierr.JSONInternalError(c)
+	}
+	if snapshot != nil {
 		h.logModeration(c, moderationlog.LogDeleteAbuseReportNotificationRecipient, map[string]any{
 			"recipientId": req.ID,
 			"recipient":   snapshot,

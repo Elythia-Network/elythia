@@ -11,6 +11,7 @@ import (
 	coredrive "github.com/elythia-network/elythia/internal/core/drive"
 	"github.com/elythia-network/elythia/internal/core/iplookuplog"
 	"github.com/elythia-network/elythia/internal/entity"
+	"github.com/elythia-network/elythia/internal/misc/colfit"
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
@@ -355,7 +356,8 @@ func (h *Handler) DriveShowFile(c *echo.Context) error {
 	// 空のurlでは引かない。本家は空のまま引くが、本家にはurl・thumbnailUrl・webpublicUrlに
 	// 空文字を保存する経路は無いので、本家でもNO_SUCH_FILEになる。空の値を持つ行が
 	// あっても、条件に合う任意の1件を返さないよう先に止める(#3857)。
-	if rawURL == "" {
+	// 列に入らないurlも、どの行とも一致しない。
+	if rawURL == "" || !colfit.Storable(rawURL) {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_FILE", "No such file.", "caf3ca38-c6e5-472e-a30c-b05377dcc240"))
 	}
 	var file model.DriveFile
@@ -363,6 +365,10 @@ func (h *Handler) DriveShowFile(c *echo.Context) error {
 		`"url" = ? OR "thumbnailUrl" = ? OR "webpublicUrl" = ?`,
 		rawURL, rawURL, rawURL,
 	).First(&file).Error; err != nil {
+		if !repository.IsNotFound(err) {
+			// **DBの障害をnot-foundに丸めない** (#4577)。
+			return apierr.JSONInternalError(c)
+		}
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_FILE", "No such file.", "caf3ca38-c6e5-472e-a30c-b05377dcc240"))
 	}
 	return h.respondDriveShowFile(c, &file, viewer)
