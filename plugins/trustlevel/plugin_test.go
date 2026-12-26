@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -275,6 +277,76 @@ func TestReconcile_GrantedUserIsNotGrantedAgain(t *testing.T) {
 	require(t, jobs.Run(t, "reconcile", ""))
 	if len(api.assigned) != 1 {
 		t.Fatalf("付与済みなのに付与し直した: %v", api.assigned)
+	}
+}
+
+// 条件を満たさない利用者の結果は、ページごとにまとめて書く。中身が変わらない周でも、
+// 評価した時刻は進む。
+func TestReconcile_SavesTheOutcomesOfAPage(t *testing.T) {
+	api := &stubAPI{users: []map[string]any{
+		localUser("u-new", 1, 50, false), localUser("u-ok", 30, 50, false), localUser("u-quiet", 30, 3, false),
+	}}
+	h := newHarness(t, api, map[string]any{"pageSize": 3})
+	jobs := h.Jobs(Plugin)
+	db := h.Context().Storage().DB()
+	read := func() map[string]string {
+		rows, err := db.Query(`SELECT user_id, granted::text || '/' || reason FROM subjects`)
+		require(t, err)
+		defer rows.Close() //nolint:errcheck // 読むだけ
+		out := map[string]string{}
+		for rows.Next() {
+			var id, v string
+			require(t, rows.Scan(&id, &v))
+			out[id] = v
+		}
+		require(t, rows.Err())
+		return out
+	}
+	want := map[string]string{
+		"u-new": "false/作成から 7 日未満", "u-quiet": "false/ノートが 10 件未満 (3)", "u-ok": "true/条件を満たしました",
+	}
+	require(t, jobs.Run(t, "reconcile", ""))
+	if got := read(); !maps.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	_, err := db.Exec(`UPDATE subjects SET evaluated_at = 'epoch'`)
+	require(t, err)
+	require(t, jobs.Run(t, "reconcile", ""))
+	var stale int
+	require(t, db.QueryRow(`SELECT count(*) FROM subjects WHERE evaluated_at = 'epoch' AND NOT granted`).Scan(&stale))
+	if stale != 0 {
+		t.Fatalf("評価した時刻が進んでいない行が %d 件ある", stale)
+	}
+	// 1 つの文で書くので、条件を満たさない行の時刻は揃う。
+	var times int
+	require(t, db.QueryRow(`SELECT count(DISTINCT evaluated_at) FROM subjects WHERE NOT granted`).Scan(&times))
+	if times != 1 {
+		t.Fatalf("ページの結果を %d 回に分けて書いている", times)
+	}
+}
+
+// 1 ページぶんの evaluated_at は同じ値になる。同じ時刻の行の順が決まらないと、
+// ページの境目で抜けたり重なったりする (#4588)。
+func TestSubjects_OrdersTiesByUser(t *testing.T) {
+	h := newHarness(t, &stubAPI{}, nil)
+	handlers := h.Routes(Plugin)
+	db := h.Context().Storage().DB()
+	for _, id := range []string{"u-3", "u-1", "u-4", "u-2"} {
+		_, err := db.Exec(`INSERT INTO subjects (user_id, evaluated_at) VALUES ($1, 'epoch')`, id)
+		require(t, err)
+	}
+	var got []string
+	for offset := range 4 {
+		res, err := handlers.Call(t, "POST /admin/subjects", plugintest.Request{
+			Moderator: true, Body: fmt.Sprintf(`{"limit":1,"offset":%d}`, offset),
+		})
+		require(t, err)
+		for _, row := range res.(map[string]any)["subjects"].([]map[string]any) {
+			got = append(got, row["userId"].(string))
+		}
+	}
+	if want := []string{"u-1", "u-2", "u-3", "u-4"}; !slices.Equal(got, want) {
+		t.Fatalf("got %v, want %v", got, want)
 	}
 }
 

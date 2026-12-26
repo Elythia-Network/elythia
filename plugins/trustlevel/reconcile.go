@@ -47,8 +47,9 @@ func (r *reconciler) run(ctx context.Context) error {
 			runErr = err
 			break
 		}
+		var outcomes []outcome
 		for _, u := range users {
-			ok, err := r.evaluate(ctx, caller, u, states[u.ID])
+			ok, err := r.evaluate(ctx, caller, u, states[u.ID], &outcomes)
 			switch {
 			case err != nil:
 				failed++
@@ -56,6 +57,7 @@ func (r *reconciler) run(ctx context.Context) error {
 				granted++
 			}
 		}
+		r.save(ctx, outcomes...)
 		if len(users) < r.cfg.PageSize {
 			break
 		}
@@ -128,9 +130,10 @@ func (r *reconciler) page(ctx context.Context, caller plugin.Caller, offset int)
 	return out, nil
 }
 
-// evaluate decides one user and grants the role when they qualify.
+// evaluate decides one user and grants the role when they qualify. What it
+// decided without granting is added to outcomes, for the caller to save.
 // 戻り値の bool は「この回で新たに付与したか」。
-func (r *reconciler) evaluate(ctx context.Context, caller plugin.Caller, u user, state state) (bool, error) {
+func (r *reconciler) evaluate(ctx context.Context, caller plugin.Caller, u user, state state, outcomes *[]outcome) (bool, error) {
 	// 既に付与済み / 保留中は何もしない。**保留は運営者の判断なので、
 	// 条件を満たしても覆さない。**
 	if state.held {
@@ -141,7 +144,7 @@ func (r *reconciler) evaluate(ctx context.Context, caller plugin.Caller, u user,
 	}
 
 	if reason, ok := r.qualifies(u); !ok {
-		r.save(ctx, u.ID, false, reason, "")
+		*outcomes = append(*outcomes, outcome{userID: u.ID, reason: reason})
 		return false, nil
 	}
 
@@ -158,10 +161,10 @@ func (r *reconciler) evaluate(ctx context.Context, caller plugin.Caller, u user,
 	if err := r.grant(ctx, caller, u.ID); err != nil {
 		// **主体の管理者が使えないときはここに出る。** 保存しておかないと
 		// 「なぜか昇格が止まっている」を外から追えない。
-		r.save(ctx, u.ID, false, "付与に失敗", err.Error())
+		r.save(ctx, outcome{userID: u.ID, reason: "付与に失敗", lastErr: err.Error()})
 		return false, err
 	}
-	r.save(ctx, u.ID, true, "条件を満たしました", "")
+	r.save(ctx, outcome{userID: u.ID, granted: true, reason: "条件を満たしました"})
 	return true, nil
 }
 
@@ -238,20 +241,42 @@ func (r *reconciler) load(ctx context.Context, users []user) (map[string]state, 
 	return out, rows.Err()
 }
 
-// save upserts the evaluation outcome. 失敗はログに留める — 記録が書けなくても
+// outcome is what one pass decided about a user.
+type outcome struct {
+	userID  string
+	granted bool
+	reason  string
+	lastErr string
+}
+
+// save upserts the outcomes, one per user, in one statement. evaluated_at は「最後に
+// 評価した時刻」なので、中身が変わらない行も書く。失敗はログに留める — 記録が書けなくても
 // 判定そのものは進めたい。
-func (r *reconciler) save(ctx context.Context, userID string, granted bool, reason, lastErr string) {
+func (r *reconciler) save(ctx context.Context, outcomes ...outcome) {
+	if len(outcomes) == 0 {
+		return
+	}
+	var (
+		ids, reasons, lastErrs []string
+		granted                []bool
+	)
+	for _, o := range outcomes {
+		ids = append(ids, o.userID)
+		granted = append(granted, o.granted)
+		reasons = append(reasons, o.reason)
+		lastErrs = append(lastErrs, truncate(o.lastErr, 500))
+	}
 	_, err := r.db.ExecContext(ctx, `
 		INSERT INTO subjects (user_id, granted, reason, last_error, evaluated_at)
-		VALUES ($1, $2, $3, $4, now())
+		SELECT *, now() FROM unnest($1::text[], $2::boolean[], $3::text[], $4::text[])
 		ON CONFLICT (user_id) DO UPDATE
 		SET granted = EXCLUDED.granted,
 		    reason = EXCLUDED.reason,
 		    last_error = EXCLUDED.last_error,
 		    evaluated_at = EXCLUDED.evaluated_at
-	`, userID, granted, reason, truncate(lastErr, 500))
+	`, ids, granted, reasons, lastErrs)
 	if err != nil {
-		r.ctx.Logger().Warn("判定結果を保存できませんでした", "userId", userID, "err", err)
+		r.ctx.Logger().Warn("判定結果を保存できませんでした", "users", len(ids), "err", err)
 	}
 }
 

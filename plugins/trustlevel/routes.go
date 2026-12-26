@@ -111,7 +111,7 @@ func routes(ctx plugin.Context, router plugin.Router) error {
 		rows, err := db.QueryContext(req.Context(), `
 			SELECT user_id, granted, held, reason, last_error, evaluated_at
 			FROM subjects `+where+`
-			ORDER BY evaluated_at DESC NULLS LAST
+			ORDER BY evaluated_at DESC NULLS LAST, user_id
 			LIMIT $1 OFFSET $2
 		`, body.Limit, body.Offset)
 		if err != nil {
