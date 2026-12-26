@@ -1047,6 +1047,30 @@ func (s *CreateService) Create(in CreateInput) (*model.Note, error) {
 		}
 	}
 
+	// 投票はノートと同じトランザクションで書く (本家 insertNote と同じ)。別々に書くと、
+	// 投票の INSERT が落ちたときに、投票の無いノートだけが残る。
+	var createdPoll *model.Poll
+	if in.Poll != nil && len(in.Poll.Choices) > 0 {
+		note.HasPoll = true
+		createdPoll = &model.Poll{
+			NoteID:         noteID,
+			Multiple:       in.Poll.Multiple,
+			Choices:        in.Poll.Choices,
+			Votes:          make([]int64, len(in.Poll.Choices)),
+			NoteVisibility: visibility,
+			UserID:         in.User.ID,
+			UserHost:       in.User.Host,
+			ChannelID:      effectiveChannelID,
+			ExpiresAt:      in.Poll.ExpiresAt,
+		}
+	}
+	createPoll := func(tx *gorm.DB) error {
+		if createdPoll == nil {
+			return nil
+		}
+		return s.pollRepo.CreateWithTx(createdPoll, tx)
+	}
+
 	federationHookAllowed := true
 	if s.localFederationLocker != nil && in.User.IsLocal() {
 		err := s.localFederationLocker.WithLockedUser(in.User.ID, func(tx *gorm.DB, lockedUser *model.User) error {
@@ -1057,9 +1081,16 @@ func (s *CreateService) Create(in CreateInput) (*model.Note, error) {
 			if lockedUser.FederationStatus == model.FederationStatusOff {
 				note.LocalOnly = true
 			}
-			return s.noteRepo.CreateWithTx(note, tx)
+			if err := s.noteRepo.CreateWithTx(note, tx); err != nil {
+				return err
+			}
+			return createPoll(tx)
 		})
 		if err != nil {
+			return nil, err
+		}
+	} else if createdPoll != nil {
+		if err := s.noteRepo.CreateThen(note, createPoll); err != nil {
 			return nil, err
 		}
 	} else if err := s.noteRepo.Create(note); err != nil {
@@ -1080,31 +1111,6 @@ func (s *CreateService) Create(in CreateInput) (*model.Note, error) {
 	if renoteTarget != nil && renoteTarget.UserID != in.User.ID && !in.User.IsBot {
 		_ = s.noteRepo.IncrementCount(renoteTarget.ID, "renoteCount", 1)
 		s.updateFeaturedOnRenote(renoteTarget)
-	}
-
-	// 投票が指定されていればPollレコードを作成しnote.hasPollを更新
-	var createdPoll *model.Poll
-	if in.Poll != nil && len(in.Poll.Choices) > 0 {
-		votes := make([]int64, len(in.Poll.Choices))
-		poll := &model.Poll{
-			NoteID:         noteID,
-			Multiple:       in.Poll.Multiple,
-			Choices:        in.Poll.Choices,
-			Votes:          votes,
-			NoteVisibility: visibility,
-			UserID:         in.User.ID,
-			UserHost:       in.User.Host,
-			ChannelID:      effectiveChannelID,
-			ExpiresAt:      in.Poll.ExpiresAt,
-		}
-		if err := s.pollRepo.Create(poll); err != nil {
-			return nil, err
-		}
-		if err := s.noteRepo.Update(note, "hasPoll", true); err != nil {
-			return nil, err
-		}
-		note.HasPoll = true
-		createdPoll = poll
 	}
 
 	finalNote := s.hydrateCreated(note, in.User, createdPoll)
@@ -1180,8 +1186,7 @@ func (s *CreateService) Create(in CreateInput) (*model.Note, error) {
 // 足りるのは次の理由による。
 //   - DB が埋める列 (default のある列) は、GORM が INSERT の RETURNING で手元へ
 //     書き戻す。note にトリガーは無い
-//   - 作成から hook までの間に、この要求が note の行に書くのは hasPoll だけで、
-//     手元にも反映している
+//   - 作成から hook までの間に、この要求は note の行を書き換えない
 //   - poll は作った値をそのまま付ける (投票数は 0 で、まだ誰も投票できない)
 //
 // 作者は、要求の認証で使った in.User (token のキャッシュから来うる) ではなく

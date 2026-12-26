@@ -53,6 +53,9 @@ const renoteHasContentSQL = `("text" IS NOT NULL OR "cw" IS NOT NULL OR "fileIds
 type NoteRepository interface {
 	Create(note *model.Note) error
 	CreateWithTx(note *model.Note, tx *gorm.DB) error
+	// CreateThen inserts the note and runs after in the same transaction. An
+	// error from after rolls the note back.
+	CreateThen(note *model.Note, after func(tx *gorm.DB) error) error
 	FindByID(id string) (*model.Note, error)
 	// FindByIDWithUser fetches a note with only its author (`User`) preloaded.
 	// Renote / Reply の embed までは要らない caller (visibility チェック等) 向け
@@ -295,6 +298,15 @@ func (r *noteRepository) CreateWithTx(note *model.Note, tx *gorm.DB) error {
 		return gorm.ErrInvalidTransaction
 	}
 	return tx.Create(note).Error
+}
+
+func (r *noteRepository) CreateThen(note *model.Note, after func(tx *gorm.DB) error) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(note).Error; err != nil {
+			return err
+		}
+		return after(tx)
+	})
 }
 
 func (r *noteRepository) FindByID(id string) (*model.Note, error) {

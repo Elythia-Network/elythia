@@ -119,19 +119,34 @@ func (*insertFailingNoteRepo) Create(*model.Note) error { return errors.New("ins
 // laggingReplicaNoteRepo answers plain reads as a replica that has not copied
 // the note yet; ExistingNoteIDsOnPrimary still reads the primary.
 type laggingReplicaNoteRepo struct {
-	*testutil.MockNoteRepository
+	*ackLostNoteRepo
 }
 
 func (*laggingReplicaNoteRepo) FindByID(string) (*model.Note, error) {
 	return nil, gorm.ErrRecordNotFound
 }
 
-// insertFailingPollRepo fails after the note row is written.
+// insertFailingPollRepo fails to store polls, which rolls the note back.
 type insertFailingPollRepo struct {
 	*testutil.MockPollRepository
 }
 
-func (*insertFailingPollRepo) Create(*model.Poll) error { return errors.New("poll insert failed") }
+func (*insertFailingPollRepo) CreateWithTx(*model.Poll, *gorm.DB) error {
+	return errors.New("poll insert failed")
+}
+
+// ackLostNoteRepo stores the note but reports a failure, like a connection
+// that drops after the commit.
+type ackLostNoteRepo struct {
+	*testutil.MockNoteRepository
+}
+
+func (r *ackLostNoteRepo) Create(n *model.Note) error {
+	if err := r.MockNoteRepository.Create(n); err != nil {
+		return err
+	}
+	return errors.New("connection lost")
+}
 
 // forgetLog records the IDs a plugin was told to forget. ForgetNotes is
 // called on another goroutine.
@@ -195,6 +210,16 @@ func TestCreate_PluginOptions_ForgetWhenNotStored(t *testing.T) {
 		assert.Equal(t, http.StatusInternalServerError, rec.Code)
 		assert.Len(t, forgot.waitFor(t, 1), 1)
 	})
+	t.Run("poll insert failed", func(t *testing.T) {
+		noteRepo := testutil.NewMockNoteRepository()
+		h := newHandlerWithRepos(t, noteRepo, &insertFailingPollRepo{testutil.NewMockPollRepository()})
+		r, forgot := forgetRegistry(t, nil)
+		h.SetNoteDeliveryRules(r)
+		rec := postCreate(t, h, `{"text":"hi","poll":{"choices":["a","b"]},"pluginOptions":{"targets":{}}}`)
+		assert.Equal(t, http.StatusInternalServerError, rec.Code)
+		assert.Empty(t, noteRepo.Notes)
+		assert.Len(t, forgot.waitFor(t, 1), 1)
+	})
 	t.Run("prepare failed", func(t *testing.T) {
 		h, noteRepo := newTestHandler(t)
 		r, forgot := forgetRegistry(t, fmt.Errorf("%w: empty", plugin.ErrBadNoteOption))
@@ -211,10 +236,10 @@ func TestCreate_PluginOptions_ForgetWhenNotStored(t *testing.T) {
 func TestCreate_PluginOptions_KeepWhenStored(t *testing.T) {
 	t.Run("failed after insert", func(t *testing.T) {
 		noteRepo := testutil.NewMockNoteRepository()
-		h := newHandlerWithRepos(t, noteRepo, &insertFailingPollRepo{testutil.NewMockPollRepository()})
+		h := newHandlerWithRepos(t, &ackLostNoteRepo{noteRepo}, testutil.NewMockPollRepository())
 		r, forgot := forgetRegistry(t, nil)
 		h.SetNoteDeliveryRules(r)
-		rec := postCreate(t, h, `{"text":"hi","poll":{"choices":["a","b"]},"pluginOptions":{"targets":{}}}`)
+		rec := postCreate(t, h, `{"text":"hi","pluginOptions":{"targets":{}}}`)
 		assert.Equal(t, http.StatusInternalServerError, rec.Code)
 		require.Len(t, noteRepo.Notes, 1, "the note row was written")
 		forgot.never(t, "the stored note can still be fetched")
@@ -230,10 +255,10 @@ func TestCreate_PluginOptions_KeepWhenStored(t *testing.T) {
 	})
 	t.Run("replica has not caught up", func(t *testing.T) {
 		noteRepo := testutil.NewMockNoteRepository()
-		h := newHandlerWithRepos(t, &laggingReplicaNoteRepo{noteRepo}, &insertFailingPollRepo{testutil.NewMockPollRepository()})
+		h := newHandlerWithRepos(t, &laggingReplicaNoteRepo{&ackLostNoteRepo{noteRepo}}, testutil.NewMockPollRepository())
 		r, forgot := forgetRegistry(t, nil)
 		h.SetNoteDeliveryRules(r)
-		rec := postCreate(t, h, `{"text":"hi","poll":{"choices":["a","b"]},"pluginOptions":{"targets":{}}}`)
+		rec := postCreate(t, h, `{"text":"hi","pluginOptions":{"targets":{}}}`)
 		assert.Equal(t, http.StatusInternalServerError, rec.Code)
 		require.Len(t, noteRepo.Notes, 1, "the note row was written")
 		forgot.never(t, "a replica that has not copied the row is not proof that the note is gone")
