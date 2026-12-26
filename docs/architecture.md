@@ -1540,7 +1540,7 @@ setter の呼び出しは行頭が `<名前>Handler.Set` の 385 行。受け手
   `reversiPublisher`)を`routeParts`に足した。欄の名前は`setupRoutes()`の別名(reversiの欄は
   handlerなので`reversiPublisher`)。許可リストに足したのは`notePublisher.cachedBody`の1つで、
   依存ではなく状態(直前にpackした投稿のJSON)。最初に投稿を流すとき(`packNote`)に作るので、
-  組み立てた直後はnil。4段目で`feed`と`peer`を`routeParts`に足し、許可リストに`feed.now`と
+  組み立てた直後はnil(構築子が作る`packed`に置き換えたので、#4590で消した)。4段目で`feed`と`peer`を`routeParts`に足し、許可リストに`feed.now`と
   `peer.urlFor`を足した。どちらもテストだけが入れるseamで、構築子は入れず、nilのとき既定
   (`time.Now`・httpsのURL)を使う
 
@@ -2977,7 +2977,7 @@ setupRoutes()
 | 絵文字とデコレーション | `emojis` (`CachedEmojiRepository`。ローカルの一覧と (name, host) の entry)・`emojiDecorations` (`avatardecoration.EmojiResolver`)・`avatarDecorations` (`avatardecoration.Resolver`。catalog) | #3727 |
 | 連合 (その 1) | `instances` (`instance.Service`。ホストの停止の判定と応答の健全)・`instanceInfo` (`CachedInstanceRepository`。投稿と利用者に添えるインスタンスの表示用の値。1 分で切れ、ほかのプロセスには伝えない。#4590)・`relays` (`relay.Service`。承認済みの relay の一覧)・`fedRules` (`fedrule.Service`。連合のルールのスナップショット) | #3729 |
 | 連合 (その 2) | `deliverEd25519` (`DeliverService`。相手の Ed25519 の対応と、送る側の Ed25519 と RSA の鍵。RSA は #4221 から)・`federationPublicKeys` (`Resolver`。相手の公開鍵と、Ed25519 の鍵が無いことの記憶)・`deliverSigningKeys` (`DeliverProcessor` の解析済みの署名鍵)・`instanceActorSigner` (instance actor の秘密鍵)・`instanceOutboundPolicy` (`CachedInstanceOutboundPolicies`。連合先ごとの経路と IPv4/IPv6。捨てると全部の連合先が既定の経路に戻るので、捨てずにその場で読み直す。#4510) | #3732 |
-| 投稿・タイムライン・通知 | `antennas` (`CachedAntennaRepository`。有効なアンテナの全件)・`userWebhooks` (`CachedWebhookRepository`。有効な利用者の webhook の全件、#4218)・`pushSubscriptions` (`webpush.SubscriptionCache` のメモリの層)・`featuredNotes` (`notes.FeaturedRankingCache`。注目ノートの全体の順位)・`notePublisher` (`stream.NotePublisher`。直前に pack したノート)・`timelineJSON` (`notes.TimelineJSONCache`。opt-in のタイムラインの最初の頁) | #3736 |
+| 投稿・タイムライン・通知 | `antennas` (`CachedAntennaRepository`。有効なアンテナの全件)・`userWebhooks` (`CachedWebhookRepository`。有効な利用者の webhook の全件、#4218)・`pushSubscriptions` (`webpush.SubscriptionCache` のメモリの層)・`featuredNotes` (`notes.FeaturedRankingCache`。注目ノートの全体の順位)・`notePublisher` (`stream.NotePublisher`。配っているノートの pack 済みの JSON。1 分で切れる)・`timelineJSON` (`notes.TimelineJSONCache`。opt-in のタイムラインの最初の頁) | #3736 |
 | 管理画面と統計 | `driveUsage` (`driveusage.Service`。ドライブの使用量の集計)・`dbHealth` (`dbhealth.Service`。DB の統計)・`statsCounts` (`stats.Handler`。`/api/stats` の instance と note_reaction の総数)・`ipLogWindow` (`iplog.Service`。書いた (利用者, IP) の印) | #3738 |
 | 外部とファイル | `urlPreview` (`urlpreview.Fetcher`。URL ごとのプレビュー)・`remoteStats` (`federation.RemoteStatsFetcher`。リモート利用者の統計の件数と作成日時)・`fetchRSS` (`fetchrss.Handler`。URL ごとの pack 済みの本文)・`pluginPeers` (`nodeInfoPeerLister`。相手の nodeinfo にあるプラグインの名前)・`twemojiBadge` (`twemojiBadgeHandler`。名前ごとの焼いた PNG) | #3776 |
 | 起動時の写し(段階4の最後) | `captcha`(captchaのproviderの組)・`reactionBuffering`(リアクションのバッファの切り替え)・`workersRelayDisabled`(中継Workerを管理者が止めたかの写し。#4358で足した。5秒ごとにも読み直す)。どれも捨てずにmetaから読み直す項目(`reloadOnDrop`) | #3777 |
@@ -3042,10 +3042,10 @@ setupRoutes()
   DB にも鍵が無い actor だけになる。instance actor の秘密鍵は、#3732 まで AP の取得用と
   プラグインの peer 用に 2 つ作っていたのを、世代に 1 つにまとめた。system account の利用者を
   `CachedUserRepository` から引くので、`userCache` の後に登録する。ほかの 3 つは DB を直接読む
-- 投稿・タイムライン・通知の系統 (#3736) のうち、アンテナ・注目ノートの順位・ストリームの直前のノートは、
+- 投稿・タイムライン・通知の系統 (#3736) のうち、アンテナ・注目ノートの順位は、
   読み込み (pack) の間もロックを握るので、`DropLocal()` は読み込みが終わるのを待ってから捨てる (番号は
   要らない)。アンテナの `DropLocal()` は、hook を呼ばない `Invalidate()` と同じ。タイムラインの JSON と
-  push 購読はロックの外で読むので、世代の番号 (`gen`) を足し、捨てる前に読み始めた値を積まないようにした。
+  push 購読と、配っているノート (#4590 から) はロックの外で読むので、世代の番号 (`gen`) を足し、捨てる前に読み始めた値を積まないようにした。
   タイムラインの JSON は番号を組み立ての前に読む。push 購読は、捨てた後には読んだ行を Redis の層にも
   書かない
 - **ロックや番号で守れるのは、キャッシュ自身が読む分だけ。** 呼び出し側が捨てる前に読んだ値は残りうる。
@@ -3053,12 +3053,12 @@ setupRoutes()
   受け取るので、捨てる前に解決した閲覧者で組み立てた応答を、捨てた後の番号で積みうる (TTL の間返る)。
   匿名の閲覧者に見せる範囲 (`visitorPolicy`) も番号より前に読むが、キーに入っているので、設定が変わった
   後のリクエストは別のキーを引く。
-  ストリームの直前のノートも、呼び出し側が捨てる前に読んだ投稿者で pack すると、次の別のノートまで
+  配っているノート (`notePublisher`) も、呼び出し側が捨てる前に読んだ投稿者で pack すると、期限 (1 分) まで
   使い回す。本番から `dropAll` を呼ぶなら受け付けを止めてから捨てる前提が要るが、#3802 で呼ばないと決めた
 - **push 購読の `DropLocal()` はメモリの層だけを捨てる。** Redis の層 (`userSwSubscriptions:*`) は
   プロセスの間で共有していて、DB を戻したときは `CleanRedisAfterRestore` が消す。`dropAll` だけでは、
   Redis に残った行をメモリへ読み直す
-- **ストリームの直前のノートとタイムラインの JSON は、この系統の最後に登録する。** どちらも pack した
+- **配っているノートとタイムラインの JSON は、この系統の最後に登録する。** どちらも pack した
   利用者・ロール・絵文字・デコレーション・インスタンスを含むので、先に捨てると、間に来た pack が古い元から
   作り直して積む。注目ノートの順位は Redis の順位から引いた ID だけを持ち、ノートは毎回 DB から読む。
   タイムラインの JSON は opt-in (`enableTimelineCache`) で、有効にしたときだけ登録する
@@ -3246,7 +3246,7 @@ setupRoutes()
   `timelineJSON` が pack の元のキャッシュ (`notesLinePackedFrom`) より後にあることを確かめる。DB に
   アンテナ・push 購読・ノートを直接書いて、`dropAll` の後にアンテナの一覧・push 購読・
   `/api/notes/local-timeline` が読み直すことと、`internal:` へ何も publish しないことを見る。注目ノートの
-  順位とストリームの直前のノートは、値が同じであることだけを見て、捨てることは各パッケージのテストに任せる。
+  順位と配っているノートは、値が同じであることだけを見て、捨てることは各パッケージのテストに任せる。
   `TestCaches_TimelineJSONOnlyWhenEnabled` は、タイムラインの JSON を有効にしないと一覧に無いことを見る
 - `TestCachedAntennaRepository_DropLocal`・`TestCache_DropLocal_DropsMemoryOnly`・
   `TestCache_DropLocal_DuringReadIsNotStored` (webpush)・`TestFeaturedRankingCache_DropLocal`・

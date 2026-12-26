@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"sync"
+	"strconv"
 
 	coredrive "github.com/elythia-network/elythia/internal/core/drive"
 	corenote "github.com/elythia-network/elythia/internal/core/note"
@@ -32,8 +32,9 @@ type BatchPubSubPublisher interface {
 // in NoteEntity.User and publishes the JSON to a Redis pubsub topic. これは
 // core/timeline.StreamingPublisher を実装する。
 //
-// フォロワーfanout時に同じノートが複数topicにpublishされるため、直前の
-// ノートIDに対する serialized JSON をキャッシュして DB クエリを 1 回に抑える。
+// フォロワーfanout時に同じノートが複数topicにpublishされるため、配っている
+// ノートの serialized JSON を短い間だけ覚えて (packedNoteCache)、DB クエリを
+// 1 回に抑える。
 type NotePublisher struct {
 	pub            PubSubPublisher
 	idGen          id.Generator
@@ -52,19 +53,14 @@ type NotePublisher struct {
 	// 生のまま流すので、構築子の必須の引数で受ける (#3827)。
 	entityPacker *entity.Packer
 
-	mu         sync.Mutex
-	cachedID   string
-	cachedBody []byte
+	packed *packedNoteCache
 }
 
-// DropLocal drops the last packed note held by this process (#3736). pack も
-// mu の中で行うので、捨てる前に始まった pack は待ってから捨てる。ただし呼び出し側が
-// 捨てる前に読んだ投稿者で、捨てた後に pack したものは、次の別のノートまで残る。
+// DropLocal drops the packed notes held by this process (#3736). 捨てる前に
+// 始まった pack の結果も残さない。ただし呼び出し側が捨てる前に読んだ投稿者で、
+// 捨てた後に pack したものは、期限 (packedNoteTTL) まで残る。
 func (p *NotePublisher) DropLocal() {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	p.cachedID = ""
-	p.cachedBody = nil
+	p.packed.drop()
 }
 
 // NewNotePublisher constructs a NotePublisher. entityPacker is the Packer the
@@ -73,7 +69,7 @@ func (p *NotePublisher) DropLocal() {
 // 検査 (criticalWiring) が見ていた。渡し忘れをコンパイルで落とすため、構築子の必須の
 // 引数で受ける (#3827)。
 func NewNotePublisher(pub PubSubPublisher, idGen id.Generator, entityPacker *entity.Packer) *NotePublisher {
-	return &NotePublisher{pub: pub, idGen: idGen, entityPacker: entityPacker}
+	return &NotePublisher{pub: pub, idGen: idGen, entityPacker: entityPacker, packed: newPackedNoteCache()}
 }
 
 // SetEmojiLookup attaches an EmojiLookup so published notes get their
@@ -246,20 +242,25 @@ func logPublishFailures(noteID string, topics []string, errs []error) {
 }
 
 // packNote returns the serialized JSON for the note. フォロワーfanout時に
-// 同じノートが繰返しpublishされるため、直前のノートIDが一致する場合は
-// キャッシュを再利用して絵文字 / インスタンス解決の DB クエリを 1 回に抑える。
+// 同じノートが繰返しpublishされるため、覚えているノートなら再利用して
+// 絵文字 / インスタンス解決の DB クエリを 1 回に抑える。返す bytes は共有する。
+//
+// 編集の日時も鍵に入れる。編集の後に同じノートの Create がリレーや再送で遅れて届くと、
+// もう一度配る。id だけだと、覚えている編集前の本文を流してしまう。
+func (p *NotePublisher) packNote(n *model.Note, author *model.User) []byte {
+	key := n.ID
+	if n.UpdatedAt != nil {
+		key += ":" + strconv.FormatInt(n.UpdatedAt.UnixNano(), 10)
+	}
+	return p.packed.get(key, func() []byte { return p.serializeNote(n, author) })
+}
+
+// serializeNote packs the note and serializes it (nil when that fails).
 //
 // author を n.User に差し戻してから (*entity.Packer).PackNoteWithInstance に渡すことで、
 // Instance / emoji の解決が embed (Renote / Reply) にまで波及する。shallow
 // copy なので元の model.Note は変更されない (Renote 等のポインタは共有)。
-func (p *NotePublisher) packNote(n *model.Note, author *model.User) []byte {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	if n.ID == p.cachedID && p.cachedBody != nil {
-		return p.cachedBody
-	}
-
+func (p *NotePublisher) serializeNote(n *model.Note, author *model.User) []byte {
 	noteForPack := *n
 	noteForPack.User = author
 
@@ -324,8 +325,6 @@ func (p *NotePublisher) packNote(n *model.Note, author *model.User) []byte {
 		slog.Warn("note publisher: marshal failed", "err", err)
 		return nil
 	}
-	p.cachedID = n.ID
-	p.cachedBody = body
 	return body
 }
 

@@ -67,10 +67,6 @@ var handlerNilAllowed = map[string]string{
 	// nil の detector を SetSensitiveDetection に渡す (自動付与は走らず、手動の
 	// isSensitive だけが効く既定の構成)。テストの組み立ては URL を設定しない。
 	"driveService.sensitiveDetector": "nsfwDetectorUrl を設定しないときは nil を入れる (既定の構成)",
-	// 依存ではなく状態。直前に pack した投稿の JSON (cachedID と対) で、最初に投稿を流す
-	// とき (PublishNote / PublishNoteMany の packNote) に作る。組み立てた直後はまだ投稿を
-	// 流していないので nil (#3827)。
-	"notePublisher.cachedBody": "依存ではなく状態。最初に投稿を流すとき (packNote) に作るので、組み立てた直後は nil",
 	// 動画の静止画の生成 (videoThumbnailGenerator)。setupRoutes は設定が空でないときだけ
 	// SetVideoThumbnailGeneratorWithMode を呼び、そこで作る。テストの組み立ては設定しない。
 	"proxyService.videoThumbClient": "videoThumbnailGenerator を設定したときだけ SetVideoThumbnailGeneratorWithMode で作る",

@@ -443,7 +443,7 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 	s.addCache("statsCounts", cacheFromDB, statsHandler)
 	s.addCache("ipLogWindow", cacheFromDB, ipLogService)
 	// 投稿・タイムライン・通知の系統 (#3736)。アンテナ・push 購読・注目ノートの順位は
-	// DB (順位は Redis) を直接読む。**ストリームの直前のノートとタイムラインの JSON は、
+	// DB (順位は Redis) を直接読む。**配っているノートとタイムラインの JSON は、
 	// pack の元になるキャッシュより後に置く。** どちらも pack した利用者・ロール・絵文字・
 	// デコレーション・インスタンスを含むので、先に捨てると、間に来た pack が古い元から
 	// 作り直して積む。この後に登録する外部とファイルの系統 (#3776) は、pack の元に
