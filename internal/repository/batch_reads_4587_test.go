@@ -1,0 +1,61 @@
+package repository
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+
+	"github.com/elythia-network/elythia/internal/model"
+)
+
+// 1件ずつ引いていた箇所をまとめて引くためのメソッド (#4587)。1件ずつの版と同じ答えに
+// なること、無い行・重複・空・列に入らない値・DBの障害の扱いを、実DBで確かめる。
+
+// canceledDB returns a handle on which every query fails.
+func canceledDB() *gorm.DB {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	return testDB.WithContext(ctx)
+}
+
+// createRows inserts rows and fails the test when any insert fails.
+func createRows(t *testing.T, rows ...any) {
+	t.Helper()
+	for _, r := range rows {
+		require.NoError(t, testDB.Create(r).Error)
+	}
+}
+
+func TestAnnouncementRepository_ListReadIDs(t *testing.T) {
+	repo := NewAnnouncementRepository(testDB)
+	reader := insertTestUser(t, "br_ann_u1", "brannu1")
+	other := insertTestUser(t, "br_ann_u2", "brannu2")
+	t.Cleanup(func() { cleanupUser(t, reader.ID); cleanupUser(t, other.ID) })
+	for _, id := range []string{"br_ann_1", "br_ann_2", "br_ann_3"} {
+		cleanupAnnouncement(t, id)
+		require.NoError(t, repo.Create(&model.Announcement{ID: id, Title: "t", Text: "t", Icon: "info", Display: "normal", IsActive: true}))
+		t.Cleanup(func() { cleanupAnnouncement(t, id) })
+	}
+	require.NoError(t, repo.MarkRead(&model.AnnouncementRead{ID: "br_anr_1", UserID: reader.ID, AnnouncementID: "br_ann_1"}))
+	require.NoError(t, repo.MarkRead(&model.AnnouncementRead{ID: "br_anr_2", UserID: reader.ID, AnnouncementID: "br_ann_3"}))
+	require.NoError(t, repo.MarkRead(&model.AnnouncementRead{ID: "br_anr_3", UserID: other.ID, AnnouncementID: "br_ann_2"}))
+
+	got, err := repo.ListReadIDs(reader.ID, []string{"br_ann_1", "br_ann_1", "br_ann_2", "missing", "a\x00b"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"br_ann_1"}, got, "渡したidのうち、本人が読んだものだけ")
+
+	for _, ids := range [][]string{nil, {"a\x00b"}} {
+		got, err = repo.ListReadIDs(reader.ID, ids)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	}
+	got, err = repo.ListReadIDs("a\x00b", []string{"br_ann_1"})
+	require.NoError(t, err)
+	assert.Empty(t, got)
+
+	_, err = NewAnnouncementRepository(canceledDB()).ListReadIDs(reader.ID, []string{"br_ann_1"})
+	assert.Error(t, err)
+}

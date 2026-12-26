@@ -648,6 +648,16 @@ func (m *MockAnnouncementRepository) IsRead(userID, announcementID string) (bool
 	return m.Reads[userID+":"+announcementID], nil
 }
 
+func (m *MockAnnouncementRepository) ListReadIDs(userID string, announcementIDs []string) ([]string, error) {
+	var ids []string
+	for _, id := range announcementIDs {
+		if m.Reads[userID+":"+id] {
+			ids = append(ids, id)
+		}
+	}
+	return ids, nil
+}
+
 func (m *MockAnnouncementRepository) UnreadForUser(userID string) ([]*model.Announcement, error) {
 	var result []*model.Announcement
 	for _, a := range m.Items {
