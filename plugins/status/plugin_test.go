@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"strings"
@@ -77,6 +78,9 @@ type stubAPI struct {
 	suspended bool
 	// known はまとめ引き (userIds) で返す利用者。空なら誰も返さない。
 	known map[string]string
+	// listErr / listBody はまとめ引きの失敗と、読めない応答。
+	listErr  error
+	listBody json.RawMessage
 }
 
 func (a *stubAPI) Anonymous() plugin.Caller    { return &stubCaller{api: a} }
@@ -87,6 +91,9 @@ type stubCaller struct{ api *stubAPI }
 func (c *stubCaller) Call(_ context.Context, _ string, params any) (json.RawMessage, error) {
 	if m, ok := params.(map[string]any); ok {
 		if ids, ok := m["userIds"].([]string); ok {
+			if c.api.listErr != nil || c.api.listBody != nil {
+				return c.api.listBody, c.api.listErr
+			}
 			out := []map[string]any{}
 			for _, id := range ids {
 				if name, ok := c.api.known[id]; ok {
@@ -296,6 +303,25 @@ func TestRecent_HidesUsersTheAPIDoesNotReturn(t *testing.T) {
 	items := recentItems(t, h)
 	if len(items) != 1 || items[0]["userId"] != "u1" {
 		t.Fatalf("API が返さなかった利用者を伏せていない: %+v", items)
+	}
+}
+
+// 誰を伏せるかが分からないときは、一覧を返さない。
+func TestRecent_FailsWithoutUserLookup(t *testing.T) {
+	for name, api := range map[string]*stubAPI{
+		"api error":           {listErr: errors.New("db down")},
+		"unreadable response": {listBody: json.RawMessage(`{"error":{}}`)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _ := setup(t, api)
+			if _, err := h.Call(t, "POST /me/set",
+				plugintest.Request{UserID: "u1", Body: `{"text":"x","duration":""}`}); err != nil {
+				t.Fatal(err)
+			}
+			if res, err := h.Call(t, "POST /recent", plugintest.Request{}); err == nil {
+				t.Fatalf("エラーになるはず: %+v", res)
+			}
+		})
 	}
 }
 

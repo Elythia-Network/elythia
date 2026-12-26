@@ -244,31 +244,28 @@ func routes(ctx plugin.Context, r plugin.Router) error {
 		raw, err := ctx.API().Anonymous().Call(req.Context(), "users/show",
 			map[string]any{"userIds": ids})
 		if err != nil {
-			// 表示名が引けなくても一覧自体は返す。
-			ctx.Logger().Warn("利用者の取得に失敗しました", "err", err)
-			return map[string]any{"items": out}, nil
+			// 誰を伏せるかが分からないので、一覧を返さない。
+			return nil, fmt.Errorf("利用者の取得: %w", err)
 		}
 		var users []struct {
 			ID       string `json:"id"`
 			Username string `json:"username"`
 		}
-		if err := json.Unmarshal(raw, &users); err == nil {
-			byID := map[string]string{}
-			for _, u := range users {
-				byID[u.ID] = u.Username
-			}
-			for i := range out {
-				out[i].Username = byID[out[i].UserID]
-			}
-			// API が返さなかった利用者 (凍結・削除済み) は伏せる。
-			filtered := out[:0]
-			for _, e := range out {
-				if e.Username != "" {
-					filtered = append(filtered, e)
-				}
-			}
-			out = filtered
+		if err := json.Unmarshal(raw, &users); err != nil {
+			return nil, fmt.Errorf("利用者の応答の解釈: %w", err)
 		}
+		byID := map[string]string{}
+		for _, u := range users {
+			byID[u.ID] = u.Username
+		}
+		// API が返さなかった利用者 (凍結・削除済み) は伏せる。
+		filtered := out[:0]
+		for _, e := range out {
+			if e.Username = byID[e.UserID]; e.Username != "" {
+				filtered = append(filtered, e)
+			}
+		}
+		out = filtered
 		return map[string]any{"items": out}, nil
 	})
 
