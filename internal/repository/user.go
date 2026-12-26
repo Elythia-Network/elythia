@@ -37,6 +37,10 @@ type UserRepository interface {
 	// Order is unspecified; missing rows are skipped silently. Pair with
 	// FindProfilesByUserIDs to replace the user/show bulk N+1 (#503).
 	FindManyByIDs(ids []string) ([]*model.User, error)
+	// FilterExistingIDsOnPrimary returns the ids that have a user row, in the
+	// given order and without duplicates (never nil). It reads the primary, so a user
+	// created just now is not dropped by replica lag.
+	FilterExistingIDsOnPrimary(ids []string) ([]string, error)
 	// FindProfilesByUserIDs returns user_profile rows for the given userId
 	// set in a single query. Order is unspecified; missing rows are skipped.
 	FindProfilesByUserIDs(userIDs []string) ([]*model.UserProfile, error)
@@ -303,6 +307,37 @@ func (r *userRepository) FindManyByIDs(ids []string) ([]*model.User, error) {
 		return nil, err
 	}
 	return users, nil
+}
+
+// FilterExistingIDsOnPrimary implements UserRepository.
+//
+// 投稿の宛先の絞り込みに使う。レプリカを読むと、複製が遅れている間に取り込んだ
+// 相手が宛先から黙って落ちるので、primary に固定する。ids は利用者が送ってきた
+// 値で長さに上限が無いので、パラメータの数の上限 (65535) に当たらないよう配列 1 つで渡す。
+func (r *userRepository) FilterExistingIDsOnPrimary(ids []string) ([]string, error) {
+	ids = storableIDs(ids)
+	if len(ids) == 0 {
+		return []string{}, nil
+	}
+	var found []string
+	if err := r.db.Clauses(dbresolver.Write).
+		Model(&model.User{}).
+		Where("id = ANY(?)", model.StringArray(ids)).
+		Pluck("id", &found).Error; err != nil {
+		return nil, err
+	}
+	exists := make(map[string]bool, len(found))
+	for _, id := range found {
+		exists[id] = true
+	}
+	out := make([]string, 0, len(found))
+	for _, id := range ids {
+		if exists[id] {
+			exists[id] = false
+			out = append(out, id)
+		}
+	}
+	return out, nil
 }
 
 // FindProfilesByUserIDs returns user_profile rows for the given userId set

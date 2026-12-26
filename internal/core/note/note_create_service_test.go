@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -2636,4 +2637,30 @@ func TestCreateService_SensitiveWords_NormalizedURLDemotes(t *testing.T) {
 			assert.Equal(t, model.NoteVisibilityHome, created.Visibility)
 		})
 	}
+}
+
+// 宛先は、存在する利用者だけに絞ってから保存し、メンションの上限にも数える
+// (本家の visibleUsers と同じ)。順序は送られた順のまま。
+func TestCreateService_VisibleUserIDsKeepsOnlyExistingUsers(t *testing.T) {
+	svc, _, _ := newCreateService(t)
+	userRepo := testutil.NewMockUserRepository()
+	userRepo.Users["u2"] = &model.User{ID: "u2"}
+	userRepo.Users["u3"] = &model.User{ID: "u3"}
+	svc.SetUserRepo(userRepo)
+	setMentionLimit(svc, 2)
+	text := "secret"
+	in := note.CreateInput{
+		User: &model.User{ID: "author"}, Text: &text,
+		Visibility:     model.NoteVisibilitySpecified,
+		VisibleUserIDs: []string{"u3", "ghost", strings.Repeat("x", 33), "u2", "u3"},
+	}
+
+	created, err := svc.Create(in)
+	require.NoError(t, err)
+	assert.Equal(t, []string{"u3", "u2"}, []string(created.VisibleUserIDs))
+	assert.Equal(t, []string{"u3", "u2"}, []string(created.Mentions))
+
+	userRepo.FilterExistingIDsErr = errors.New("db down")
+	_, err = svc.Create(in)
+	require.ErrorIs(t, err, userRepo.FilterExistingIDsErr, "宛先を確かめられないときに、宛先を欠いた投稿を作らない")
 }

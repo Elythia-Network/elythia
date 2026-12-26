@@ -391,7 +391,8 @@ func TestCreateService_RemoteMentionCapCountsReplyAuthorAndRecipients(t *testing
 			accts   int
 			wantErr bool
 		}{{limit, true}, {limit - 1, false}} {
-			svc, _, _, f := newRemoteMentionService(t)
+			svc, userRepo, _, f := newRemoteMentionService(t)
+			userRepo.Users["recipient"] = &model.User{ID: "recipient"}
 			setMentionLimit(svc, limit)
 			text := unknown(tc.accts)
 			_, err := svc.Create(note.CreateInput{

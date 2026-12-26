@@ -82,7 +82,8 @@ func (s *stubUserRepo) CountLocalUsersActiveSince(time.Time) (int64, error)   { 
 func (s *stubUserRepo) ListUserRecommendations(string, time.Time, int, int) ([]*model.User, error) {
 	return nil, nil
 }
-func (s *stubUserRepo) FindManyByIDs([]string) ([]*model.User, error) { return nil, nil }
+func (s *stubUserRepo) FindManyByIDs([]string) ([]*model.User, error)         { return nil, nil }
+func (s *stubUserRepo) FilterExistingIDsOnPrimary([]string) ([]string, error) { return nil, nil }
 func (s *stubUserRepo) FindManyByUsernamesAndHost([]string, *string) ([]*model.User, error) {
 	return nil, nil
 }

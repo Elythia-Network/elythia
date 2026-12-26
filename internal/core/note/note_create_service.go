@@ -831,6 +831,17 @@ func (s *CreateService) Create(in CreateInput) (*model.Note, error) {
 		return nil, err
 	}
 
+	// 宛先は、存在する利用者だけに絞る (本家 NoteCreateService.fetchAndCreate の
+	// visibleUsers)。絞らないと、実在しない id が宛先として残り、列の長さ (32) を超える
+	// id では INSERT が落ちて 500 になる。上限の数にも、本家と同じく在る分だけを入れる。
+	if visibility == model.NoteVisibilitySpecified && len(in.VisibleUserIDs) > 0 && s.userRepo != nil {
+		existing, err := s.userRepo.FilterExistingIDsOnPrimary(in.VisibleUserIDs)
+		if err != nil {
+			return nil, fmt.Errorf("note: look up visible users: %w", err)
+		}
+		in.VisibleUserIDs = existing
+	}
+
 	// mention の解決はここで 1 回だけ行い、上限チェックと note.Mentions の
 	// 両方で使い回す (host ごとの batch query を二重に投げないため)。
 	// 本家 (NoteCreateService.create) は本文・CW・投票の選択肢を合わせた構文木から

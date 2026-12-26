@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -23,7 +24,9 @@ type MockUserRepository struct {
 	CountLocalUsersErr error
 	// EmailInUseErr forces EmailVerifiedInUse to fail (fail-closed の枝用)。
 	EmailInUseErr error
-	Users         map[string]*model.User // keyed by ID
+	// FilterExistingIDsErr forces FilterExistingIDsOnPrimary to fail.
+	FilterExistingIDsErr error
+	Users                map[string]*model.User // keyed by ID
 	// Related are the IDs of remote users that follow, or are followed by, a
 	// local user. ListRelatedRemoteInboxes はこの利用者の inbox だけを返す
 	// (本物は following を引く。#4432)。
@@ -373,6 +376,20 @@ func (m *MockUserRepository) FindProfileByUserID(userID string) (*model.UserProf
 		return nil, ErrNotFound
 	}
 	return p, nil
+}
+
+// FilterExistingIDsOnPrimary implements repository.UserRepository.
+func (m *MockUserRepository) FilterExistingIDsOnPrimary(ids []string) ([]string, error) {
+	if m.FilterExistingIDsErr != nil {
+		return nil, m.FilterExistingIDsErr
+	}
+	out := []string{}
+	for _, id := range ids {
+		if _, ok := m.Users[id]; ok && !slices.Contains(out, id) {
+			out = append(out, id)
+		}
+	}
+	return out, nil
 }
 
 // FindManyByIDs mirrors the production repo: missing rows are skipped silently.

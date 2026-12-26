@@ -1628,3 +1628,33 @@ func TestDraftsUpdate_FailedSaveKeepsTheJob(t *testing.T) {
 		assert.Len(t, jobs.jobs, 1)
 	}
 }
+
+// 下書きの宛先も、存在する利用者だけに絞って保存する。列の長さ (32) を超える id を
+// そのまま書くと、保存が 500 になる。
+func TestDrafts_VisibleUserIDsKeepOnlyExistingUsers(t *testing.T) {
+	h, repo := newDraftHandlerWithRepo()
+	userRepo := testutil.NewMockUserRepository()
+	userRepo.Users["v1"] = &model.User{ID: "v1"}
+	h.SetUserRepo(userRepo)
+	me := &model.User{ID: "u1"}
+	ids := `["ghost","v1","` + strings.Repeat("x", 33) + `"]`
+
+	rec := postDraft(h.DraftsCreate, `{"text":"t","visibility":"specified","visibleUserIds":`+ids+`}`, me)
+	require.Equal(t, http.StatusOK, rec.Code)
+	require.Len(t, repo.drafts, 1)
+	for _, d := range repo.drafts {
+		assert.Equal(t, []string{"v1"}, []string(d.VisibleUserIDs))
+	}
+
+	text := "old"
+	repo.drafts["d1"] = &model.NoteDraft{ID: "d1", UserID: "u1", Text: &text, Visibility: "specified"}
+	rec = postDraft(h.DraftsUpdate, `{"draftId":"d1","visibleUserIds":`+ids+`}`, me)
+	require.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, []string{"v1"}, []string(repo.drafts["d1"].VisibleUserIDs))
+
+	userRepo.FilterExistingIDsErr = errors.New("db down")
+	rec = postDraft(h.DraftsCreate, `{"text":"t","visibleUserIds":["v1"]}`, me)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	rec = postDraft(h.DraftsUpdate, `{"draftId":"d1","visibleUserIds":["v1"]}`, me)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+}
