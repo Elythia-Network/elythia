@@ -120,8 +120,9 @@ func dispatch(prog string, args []string, cmds []Command, stdout, stderr io.Writ
 	}
 	name := args[0]
 	if isHelp(name) {
-		if len(args) > 1 {
-			// `help <command>` は `<command> -h` と同じ。
+		if len(args) > 1 && !isHelp(args[1]) {
+			// `help <command>` は `<command> -h` と同じ。`help help` まで読み替えると、
+			// 同じ形のまま終わらない。
 			return dispatch(prog, []string{args[1], "-h"}, cmds, stdout, stderr)
 		}
 		usage(stdout, prog, cmds)
