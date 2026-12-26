@@ -235,6 +235,26 @@ func TestPromotePending_UsernameConflictRollsBack(t *testing.T) {
 	require.NoError(t, db.Where("id = ?", pending.ID).First(&lingering).Error)
 }
 
+// 同じアドレスの仮登録がいくつあっても、確認済みにできるアカウントは 1 つだけ。
+func TestPromotePending_OneAccountPerEmail(t *testing.T) {
+	db := integrationDB(t)
+	const prefix = "itmail_"
+	defer cleanupSignupRows(t, db, prefix)
+	svc := newTxService(t, db)
+	a, err := svc.CreatePending(prefix+"a", "same@it.example", "pw123", nil)
+	require.NoError(t, err)
+	b, err := svc.CreatePending(prefix+"b", "same@it.example", "pw123", nil)
+	require.NoError(t, err)
+
+	_, err = svc.PromotePending(a.Code)
+	require.NoError(t, err)
+	_, err = svc.PromotePending(b.Code)
+	require.ErrorIs(t, err, signup.ErrEmailAlreadyUsed)
+	var n int64
+	require.NoError(t, db.Model(&model.User{}).Where(`"usernameLower" = ?`, prefix+"b").Count(&n).Error)
+	assert.Zero(t, n, "nothing is created")
+}
+
 // 非招待 pending を tx 経路で promote する場合、ticket 経路はスキップされ
 // InvitationTicketConsumed = false で返る。
 func TestPromotePending_TxNoInvitation(t *testing.T) {

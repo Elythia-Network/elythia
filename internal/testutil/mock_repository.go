@@ -439,6 +439,20 @@ func (m *MockUserRepository) EmailVerifiedInUse(email string) (bool, error) {
 	return false, nil
 }
 
+// ConfirmEmail marks the email verified, as the real repository does.
+func (m *MockUserRepository) ConfirmEmail(userID, code string) error {
+	p, ok := m.Profiles[userID]
+	if !ok || p.EmailVerifyCode == nil || *p.EmailVerifyCode != code {
+		return ErrNotFound
+	}
+	for id, o := range m.Profiles {
+		if id != userID && p.Email != nil && o.Email != nil && *o.Email == *p.Email && o.EmailVerified {
+			return model.ErrEmailInUse
+		}
+	}
+	return m.UpdateProfile(userID, map[string]any{"emailVerified": true, "emailVerifyCode": nil})
+}
+
 func (m *MockUserRepository) IncrementFollowingCount(userID string, delta int) error {
 	if u, ok := m.Users[userID]; ok {
 		u.FollowingCount += delta

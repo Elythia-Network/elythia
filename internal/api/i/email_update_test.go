@@ -131,6 +131,18 @@ func TestVerifyEmail_Success(t *testing.T) {
 	assert.True(t, repo.Profiles["u1"].EmailVerified)
 }
 
+// 確認メールを送った後に別のアカウントが同じアドレスを確認済みにした。
+func TestVerifyEmail_AddressConfirmedByAnother(t *testing.T) {
+	h, repo := newExtraHandler(t)
+	code, email := "abc", "a@example.com"
+	repo.Profiles["u1"] = &model.UserProfile{UserID: "u1", Email: &email, EmailVerifyCode: &code}
+	repo.Profiles["u2"] = &model.UserProfile{UserID: "u2", Email: &email, EmailVerified: true}
+	rec := postExtra(h.VerifyEmail, `{"code":"abc"}`, stubUser)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "UNAVAILABLE")
+	assert.False(t, repo.Profiles["u1"].EmailVerified)
+}
+
 // #1551 verify-email 成功時に meUpdated を main stream へ publish する
 // (upstream verify-email.ts)。
 func TestVerifyEmail_PublishesMeUpdated(t *testing.T) {
@@ -209,5 +221,36 @@ func TestGenerateVerifyCode_Strength(t *testing.T) {
 		assert.Regexp(t, `^[0-9a-f]{32}$`, code)
 		assert.False(t, seen[code], "重複した")
 		seen[code] = true
+	}
+}
+
+type failingConfirmRepo struct {
+	*testutil.MockUserRepository
+	err error
+}
+
+func (r *failingConfirmRepo) ConfirmEmail(string, string) error { return r.err }
+
+// 確認済みにする所の失敗を取り違えない。
+func TestVerifyEmail_ConfirmFailures(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		err  error
+		code int
+		body string
+	}{
+		{"database failure", errors.New("db down"), http.StatusInternalServerError, "INTERNAL_ERROR"},
+		{"code changed meanwhile", testutil.ErrNotFound, http.StatusBadRequest, "NO_SUCH_CODE"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := &failingConfirmRepo{MockUserRepository: testutil.NewMockUserRepository(), err: tt.err}
+			code := "abc"
+			repo.Profiles["u1"] = &model.UserProfile{UserID: "u1", EmailVerifyCode: &code}
+			idGen, _ := id.NewGenerator("aidx")
+			h := NewHandler(coreuser.NewService(repo, testutil.NewMockNoteRepository(), testutil.NewMockUserNotePiningRepository(), idGen, nil), idGen, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+			rec := postExtra(h.VerifyEmail, `{"code":"abc"}`, stubUser)
+			assert.Equal(t, tt.code, rec.Code)
+			assert.Contains(t, rec.Body.String(), tt.body)
+		})
 	}
 }

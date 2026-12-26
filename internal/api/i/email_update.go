@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"log/slog"
 	"net/http"
 
@@ -193,10 +194,14 @@ func (h *Handler) VerifyEmail(c *echo.Context) error {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_CODE", "No such code.", "97c1f576-e4b8-4b8a-a6dc-9cb65e7f6f85"))
 	}
 
-	if verr := h.userService.UpdateProfileFields(profile.UserID, map[string]any{
-		"emailVerified":   true,
-		"emailVerifyCode": nil,
-	}); verr != nil {
+	switch verr := h.userService.ConfirmEmail(profile.UserID, *req.Code); {
+	case verr == nil:
+	case errors.Is(verr, repository.ErrEmailInUse):
+		// 確認メールを送った後に、別のアカウントが同じアドレスを確認済みにした。
+		return c.JSON(http.StatusBadRequest, apierr.Error("UNAVAILABLE", "Email is not available.", "a2defefb-f220-8849-0af6-17f816099323"))
+	case repository.IsNotFound(verr):
+		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_CODE", "No such code.", "97c1f576-e4b8-4b8a-a6dc-9cb65e7f6f85"))
+	default:
 		return apierr.JSONInternalError(c)
 	}
 

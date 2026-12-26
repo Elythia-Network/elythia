@@ -151,6 +151,9 @@ var (
 	// ErrPendingExpired is returned when the pending signup is past its TTL.
 	// TTL は ID (ULID) 由来 timestamp から算出する (createdAt カラム不在のため)。
 	ErrPendingExpired = errors.New("pending signup expired")
+	// ErrEmailAlreadyUsed is returned when another account confirmed the same
+	// email address after the confirmation mail was sent.
+	ErrEmailAlreadyUsed = errors.New("email already used by a confirmed account")
 	// ErrApplicationNotApproved is returned when a pending signup cannot show
 	// an approval that is still usable. 生産者は 2 系統ある。
 	//
@@ -744,6 +747,7 @@ func (s *Service) createPending(username, email, password string, invitationTick
 //   - ErrPendingNotFound: code が無い (**DB 障害はこれに丸めず生の error を返す**、#2799)
 //   - ErrPendingExpired: ID (ULID) timestamp が PendingSignupTTL を超過
 //   - ErrUsernameAlreadyExists: 確認 link 待ちの間に同名 user が登録されたケース
+//   - ErrEmailAlreadyUsed: 確認 link 待ちの間に、同じアドレスが別の user で確認済みになった
 //   - ErrInvitationAlreadyUsed: tx 経路で ticket がすでに別 user に消費済 (#604)
 //   - ErrInvitationRevoked: tx 経路で ticket が admin に削除済 (#610 item 2)
 //   - ErrRegistrationClosed: 登録を受け付けていない (#3186)。コードを引く前に返す
@@ -903,6 +907,14 @@ func (s *Service) promotePendingTx(pending *model.UserPending) (*SignupResult, e
 			appSettled = true
 		}
 
+		// 確認メールを送った後に、別の登録が同じアドレスを確認済みにしていないかを、
+		// アドレスごとに直列にして確かめる。
+		if inUse, err := repository.LockVerifiedEmail(tx, pending.Email, ""); err != nil {
+			return err
+		} else if inUse {
+			return ErrEmailAlreadyUsed
+		}
+
 		verified := true
 		user, profile, err := s.createUserTx(tx, createUserInput{
 			userID:           userID,
@@ -965,6 +977,11 @@ func (s *Service) promotePendingTx(pending *model.UserPending) (*SignupResult, e
 // では InvitationTicketID を SignupResult に伝搬するだけで MarkUsed しない
 // (handler が non-tx 経路と判定して fallback consume する)。
 func (s *Service) promotePendingNoTx(pending *model.UserPending) (*SignupResult, error) {
+	if inUse, err := s.userRepo.EmailVerifiedInUse(pending.Email); err != nil {
+		return nil, err
+	} else if inUse {
+		return nil, ErrEmailAlreadyUsed
+	}
 	lower := strings.ToLower(pending.Username)
 	if _, err := s.userRepo.FindByUsernameLower(lower, nil); err == nil {
 		return nil, ErrUsernameAlreadyExists

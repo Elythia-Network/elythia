@@ -1054,3 +1054,33 @@ func TestCachedUserRepository_BulkUserReadDoesNotResurrectStaleRow(t *testing.T)
 	require.NoError(t, err)
 	assert.True(t, got.IsSuspended, "凍結前の行が bulk read の結果で焼き直されている")
 }
+
+func (c *countingUserRepo) ConfirmEmail(userID, code string) error {
+	p := *c.profiles[userID]
+	if p.EmailVerifyCode == nil || *p.EmailVerifyCode != code {
+		return repository.ErrNotFound
+	}
+	p.EmailVerified, p.EmailVerifyCode = true, nil
+	c.profiles[userID] = &p
+	return nil
+}
+
+// 確認した直後の profile を、キャッシュの古い値で返さない。
+func TestCachedUserRepository_ConfirmEmailInvalidates(t *testing.T) {
+	inner := newCountingUserRepo()
+	code := "c1"
+	inner.profiles["u1"] = &model.UserProfile{UserID: "u1", EmailVerifyCode: &code}
+	cached := repository.NewCachedUserRepositoryWithTTL(inner, time.Minute)
+	_, err := cached.FindProfileByUserID("u1")
+	require.NoError(t, err)
+
+	require.ErrorIs(t, cached.ConfirmEmail("u1", "other"), repository.ErrNotFound)
+	_, err = cached.FindProfileByUserID("u1")
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), inner.findProfileByUserIDCalls.Load(), "a failure keeps the entry")
+
+	require.NoError(t, cached.ConfirmEmail("u1", code))
+	p, err := cached.FindProfileByUserID("u1")
+	require.NoError(t, err)
+	assert.True(t, p.EmailVerified)
+}

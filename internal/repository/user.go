@@ -95,6 +95,10 @@ type UserRepository interface {
 	// EmailVerifiedInUse reports whether a confirmed account already uses
 	// the address. 登録・変更の**書き込み側**で使う。
 	EmailVerifiedInUse(email string) (bool, error)
+	// ConfirmEmail marks the profile's email as verified and clears the code.
+	// It returns ErrNotFound when the profile no longer holds code, and
+	// ErrEmailInUse when another confirmed account uses the same address.
+	ConfirmEmail(userID, code string) error
 	CountOnlineUsers() (int64, error)
 	// CountLocalUsers returns the number of local users people use, used by
 	// nodeinfo `usage.users.total` (#403): it leaves out deleted users,
@@ -688,6 +692,62 @@ func (r *userRepository) EmailVerifiedInUse(email string) (bool, error) {
 		return false, err
 	}
 	return count > 0, nil
+}
+
+// ErrEmailInUse is returned by ConfirmEmail when another confirmed account
+// already uses the address.
+var ErrEmailInUse = model.ErrEmailInUse
+
+// verifiedEmailLockNamespace keeps the advisory lock key of LockVerifiedEmail
+// from colliding with other uses of the two-argument form.
+const verifiedEmailLockNamespace = 2314
+
+// LockVerifiedEmail serializes, until tx ends, the confirmation of email and
+// reports whether a confirmed account other than exceptUserID uses it.
+//
+// `email` に UNIQUE は無い (TS 版の DB に重複がありうる) ので、数えてから確認済みに
+// するまでを、アドレスごとのアドバイザリロックで直列にする。
+func LockVerifiedEmail(tx *gorm.DB, email, exceptUserID string) (bool, error) {
+	if err := tx.Exec(`SELECT pg_advisory_xact_lock(?, hashtext(?))`, verifiedEmailLockNamespace, email).Error; err != nil {
+		return false, err
+	}
+	var count int64
+	err := tx.Model(&model.UserProfile{}).
+		Where(`"email" = ? AND "emailVerified" = ? AND "userId" <> ?`, email, true, exceptUserID).
+		Count(&count).Error
+	return count > 0, err
+}
+
+func (r *userRepository) ConfirmEmail(userID, code string) error {
+	if !storable(code) {
+		return ErrNotFound
+	}
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var p model.UserProfile
+		if err := tx.Where(`"userId" = ? AND "emailVerifyCode" = ?`, userID, code).First(&p).Error; err != nil {
+			return err
+		}
+		if p.Email != nil {
+			inUse, err := LockVerifiedEmail(tx, *p.Email, userID)
+			if err != nil {
+				return err
+			}
+			if inUse {
+				return ErrEmailInUse
+			}
+		}
+		// 待つ間にアドレスを変えていたら、新しいアドレスを確認済みにしない。
+		res := tx.Model(&model.UserProfile{}).
+			Where(`"userId" = ? AND "emailVerifyCode" = ?`, userID, code).
+			Updates(map[string]any{"emailVerified": true, "emailVerifyCode": nil})
+		if res.Error != nil {
+			return res.Error
+		}
+		if res.RowsAffected == 0 {
+			return ErrNotFound
+		}
+		return nil
+	})
 }
 
 // ListRelatedRemoteInboxes returns a deduplicated list of inbox URLs of the
