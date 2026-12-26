@@ -83,6 +83,8 @@ Elythiaの`secrets`に新旧の2つを書いておくと、2と3はどちらを�
 | `X-Elythia-Relay-URL` | 宛先のURL。httpsで、名前で書いたものだけ(IPアドレスと`localhost`は断る) |
 | `X-Elythia-Relay-Accept` | 宛先へ送る`Accept`。Worker自身への`Accept`は、Cloudflareのエラーを受けるため`application/problem+json`にする |
 
+Workerは宛先のURLを`new URL()`で読むので、WHATWGのURLの形に直して送ります(大文字のホスト、`:443`、`/../`、`%2e`、クエリの`'`など)。直ると署名した`host`と`(request-target)`が実際の要求とずれるので、Elythiaは、直しても変わらないURLの要求だけを中継へ渡し、それ以外は次の経路で送ります(#4578)。
+
 宛先へ送るヘッダーは、`accept-language`・`content-type`・`date`・`digest`・`if-modified-since`・`if-none-match`・`range`・`signature`・`user-agent`だけです。`Host`は宛先のURLから決まります。署名(HTTP Signatures)に入れるヘッダーは書き換えません。リダイレクトは追わず、3xxをそのまま返します。POSTのbodyは`Content-Length`が要り、`MAX_BODY_BYTES`(既定は4 MiB)を超えると断ります。宛先を待つのは`TIMEOUT_MS`(既定は15秒)までで、bodyの読み出しもこの時間で打ち切ります。そのため、Elythiaの`workersRelay.purposes`には配送(`deliver`)とAPの取得(`fetch`)だけを書けます。
 
 応答は次のどれかです。

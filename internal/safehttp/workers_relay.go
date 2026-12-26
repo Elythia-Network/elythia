@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptrace"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -212,8 +213,8 @@ func NewWorkersRelay(cfg WorkersRelayConfig) (*WorkersRelay, error) {
 
 // eligible reports whether req may be sent through the relay at all: its
 // purpose is one of the relay's, it goes to an https URL by name without
-// credentials with GET or POST (with a known length), and its host is not in
-// proxyBypassHosts.
+// credentials with GET or POST (with a known length), the Worker sends its URL
+// unchanged (relaySendsURLAsIs), and its host is not in proxyBypassHosts.
 //
 // IP リテラルと localhost は、名前解決の前に外す (Workers は IP リテラルの宛先へ
 // つながない)。外した要求は次の経路へ回り、そこでの検査を受ける。Worker が
@@ -222,7 +223,7 @@ func (r *WorkersRelay) eligible(req *http.Request) bool {
 	if !r.purposes[PurposeOf(req.Context())] {
 		return false
 	}
-	if req.URL.Scheme != "https" || req.URL.User != nil {
+	if req.URL.Scheme != "https" || req.URL.User != nil || !relaySendsURLAsIs(req) {
 		return false
 	}
 	switch req.Method {
@@ -242,6 +243,75 @@ func (r *WorkersRelay) eligible(req *http.Request) bool {
 	}
 	_, bypass := r.bypass[host]
 	return !bypass
+}
+
+// relaySendsURLAsIs reports whether the Worker sends the host and the request
+// target of req as they are.
+//
+// Worker は宛先を `new URL()` で読むので、WHATWG の URL の形に直ったものが宛先へ
+// 届く。直ると、署名 (HTTP Signatures) の host と (request-target) が実際の要求と
+// 合わず、相手が 401 で断る。直る書き方の URL は中継へ渡さず、書いたとおりに送る
+// 次の経路へ回す。確かでない書き方も渡さない側に倒す。
+func relaySendsURLAsIs(req *http.Request) bool {
+	u := req.URL
+	// Host を差し替えた要求は、中継では URL の host で送られる。
+	if u.Opaque != "" || u.ForceQuery || (req.Host != "" && req.Host != u.Host) {
+		return false
+	}
+	return relayKeepsHost(u.Host) && relayKeepsPath(u.EscapedPath()) && relayKeepsQuery(u.RawQuery)
+}
+
+// relayKeepsHost reports whether hostport is a lower-case ASCII name, with no
+// port or a port that is not https's default.
+func relayKeepsHost(hostport string) bool {
+	host, port, hasPort := strings.Cut(hostport, ":")
+	if hasPort {
+		// 既定のポートと先頭の 0 は落とされる。
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 443 || strconv.FormatUint(n, 10) != port {
+			return false
+		}
+	}
+	for i := range len(host) {
+		c := host[i]
+		if (c < 'a' || c > 'z') && (c < '0' || c > '9') && c != '-' && c != '.' && c != '_' {
+			return false
+		}
+	}
+	return host != ""
+}
+
+// relayKeepsPath reports whether path, in its escaped form, has no character
+// that is escaped again and no dot segment.
+func relayKeepsPath(path string) bool {
+	if path == "" {
+		// 要求の側も "/" で送る。
+		return true
+	}
+	if path[0] != '/' || !relayKeepsChars(path, "\"#<>?\\^`{}") {
+		return false
+	}
+	for seg := range strings.SplitSeq(path, "/") {
+		// %2e も "." と同じに扱われる。
+		switch strings.ReplaceAll(strings.ToLower(seg), "%2e", ".") {
+		case ".", "..":
+			return false
+		}
+	}
+	return true
+}
+
+func relayKeepsQuery(query string) bool { return relayKeepsChars(query, "\"#'<>") }
+
+// relayKeepsChars reports whether s is printable ASCII without spaces and
+// without the characters of escaped.
+func relayKeepsChars(s, escaped string) bool {
+	for i := range len(s) {
+		if s[i] <= ' ' || s[i] >= 0x7f || strings.IndexByte(escaped, s[i]) >= 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // preferred reports whether the requests of req's purpose try the relay

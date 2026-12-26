@@ -11,6 +11,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1063,4 +1064,77 @@ func TestRouteFailover_QuotaWarningDoesNotCarryYesterdaysCount(t *testing.T) {
 	w.setReply(platformError(relayQuotaErrorCode))
 	_, _ = postDelivery(t, c, "https://remote.example/inbox")
 	assert.Contains(t, r.logs.String(), "sent=0\n")
+}
+
+// Worker は宛先の URL を WHATWG の形に直して送る。直ると変わる URL を中継で送ると、
+// 署名した host と (request-target) が実際の要求とずれるので、書いたとおりに送る
+// プロキシへ回す。期待値は Node.js の new URL(url).href で確かめた。
+func TestRelaySendsURLAsIs(t *testing.T) {
+	for raw, want := range map[string]bool{
+		"https://remote.example/inbox":                          true,
+		"https://remote.example":                                true,
+		"https://remote.example?a=b":                            true,
+		"https://remote.example:8443/inbox":                     true,
+		"https://xn--r8jz45g.example/inbox":                     true,
+		"https://a_b.remote.example/users/1/inbox":              true,
+		"https://remote.example//double//slash/":                true,
+		"https://remote.example/a/..b/...":                      true,
+		"https://remote.example/%2f%41%zz":                      false, // url.Parse が読めない
+		"https://remote.example/%2f%41/~a!$&'()*+,;=:@[]":       true,
+		"https://remote.example/a%20b?q=%22a%22&r={}|^`~!()*[]": true,
+
+		"https://Remote.example/inbox":      false,
+		"https://remote.example:443/inbox":  false,
+		"https://remote.example:0843/inbox": false,
+		"https://remote.example:/inbox":     false,
+		"https://r%65mote.example/inbox":    false,
+		"https://リモート.example/inbox":        false,
+		"https://remote.example/./inbox":    false,
+		"https://remote.example/a/../inbox": false,
+		"https://remote.example/a/%2E%2e":   false,
+		"https://remote.example/a/.%2e/b":   false,
+		"https://remote.example/a/%2e":      false,
+		"https://remote.example/inbox?":     false,
+		"https://remote.example/x?q='a'":    false,
+		"https://remote.example/x?q=\"a\"":  false,
+		"https://remote.example/x?q=<a>":    false,
+		"https://remote.example/x?q=a b":    false,
+		"https://remote.example/x?q=日本":     false,
+	} {
+		u, err := url.Parse(raw)
+		if err != nil {
+			assert.False(t, want, raw)
+			continue
+		}
+		assert.Equal(t, want, relaySendsURLAsIs(&http.Request{URL: u}), raw)
+	}
+
+	// url.Parse を通らない組み立て方。
+	for name, u := range map[string]*url.URL{
+		"opaque":        {Scheme: "https", Host: "remote.example", Opaque: "//remote.example/a/../b"},
+		"relative path": {Scheme: "https", Host: "remote.example", Path: "inbox"},
+		"empty host":    {Scheme: "https", Path: "/inbox"},
+	} {
+		assert.False(t, relaySendsURLAsIs(&http.Request{URL: u}), name)
+	}
+
+	u, err := url.Parse("https://remote.example/inbox")
+	require.NoError(t, err)
+	assert.True(t, relaySendsURLAsIs(&http.Request{URL: u, Host: "remote.example"}))
+	assert.False(t, relaySendsURLAsIs(&http.Request{URL: u, Host: "other.example"}))
+}
+
+func TestRouteFailover_SendsURLsTheWorkerRewritesThroughTheProxy(t *testing.T) {
+	a := newTestProxy(t, nil)
+	w := newFakeRelay(t, "s1")
+	r := newRelayRig(t, w, relayRigOptions{entries: []string{RelayRouteName, a.srv.URL}})
+	c := r.client(PurposeDeliver)
+
+	_, _ = postDelivery(t, c, "https://remote.example:443/users/a/../b/inbox")
+	assert.Equal(t, int32(0), w.hits.Load())
+	assert.Equal(t, int32(1), a.hits.Load())
+
+	_, err := postDelivery(t, c, "https://remote.example/users/b/inbox")
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), w.hits.Load())
 }
