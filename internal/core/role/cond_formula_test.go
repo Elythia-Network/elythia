@@ -174,6 +174,22 @@ func TestEvalCond_CreatedComparators(t *testing.T) {
 		CondFormula{Type: CondTypeCreatedMoreThan, Sec: 7200}, g, now))
 }
 
+// time.Duration に収まらない sec でも、判定が逆にならない (#4575)。
+func TestEvalCond_CreatedComparators_HugeSec(t *testing.T) {
+	g, err := id.NewGenerator("aidx")
+	require.NoError(t, err)
+	now := time.Now()
+	user := &model.User{ID: g.Generate(now.Add(-time.Hour))}
+
+	for _, sec := range []int64{9_223_372_036, 9_223_372_037, 10_000_000_000, 18_446_744_073, math.MaxInt64} {
+		assert.True(t, evalCondAt(user, nil, CondFormula{Type: CondTypeCreatedLessThan, Sec: sec}, g, now), sec)
+		assert.False(t, evalCondAt(user, nil, CondFormula{Type: CondTypeCreatedMoreThan, Sec: sec}, g, now), sec)
+		assert.False(t, evalCondAt(user, nil, CondFormula{Type: CondTypeCreatedLessThan, Sec: -sec}, g, now), -sec)
+		assert.True(t, evalCondAt(user, nil, CondFormula{Type: CondTypeCreatedMoreThan, Sec: -sec}, g, now), -sec)
+	}
+	assert.False(t, evalCondAt(user, nil, CondFormula{Type: CondTypeCreatedLessThan, Sec: math.MinInt64}, g, now))
+}
+
 func TestEvalCond_CreatedComparators_NilGenOrBadID(t *testing.T) {
 	user := &model.User{ID: "not-a-valid-id"}
 	// idGen 未配線 → false (fail-closed)
