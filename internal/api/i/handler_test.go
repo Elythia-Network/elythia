@@ -2551,6 +2551,10 @@ func (f *failingGetAllRegistryRepo) KeysWithType(_ string, _ []string, _ *string
 	return nil, errStub
 }
 
+func (f *failingGetAllRegistryRepo) Keys(_ string, _ []string, _ *string) ([]string, error) {
+	return nil, errStub
+}
+
 type failingRemoveRegistryRepo struct {
 	*testutil.MockRegistryRepository
 }
@@ -2577,6 +2581,13 @@ func TestRegistryKeysWithType_Error(t *testing.T) {
 	h, _, _, _ := newTestHandler(t)
 	h.SetRegistryRepo(&failingGetAllRegistryRepo{testutil.NewMockRegistryRepository()})
 	rec := post(h.RegistryKeysWithType, `{}`, &model.User{ID: "u1"})
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+}
+
+func TestRegistryKeys_Error(t *testing.T) {
+	h, _, _, _ := newTestHandler(t)
+	h.SetRegistryRepo(&failingGetAllRegistryRepo{testutil.NewMockRegistryRepository()})
+	rec := post(h.RegistryKeys, `{}`, &model.User{ID: "u1"})
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 }
 

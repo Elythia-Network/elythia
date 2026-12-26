@@ -16,6 +16,8 @@ type RegistryRepository interface {
 	Set(item *model.RegistryItem) error
 	// GetAll returns all items for the user+scope+domain.
 	GetAll(userID string, scope []string, domain *string) ([]*model.RegistryItem, error)
+	// Keys returns the distinct keys for user+scope+domain.
+	Keys(userID string, scope []string, domain *string) ([]string, error)
 	// KeysWithType returns all keys with their value types for user+scope+domain.
 	KeysWithType(userID string, scope []string, domain *string) (map[string]string, error)
 	// Remove deletes a registry item.
@@ -115,15 +117,37 @@ func (r *registryRepository) KeysWithType(userID string, scope []string, domain 
 	if !storable(userID) || !allStorable(scope) || (domain != nil && !storable(*domain)) {
 		return nil, nil
 	}
-	items, err := r.GetAll(userID, scope, domain)
-	if err != nil {
+	// 型は DB に答えさせ、value は運ばない (#4584)。クライアントの設定の全体が
+	// 入っていることがある。
+	var rows []struct {
+		Key  string
+		Type string
+	}
+	q := r.db.Model(&model.RegistryItem{}).Where("\"userId\" = ?", userID)
+	q = r.scopeQuery(q, scope, domain)
+	if err := q.Select(`"key", COALESCE(jsonb_typeof("value"), 'null') AS "type"`).Scan(&rows).Error; err != nil {
 		return nil, err
 	}
-	result := make(map[string]string, len(items))
-	for _, item := range items {
-		result[item.Key] = detectJSONType(item.Value)
+	result := make(map[string]string, len(rows))
+	for _, row := range rows {
+		result[row.Key] = row.Type
 	}
 	return result, nil
+}
+
+func (r *registryRepository) Keys(userID string, scope []string, domain *string) ([]string, error) {
+	// 列に入らない値はどの行とも一致しえない (#3025)。KeysWithType と同じ。
+	if !storable(userID) || !allStorable(scope) || (domain != nil && !storable(*domain)) {
+		return nil, nil
+	}
+	keys := []string{}
+	q := r.db.Model(&model.RegistryItem{}).Where("\"userId\" = ?", userID)
+	q = r.scopeQuery(q, scope, domain)
+	// 表に一意制約は無く、TS 版から引き継いだ DB には同じキーの行が 2 つありうる。
+	if err := q.Distinct().Pluck("key", &keys).Error; err != nil {
+		return nil, err
+	}
+	return keys, nil
 }
 
 func (r *registryRepository) Remove(userID, key string, scope []string, domain *string) error {
@@ -150,25 +174,4 @@ func (r *registryRepository) ScopesWithDomain(userID string) ([]model.RegistrySc
 		out = append(out, model.RegistryScopeDomain{Scope: []string(it.Scope), Domain: it.Domain})
 	}
 	return out, nil
-}
-
-// detectJSONType returns the JSON type name for a value.
-func detectJSONType(value []byte) string {
-	if len(value) == 0 {
-		return "null"
-	}
-	switch value[0] {
-	case '"':
-		return "string"
-	case 't', 'f':
-		return "boolean"
-	case 'n':
-		return "null"
-	case '[':
-		return "array"
-	case '{':
-		return "object"
-	default:
-		return "number"
-	}
 }

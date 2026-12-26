@@ -762,6 +762,15 @@ func (m *MockRegistryRepository) KeysWithType(userID string, scope []string, dom
 	return result, nil
 }
 
+func (m *MockRegistryRepository) Keys(userID string, scope []string, domain *string) ([]string, error) {
+	items, _ := m.GetAll(userID, scope, domain)
+	keys := make([]string, 0, len(items))
+	for _, item := range items {
+		keys = append(keys, item.Key)
+	}
+	return keys, nil
+}
+
 func (m *MockRegistryRepository) Remove(userID, key string, scope []string, _ *string) error {
 	delete(m.Items, m.rkey(userID, key, scope))
 	return nil
