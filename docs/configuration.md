@@ -224,7 +224,7 @@ Elythiaの接続は、既定でPostgreSQLのJITを切って動く(#4327)。
 | `outboundRoute` | `default` | サーバー全体の設定(`proxy` / `proxies` / `workersRelay` / `proxyBypassHosts`)どおり |
 | | `direct` | プロキシも中継Workerも使わず、直接つなぐ(`proxyBypassHosts`に書いたのと同じ)。宛先の検査(`allowedPrivateNetworks`を含む)は直接の接続と同じく行う |
 | | `proxy` | 中継Workerを使わず、プロキシだけを使う(プロキシが止まっていても中継へ回さない) |
-| | `relay` | 中継Workerを、用途を問わず(`preferFor`に無い用途でも)プロキシより先に使う。中継が受け付けない要求(`purposes`に無い用途、http、GETとPOST以外など)は今どおりプロキシで送る。中継を設定していないサーバーでは`default`と同じ |
+| | `relay` | 中継Workerを、用途を問わず(`preferFor`に無い用途でも)プロキシより先に使う。中継が受け付けない要求(`purposes`に無い用途、http、GETとPOST以外、Workerが書き換えるURLなど)は今どおりプロキシで送る。中継を設定していないサーバーでは`default`と同じ |
 | `outboundAddressFamily` | `default` | `outgoingAddressFamily`どおり |
 | | `ipv4` / `ipv6` | そのfamilyのアドレスだけにつなぐ(無ければエラー)。`outgoingAddressFamily`より優先する |
 | | `prefer-ipv4` / `prefer-ipv6` | そのfamilyのアドレスを先に試し、残りを後に試す(`outgoingAddressFamily`で絞らない) |
