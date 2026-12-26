@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -23,6 +25,8 @@ type countingNoteRepo struct {
 	repository.NoteRepository
 	mu     sync.Mutex
 	counts map[string]map[string]int
+	// batches は IncrementReactions を呼んだ回数。
+	batches int
 	// fail は、書き込みを失敗させるリアクション。
 	fail map[string]error
 	// onFail は、失敗を返す直前に呼ぶ。
@@ -51,6 +55,25 @@ func (r *countingNoteRepo) IncrementReaction(noteID, reaction string, delta int)
 		delete(r.counts[noteID], reaction)
 	} else {
 		r.counts[noteID][reaction] = c
+	}
+	return nil
+}
+
+// IncrementReactions writes all or nothing, as the real statement does.
+func (r *countingNoteRepo) IncrementReactions(noteID string, deltas map[string]int) error {
+	r.mu.Lock()
+	r.batches++
+	for reaction := range deltas {
+		if err := r.fail[reaction]; err != nil {
+			r.mu.Unlock()
+			return err
+		}
+	}
+	r.mu.Unlock()
+	for reaction, delta := range deltas {
+		if err := r.IncrementReaction(noteID, reaction, delta); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -236,7 +259,7 @@ func TestSwitchableWriter_FlushKeepsTheCountsTheDBRefused(t *testing.T) {
 	require.NoError(t, w.Increment("n1", "a", 3))
 	require.NoError(t, w.Increment("n1", "b", 2))
 	require.NoError(t, w.Increment("n1", "c", -1))
-	repo.fail = map[string]error{"a": errors.New("db down"), "c": errors.New("db down")}
+	repo.fail = map[string]error{"a": &pgconn.PgError{Code: "22P05"}, "c": &pgconn.PgError{Code: "22P05"}}
 
 	w.SetBuffering(false)
 	clock.advance(BufferDrainWindow - time.Second)
@@ -517,4 +540,58 @@ func TestSwitchableWriter_SkipStartupDrain(t *testing.T) {
 	on := NewSwitchableWriter(rdb, nil, true)
 	on.SkipStartupDrain()
 	assert.True(t, on.NeedsFlush())
+}
+
+// 1 つのノートに溜まった差分は、種類がいくつあっても 1 回で DB へ書く (#4589)。
+// DB が受け取れない種類があるときは、その種類だけを残す。
+func TestBufferedWriter_FlushWritesANoteOnce(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	repo := newCountingNoteRepo()
+	w := &bufferedWriter{rdb: rdb, noteRepo: repo}
+	fill := func() {
+		for i := range 5 {
+			require.NoError(t, w.Increment("n1", fmt.Sprintf("r%d", i), i+1))
+		}
+	}
+	fill()
+	trips := testutil.CountRedisRoundTrips(rdb)
+	require.NoError(t, w.Flush(context.Background()))
+	assert.GreaterOrEqual(t, trips.ScanCount(), int64(1000), "the keys of other uses share this Redis")
+	assert.Equal(t, 1, repo.batches)
+	for i := range 5 {
+		assert.Equal(t, i+1, repo.count("n1", fmt.Sprintf("r%d", i)))
+	}
+
+	fill()
+	repo.fail = map[string]error{"r2": fmt.Errorf("increment: %w", &pgconn.PgError{Code: "22P05"})}
+	require.NoError(t, w.Flush(context.Background()))
+	left, err := w.GetBuffered(context.Background(), "n1")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int64{"r2": 3}, left)
+	assert.Equal(t, 10, repo.count("n1", "r4"))
+	assert.Equal(t, 3, repo.count("n1", "r2"))
+}
+
+// DB に届いたかが分からない失敗では、その場で書き直さずに全部を残す。書き直すと、
+// 応答だけが失われていたときに全種類を二重に数える (#4589)。
+func TestBufferedWriter_UnknownOutcomeKeepsAllCounts(t *testing.T) {
+	mr := miniredis.RunT(t)
+	rdb := redis.NewClient(&redis.Options{Addr: mr.Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	repo := newCountingNoteRepo()
+	repo.fail = map[string]error{"a": errors.New("unexpected EOF")}
+	w := &bufferedWriter{rdb: rdb, noteRepo: repo}
+	want := map[string]int64{"a": 1, "b": 2}
+	for reaction, n := range want {
+		require.NoError(t, w.Increment("n1", reaction, int(n)))
+	}
+	_, kept, err := w.flushAll(context.Background(), nil)
+	require.NoError(t, err)
+	assert.Len(t, kept, 1)
+	left, err := w.GetBuffered(context.Background(), "n1")
+	require.NoError(t, err)
+	assert.Equal(t, want, left)
+	assert.Zero(t, repo.count("n1", "b"))
 }
