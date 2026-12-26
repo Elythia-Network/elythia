@@ -6,6 +6,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/model"
 	"gorm.io/gorm"
+	"gorm.io/plugin/dbresolver"
 )
 
 // hashtagRecordAttempts caps how many times recordImpl re-creates a hashtag
@@ -131,6 +132,18 @@ func (r *hashtagRepository) recordImpl(
 	id, name, userID string, isLocal bool, kind int,
 	totalCountCol, localCountCol, remoteCountCol string,
 ) error {
+	// 同じ人が同じタグを使い続けるのがほとんどなので、記録済みならトランザクションを
+	// 開かない (#4585)。一覧の行があれば hashtag の行もある (外部キー)。レプリカは
+	// 遅れて、外したばかりの行を返しうるので、主 DB で見る。
+	var known []int
+	if err := r.db.Clauses(dbresolver.Write).Raw(
+		`SELECT 1 FROM "hashtag_user" WHERE "hashtagName" = ? AND "kind" = ? AND "userId" = ?`,
+		name, kind, userID).Scan(&known).Error; err != nil {
+		return err
+	}
+	if len(known) > 0 {
+		return nil
+	}
 	return r.db.Transaction(func(tx *gorm.DB) error {
 		// 段階 1 は、行を押さえられるまでやり直す。INSERT が既存の行に当たって
 		// DO NOTHING で済んだ後、押さえるまでの間に別の処理 (backfill
