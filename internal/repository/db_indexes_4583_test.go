@@ -1,6 +1,8 @@
 package repository
 
 import (
+	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -42,6 +44,22 @@ func requireIndexMigrationTSBorn(t *testing.T, suffix string, version uint, name
 	require.NoError(t, runMigrate(func() error { return m.Migrate(version) }))
 	assert.True(t, perfIndexState(t, db)[name], "%sが無いか、INVALIDのまま", name)
 	assert.EqualValues(t, 1, indexesLeadingWith(t, db, table, col))
+}
+
+// valuePlan returns the plan of sql for the given values.
+func valuePlan(t *testing.T, db *gorm.DB, sql string, vars []any) string {
+	t.Helper()
+	rows, err := db.Statement.ConnPool.QueryContext(context.Background(), "EXPLAIN "+sql, vars...)
+	require.NoError(t, err)
+	defer rows.Close()
+	var lines []string
+	for rows.Next() {
+		var line string
+		require.NoError(t, rows.Scan(&line))
+		lines = append(lines, line)
+	}
+	require.NoError(t, rows.Err())
+	return strings.Join(lines, "\n")
 }
 
 // requireAnalyzedIndexPlan is requireIndexPlan with statistics only: with
@@ -87,11 +105,16 @@ func TestDriveFileByHostAndMD5_UseIndexes(t *testing.T) {
 	requireAnalyzedIndexPlan(t, db, "drive_file", driveUserHostIndex, "userHost", sql, vars)
 
 	sql, vars = recordSQL(t, db, func(s *gorm.DB) {
-		rows, err := NewDriveFileRepository(s).ListByHost("h501")
+		rows, err := NewDriveFileRepository(s).ListByHost("h501", "", 100)
 		require.NoError(t, err)
 		require.Len(t, rows, 20)
 	})
-	requireAnalyzedIndexPlan(t, db, "drive_file", driveUserHostIndex, "userHost", sql, vars)
+	// idの順に区切って読むので、汎用の計画では、前のページの続きから主キーの順に
+	// 読む方が選ばれる。それでも全ページを合わせて表を1回通すだけなので、ここでは
+	// ファイルの少ないホストで索引を使うことを、実際の値での計画で確かめる。
+	plan := valuePlan(t, db, sql, vars)
+	assert.Contains(t, plan, driveUserHostIndex, plan)
+	assert.Regexp(t, `Index Cond: .*userHost`, plan)
 
 	var hash string
 	require.NoError(t, db.Raw(`SELECT md5('2500')`).Scan(&hash).Error)
