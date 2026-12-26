@@ -142,6 +142,27 @@ func (s *Service) Show(channelID string) (*model.Channel, error) {
 	return c, nil
 }
 
+// ShowMany returns the channels with the given ids in the order of ids, read
+// with one query. An id without a channel is left out; a failed read is
+// returned as an error.
+func (s *Service) ShowMany(channelIDs []string) ([]*model.Channel, error) {
+	found, err := s.repo.FindByIDs(channelIDs)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]*model.Channel, len(found))
+	for _, c := range found {
+		byID[c.ID] = c
+	}
+	out := make([]*model.Channel, 0, len(channelIDs))
+	for _, id := range channelIDs {
+		if c := byID[id]; c != nil {
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
 // UpdateInput holds the editable fields of a channel.
 type UpdateInput struct {
 	Name        *string

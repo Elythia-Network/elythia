@@ -136,13 +136,15 @@ func (h *Handler) MuteList(c *echo.Context) error {
 	if err != nil {
 		return apierr.JSONInternalError(c)
 	}
-	rows := make([]*model.Channel, 0, len(mutings))
+	ids := make([]string, 0, len(mutings))
 	for _, m := range mutings {
-		ch, err := h.svc.Show(m.ChannelID)
-		if err != nil {
-			continue
-		}
-		rows = append(rows, ch)
+		ids = append(ids, m.ChannelID)
+	}
+	// 消えたチャンネルは飛ばす。まとめて引くので、DBの障害は全件に及ぶ。空の一覧に
+	// せずエラーを返す。
+	rows, err := h.svc.ShowMany(ids)
+	if err != nil {
+		return apierr.JSONInternalError(c)
 	}
 	// MyFavorites と同じく channelsToList 経由で viewer-aware に
 	// 揃える (Devin #530 BUG-1)。

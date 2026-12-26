@@ -82,13 +82,15 @@ func (h *Handler) MyFavorites(c *echo.Context) error {
 	if err != nil {
 		return apierr.JSONInternalError(c)
 	}
-	rows := make([]*model.Channel, 0, len(favs))
+	ids := make([]string, 0, len(favs))
 	for _, f := range favs {
-		ch, err := h.svc.Show(f.ChannelID)
-		if err != nil {
-			continue
-		}
-		rows = append(rows, ch)
+		ids = append(ids, f.ChannelID)
+	}
+	// 消えたチャンネルは飛ばす。まとめて引くので、DBの障害は全件に及ぶ。空の一覧に
+	// せずエラーを返す。
+	rows, err := h.svc.ShowMany(ids)
+	if err != nil {
+		return apierr.JSONInternalError(c)
 	}
 	// my-favorites の結果は viewer 自身が favorite している channel ばかり
 	// なので、batch 経由で isFavorited=true / isFollowing 状態が埋まる (#522)。
