@@ -209,7 +209,9 @@ func (n *streamNote) visibilityProbe() streamVisibilityProbe {
 
 // noteView is one delivery's note payload as the timeline channels see it
 // (#3986). newNoteView decodes the payload once; every gate then reads the
-// decoded note instead of decoding the payload again.
+// decoded note instead of decoding the payload again. The decoded note is
+// shared with the other connections that receive the same payload
+// (sharedNotes), so nothing may modify n or what it points to.
 //
 // **解析に失敗した payload は、従来の判定 (payload を判定ごとに読む形) に回す。**
 // 判定ごとに、解析の失敗を「通す」か「落とす」かが違い、型の合わない欄があると
@@ -221,11 +223,27 @@ type noteView struct {
 }
 
 func newNoteView(payload []byte) noteView {
-	var n streamNote
-	if err := decodeStreamPayload(payload, &n); err != nil {
+	if n := sharedNotes.get(payload); n != nil {
+		return noteView{raw: payload, n: n}
+	}
+	n := new(streamNote)
+	if err := decodeStreamPayload(payload, n); err != nil {
 		return noteView{raw: payload}
 	}
-	return noteView{raw: payload, n: &n}
+	sharedNotes.put(payload, n)
+	return noteView{raw: payload, n: n}
+}
+
+// message returns the body to send for out, the bytes built from this view.
+//
+// 解析できた payload は正しい JSON で、書き換えた後の out も json.Marshal の出力
+// なので、送るときに走査し直させない。解析できなかったものは従来どおり
+// json.RawMessage で渡し、壊れた JSON なら送信の側で落とす。
+func (v noteView) message(out []byte) any {
+	if v.n == nil {
+		return json.RawMessage(out)
+	}
+	return stream.EncodedJSON(out)
 }
 
 // membershipEvent reports whether the payload is a userListStream: membership

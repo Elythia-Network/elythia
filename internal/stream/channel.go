@@ -53,7 +53,7 @@ type ChannelContext interface {
 	// User returns the authenticated user, or nil for anonymous connections.
 	User() any
 	// Send marshals payload as JSON and queues it as a `channel` envelope to
-	// the client.
+	// the client. An EncodedJSON payload is sent as it is.
 	Send(msgType string, body any) error
 	// Subscribe registers an additional Redis topic. payload はこの channel の
 	// OnRedisEvent に届く。

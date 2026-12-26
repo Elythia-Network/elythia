@@ -66,7 +66,7 @@ func TestBuiltinStreamChannelsGiveTheAntennaThePollVotes(t *testing.T) {
 			} `json:"choices"`
 		} `json:"poll"`
 	}
-	require.NoError(t, json.Unmarshal(ctx.sent[0].(json.RawMessage), &got))
+	require.NoError(t, json.Unmarshal(ctx.sent[0].(stream.EncodedJSON), &got))
 	require.Len(t, got.Poll.Choices, 2)
 	assert.False(t, got.Poll.Choices[0].IsVoted)
 	assert.True(t, got.Poll.Choices[1].IsVoted)

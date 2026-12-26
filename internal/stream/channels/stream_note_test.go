@@ -14,9 +14,18 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// countPayloadDecodes installs a decode counter for the rest of the test.
+// forgetSharedNotes drops the decoded notes kept by earlier deliveries.
+func forgetSharedNotes() {
+	for i := range sharedNotes.slots {
+		sharedNotes.slots[i].Store(nil)
+	}
+}
+
+// countPayloadDecodes installs a decode counter for the rest of the test and
+// forgets the notes decoded before it.
 func countPayloadDecodes(t *testing.T) *atomic.Int64 {
 	t.Helper()
+	forgetSharedNotes()
 	var n atomic.Int64
 	hook := func() { n.Add(1) }
 	prev := payloadDecodeHook.Swap(&hook)

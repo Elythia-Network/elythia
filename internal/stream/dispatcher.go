@@ -624,6 +624,9 @@ func (c *channelContext) Send(msgType string, body any) error {
 	if c.dispatcher.conn == nil {
 		return nil
 	}
+	if encoded, ok := body.(EncodedJSON); ok {
+		return c.dispatcher.conn.enqueue(channelEnvelope(c.id, msgType, encoded))
+	}
 	return c.dispatcher.conn.Send(map[string]any{
 		"type": "channel",
 		"body": map[string]any{
@@ -632,6 +635,37 @@ func (c *channelContext) Send(msgType string, body any) error {
 			"body": body,
 		},
 	})
+}
+
+// EncodedJSON is a message body that is already the output of json.Marshal.
+// Send copies it into the envelope as it is, without scanning it again.
+//
+// json.RawMessage は、送るたびに中身を検査して詰め直す。1 つのノートを多数の接続へ
+// 配るとき、接続の数だけ同じ JSON を走査していた。**正しい JSON と分かっているもの
+// だけに使う。** 検査しないので、壊れた bytes はそのままクライアントへ届く。
+type EncodedJSON []byte
+
+// MarshalJSON implements json.Marshaler.
+func (e EncodedJSON) MarshalJSON() ([]byte, error) { return json.RawMessage(e).MarshalJSON() }
+
+// channelEnvelope builds the "channel" envelope around an encoded body. The
+// bytes are the same as json.Marshal of the map Send builds.
+func channelEnvelope(id, msgType string, body EncodedJSON) []byte {
+	if body == nil {
+		body = EncodedJSON("null")
+	}
+	// 文字列の Marshal は失敗しない。
+	encodedID, _ := json.Marshal(id)
+	encodedType, _ := json.Marshal(msgType)
+	const overhead = len(`{"body":{"body":,"id":,"type":},"type":"channel"}`)
+	out := make([]byte, 0, overhead+len(body)+len(encodedID)+len(encodedType))
+	out = append(out, `{"body":{"body":`...)
+	out = append(out, body...)
+	out = append(out, `,"id":`...)
+	out = append(out, encodedID...)
+	out = append(out, `,"type":`...)
+	out = append(out, encodedType...)
+	return append(out, `},"type":"channel"}`...)
 }
 
 func (c *channelContext) Subscribe(topic string)   { c.dispatcher.subscribe(c.id, topic) }

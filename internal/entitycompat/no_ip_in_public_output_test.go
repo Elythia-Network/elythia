@@ -518,6 +518,9 @@ func TestCustomJSONMarshalersAreKnown(t *testing.T) {
 		// (`TestPackTaskSummary_RedactsInboxRemoteIP`)。
 		"internal/queue/activity_body.go#DeliverPayload.MarshalJSON",
 		"internal/queue/activity_body.go#InboxPayload.MarshalJSON",
+		// ストリームで配るノートの、エンコード済みの本文 (#4590)。json.RawMessage と同じ
+		// 出力で、足すものは無い。中身は entity.NoteEntity をタグ走査で見ている。
+		"internal/stream/dispatcher.go#EncodedJSON.MarshalJSON",
 	}, found,
 		"自前の marshaler を持つ型が増減した。**タグ走査では中身が見えない**ので、"+
 			"新しい型が IP を吐かないことを人が確かめてから一覧を更新すること")
