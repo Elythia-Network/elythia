@@ -101,6 +101,25 @@ func TestRun_HelpForCommand(t *testing.T) {
 	assert.Contains(t, stderr, `unknown command "nope"`)
 }
 
+// help を重ねても、使い方を出して終わる (#4575)。
+func TestRun_HelpForHelp(t *testing.T) {
+	for _, tt := range []struct {
+		args []string
+		want string
+	}{
+		{[]string{"help", "help"}, "Usage: elythia <command> [flags]"},
+		{[]string{"help", "-h"}, "Usage: elythia <command> [flags]"},
+		{[]string{"--help", "--help", "migrate"}, "Usage: elythia <command> [flags]"},
+		{[]string{"backfill", "help", "help"}, "Usage: elythia backfill <command> [flags]"},
+	} {
+		r, code, stdout, stderr := run(t, tt.args...)
+		assert.Equal(t, 0, code, tt.args)
+		assert.Empty(t, r.got, tt.args)
+		assert.Contains(t, stdout, tt.want, tt.args)
+		assert.Empty(t, stderr, tt.args)
+	}
+}
+
 func TestRun_RoutesToTheNamedRunner(t *testing.T) {
 	tests := []struct {
 		args     []string
