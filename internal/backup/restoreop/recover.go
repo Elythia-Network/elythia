@@ -129,9 +129,19 @@ func (m *Manager) recoverRecord(ctx context.Context, rec *Record) {
 		if rec.Step == StepPreparing {
 			final = StepFailed
 		}
-		m.recordWithLine(ctx, rec.OpID, rec.Step, final,
-			say(final, "%s; the current database %s was not changed", targetFate(rec), rec.Database),
-			"error", "the backup service restarted before the switch")
+		extra := []any{"error", "the backup service restarted before the switch"}
+		if rec.Error != "" {
+			// 中止した理由が既に書いてある。
+			extra = nil
+		}
+		w, err := m.setStepWithLine(ctx, rec.OpID, rec.Step, final,
+			say(final, "%s; the current database %s was not changed", targetFate(rec), rec.Database), extra...)
+		if err != nil && !m.wroteLine(ctx, w, err) {
+			// 書けなければ、書けるまで settle が繰り返す。途中の段のまま終えると、次の
+			// 復元を始められない。
+			m.log.Error("backup: cannot record the end of a restore; retrying", "opId", rec.OpID, "err", err)
+			m.stalled.Store(true)
+		}
 		return
 	case StepResuming:
 		// 名前の組が入れ替えた後のものか確かめる。記録だけを信じると、戻す処理の記録が

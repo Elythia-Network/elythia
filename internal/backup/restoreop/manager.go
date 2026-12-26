@@ -834,7 +834,9 @@ type JournalLine struct {
 }
 
 // Confirm starts the switch of a ready operation: the maintenance, the name
-// swap, the cleanup and the resume.
+// swap, the cleanup and the resume. When it returns an error, the names are
+// not swapped: an operation that did move on from ready is ended in the
+// background (settleAfter).
 func (m *Manager) Confirm(ctx context.Context, opID string) error {
 	m.mu.Lock()
 	base := m.base
@@ -847,22 +849,27 @@ func (m *Manager) Confirm(ctx context.Context, opID string) error {
 		// この実行のサービスが準備したものではない (起動し直した後など)。
 		return ErrStep
 	}
-	if err := m.setStep(ctx, opID, StepReady, StepEntering); err != nil {
-		return err
-	}
-	rec, err := m.o.Store.Get(ctx, opID)
-	if err != nil {
-		return err
-	}
-	if err := checkRecordNames(rec, m.o.Database); err != nil {
-		// 準備した後に記録が書き換えられた。名前を入れ替えずに運営者へ渡す。
-		live.cancelPrepare()
-		m.giveUp(ctx, rec, StepEntering, err)
+	// 行は段と 1 つの script で書く。応答だけが失われたときに、書けたかを行で確かめる。
+	w, err := m.setStepWithLine(ctx, opID, StepReady, StepEntering, say(StepEntering, "confirmed; entering the maintenance"))
+	if err := m.movedOn(ctx, base, live, w, err); err != nil {
 		return err
 	}
 	// 確定したので、準備の待ち (期限) は止める。
 	live.cancelPrepare()
-	m.journal(ctx, opID, StepEntering, "confirmed; entering the maintenance")
+	// **ここから先は、要求が切れても最後まで進める。** entering を書いた後で返ると、
+	// 確定も中止もできず、期限も見ない操作が、起動し直すまで残る。
+	rec, err := m.o.Store.Get(context.WithoutCancel(ctx), opID)
+	if err != nil {
+		m.log.Error("backup: cannot read the record of a confirmed restore; ending it", "opId", opID, "err", err)
+		m.settleAfter(base, opID)
+		return err
+	}
+	if err := checkRecordNames(rec, m.o.Database); err != nil {
+		// 準備した後に記録が書き換えられた。名前を入れ替えずに運営者へ渡す。
+		m.giveUp(base, rec, StepEntering, err)
+		m.finishLive(opID)
+		return err
+	}
 	m.wg.Add(1)
 	go func() {
 		defer m.wg.Done()
@@ -870,6 +877,72 @@ func (m *Manager) Confirm(ctx context.Context, opID string) error {
 		m.switchOver(base, rec)
 	}()
 	return nil
+}
+
+// movedOn returns nil when the step of w was written (err is what
+// setStepWithLine returned), and err otherwise. When it cannot tell, it keeps
+// looking in the background, and ends the operation if the step was written
+// after all: the caller, who gets the error, does not go on with it.
+//
+// 応答が失われただけで段が書けていると、この操作を進める者がいなくなる。記録の段では
+// なく自分の行で確かめるのは、別の要求 (二重の確定) が進めた段を、自分のものと取り
+// 違えて終わらせないため。
+func (m *Manager) movedOn(ctx, base context.Context, live *liveOp, w lineWrite, err error) error {
+	if err == nil || notSent(err) {
+		return err
+	}
+	written, rerr := m.lineWritten(ctx, w)
+	if written {
+		m.logLine(w)
+		return nil
+	}
+	if rerr == nil && errors.Is(err, ErrStep) {
+		// 別の段にいた。何も書いていない。
+		return err
+	}
+	if base == nil {
+		return err
+	}
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		for {
+			select {
+			case <-base.Done():
+				return
+			case <-time.After(m.o.Poll):
+			}
+			written, rerr := m.lineWritten(base, w)
+			if rerr != nil {
+				continue
+			}
+			if written {
+				if live != nil {
+					live.cancelPrepare()
+				}
+				m.settleAfter(base, w.opID)
+			}
+			return
+		}
+	}()
+	return err
+}
+
+// settleAfter ends, in the background, an operation whose request failed
+// after it had moved the step: nobody else goes on with it (settle).
+func (m *Manager) settleAfter(base context.Context, opID string) {
+	if base == nil {
+		return
+	}
+	m.wg.Add(1)
+	go func() {
+		defer m.wg.Done()
+		defer m.finishLive(opID)
+		stopJudge := m.runJudge(base)
+		defer stopJudge()
+		m.stalled.Store(true)
+		m.settle(base, opID)
+	}()
 }
 
 // Abort cancels an operation that has not been confirmed.
@@ -901,22 +974,28 @@ func (m *Manager) Abort(ctx context.Context, opID string) error {
 		live.cancelPrepare()
 		return nil
 	case StepReady:
-		if err := m.setStep(ctx, opID, StepReady, StepAborting, "error", "aborted by the administrator"); err != nil {
+		m.mu.Lock()
+		base, live := m.base, m.ops[opID]
+		m.mu.Unlock()
+		w, err := m.setStepWithLine(ctx, opID, StepReady, StepAborting,
+			say(StepReady, "abort requested"), "error", "aborted by the administrator")
+		if err := m.movedOn(ctx, base, live, w, err); err != nil {
 			return err
 		}
-		m.mu.Lock()
-		if live := m.ops[opID]; live != nil {
+		if live != nil {
 			live.cancelPrepare()
 		}
-		m.mu.Unlock()
 		m.dropTarget(ctx, rec)
-		w, err := m.setStepWithLine(ctx, opID, StepAborting, StepAborted, say(StepAborted, "aborted; %s", targetFate(rec)))
+		w, err = m.setStepWithLine(ctx, opID, StepAborting, StepAborted, say(StepAborted, "aborted; %s", targetFate(rec)))
 		// 送り直しが返した ErrStep や結果の分からない誤りでも、行が入っていれば
 		// 書けている。
 		if m.wroteLine(ctx, w, err) {
 			err = nil
 		}
 		if err != nil {
+			// aborting のまま返すと、確定も中止もできず、枠も返らない。
+			m.log.Error("backup: cannot record the end of an aborted restore; retrying", "opId", opID, "err", err)
+			m.settleAfter(base, opID)
 			return err
 		}
 		m.finishLive(opID)
