@@ -260,6 +260,8 @@ func (s *Server) wireFederationRoutes(d federationRoutesDeps) (*ssrMetaHandler, 
 			}
 			return entityPacker.IdenticonURL(u)
 		},
+		driveFileRepo.FindByIDs,
+		func(f *model.DriveFile) string { return entityPacker.PackDriveFile(f, idGen).URL },
 		feedNoteHTML(feedHost),
 		// 条件で自分のホストに見せないノートはフィードに載せない (#4203)。
 		s.noteDelivery)

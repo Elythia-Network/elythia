@@ -28,12 +28,19 @@ const feedNoteLimit = 20
 
 // feedEntry is one note rendered into a feed-agnostic shape.
 type feedEntry struct {
-	Title    string
-	Link     string
-	Date     time.Time
-	Summary  string // note.cw
-	Content  string // MFM -> HTML
-	ImageURL string
+	Title   string
+	Link    string
+	Date    time.Time
+	Summary string // note.cw
+	Content string // MFM -> HTML
+	// Image is the first image attached to the note, nil if there is none.
+	Image *feedImage
+}
+
+// feedImage is an image attached to a feed entry.
+type feedImage struct {
+	URL  string
+	Type string // MIME type
 }
 
 // feedData carries everything the three serialisations need.
@@ -79,6 +86,16 @@ type rssItem struct {
 	GUID        string `xml:"guid"`
 	PubDate     string `xml:"pubDate"`
 	Description string `xml:"description,omitempty"`
+	// Enclosure は添付画像。本家の feed ライブラリも画像を enclosure に入れる。
+	Enclosure *rssEnclosure `xml:"enclosure,omitempty"`
+}
+
+type rssEnclosure struct {
+	URL string `xml:"url,attr"`
+	// Length は RSS 2.0 の必須の属性。本家と同じく、大きさを伝えない 0 を入れる
+	// (配るのは再エンコードした版で、DB の size は原本の大きさ)。
+	Length int    `xml:"length,attr"`
+	Type   string `xml:"type,attr"`
 }
 
 func (f *feedData) rss2() ([]byte, error) {
@@ -99,13 +116,17 @@ func (f *feedData) rss2() ([]byte, error) {
 		if e.Summary != "" {
 			body = e.Summary
 		}
-		ch.Items = append(ch.Items, rssItem{
+		item := rssItem{
 			Title:       e.Title,
 			Link:        e.Link,
 			GUID:        e.Link,
 			PubDate:     e.Date.UTC().Format(time.RFC1123Z),
 			Description: body,
-		})
+		}
+		if e.Image != nil {
+			item.Enclosure = &rssEnclosure{URL: e.Image.URL, Type: e.Image.Type}
+		}
+		ch.Items = append(ch.Items, item)
 	}
 	out, err := xml.Marshal(rssRoot{Version: "2.0", Channel: ch})
 	if err != nil {
@@ -143,7 +164,7 @@ type atomEntry struct {
 	ID      string       `xml:"id"`
 	Title   string       `xml:"title"`
 	Updated string       `xml:"updated"`
-	Link    atomLink     `xml:"link"`
+	Links   []atomLink   `xml:"link"`
 	Summary string       `xml:"summary,omitempty"`
 	Content *atomContent `xml:"content,omitempty"`
 }
@@ -175,8 +196,11 @@ func (f *feedData) atom1() ([]byte, error) {
 			ID:      e.Link,
 			Title:   e.Title,
 			Updated: e.Date.UTC().Format(time.RFC3339),
-			Link:    atomLink{Href: e.Link, Rel: "alternate"},
+			Links:   []atomLink{{Href: e.Link, Rel: "alternate"}},
 			Summary: e.Summary,
+		}
+		if e.Image != nil {
+			ae.Links = append(ae.Links, atomLink{Href: e.Image.URL, Rel: "enclosure", Type: e.Image.Type})
 		}
 		if e.Content != "" {
 			ae.Content = &atomContent{Type: "html", Body: e.Content}
@@ -207,8 +231,8 @@ func (f *feedData) jsonFeed() ([]byte, error) {
 		if e.Summary != "" {
 			item["summary"] = e.Summary
 		}
-		if e.ImageURL != "" {
-			item["image"] = e.ImageURL
+		if e.Image != nil {
+			item["image"] = e.Image.URL
 		}
 		items = append(items, item)
 	}
@@ -255,6 +279,10 @@ type feedHandler struct {
 	// エラーを返す (#4581)。
 	profiles  func(userID string) (*model.UserProfile, error)
 	avatarURL func(u *model.User) string
+	// files は添付ファイルの行をまとめて引く。
+	files func(ids []string) ([]*model.DriveFile, error)
+	// fileURL は、誰にでも見せてよいファイルの URL を返す (本家の getPublicUrl)。
+	fileURL func(f *model.DriveFile) string
 	// toHTML は note の本文と mentionedRemoteUsers 列から HTML を作る。本家
 	// FeedService も toHtml に列を渡すので、リモートのメンションはその利用者の
 	// url へのリンクになる。
@@ -282,6 +310,8 @@ func newFeedHandler(
 	ugcVisibility func() string,
 	profiles func(userID string) (*model.UserProfile, error),
 	avatarURL func(u *model.User) string,
+	files func(ids []string) ([]*model.DriveFile, error),
+	fileURL func(f *model.DriveFile) string,
 	toHTML func(text, mentionedRemoteUsers string) string,
 	noteDelivery *notedelivery.Registry,
 ) *feedHandler {
@@ -295,6 +325,8 @@ func newFeedHandler(
 		ugcVisibility: ugcVisibility,
 		profiles:      profiles,
 		avatarURL:     avatarURL,
+		files:         files,
+		fileURL:       fileURL,
 		toHTML:        toHTML,
 	}
 }
@@ -396,6 +428,8 @@ func (h *feedHandler) build(ctx context.Context, u *model.User) (*feedData, erro
 	if h.now != nil {
 		nowMs = h.now().UnixMilli()
 	}
+	// shown は載せたノート。data.Entries と同じ並び。
+	var shown []*model.Note
 	for _, n := range notes {
 		if hidden[n.ID] {
 			continue
@@ -432,11 +466,71 @@ func (h *feedHandler) build(ctx context.Context, u *model.User) (*feedData, erro
 			e.Content = h.toHTML(*n.Text, n.MentionedRemoteUsers)
 		}
 		data.Entries = append(data.Entries, e)
+		shown = append(shown, n)
+	}
+	if err := h.attachImages(data.Entries, shown); err != nil {
+		return nil, err
 	}
 	if len(data.Entries) > 0 {
 		data.Updated = data.Entries[0].Date
 	}
 	return data, nil
+}
+
+// attachImages sets the Image of each entry to the first image attached to its
+// note (entries[i] is notes[i]).
+//
+// 載せるノートのファイルだけを、1 回でまとめて引く。センシティブな画像も本家と
+// 同じく外さない (本家の FeedService は isSensitive を見ない)。
+func (h *feedHandler) attachImages(entries []feedEntry, notes []*model.Note) error {
+	if h.files == nil || h.fileURL == nil {
+		return nil
+	}
+	var ids []string
+	for _, n := range notes {
+		ids = append(ids, n.FileIDs...)
+	}
+	if len(ids) == 0 {
+		return nil
+	}
+	rows, err := h.files(ids)
+	if err != nil {
+		return fmt.Errorf("read attached files: %w", err)
+	}
+	byID := make(map[string]*model.DriveFile, len(rows))
+	for _, f := range rows {
+		byID[f.ID] = f
+	}
+	for i, n := range notes {
+		for _, id := range n.FileIDs {
+			f := byID[id]
+			if f == nil || !strings.HasPrefix(f.Type, "image/") {
+				continue
+			}
+			entries[i].Image = h.feedImageOf(f)
+			break
+		}
+	}
+	return nil
+}
+
+// feedImageOf returns the public URL and MIME type of f, or nil if it has no
+// public URL.
+func (h *feedHandler) feedImageOf(f *model.DriveFile) *feedImage {
+	u := h.fileURL(f)
+	if u == "" {
+		return nil
+	}
+	// フィードを読むのは外のリーダーなので、相対 URL では解決できない。
+	if strings.HasPrefix(u, "/") {
+		u = strings.TrimSuffix(h.baseURL, "/") + u
+	}
+	// 公開の URL は、あれば webpublic (再エンコードした版) を指すので、型も揃える。
+	mime := f.Type
+	if f.WebpublicURL != nil && *f.WebpublicURL != "" && f.WebpublicType != nil && *f.WebpublicType != "" {
+		mime = *f.WebpublicType
+	}
+	return &feedImage{URL: u, Type: mime}
 }
 
 // hiddenFromVisitors returns the IDs of the notes a plugin keeps from viewers
