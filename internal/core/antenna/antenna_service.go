@@ -126,7 +126,7 @@ type Service struct {
 	userRepo      repository.UserRepository
 	followingRepo repository.FollowingRepository
 	userListRepo  repository.UserListRepository
-	unreadRepo    repository.AntennaNoteUnreadRepository
+	unreadRepo    repository.AntennaUnreadRepository
 	client        *redis.Client
 	idGen         id.Generator
 	clock         func() time.Time
@@ -211,11 +211,11 @@ func (s *Service) SetUserListRepo(r repository.UserListRepository) {
 	s.userListRepo = r
 }
 
-// SetUnreadRepo attaches an AntennaNoteUnreadRepository. When set, each
-// note pushed to an antenna also creates an unread row for the antenna
-// owner so /api/i can populate hasUnreadAntenna. Optional — nil disables
+// SetUnreadRepo attaches an AntennaUnreadRepository. When set, each
+// note pushed to an antenna also marks the antenna unread for its owner so
+// /api/i can populate hasUnreadAntenna. Optional — nil disables
 // unread tracking (Redis timeline is unaffected).
-func (s *Service) SetUnreadRepo(r repository.AntennaNoteUnreadRepository) {
+func (s *Service) SetUnreadRepo(r repository.AntennaUnreadRepository) {
 	s.unreadRepo = r
 }
 
@@ -743,8 +743,7 @@ func (s *Service) Notes(ctx context.Context, ownerID, antennaID string, limit in
 	// この antenna を読んだので未読行を消す (#2406)。
 	//
 	// **これが無いと `hasUnreadAntenna` が一度 true になると永久に true のまま**
-	// になり、`antenna_note_unread` も単調増加する。matchNote 側が行を作る一方で
-	// 消す経路がどこにも無かった。
+	// になる。OnNoteCreated 側が印を付ける一方で消す経路がどこにも無かった。
 	//
 	// upstream は `getHasUnreadAntenna` が `return false; // TODO` で未読機能ごと
 	// 止まっているのでこの問題が起きない。mk-go は未読を実際に計算する分、
@@ -845,29 +844,25 @@ func (s *Service) OnNoteCreated(n *model.Note, author *model.User) {
 		if s.publisher != nil {
 			s.publisher.PublishNote(streamKey(a.ID), n, author)
 		}
-		// unread tracking: antenna の所有者に対して未読 row を挿入する。
+		// unread tracking: antenna の所有者に対して未読の印を付ける。
 		// Self-authored note は未読扱いしない (TS本家の挙動に合わせる)。
 		//
+		// **pushNote の後に付ける。** 読む側 (Notes) は印を消してから ZSET を
+		// 読む。この順なら、既に印があって何もしなかったノートも、印を消した
+		// 読み取りの一覧に必ず出る。逆にすると、印が消えた後に ZSET へ載る
+		// ノートが、未読の付かないまま残りうる。
+		//
 		// ここでは ephemeral note の materialize を **あえて行わない** (#2332)。
-		// antenna_note_unread.noteId は note への外部キーなので、DB に行が無い
-		// ノートでは Upsert が失敗して未読が付かない。それでも materialize
-		// しないのは、広い条件の antenna を 1 つ作るだけで全リレー投稿が DB に
-		// 落ち、ephemeral の目的が消えるため。
+		// 広い条件の antenna を 1 つ作るだけで全リレー投稿が DB に落ち、
+		// ephemeral の目的が消えるため。
 		//
 		// **ただし #2743 以降、リレー由来の note はそもそもここに来ない。**
 		// federation 側の antenna hook はリレー配送を除外している
 		// (processor_create.go の handleCreate / processor_like_announce.go の
 		// handleAnnounce が viaRelay /
 		// isRelayDelivery で gate し、publishRelayDeliveredNote では発火しない)。
-		// この分岐が効くのは、将来リレー以外の経路で ephemeral note が
-		// antenna に載るようになった場合の保険。
 		if s.unreadRepo != nil && a.UserID != author.ID {
-			_ = s.unreadRepo.Create(&model.AntennaNoteUnread{
-				ID:        s.idGen.Generate(now),
-				AntennaID: a.ID,
-				NoteID:    n.ID,
-				UserID:    a.UserID,
-			})
+			_ = s.unreadRepo.MarkUnread(a.UserID, a.ID)
 		}
 	}
 	s.dropStaleKeywords(rows)

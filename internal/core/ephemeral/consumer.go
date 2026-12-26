@@ -16,7 +16,6 @@ package ephemeral
 //	note.replyId / renoteId    -> core/note (create)
 //	note_favorite.noteId       -> favorite
 //	clip_note.noteId           -> core/clip
-//	antenna_note_unread.noteId -> core/antenna
 //	note_unread.noteId         -> unread
 //
 // poll_vote.noteId は含まない。リレー由来の投稿は投票として扱わない (取り込みで HasPoll

@@ -285,9 +285,9 @@ TS版の`.config/default.yml`をそのまま使用可能。以下の設定もGo�
 
 Go側のマイグレーション (000001〜) はTS版テーブルに対して原則追加のみだが、例外が 58 件ある ([migration-from-ts.md](migration-from-ts.md#破壊的なマイグレーション))。TS版のマイグレーションで作成される全テーブルは維持される。
 
-**Elythia 固有のテーブル (upstream に対応するものが無い) は 25 件:**
+**Elythia 固有のテーブル (upstream に対応するものが無い) は 26 件:**
 
-> [divergence/db.md](divergence/db.md) §2-1 は同じものを **28** と数えている。差は 3 件で、
+> [divergence/db.md](divergence/db.md) §2-1 は同じものを **29** と数えている。差は 3 件で、
 > あちらは `note_unread` (upstream DB には legacy として残るが 2026.7.0 の `models/` に
 > entity が無く参照 0 件。Elythia はこれを実用している) と bookkeeping 2 件
 > (`migrations` / `schema_migrations`) を加える。CI の
@@ -296,7 +296,8 @@ Go側のマイグレーション (000001〜) はTS版テーブルに対して原
 
 | テーブル | 用途 | migration |
 |---|---|---|
-| `antenna_note_unread` / `channel_note_unread` | アンテナの未読管理 (`channel_note_unread` は #4328 から使っていない。行は `000152` で消した) | `000037` |
+| `antenna_unread` | アンテナの未読の印。アンテナごとに 1 行 (#4583) | `000220` |
+| `antenna_note_unread` / `channel_note_unread` | 以前の未読管理。どちらも今は使っていない (`antenna_note_unread` は #4583 から。行は `000221` で `antenna_unread` へ移して消した。`channel_note_unread` は #4328 から。行は `000152` で消した) | `000037` |
 | `user_keypair_extra` / `user_publickey_extra` | Ed25519 鍵の保持 (FEP-521a Multikey) | `000049` / `000050` |
 | `chunked_upload_session` | 分割アップロードのセッション (#2313) | `000069` |
 | `relay_observed_user` | リレー経由で観測したユーザー | `000071` |
@@ -320,7 +321,7 @@ Go側のマイグレーション (000001〜) はTS版テーブルに対して原
 | `federation_inbound_ip` | 連合の配送元の IP (署名を確かめた受信の、送ってきたサーバーと IP の組)。管理者だけが見る。最後に見てから 90 日で消す (#4339) | `000193` |
 | `federation_error` | 連合の失敗 (受信・送信・公開鍵の取得) の記録。同じ相手・同じ理由の失敗を 1 分ごとに 1 行にまとめる。本文と IP は残さない (確かめた相手のホストが IP のときは、サーバーの名前として残す)。7 日で消す (#4419) | `000198` |
 
-Elythia の migration が作るテーブルは 128。上記 25 件と golang-migrate 台帳の
+Elythia の migration が作るテーブルは 129。上記 26 件と golang-migrate 台帳の
 `schema_migrations` を除く **102 はすべて upstream にも存在する** (TypeORM 台帳の
 `migrations` を含む)。
 

@@ -500,25 +500,30 @@ func (m *MockChannelFollowingRepository) ListFollowerIDsPage(channelID, afterRow
 	return ids, rows[len(rows)-1].id, nil
 }
 
-// MockAntennaNoteUnreadRepository is a test double for
-// repository.AntennaNoteUnreadRepository.
-type MockAntennaNoteUnreadRepository struct {
-	Rows []*model.AntennaNoteUnread
+// MockAntennaUnreadRepository is a test double for
+// repository.AntennaUnreadRepository.
+type MockAntennaUnreadRepository struct {
+	Rows []*model.AntennaUnread
 }
 
-// NewMockAntennaNoteUnreadRepository returns an empty repository.
-func NewMockAntennaNoteUnreadRepository() *MockAntennaNoteUnreadRepository {
-	return &MockAntennaNoteUnreadRepository{}
+// NewMockAntennaUnreadRepository returns an empty repository.
+func NewMockAntennaUnreadRepository() *MockAntennaUnreadRepository {
+	return &MockAntennaUnreadRepository{}
 }
 
-// Create records the unread row.
-func (m *MockAntennaNoteUnreadRepository) Create(row *model.AntennaNoteUnread) error {
-	m.Rows = append(m.Rows, row)
+// MarkUnread records the unread mark unless the antenna already has one.
+func (m *MockAntennaUnreadRepository) MarkUnread(userID, antennaID string) error {
+	for _, r := range m.Rows {
+		if r.AntennaID == antennaID {
+			return nil
+		}
+	}
+	m.Rows = append(m.Rows, &model.AntennaUnread{AntennaID: antennaID, UserID: userID})
 	return nil
 }
 
 // HasAnyByUser returns whether any row exists for the userID.
-func (m *MockAntennaNoteUnreadRepository) HasAnyByUser(userID string) (bool, error) {
+func (m *MockAntennaUnreadRepository) HasAnyByUser(userID string) (bool, error) {
 	for _, r := range m.Rows {
 		if r.UserID == userID {
 			return true, nil
@@ -528,7 +533,7 @@ func (m *MockAntennaNoteUnreadRepository) HasAnyByUser(userID string) (bool, err
 }
 
 // DeleteByAntennaUser removes all rows for the (user, antenna) pair.
-func (m *MockAntennaNoteUnreadRepository) DeleteByAntennaUser(userID, antennaID string) error {
+func (m *MockAntennaUnreadRepository) DeleteByAntennaUser(userID, antennaID string) error {
 	out := m.Rows[:0]
 	for _, r := range m.Rows {
 		if r.UserID == userID && r.AntennaID == antennaID {

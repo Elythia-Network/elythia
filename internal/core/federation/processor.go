@@ -370,10 +370,9 @@ type TimelineFanoutHook interface {
 // **リレー経由の note では発火させない。**
 //
 // `enableEphemeralRelayNotes` (既定 false) が有効なとき、リレー投稿は Redis に
-// TTL 付きで置かれ DB に行が無い。antenna_note_unread は FK を満たせず
-// `Create` が失敗するが、antenna service は**あえて materialize しない**方針
-// なので (#2332、antenna_service.go の OnNoteCreated 参照) DB が膨らむことは
-// ない。実害は別で、`pushNote` は先に走るため **DB から引けない ID が
+// TTL 付きで置かれ DB に行が無い。antenna service は**あえて materialize
+// しない**方針なので (#2332、antenna_service.go の OnNoteCreated 参照) DB が
+// 膨らむことはない。実害は別で、`pushNote` が走ると **DB から引けない ID が
 // antenna の ZSET (上限 200) を埋める**。読み取り側 (api/antennas) は DB しか
 // 見ないので、幽霊 ID のぶんだけ本来載る note が押し出される。
 //

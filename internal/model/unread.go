@@ -1,17 +1,15 @@
 package model
 
-// AntennaNoteUnread represents the `antenna_note_unread` table tracking
-// which antenna notes a user has not yet read. One row per (user, antenna,
-// note) triple; deleted when the user marks the antenna as read.
-type AntennaNoteUnread struct {
-	ID        string `gorm:"column:id;type:varchar(32);primaryKey" json:"id"`
-	AntennaID string `gorm:"column:antennaId;type:varchar(32);not null" json:"antennaId"`
-	NoteID    string `gorm:"column:noteId;type:varchar(32);not null" json:"noteId"`
+// AntennaUnread represents the `antenna_unread` table: a row exists while the
+// antenna has notes its owner has not read. One row per antenna; deleted when
+// the owner reads the antenna.
+type AntennaUnread struct {
+	AntennaID string `gorm:"column:antennaId;type:varchar(32);primaryKey" json:"antennaId"`
 	UserID    string `gorm:"column:userId;type:varchar(32);not null" json:"userId"`
 }
 
 // TableName overrides GORM's default pluralisation.
-func (AntennaNoteUnread) TableName() string { return "antenna_note_unread" }
+func (AntennaUnread) TableName() string { return "antenna_unread" }
 
 // NoteUnread represents the `note_unread` table tracking specified /
 // mentioned notes a user has not yet read. Matches the TS schema so /api/i

@@ -5,45 +5,52 @@ import (
 	"gorm.io/gorm"
 )
 
-// AntennaNoteUnreadRepository tracks per-user-per-note antenna unreads.
-type AntennaNoteUnreadRepository interface {
-	Create(m *model.AntennaNoteUnread) error
-	// HasAnyByUser reports whether the user has any unread antenna notes.
+// AntennaUnreadRepository tracks which antennas have notes their owner has not
+// read.
+type AntennaUnreadRepository interface {
+	// MarkUnread records that the user's antenna has unread notes. It does
+	// nothing when the antenna is already unread.
+	MarkUnread(userID, antennaID string) error
+	// HasAnyByUser reports whether the user has any unread antenna.
 	// Used by /api/i to populate hasUnreadAntenna.
 	HasAnyByUser(userID string) (bool, error)
-	// DeleteByAntennaUser removes all unread rows for a given (user, antenna)
-	// pair. Used when a user reads an antenna timeline.
+	// DeleteByAntennaUser clears the unread mark of the user's antenna. Used
+	// when a user reads an antenna timeline.
 	DeleteByAntennaUser(userID, antennaID string) error
 }
 
-type antennaNoteUnreadRepository struct{ db *gorm.DB }
+type antennaUnreadRepository struct{ db *gorm.DB }
 
-// NewAntennaNoteUnreadRepository constructs a repository backed by db.
-func NewAntennaNoteUnreadRepository(db *gorm.DB) AntennaNoteUnreadRepository {
-	return &antennaNoteUnreadRepository{db: db}
+// NewAntennaUnreadRepository constructs a repository backed by db.
+func NewAntennaUnreadRepository(db *gorm.DB) AntennaUnreadRepository {
+	return &antennaUnreadRepository{db: db}
 }
 
-func (r *antennaNoteUnreadRepository) Create(m *model.AntennaNoteUnread) error {
-	// (userId, antennaId, noteId) の unique 制約を持つので重複はskipして
-	// ログにも残さない (best-effort insert)。
-	return r.db.Where(`"userId" = ? AND "antennaId" = ? AND "noteId" = ?`, m.UserID, m.AntennaID, m.NoteID).
-		FirstOrCreate(m).Error
+func (r *antennaUnreadRepository) MarkUnread(userID, antennaID string) error {
+	// 印はアンテナごとに 1 行だけ持つ (#4583)。ノートごとに行を足すと、開かれない
+	// アンテナの行が増え続ける。
+	//
+	// 先に引いて無ければ入れる形にしない。既読にする DELETE が確定する前に引くと、
+	// 消える行を見て「既に未読」と判断し、後から届いたノートの未読が付かない。
+	// ON CONFLICT は、その DELETE の確定を待ってから入れる。
+	return r.db.Exec(
+		`INSERT INTO "antenna_unread" ("antennaId", "userId") VALUES (?, ?) ON CONFLICT DO NOTHING`,
+		antennaID, userID,
+	).Error
 }
 
-func (r *antennaNoteUnreadRepository) HasAnyByUser(userID string) (bool, error) {
-	// SELECT EXISTS(...) は 1 行見つかった時点で short-circuit するため
-	// COUNT(*) より効率的 (未読が多いユーザーで効く)。
+func (r *antennaUnreadRepository) HasAnyByUser(userID string) (bool, error) {
 	var exists bool
 	err := r.db.Raw(
-		`SELECT EXISTS(SELECT 1 FROM "antenna_note_unread" WHERE "userId" = ?)`,
+		`SELECT EXISTS(SELECT 1 FROM "antenna_unread" WHERE "userId" = ?)`,
 		userID,
 	).Scan(&exists).Error
 	return exists, err
 }
 
-func (r *antennaNoteUnreadRepository) DeleteByAntennaUser(userID, antennaID string) error {
+func (r *antennaUnreadRepository) DeleteByAntennaUser(userID, antennaID string) error {
 	return r.db.Where(`"userId" = ? AND "antennaId" = ?`, userID, antennaID).
-		Delete(&model.AntennaNoteUnread{}).Error
+		Delete(&model.AntennaUnread{}).Error
 }
 
 // NoteUnreadRepository tracks per-user-per-note unread rows for specified /
