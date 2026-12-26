@@ -10,6 +10,7 @@ import (
 	"github.com/elythia-network/elythia/internal/api/antennas"
 	"github.com/elythia-network/elythia/internal/api/channels"
 	"github.com/elythia-network/elythia/internal/api/clips"
+	apifederation "github.com/elythia-network/elythia/internal/api/federation"
 	"github.com/elythia-network/elythia/internal/api/meta"
 	"github.com/elythia-network/elythia/internal/api/nodeinfo"
 	"github.com/elythia-network/elythia/internal/api/notes"
@@ -67,6 +68,7 @@ type cacheInvalidationDeps struct {
 	deliverProcessor         *processors.DeliverProcessor
 	metaHandler              *meta.Handler
 	statsHandler             *stats.Handler
+	federationHandler        *apifederation.Handler
 	captchaSvc               *corecaptcha.Service
 	notesHandler             *notes.Handler
 	usersHandler             *users.Handler
@@ -115,6 +117,7 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 	deliverProcessor := d.deliverProcessor
 	metaHandler := d.metaHandler
 	statsHandler := d.statsHandler
+	federationHandler := d.federationHandler
 	captchaSvc := d.captchaSvc
 	notesHandler := d.notesHandler
 	usersHandler := d.usersHandler
@@ -441,6 +444,7 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 	s.addCache("driveUsage", cacheFromDB, driveUsage)
 	s.addCache("dbHealth", cacheFromDB, dbHealth)
 	s.addCache("statsCounts", cacheFromDB, statsHandler)
+	s.addCache("federationTotals", cacheFromDB, federationHandler)
 	s.addCache("ipLogWindow", cacheFromDB, ipLogService)
 	// 投稿・タイムライン・通知の系統 (#3736)。アンテナ・push 購読・注目ノートの順位は
 	// DB (順位は Redis) を直接読む。**配っているノートとタイムラインの JSON は、
@@ -470,7 +474,7 @@ func (s *Server) wireCacheInvalidation(d cacheInvalidationDeps) {
 		deliver: deliverService, resolver: federationResolver, deliverProcessor: deliverProcessor,
 		instanceSigner: instanceSigner, fetcherSigner: apFetcher.SignerProvider(),
 		antennas: cachedAntenna, pushSubscriptions: webPushCache, notes: notesHandler,
-		notePublisher: notePublisher, driveUsage: driveUsage, dbHealth: dbHealth, stats: statsHandler,
+		notePublisher: notePublisher, driveUsage: driveUsage, dbHealth: dbHealth, stats: statsHandler, federationTotals: federationHandler,
 		ipLog: ipLogService, captcha: captchaSvc,
 	}
 

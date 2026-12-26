@@ -56,7 +56,7 @@ func (h *Handler) Stats(c *echo.Context) error {
 	// followeeHost not null, allPubCount = followerHost not null)。旧実装は
 	// instance テーブルの followersCount/followingCount 全行合算で semantics が
 	// 異なっていた (#1544)。followingRepo 未配線時は 0 (= other は 0 クランプ)。
-	allSubCount, allPubCount, err := h.remoteFollowCounts()
+	counts, err := h.countRemoteFollows()
 	if err != nil {
 		return apierr.JSONInternalError(c)
 	}
@@ -92,28 +92,38 @@ func (h *Handler) Stats(c *echo.Context) error {
 	return c.JSON(http.StatusOK, map[string]any{
 		"topSubInstances": topSub,
 		// upstream: Math.max(0, allSubCount - gotSubCount)。負値クランプを揃える。
-		"otherFollowersCount": maxInt(0, int(allSubCount)-topSubFollowers),
+		"otherFollowersCount": maxInt(0, int(counts.sub)-topSubFollowers),
 		"topPubInstances":     topPub,
-		"otherFollowingCount": maxInt(0, int(allPubCount)-topPubFollowing),
+		"otherFollowingCount": maxInt(0, int(counts.pub)-topPubFollowing),
 	})
 }
 
-// remoteFollowCounts returns (allSubCount, allPubCount) from the following
-// table: allSubCount = rows with followeeHost not null, allPubCount = rows with
-// followerHost not null. followingRepo 未配線時は (0, 0)。
-func (h *Handler) remoteFollowCounts() (int64, int64, error) {
+// remoteFollowCounts are the totals of federation/stats, counted over the
+// following table.
+type remoteFollowCounts struct {
+	// sub は followeeHost が、pub は followerHost が NULL でない行の数。
+	sub, pub int64
+}
+
+// countRemoteFollows returns the totals, reusing them for publicTotalsTTL.
+// followingRepo 未配線時は 0。
+//
+// **数え損ねた値は積まない。** 片方でも失敗したら、次の要求で両方を数え直す。
+func (h *Handler) countRemoteFollows() (remoteFollowCounts, error) {
 	if h.followingRepo == nil {
-		return 0, 0, nil
+		return remoteFollowCounts{}, nil
 	}
-	sub, err := h.followingRepo.CountRemoteFollowees()
-	if err != nil {
-		return 0, 0, err
-	}
-	pub, err := h.followingRepo.CountRemoteFollowers()
-	if err != nil {
-		return 0, 0, err
-	}
-	return sub, pub, nil
+	return h.followCounts.get(h.now, func() (remoteFollowCounts, error) {
+		var n remoteFollowCounts
+		var err error
+		if n.sub, err = h.followingRepo.CountRemoteFollowees(); err != nil {
+			return remoteFollowCounts{}, err
+		}
+		if n.pub, err = h.followingRepo.CountRemoteFollowers(); err != nil {
+			return remoteFollowCounts{}, err
+		}
+		return n, nil
+	})
 }
 
 func maxInt(a, b int) int {

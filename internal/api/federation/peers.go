@@ -1,6 +1,8 @@
 package federation
 
 import (
+	"bytes"
+	"encoding/json"
 	"net/http"
 
 	"github.com/elythia-network/elythia/internal/api/apierr"
@@ -25,14 +27,31 @@ func (h *Handler) Peers(c *echo.Context) error {
 	if h.svc == nil {
 		return c.JSON(http.StatusOK, []string{})
 	}
-	hosts, err := h.svc.PeerHosts()
+	// 一覧は instance の全行なので、符号化した本文ごと publicTotalsTTL の間使い回す
+	// (#4584)。
+	body, err := h.peers.get(h.now, func() ([]byte, error) {
+		hosts, err := h.svc.PeerHosts()
+		if err != nil {
+			return nil, err
+		}
+		// nil を返すと JSON が null になる。upstream は必ず配列を返すので
+		// 空でも [] になるよう正規化する。
+		if hosts == nil {
+			hosts = []string{}
+		}
+		body, err := json.Marshal(hosts)
+		// c.JSON と同じ本文にする (末尾に改行が付く)。
+		return append(body, '\n'), err
+	})
 	if err != nil {
 		return apierr.JSONInternalError(c)
 	}
-	// nil を返すと JSON が null になる。upstream は必ず配列を返すので
-	// 空でも [] になるよう正規化する。
-	if hosts == nil {
-		hosts = []string{}
+	// ?pretty は c.JSON と同じ字下げで返す (/api/meta と同じ扱い、#4239)。
+	if _, pretty := c.QueryParams()["pretty"]; pretty {
+		var buf bytes.Buffer
+		if err := json.Indent(&buf, body, "", "  "); err == nil {
+			body = buf.Bytes()
+		}
 	}
-	return c.JSON(http.StatusOK, hosts)
+	return c.JSONBlob(http.StatusOK, body)
 }

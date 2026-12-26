@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"time"
 
 	"github.com/elythia-network/elythia/internal/api/apierr"
 	"github.com/elythia-network/elythia/internal/api/jsnum"
@@ -70,6 +71,20 @@ type Handler struct {
 	// entityPacker は利用者や投稿を包むときの依存 (role 由来の値、メディアのプロキシ等) を
 	// 持つ (#3792)。組み立てで渡す。
 	entityPacker *entity.Packer
+
+	// now は followCounts / peers の期限を測る時計。
+	now func() time.Time
+	// followCounts は federation/stats の件数、peers は v1/instance/peers の応答の本文
+	// (#4584)。どちらも閲覧者に依らない。
+	followCounts timedValue[remoteFollowCounts]
+	peers        timedValue[[]byte]
+}
+
+// DropLocal drops the totals and the peer list held by this process (#4584).
+// 他のプロセスへは伝えない。
+func (h *Handler) DropLocal() {
+	h.followCounts.drop()
+	h.peers.drop()
 }
 
 // SetSelfPacker wires the Packer that promotes the viewer's own entry into
@@ -81,7 +96,7 @@ func (h *Handler) SetSelfPacker(p *meself.Packer) { h.selfPacker = p }
 // packs the users embedded in federation/users, federation/followers and
 // federation/following (#1957-a, #3330).
 func NewHandler(svc *coreinstance.Service, entityPacker *entity.Packer, packer userpack.ListPacker) *Handler {
-	return &Handler{svc: svc, entityPacker: entityPacker, packer: packer}
+	return &Handler{svc: svc, entityPacker: entityPacker, packer: packer, now: time.Now}
 }
 
 // SetFollowingRepo attaches a FollowingRepository for followers/following lookup.

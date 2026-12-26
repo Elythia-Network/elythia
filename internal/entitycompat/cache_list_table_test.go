@@ -21,6 +21,12 @@ var cacheEntries = map[string]cacheEntry{
 		[]string{"entityPacker", "httpClient", "idGen", "maxBytes", "publisher", "slots", "uploader", "userAgent", "userMu", "userSlots"}, nil},
 	"internal/api/emojis.Handler": {kindFollowsRegistered, "encodedは/api/emojisの符号化済みの応答(#3593)。CachedEmojiRepository.ListLocal(一覧のemojis)が返したsliceと同じかを使うたびに比べ、違えば作り直すので、emojisを捨てれば追従する",
 		[]string{"emojiRepo", "encoded", "exportQueue"}, nil},
+	"internal/api/federation.Handler": {kindDropLocal, "",
+		[]string{"capabilities", "entityPacker", "followCounts", "followingRepo", "idGen", "moderator", "now", "packer", "peers", "resolver", "selfPacker", "svc", "userRepo"}, nil},
+	"internal/api/federation.timedValue": {kindDroppedByOwner, "federation/statsの件数とv1/instance/peersの一覧を1分持つ(#4584)。Handler.DropLocalがdropで捨てる",
+		[]string{"expires", "gen", "mu", "sf", "val"}, map[string]string{
+			"sf": "実行中の読み込みをまとめるsingleflight。鍵に世代の番号を含める(4.4)",
+		}},
 	"internal/api/fetchrss.Handler": {kindDropLocal, "",
 		[]string{"cache", "cacheBytes", "cacheGen", "cacheMaxBytes", "cacheMaxLen", "cacheMu", "cacheTTL", "httpClient", "inflight", "inflightMu", "maxConcurrent", "now", "sf", "userAgent"}, map[string]string{
 			"inflight": "同時実行の上限の数え。鍵に世代の番号を含めるので、捨てた後の取得も上限に数える(4.4)",
