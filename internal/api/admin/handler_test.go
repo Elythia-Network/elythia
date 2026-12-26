@@ -4876,6 +4876,22 @@ func TestUnsuspendUser_OriginWriteFailureIs500(t *testing.T) {
 	rec := doPost(h.UnsuspendUser, `{"userId":"u1"}`, nil)
 	assert.Equal(t, http.StatusInternalServerError, rec.Code,
 		"由来を記録できないのに解除を成功として返している")
+	assert.True(t, userRepo.Users["u1"].IsSuspended,
+		"由来を記録できていないのに凍結が外れている。次のrefreshで戻る (#4577)")
+}
+
+// 凍結を外せなかったときは500で、記録だけが先に済んでいる (#4577)。凍結は残るので、
+// もう一度解除すれば済む。
+func TestUnsuspendUser_UpdateFailureKeepsSuspended(t *testing.T) {
+	h, users := handlerWithFailingUserUpdate(t)
+	users.Users["u1"] = &model.User{ID: "u1", Username: "alice", IsSuspended: true}
+	origins := newStubOriginRepo()
+	h.SetSuspensionOriginRepoForTest(origins)
+
+	rec := doPost(h.UnsuspendUser, `{"userId":"u1"}`, nil)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code, rec.Body.String())
+	assert.True(t, users.Users["u1"].IsSuspended)
+	assert.Equal(t, model.SuspensionOriginLocal, origins.origins["u1"])
 }
 
 // **ローカルの利用者の削除は凍結も立て、local として刻む。** 退会から資格情報の
