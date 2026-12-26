@@ -1,0 +1,12 @@
+-- drive_fileの"userHost"に索引を張る。
+--
+-- 管理画面のホスト別のファイルの一覧と削除(internal/repository/drive_file.goの
+-- ListForAdmin / ListByHost / DeleteByHost)は、"userHost"だけでdrive_fileを引く。
+-- 索引が無いと、数行しか無いホストでも表を全部読む。
+--
+-- 名前と定義は本家と同じにする。TS版から移したDBには元からあるので、
+-- IF NOT EXISTSで何もしない。
+-- CONCURRENTLYで書き込みを止めずに作る(トランザクションの外でしか流せないので、
+-- 1ファイル1文にする)。失敗したときの回復はdocs/deployment.mdの
+-- 「大きな表にindexを足すmigration」にある。
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_92779627994ac79277f070c91e" ON "drive_file" ("userHost");
