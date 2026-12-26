@@ -121,6 +121,10 @@ func (s *QueryService) ShowForAPI(noteID string) (*model.Note, error) {
 	if err == nil {
 		return n, nil
 	}
+	// **DBの障害をnot-foundに丸めない** (#4577)。
+	if !repository.IsNotFound(err) {
+		return nil, err
+	}
 	// DB に無ければ ephemeral を見る。**materialize はしない** (#2332)。
 	if eph := s.readEphemeral(noteID); eph != nil {
 		return eph, nil

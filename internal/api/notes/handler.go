@@ -798,6 +798,8 @@ func (h *Handler) Show(c *echo.Context) error {
 	}
 	packed, refusal := h.show(c.Request().Context(), middleware.GetUser(c), req.NoteID)
 	switch refusal {
+	case showLookupFailed:
+		return apierr.JSONInternalError(c)
 	case showNoSuchNote:
 		return apierr.JSONNoSuchNote(c)
 	case showRestrictedByUser:
@@ -816,6 +818,8 @@ const (
 	showNoSuchNote
 	showRestrictedByUser
 	showRestrictedByServer
+	// showLookupFailed means the note could not be read, not that it is missing.
+	showLookupFailed
 )
 
 // ShowForVisitor returns what notes/show returns to a signed-out visitor, and
@@ -838,6 +842,11 @@ func (h *Handler) ShowForVisitor(ctx context.Context, noteID string) (entity.Not
 func (h *Handler) show(ctx context.Context, viewer *model.User, noteID string) (entity.NoteEntity, showRefusal) {
 	n, err := h.lookupForShow(noteID)
 	if err != nil {
+		if !errors.Is(err, note.ErrNoteNotFound) {
+			// **DBの障害をnot-foundに丸めない** (#4577)。
+			slog.ErrorContext(ctx, "notes/show: cannot look up the note", "noteId", noteID, "err", err)
+			return entity.NoteEntity{}, showLookupFailed
+		}
 		return entity.NoteEntity{}, showNoSuchNote
 	}
 	// 退会したローカルの利用者のノートは、モデレーター以外には無いものとして
