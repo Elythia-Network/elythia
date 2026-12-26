@@ -33,13 +33,24 @@ func (f *flakyFiles) FindByIDs([]string) ([]*model.DriveFile, error) {
 	return []*model.DriveFile{{ID: "f1", Type: "image/png", URL: "https://example.com/files/f1"}}, nil
 }
 
+// laggingNoteRepo answers FindByIDWithRelations from a replica that still has
+// the row before the edit; the primary reads see the stored row.
+type laggingNoteRepo struct {
+	*testutil.MockNoteRepository
+	stale *model.Note
+}
+
+func (r *laggingNoteRepo) FindByIDWithRelations(string) (*model.Note, error) {
+	return r.stale, nil
+}
+
 // While a note cannot be rendered in full it is not delivered: the hook tries
 // again, and gives up without sending an incomplete note.
 func TestNoteDeliveryHook_RetriesFailedRendering(t *testing.T) {
 	deliveries := map[string]func(*federation.NoteDeliveryHook, *model.Note, *model.User){
 		"create": func(h *federation.NoteDeliveryHook, n *model.Note, a *model.User) { h.OnNoteCreated(n, a) },
 		"edit": func(h *federation.NoteDeliveryHook, n *model.Note, a *model.User) {
-			h.OnNoteEdited(n, a, corenote.EditedFrom{Visibility: n.Visibility})
+			h.OnNoteEdited(n, a, corenote.EditedFrom{Visibility: n.Visibility, Mentions: n.Mentions})
 		},
 	}
 	tests := []struct {
@@ -50,12 +61,13 @@ func TestNoteDeliveryHook_RetriesFailedRendering(t *testing.T) {
 		edited bool
 		// readErr fails the read of the current row.
 		readErr error
-		want    int
+		// want is the number of deliveries; the edited case checks the inboxes.
+		want int
 	}{
 		{name: "recovers", failures: 2, want: 1},
 		{name: "keeps failing", failures: 3, want: 0},
 		{name: "deleted while waiting", failures: 1, deleted: true, want: 0},
-		{name: "edited while waiting", failures: 1, edited: true, want: 1},
+		{name: "edited while waiting", failures: 1, edited: true},
 		{name: "current row unreadable", failures: 1, readErr: assert.AnError, want: 0},
 	}
 	for kind, deliver := range deliveries {
@@ -67,12 +79,13 @@ func TestNoteDeliveryHook_RetriesFailedRendering(t *testing.T) {
 				keypairRepo := testutil.NewMockUserKeypairRepository()
 				noteRepo := testutil.NewMockNoteRepository()
 				noteRepo.FindErr = tt.readErr
+				notes := &laggingNoteRepo{MockNoteRepository: noteRepo}
 				urls := activitypub.NewURLBuilder("https://example.com")
 				renderer := activitypub.NewRenderer(urls)
 				idGen, err := id.NewGenerator("aidx")
 				require.NoError(t, err)
 				hook := federation.NewNoteDeliveryHook(federation.NewDeliverService(enq, userRepo, followingRepo, keypairRepo, urls, nil),
-					renderer, urls, idGen, userRepo, noteRepo, nil)
+					renderer, urls, idGen, userRepo, notes, nil)
 				hook.SetRenderRetryDelays(time.Millisecond, time.Millisecond)
 
 				author := makeLocalAuthor(t, userRepo, keypairRepo)
@@ -80,24 +93,44 @@ func TestNoteDeliveryHook_RetriesFailedRendering(t *testing.T) {
 				text := "photo"
 				note := makeNote(author.ID, model.NoteVisibilityPublic)
 				note.Text, note.FileIDs = &text, model.StringArray{"f1"}
-				noteRepo.Notes[note.ID] = note
+				noteRepo.Notes[note.ID], notes.stale = note, note
 				files := &flakyFiles{failures: tt.failures}
 				if tt.deleted {
 					files.onRead = func() { delete(noteRepo.Notes, note.ID) }
 				}
 				if tt.edited {
+					for _, name := range []string{"carol", "dave"} {
+						host := name + ".example"
+						inbox := "https://" + host + "/inbox"
+						userRepo.Users[name] = &model.User{ID: name, Username: name, Host: &host, Inbox: &inbox}
+					}
+					note.Mentions = model.StringArray{"carol"}
 					// 編集は新しい行を書き、手元のnoteは変えない。
 					files.onRead = func() {
 						after, at := *note, time.Now()
 						newText := "edited"
 						after.Text, after.UpdatedAt = &newText, &at
+						after.Mentions = model.StringArray{"dave"}
 						noteRepo.Notes[note.ID] = &after
 					}
 				}
 				renderer.SetFileResolver(files)
 
 				deliver(hook, note, author)
-				require.Len(t, enq.calls, tt.want)
+				if tt.edited {
+					// 宛先も編集後の行で決まる。編集の配送は、外した相手にも届ける。
+					want := []string{"https://r.example/inbox", "https://dave.example/inbox"}
+					if kind == "edit" {
+						want = append(want, "https://carol.example/inbox")
+					}
+					var got []string
+					for _, c := range enq.calls {
+						got = append(got, c.Inbox)
+					}
+					assert.ElementsMatch(t, want, got)
+				} else {
+					require.Len(t, enq.calls, tt.want)
+				}
 				for _, c := range enq.calls {
 					assert.Contains(t, string(c.Body), "https://example.com/files/f1")
 					if tt.edited {

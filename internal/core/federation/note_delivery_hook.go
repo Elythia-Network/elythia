@@ -573,6 +573,8 @@ func (h *NoteDeliveryHook) OnNoteEdited(note *model.Note, author *model.User, be
 	// 編集でメンションから外した相手にも届ける。外された相手はフォロワーの宛先に
 	// 入らないことがあり、届けないと Create で受け取った古い本文を持ち続ける
 	// (本文を伏せるための編集が、配った先に残る)。宛先 (to / cc) は編集後のまま。
+	// 描画を待つ間に次の編集が入ると、外した相手にも読み直した行の本文が届きうる。
+	// 配送をやめると、その相手に外す前の古い本文が残るので、このまま届ける。
 	recipients := *note
 	recipients.Mentions = model.StringArray(mergeUnique(note.Mentions, before.Mentions))
 	h.deliverToDirectRecipients(author, &recipients, body, rule, followerInboxes)
