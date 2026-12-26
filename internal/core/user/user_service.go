@@ -44,7 +44,8 @@ var (
 	ErrAlreadyPinned = errors.New("already pinned")
 	// ErrPinLimitExceeded is returned when the user already has MaxPinnedNotes notes pinned.
 	ErrPinLimitExceeded = errors.New("pin limit exceeded")
-	// ErrPinNotFound is returned when unpinning a note that is not pinned.
+	// ErrPinNotFound is returned when unpinning a note that does not exist or is
+	// not owned by the user.
 	ErrPinNotFound = errors.New("pin not found")
 	// ErrAvatarNotFound is returned when avatarId points to a missing or
 	// non-owned drive_file. Mirrors upstream Misskey's NO_SUCH_AVATAR.
@@ -1152,16 +1153,29 @@ func (s *Service) PinNote(userID, noteID string) error {
 	return nil
 }
 
-// UnpinNote removes a pinning entry. Returns ErrPinNotFound if the user has
-// not pinned the given note.
+// UnpinNote removes a pinning entry. Returns ErrPinNotFound if the note does
+// not exist or isn't owned by the user. Unpinning an own note that is not
+// pinned succeeds without doing anything.
 func (s *Service) UnpinNote(userID, noteID string) error {
-	p, err := s.piningRepo.FindByPair(userID, noteID)
+	// 本家 (NotePiningService.removePinned) が見るのは自分のノートが在るかだけで、
+	// ピン留めの行は、無くても成功にする。
+	note, err := s.noteRepo.FindByID(noteID)
 	if err != nil {
 		// **DB 障害を not-found に丸めない** (#2799)。
 		if !repository.IsNotFound(err) {
 			return err
 		}
 		return ErrPinNotFound
+	}
+	if note.UserID != userID {
+		return ErrPinNotFound
+	}
+	p, err := s.piningRepo.FindByPair(userID, noteID)
+	if err != nil {
+		if !repository.IsNotFound(err) {
+			return err
+		}
+		return nil
 	}
 	if err := s.piningRepo.Delete(p); err != nil {
 		return err
