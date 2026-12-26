@@ -20,8 +20,9 @@ type RolePolicyChecker interface {
 // RequireRolePolicy returns an Echo middleware that gates the wrapped
 // handler by the given role policy key. The middleware:
 //
-//   - returns 401 CREDENTIAL_REQUIRED when no authenticated user is in
-//     context (= same shape as RequireAuth);
+//   - returns the same error as RequireAuth when no authenticated user is in
+//     context (401 CREDENTIAL_REQUIRED, or the suspended / deleted account
+//     error, see credentialRequiredResponse);
 //   - returns 403 ROLE_PERMISSION_DENIED with upstream-compatible UUID
 //     (apierr.UUIDRolePermissionDenied) when checker.HasRolePolicy reports
 //     false (= upstream `ApiCallService` requiredRolePolicy violation shape);
@@ -30,23 +31,16 @@ type RolePolicyChecker interface {
 //
 // Callers must place this middleware after Authenticate() so GetUser can
 // resolve the bearer token. The standard order is `RequireAuth(),
-// RequireRolePolicy(checker, key)` since the 401 path here is a fallback
-// for misconfigured routes — RequireAuth gives the same response shape
-// when called first.
+// RequireRolePolicy(checker, key)`, but some routes (admin/emoji/* etc.) use
+// this middleware alone, so the unauthenticated path here must answer exactly
+// like RequireAuth.
 func RequireRolePolicy(checker RolePolicyChecker, policyKey string) echo.MiddlewareFunc {
 	return func(next echo.HandlerFunc) echo.HandlerFunc {
 		return func(c *echo.Context) error {
 			admitHeldAppUser(c)
 			user := GetUser(c)
 			if user == nil {
-				return c.JSON(http.StatusUnauthorized, map[string]any{
-					"error": map[string]any{
-						"message": "Authentication is required.",
-						"code":    "CREDENTIAL_REQUIRED",
-						"id":      "1384574d-a912-4b81-8601-c7b1c4085df1",
-						"kind":    apierr.KindClient,
-					},
-				})
+				return credentialRequiredResponse(c)
 			}
 			// **checker 未配線は通さない (#3037)。** 以前は skip していたが、
 			// それは「依存が欠けたら gate ごと消える」形で、

@@ -378,7 +378,8 @@ func IsInactiveAccountRequest(c *echo.Context) bool {
 // token for a deleted account (#4208), 403 YOUR_ACCOUNT_SUSPENDED when it
 // carried a valid token for a suspended account (upstream ApiCallService.ts、
 // #1559)、else 401 CREDENTIAL_REQUIRED. Shared by RequireAuth / RequireSecure /
-// RequireAdmin / RequireModerator so these branches stay consistent.
+// RequireAdmin / RequireModerator / RequireRolePolicy so these branches stay
+// consistent.
 func credentialRequiredResponse(c *echo.Context) error {
 	// 削除したアカウントのトークンには、削除のジョブがトークンを消した後と同じ応答を
 	// 返す (#4208)。トークンは、管理者の削除などではジョブがノートなどを全部消し終える
