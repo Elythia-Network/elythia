@@ -707,20 +707,24 @@ func (h *Handler) UnsuspendUser(c *echo.Context) error {
 		return c.JSON(http.StatusBadRequest, apierr.Error("ACCESS_DENIED", "Cannot unsuspend a deleted user.", "1fb7cb09-d46a-4fff-b8df-057708cce513"))
 	}
 
-	if err := h.userRepo.UpdateUser(req.UserID, map[string]any{"isSuspended": false}); err != nil {
-		return c.JSON(http.StatusInternalServerError, apierr.Error("INTERNAL_ERROR", "Internal error.", "5d37dbcb-891e-41ca-a3d6-e690c97775ac"))
-	}
 	// **解除も local として刻む** (#2973)。これが無いと、発信元が
 	// `toot:suspended` を立て続けている限り次の actor refresh で無言で戻る。
 	//
 	// **ここは失敗を 500 で返す。** 凍結側と違い、記録できないまま解除すると
 	// 「解除したはずが戻っている」という、この issue が塞ぎに来た状態そのものに
 	// なる。resolver 側が「記録できないなら触らない」に倒しているのと揃える。
+	//
+	// **凍結を外すより先に記録する** (#4577)。後だと、記録に失敗したとき500を返すのに
+	// 凍結は外れていて、上の状態になる。先なら、後の解除に失敗しても凍結が残るだけで、
+	// もう一度解除すれば済む(それまでの間、発信元が凍結を下ろしても自動では外れない)。
 	if h.suspensionOriginRepo != nil {
 		if err := h.suspensionOriginRepo.Set(req.UserID, model.SuspensionOriginLocal); err != nil {
 			slog.Warn("admin: failed to record unsuspension origin", "userId", req.UserID, "err", err)
 			return c.JSON(http.StatusInternalServerError, apierr.InternalError())
 		}
+	}
+	if err := h.userRepo.UpdateUser(req.UserID, map[string]any{"isSuspended": false}); err != nil {
+		return c.JSON(http.StatusInternalServerError, apierr.Error("INTERNAL_ERROR", "Internal error.", "5d37dbcb-891e-41ca-a3d6-e690c97775ac"))
 	}
 	// 凍結解除直後に target の全 token cache entry を invalidate する (#965)。
 	// cache 内に isSuspended=true な stale user が残っていると middleware の
