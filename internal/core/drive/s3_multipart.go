@@ -3,11 +3,13 @@ package drive
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 )
 
 // S3Storage implements MultipartStorage (#2313).
@@ -100,6 +102,12 @@ func (s *S3Storage) AbortMultipartUpload(ctx context.Context, accessKey, uploadI
 		UploadId: aws.String(uploadID),
 	})
 	if err != nil {
+		// NoSuchBucket や、コードの読めない 404 (接続先の設定の誤り) は「無い」と
+		// 断定しない。
+		var apiErr smithy.APIError
+		if errors.As(err, &apiErr) && apiErr.ErrorCode() == "NoSuchUpload" {
+			return fmt.Errorf("s3 abort multipart upload %s: %w: %w", key, ErrMultipartUploadNotFound, err)
+		}
 		return fmt.Errorf("s3 abort multipart upload %s: %w", key, err)
 	}
 	return nil

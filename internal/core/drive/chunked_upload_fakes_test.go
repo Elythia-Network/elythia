@@ -43,6 +43,7 @@ type mockMultipartStorage struct {
 	CreateErr   error
 	UploadErr   error
 	CompleteErr error
+	DeleteErr   error
 	AbortErr    error
 	GetErr      error
 
@@ -88,6 +89,9 @@ func (f *mockMultipartStorage) Get(accessKey string) (io.ReadCloser, error) {
 }
 
 func (f *mockMultipartStorage) Delete(accessKey string) error {
+	if f.DeleteErr != nil {
+		return f.DeleteErr
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	delete(f.objects, accessKey)
