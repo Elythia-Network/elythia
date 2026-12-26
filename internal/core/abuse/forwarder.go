@@ -62,19 +62,31 @@ func NewForwarder(reports ReportStore, systemSvc SystemActorFetcher, renderer Fl
 // without hard-coding the string.
 const SystemActorKind = "instance"
 
-// ForwardReport renders a Flag activity for the report and delivers it to
-// the target user's origin inbox. ローカル通報 (target.Host nil / Inbox nil)
-// は配送スキップで forwarded フラグだけ立てる。
+// ForwardReport renders a Flag activity for the report, delivers it to the
+// target user's origin inbox and marks the report as forwarded. ローカル通報
+// (target.Host nil / Inbox nil) は配送スキップで forwarded フラグだけ立てる。
+//
+// **フラグは配送を積んだ後に立てる。** 転送済みの通報は送り直せないので、先に立てると、
+// 積むのに失敗した通報が、届いていないのに転送済みのまま残る。逆にフラグだけが失敗した
+// ときは、やり直すと Flag が 2 回届くが、届かないよりよい (本家は先に立てる)。
 func (f *Forwarder) ForwardReport(reportID string) error {
 	report, err := f.reports.FindByID(reportID)
 	if err != nil {
 		return fmt.Errorf("find abuse report: %w", err)
 	}
-	// DB フラグは常に立てておく (本家も "forward された扱い" を無条件に true
-	// にするため)。
+	if err := f.deliverFlag(report); err != nil {
+		return err
+	}
+	// 送る相手がいない通報でも立てる (本家も "forward された扱い" にする)。
 	if err := f.reports.UpdateFields(reportID, map[string]any{"forwarded": true}); err != nil {
 		return fmt.Errorf("mark report forwarded: %w", err)
 	}
+	return nil
+}
+
+// deliverFlag enqueues the Flag activity for the report. It does nothing when
+// the report has no remote target to send to.
+func (f *Forwarder) deliverFlag(report *model.AbuseUserReport) error {
 	target := report.TargetUser
 	if target == nil || target.IsLocal() {
 		return nil
