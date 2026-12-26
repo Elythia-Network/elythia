@@ -18,6 +18,17 @@ func TestAnalyseFile_Success(t *testing.T) {
 	assert.NotEmpty(t, info.MimeType)
 }
 
+// AnalyseBytes returns the same result as AnalyseFile without copying the body.
+func TestAnalyseBytes_SharesBody(t *testing.T) {
+	body := []byte("hello world")
+	want, err := AnalyseFile(bytes.NewReader(body))
+	require.NoError(t, err)
+
+	got := AnalyseBytes(body)
+	assert.Equal(t, want, got)
+	assert.Same(t, &body[0], &got.Body[0], "the body was copied")
+}
+
 type errReader struct{}
 
 func (errReader) Read(_ []byte) (int, error) { return 0, errors.New("boom") }

@@ -1,7 +1,6 @@
 package drive
 
 import (
-	"bytes"
 	"crypto/md5"
 	"encoding/hex"
 	"io"
@@ -19,17 +18,21 @@ type FileInfo struct {
 // type. Phase 2.5 はメモリにバッファするシンプル実装。大きいファイルは将来
 // streaming に置き換える。
 func AnalyseFile(body io.Reader) (*FileInfo, error) {
-	buf := &bytes.Buffer{}
-	if _, err := io.Copy(buf, body); err != nil {
+	b, err := io.ReadAll(body)
+	if err != nil {
 		return nil, err
 	}
-	bytes := buf.Bytes()
-	sum := md5.Sum(bytes)
-	mime := DetectMIME(bytes)
+	return AnalyseBytes(b), nil
+}
+
+// AnalyseBytes is AnalyseFile for a body that is already in memory. The result
+// shares body instead of copying it, so the caller must not modify it.
+func AnalyseBytes(body []byte) *FileInfo {
+	sum := md5.Sum(body)
 	return &FileInfo{
-		Body:     bytes,
-		Size:     len(bytes),
+		Body:     body,
+		Size:     len(body),
 		MD5:      hex.EncodeToString(sum[:]),
-		MimeType: mime,
-	}, nil
+		MimeType: DetectMIME(body),
+	}
 }

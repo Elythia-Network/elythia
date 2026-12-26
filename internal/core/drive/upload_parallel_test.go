@@ -547,3 +547,29 @@ func BenchmarkUpload_DelayedStorage(b *testing.B) {
 		}
 	}
 }
+
+// firstByteStorage records where the bytes given to Put live.
+type firstByteStorage struct {
+	drive.Storage
+	first *byte
+}
+
+func (s *firstByteStorage) Put(_ string, body io.Reader) (string, error) {
+	_, err := body.(io.WriterTo).WriteTo(s)
+	return "https://cdn.example.test/x", err
+}
+
+func (s *firstByteStorage) Write(p []byte) (int, error) {
+	s.first = &p[0]
+	return len(p), nil
+}
+
+// Upload stores the caller's body itself, not a copy of it.
+func TestUpload_DoesNotCopyBody(t *testing.T) {
+	st := &firstByteStorage{}
+	svc, _ := newSvcWithStorage(t, st)
+	body := []byte("hello world")
+	_, err := svc.Upload(context.Background(), drive.UploadInput{Body: body, Name: "a.txt"})
+	require.NoError(t, err)
+	assert.Same(t, &body[0], st.first, "the body was copied")
+}
