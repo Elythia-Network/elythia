@@ -9,6 +9,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/api/apierr"
 	"github.com/elythia-network/elythia/internal/core/captcha"
+	coreemail "github.com/elythia-network/elythia/internal/core/email"
 	coresignup "github.com/elythia-network/elythia/internal/core/signup"
 	"github.com/elythia-network/elythia/internal/core/signupapplication"
 	"github.com/elythia-network/elythia/internal/core/signupform"
@@ -250,25 +251,6 @@ func (h *Handler) ApplicationRegister(c *echo.Context) error {
 			return c.JSON(http.StatusBadRequest,
 				apierr.Error("INVALID_PARAM", "emailAddress is required.", "3d81ceae-475f-4600-b2a8-2bc116157532"))
 		}
-		if verr := validateEmailWithMeta(c.Request().Context(), meta, req.EmailAddress, h.emailValidationClient); verr != nil {
-			// `/api/signup` はここで UNAVAILABLE を返すが、この endpoint では
-			// UNAVAILABLE が既に「承認制が無効」の意味を持つ。**同じ code で
-			// 別のことを言うと、client がどちらか一方の文言しか出せない。**
-			return c.JSON(http.StatusBadRequest,
-				apierr.Error("EMAIL_UNAVAILABLE", "Email is not available.", "a25440a9-451e-41de-b291-00a8f29fbca6"))
-		}
-		// **確認済みの重複を弾く** (signup / i/update-email と同じ理由)。
-		if h.userRepo != nil {
-			inUse, ierr := h.userRepo.EmailVerifiedInUse(req.EmailAddress)
-			if ierr != nil {
-				slog.Error("signup-application: cannot check whether the email is in use", "err", ierr)
-				return apierr.JSONInternalError(c)
-			}
-			if inUse {
-				return c.JSON(http.StatusBadRequest,
-					apierr.Error("EMAIL_UNAVAILABLE", "Email is not available.", "a25440a9-451e-41de-b291-00a8f29fbca6"))
-			}
-		}
 	}
 
 	// **申請の状態はここで引き直す。** 画面が古い状態を握っていても、承認されて
@@ -288,6 +270,32 @@ func (h *Handler) ApplicationRegister(c *echo.Context) error {
 	}
 
 	if emailRequired {
+		// アドレスは申請を確かめた後に調べる。どちらの検査も重く (外への問い合わせと、
+		// DB の照会)、コードを知らない相手に走らせない (#4584)。外への問い合わせは最後にする。
+		if !coreemail.ValidateFormat(req.EmailAddress) {
+			return c.JSON(http.StatusBadRequest,
+				apierr.Error("EMAIL_UNAVAILABLE", "Email is not available.", "a25440a9-451e-41de-b291-00a8f29fbca6"))
+		}
+		// **確認済みの重複を弾く** (signup / i/update-email と同じ理由)。
+		if h.userRepo != nil {
+			inUse, ierr := h.userRepo.EmailVerifiedInUse(req.EmailAddress)
+			if ierr != nil {
+				slog.Error("signup-application: cannot check whether the email is in use", "err", ierr)
+				return apierr.JSONInternalError(c)
+			}
+			if inUse {
+				return c.JSON(http.StatusBadRequest,
+					apierr.Error("EMAIL_UNAVAILABLE", "Email is not available.", "a25440a9-451e-41de-b291-00a8f29fbca6"))
+			}
+		}
+		if verr := validateEmailWithMeta(c.Request().Context(), meta, req.EmailAddress, h.emailValidationClient); verr != nil {
+			// `/api/signup` はここで UNAVAILABLE を返すが、この endpoint では
+			// UNAVAILABLE が既に「承認制が無効」の意味を持つ。**同じ code で
+			// 別のことを言うと、client がどちらか一方の文言しか出せない。**
+			return c.JSON(http.StatusBadRequest,
+				apierr.Error("EMAIL_UNAVAILABLE", "Email is not available.", "a25440a9-451e-41de-b291-00a8f29fbca6"))
+		}
+
 		// **ticket を発行するのはこの経路だけ (#2813)。** 担っているのは
 		// **前回試行の失効**で、置き換えた古い ticket を消すと確認リンクが
 		// `ErrInvitationRevoked` になり、最新の試行だけが通る。

@@ -283,7 +283,8 @@ func (h *Handler) Signup(c *echo.Context) error {
 		if req.EmailAddress == "" {
 			return c.JSON(http.StatusBadRequest, apierr.Error("INVALID_PARAM", "emailAddress is required.", "3d81ceae-475f-4600-b2a8-2bc116157532"))
 		}
-		if verr := validateEmailWithMeta(c.Request().Context(), meta, req.EmailAddress, h.emailValidationClient); verr != nil {
+		// 形の誤りは、DB を引く前に断る (本家と同じ順)。
+		if !coreemail.ValidateFormat(req.EmailAddress) {
 			return c.JSON(http.StatusBadRequest, apierr.Error("UNAVAILABLE", "Email is not available.", "a25440a9-451e-41de-b291-00a8f29fbca6"))
 		}
 		// **確認済みの重複を弾く。** かつて判定は `email-address/available` (今は
@@ -301,6 +302,10 @@ func (h *Handler) Signup(c *echo.Context) error {
 			if inUse {
 				return c.JSON(http.StatusBadRequest, apierr.Error("UNAVAILABLE", "Email is not available.", "a25440a9-451e-41de-b291-00a8f29fbca6"))
 			}
+		}
+		// 外への問い合わせを挟みうるので、DB の照会で断れるものを断ってから行う (#4584)。
+		if verr := validateEmailWithMeta(c.Request().Context(), meta, req.EmailAddress, h.emailValidationClient); verr != nil {
+			return c.JSON(http.StatusBadRequest, apierr.Error("UNAVAILABLE", "Email is not available.", "a25440a9-451e-41de-b291-00a8f29fbca6"))
 		}
 		// 招待制併用時は ticket.ID を pending row に保存しておき、
 		// PromotePending 完了時に MarkUsed で消費する (#600 item 5)。

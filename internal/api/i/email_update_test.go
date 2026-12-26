@@ -254,3 +254,31 @@ func TestVerifyEmail_ConfirmFailures(t *testing.T) {
 		})
 	}
 }
+
+// 使われているアドレスは、外の検証サービスへ問い合わせずに断る (#4584)。
+func TestUpdateEmail_RejectsAUsedAddressBeforeAskingOutside(t *testing.T) {
+	h, repo := newExtraHandler(t)
+	h.SetUserRepo(repo)
+	key := "k"
+	metaRepo := testutil.NewMockMetaRepository()
+	metaRepo.Meta = &model.Meta{ID: "x", EnableVerifymailAPI: true, VerifymailAuthKey: &key}
+	h.SetMetaRepo(metaRepo)
+	outside := &countingRoundTripper{}
+	h.SetEmailValidationClient(&http.Client{Transport: outside})
+	pwd, addr := hashPassword("secret"), "dup@example.com"
+	repo.Profiles["u1"] = &model.UserProfile{UserID: "u1", Password: &pwd}
+	repo.Profiles["u2"] = &model.UserProfile{UserID: "u2", Email: &addr, EmailVerified: true}
+
+	// 形の誤りは、DB も引かずに断る。
+	repo.EmailInUseErr = errors.New("the address must not be looked up")
+	rec := postExtra(h.UpdateEmail, `{"password":"secret","email":"not-an-address"}`, stubUser)
+	assert.Contains(t, rec.Body.String(), "UNAVAILABLE")
+	repo.EmailInUseErr = nil
+
+	rec = postExtra(h.UpdateEmail, `{"password":"secret","email":"dup@example.com"}`, stubUser)
+	assert.Contains(t, rec.Body.String(), "UNAVAILABLE")
+	assert.Zero(t, outside.n.Load())
+	rec = postExtra(h.UpdateEmail, `{"password":"secret","email":"free@example.com"}`, stubUser)
+	assert.Contains(t, rec.Body.String(), "UNAVAILABLE")
+	assert.EqualValues(t, 1, outside.n.Load())
+}

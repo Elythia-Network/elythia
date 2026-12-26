@@ -1234,6 +1234,29 @@ func TestSignup_UsernameTooShort(t *testing.T) {
 	})
 }
 
+// 使われているアドレスは、外の検証サービスへ問い合わせずに断る (#4584)。
+func TestSignup_RejectsAUsedAddressBeforeAskingOutside(t *testing.T) {
+	h, userRepo, metaRepo := newTestHandler(t)
+	metaRepo.Meta = &model.Meta{ID: "x", EmailRequiredForSignup: true}
+	asked := countVerifications(h, metaRepo.Meta)
+	h.SetUsernameLookups(userRepo, nil)
+	email := "dup@example.com"
+	userRepo.Profiles["other"] = &model.UserProfile{UserID: "other", Email: &email, EmailVerified: true}
+
+	// 形の誤りは、DB も引かずに断る。
+	userRepo.EmailInUseErr = errors.New("the address must not be looked up")
+	rec := doPost(h.Signup, `{"username":"alice","password":"pass1234","emailAddress":"not-an-address"}`)
+	assert.Contains(t, rec.Body.String(), "UNAVAILABLE")
+	userRepo.EmailInUseErr = nil
+
+	rec = doPost(h.Signup, `{"username":"alice","password":"pass1234","emailAddress":"dup@example.com"}`)
+	assert.Contains(t, rec.Body.String(), "UNAVAILABLE")
+	assert.Zero(t, asked.Load())
+	rec = doPost(h.Signup, `{"username":"alice","password":"pass1234","emailAddress":"free@example.com"}`)
+	assert.Contains(t, rec.Body.String(), "UNAVAILABLE")
+	assert.EqualValues(t, 1, asked.Load())
+}
+
 // 確認メールを送った後に、同じアドレスが別のアカウントで確認済みになった。
 func TestSignupPending_EmailAlreadyUsed(t *testing.T) {
 	userRepo := testutil.NewMockUserRepository()
