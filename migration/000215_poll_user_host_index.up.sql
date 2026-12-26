@@ -1,0 +1,12 @@
+-- pollの"userHost"に索引を張る。
+--
+-- 投票のおすすめ(internal/repository/poll.goのListRecommendation)は、ローカルの投票
+-- ("userHost" IS NULL)だけを探す。リモートの投票が大半を占めるので、索引が無いと
+-- リモートの投票まで読んで捨てる。
+--
+-- 名前と定義は本家と同じにする。TS版から移したDBには元からあるので、
+-- IF NOT EXISTSで何もしない。
+-- CONCURRENTLYで書き込みを止めずに作る(トランザクションの外でしか流せないので、
+-- 1ファイル1文にする)。失敗したときの回復はdocs/deployment.mdの
+-- 「大きな表にindexを足すmigration」にある。
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_7fa20a12319c7f6dc3aed98c0a" ON "poll" ("userHost");

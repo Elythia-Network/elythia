@@ -12,6 +12,7 @@ const (
 	driveUserHostIndex = "IDX_92779627994ac79277f070c91e"
 	driveMD5Index      = "IDX_37bb9a1b4585f8a3beb24c62d6"
 	tokenSessionIndex  = "IDX_bf3a053c07d9fb5d87317c56ee"
+	pollUserHostIndex  = "IDX_7fa20a12319c7f6dc3aed98c0a"
 )
 
 // requireIndexMigrationTSBorn checks the same migration as
@@ -130,4 +131,33 @@ func TestFindAccessTokenBySession_UsesIndex(t *testing.T) {
 		require.Equal(t, "t1500", tok.ID)
 	})
 	requireAnalyzedIndexPlan(t, db, "access_token", tokenSessionIndex, "session", sql, vars)
+}
+
+func TestMigration215_PollUserHostIndex(t *testing.T) {
+	requireIndexMigration(t, "migrate215", 215, pollUserHostIndex, `.poll USING btree ("userHost")`)
+	requireIndexMigrationTSBorn(t, "migrate215ts", 215, pollUserHostIndex, "poll", "userHost")
+}
+
+// Recommended polls are local ones, so the query must not read the remote
+// polls that make up most of the table.
+func TestListRecommendation_ReadsOnlyLocalPolls(t *testing.T) {
+	db, m := openPerfIndexSchema(t, "pollrecommendplan")
+	require.NoError(t, runMigrate(m.Up))
+	for _, stmt := range []string{
+		`INSERT INTO "user" ("id", "username", "usernameLower") VALUES ('u1', 'u1', 'u1'), ('u2', 'u2', 'u2')`,
+		`INSERT INTO "note" ("id", "userId", "visibility")
+			SELECT 'n' || lpad(i::text, 5, '0'), 'u1', 'public' FROM generate_series(1, 20000) i`,
+		`INSERT INTO "poll" ("noteId", "choices", "votes", "multiple", "noteVisibility", "userId", "userHost")
+			SELECT 'n' || lpad(i::text, 5, '0'), '{a,b}', '{0,0}', false, 'public', 'u1',
+				CASE WHEN i % 1000 > 0 THEN 'h' || (i % 100) END
+			FROM generate_series(1, 20000) i`,
+	} {
+		require.NoError(t, db.Exec(stmt).Error, stmt)
+	}
+	sql, vars := recordSQL(t, db, func(s *gorm.DB) {
+		ids, err := NewPollRepository(s).ListRecommendation("u2", nil, false, 3, 0)
+		require.NoError(t, err)
+		require.Equal(t, []string{"n20000", "n19000", "n18000"}, ids)
+	})
+	requireAnalyzedIndexPlan(t, db, "poll", pollUserHostIndex, "userHost", sql, vars)
 }
