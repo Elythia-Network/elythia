@@ -74,6 +74,7 @@ func TestParseFeed_MatchesGofeed(t *testing.T) {
 			var w, g any
 			require.NoError(t, json.Unmarshal(want, &w))
 			require.NoError(t, json.Unmarshal(got, &g))
+			toRSSParserDates(t, w, detectFeedType(body) == "atom")
 			diffs := jsonDiffPaths("", w, g)
 			sort.Strings(diffs)
 			expected := append([]string(nil), gofeedDifferences[name]...)
@@ -89,6 +90,86 @@ func TestParseFeed_MatchesGofeed(t *testing.T) {
 	assert.GreaterOrEqual(t, seen, 40)
 	for name := range gofeedDifferences {
 		assert.True(t, used[name], "gofeedDifferences has an entry for a missing fixture: %s", name)
+	}
+}
+
+// toRSSParserDates rewrites the dates of a golden response to the form
+// rss-parser returns (#4581).
+//
+// golden は gofeed のころの応答で、isoDate はミリ秒を省いた形、Atom の pubDate は
+// フィードに書かれた文字列のまま。どちらも toISOString の形にしたので、日付だけを
+// 直してから突き合わせる (golden 自体は gofeed の応答のまま残す)。
+func toRSSParserDates(t *testing.T, golden any, atom bool) {
+	t.Helper()
+	doc, _ := golden.(map[string]any)
+	items, _ := doc["items"].([]any)
+	for _, it := range items {
+		item := it.(map[string]any)
+		iso, ok := item["isoDate"].(string)
+		if !ok {
+			continue
+		}
+		d, err := time.Parse(time.RFC3339Nano, iso)
+		require.NoError(t, err)
+		item["isoDate"] = d.UTC().Format("2006-01-02T15:04:05.000Z")
+		if atom {
+			item["pubDate"] = item["isoDate"]
+		}
+	}
+}
+
+// isoDate and the pubDate of Atom entries take the form of JavaScript's
+// toISOString, like rss-parser; the pubDate of RSS items stays as written.
+func TestPackFeed_DateForms(t *testing.T) {
+	atom := func(entry string) string {
+		return `<feed xmlns="http://www.w3.org/2005/Atom"><title>t</title><entry><title>e</title>` + entry + `</entry></feed>`
+	}
+	tests := []struct {
+		name    string
+		body    string
+		pubDate any
+		isoDate any
+	}{
+		{
+			name:    "rss keeps pubDate as written",
+			body:    `<rss version="2.0"><channel><title>t</title><item><title>i</title><pubDate>Fri, 01 May 2026 21:00:00 +0900</pubDate></item></channel></rss>`,
+			pubDate: "Fri, 01 May 2026 21:00:00 +0900",
+			isoDate: "2026-05-01T12:00:00.000Z",
+		},
+		{
+			name:    "atom published wins over updated",
+			body:    atom(`<published>2026-05-01T21:00:00+09:00</published><updated>2026-05-02T00:00:00Z</updated>`),
+			pubDate: "2026-05-01T12:00:00.000Z",
+			isoDate: "2026-05-01T12:00:00.000Z",
+		},
+		{
+			name:    "atom falls back to updated",
+			body:    atom(`<updated>2026-05-02T00:00:00.12Z</updated>`),
+			pubDate: "2026-05-02T00:00:00.120Z",
+			isoDate: "2026-05-02T00:00:00.120Z",
+		},
+		{
+			name:    "fractions finer than a millisecond are cut",
+			body:    atom(`<updated>2026-05-02T00:00:00.123987Z</updated>`),
+			pubDate: "2026-05-02T00:00:00.123Z",
+			isoDate: "2026-05-02T00:00:00.123Z",
+		},
+		{
+			name:    "an unreadable atom date stays as written",
+			body:    atom(`<updated>someday</updated>`),
+			pubDate: "someday",
+			isoDate: nil,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			parsed, err := parseFeed([]byte(tt.body))
+			require.NoError(t, err)
+			items := packFeed(parsed)["items"].([]map[string]any)
+			require.Len(t, items, 1)
+			assert.Equal(t, tt.pubDate, items[0]["pubDate"])
+			assert.Equal(t, tt.isoDate, items[0]["isoDate"])
+		})
 	}
 }
 

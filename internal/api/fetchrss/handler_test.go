@@ -774,9 +774,7 @@ func TestPackItem_PublishedFallback(t *testing.T) {
 	})
 	iso, ok := out["isoDate"].(string)
 	require.True(t, ok)
-	parsed, err := time.Parse(time.RFC3339Nano, iso)
-	require.NoError(t, err)
-	assert.True(t, parsed.UTC().Equal(updated))
+	assert.Equal(t, "2026-01-02T03:04:05.000Z", iso)
 }
 
 // #2054: POST と raw-token 付き GET には Cache-Control を付けない (upstream `!token && !user`)。
