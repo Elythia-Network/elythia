@@ -8,6 +8,7 @@ import (
 	"math/rand"
 	"net/http"
 	"strconv"
+	"sync"
 
 	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/labstack/echo/v5"
@@ -95,7 +96,7 @@ func identiconHandler(metaRepo repository.MetaRepository) echo.HandlerFunc {
 		// 厳しい側の divergence (docs/divergence.md)。
 		c.Response().Header().Set("Content-Security-Policy", assetCSP)
 		c.Response().WriteHeader(http.StatusOK)
-		return png.Encode(c.Response(), img)
+		return identiconEncoder.Encode(c.Response(), img)
 	}
 }
 
@@ -116,24 +117,52 @@ func serveTransparentPixel(c *echo.Context) error {
 	return c.Blob(http.StatusOK, "image/png", transparentPixel)
 }
 
-func generateIdenticon(rng *rand.Rand) *image.RGBA {
+// identiconEncoder reuses the PNG encoder's buffers (1 回に約 1MB) between requests.
+var identiconEncoder = png.Encoder{BufferPool: &identiconBuffers{}}
+
+// identiconBuffers is a png.EncoderBufferPool on a sync.Pool.
+type identiconBuffers struct{ pool sync.Pool }
+
+func (b *identiconBuffers) Get() *png.EncoderBuffer {
+	buf, _ := b.pool.Get().(*png.EncoderBuffer)
+	return buf
+}
+
+func (b *identiconBuffers) Put(buf *png.EncoderBuffer) { b.pool.Put(buf) }
+
+// identiconWhite is the palette index of the blocks. The indexes below it are
+// the gradient's colors, indexed by x+y.
+const identiconWhite = 2*identiconSize - 1
+
+// generateIdenticon draws the identicon as a paletted image.
+//
+// 背景の色は x+y だけで決まる (0〜254 の 255 色) ので、白のブロックと合わせて
+// ちょうど 256 色に収まる (#4590)。行は色の番号を 1 つずつずらした写しになり、
+// 1 画素ずつ色を計算しなくて済む。PNG も小さくなり、圧縮も速い。
+func generateIdenticon(rng *rand.Rand) *image.Paletted {
 	actualSize := identiconSize - (identiconMargin * 2)
 	cellSize := actualSize / identiconN
 	sideN := identiconN / 2
 
-	img := image.NewRGBA(image.Rect(0, 0, identiconSize, identiconSize))
-
-	// グラデーション背景
+	// グラデーション背景 (左上→右下の線形グラデーション)
 	bgPair := gradientColors[rng.Intn(len(gradientColors))]
-	for y := 0; y < identiconSize; y++ {
-		for x := 0; x < identiconSize; x++ {
-			// 左上→右下の線形グラデーション
-			t := float64(x+y) / float64(2*identiconSize)
-			r := lerp(bgPair[0].R, bgPair[1].R, t)
-			g := lerp(bgPair[0].G, bgPair[1].G, t)
-			b := lerp(bgPair[0].B, bgPair[1].B, t)
-			img.Set(x, y, color.RGBA{R: r, G: g, B: b, A: 255})
+	palette := make(color.Palette, identiconWhite+1)
+	var ramp [identiconWhite]uint8
+	for i := range ramp {
+		t := float64(i) / float64(2*identiconSize)
+		palette[i] = color.RGBA{
+			R: lerp(bgPair[0].R, bgPair[1].R, t),
+			G: lerp(bgPair[0].G, bgPair[1].G, t),
+			B: lerp(bgPair[0].B, bgPair[1].B, t),
+			A: 255,
 		}
+		ramp[i] = uint8(i)
+	}
+	palette[identiconWhite] = color.RGBA{R: 255, G: 255, B: 255, A: 255}
+
+	img := image.NewPaletted(image.Rect(0, 0, identiconSize, identiconSize), palette)
+	for y := range identiconSize {
+		copy(img.Pix[y*img.Stride:][:identiconSize], ramp[y:])
 	}
 
 	// サイドビットマップ生成 (rand(3) == 0 でon)
@@ -152,7 +181,6 @@ func generateIdenticon(rng *rand.Rand) *image.RGBA {
 	}
 
 	// 白いブロックを描画
-	white := color.RGBA{R: 255, G: 255, B: 255, A: 255}
 	for x := 0; x < identiconN; x++ {
 		for y := 0; y < identiconN; y++ {
 			isCenter := x == (identiconN-1)/2
@@ -170,7 +198,7 @@ func generateIdenticon(rng *rand.Rand) *image.RGBA {
 
 			ax := identiconMargin + (cellSize * x)
 			ay := identiconMargin + (cellSize * y)
-			fillRect(img, ax, ay, cellSize, cellSize, white)
+			fillRect(img, ax, ay, cellSize, cellSize, identiconWhite)
 		}
 	}
 
@@ -181,10 +209,11 @@ func lerp(a, b uint8, t float64) uint8 {
 	return uint8(float64(a)*(1-t) + float64(b)*t)
 }
 
-func fillRect(img *image.RGBA, x0, y0, w, h int, c color.RGBA) {
+func fillRect(img *image.Paletted, x0, y0, w, h int, index uint8) {
 	for y := y0; y < y0+h; y++ {
-		for x := x0; x < x0+w; x++ {
-			img.Set(x, y, c)
+		row := img.Pix[img.PixOffset(x0, y):][:w]
+		for i := range row {
+			row[i] = index
 		}
 	}
 }
