@@ -130,7 +130,7 @@ func (f *Forwarder) Serve(w http.ResponseWriter, r *http.Request, op, clientIP s
 			writeJSONBody(w, http.StatusBadRequest, apierr.InvalidParam())
 			return
 		}
-		if err := json.Unmarshal(body, &fields); err != nil {
+		if err := json.Unmarshal(body, &fields); err != nil || fields == nil {
 			writeJSONBody(w, http.StatusBadRequest, apierr.InvalidParam())
 			return
 		}
