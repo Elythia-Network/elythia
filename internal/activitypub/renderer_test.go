@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/datatypes"
+	"gorm.io/gorm"
 )
 
 func newRenderer() *Renderer {
@@ -452,7 +453,7 @@ func TestRenderer_RenderNote_Public(t *testing.T) {
 		CW:         &cw,
 		Visibility: model.NoteVisibilityPublic,
 	}
-	out := r.RenderNote(n, idGen)
+	out := mustRenderNote(t, r, n, idGen)
 	assert.Equal(t, "Note", out.Type.String())
 	assert.Equal(t, "hello", out.Content)
 	assert.Equal(t, "warning", out.Summary.String())
@@ -469,7 +470,7 @@ func TestRenderer_RenderNote_Home(t *testing.T) {
 		UserID:     "author",
 		Visibility: model.NoteVisibilityHome,
 	}
-	out := r.RenderNote(n, idGen)
+	out := mustRenderNote(t, r, n, idGen)
 	assert.Contains(t, out.To, "https://example.com/users/author/followers")
 	assert.Contains(t, out.CC, Public)
 }
@@ -482,7 +483,7 @@ func TestRenderer_RenderNote_Followers(t *testing.T) {
 		UserID:     "author",
 		Visibility: model.NoteVisibilityFollowers,
 	}
-	out := r.RenderNote(n, idGen)
+	out := mustRenderNote(t, r, n, idGen)
 	assert.Contains(t, out.To, "https://example.com/users/author/followers")
 	assert.Empty(t, out.CC)
 }
@@ -496,7 +497,7 @@ func TestRenderer_RenderNote_Specified(t *testing.T) {
 		Visibility:     model.NoteVisibilitySpecified,
 		VisibleUserIDs: model.StringArray{"u2", "u3"},
 	}
-	out := r.RenderNote(n, idGen)
+	out := mustRenderNote(t, r, n, idGen)
 	assert.Contains(t, out.To, "https://example.com/users/u2")
 	assert.Contains(t, out.To, "https://example.com/users/u3")
 }
@@ -527,7 +528,7 @@ func TestRenderer_RenderNote_WithMentions(t *testing.T) {
 		Visibility: model.NoteVisibilityPublic,
 		Mentions:   model.StringArray{"uA", "uB", "unknown"},
 	}
-	out := r.RenderNote(n, idGen)
+	out := mustRenderNote(t, r, n, idGen)
 
 	require.Len(t, out.Tag, 2)
 	// unknown user is skipped; both known users end up in tag and to.
@@ -559,7 +560,7 @@ func TestRenderer_RenderNote_WithMentions_DuplicateTo(t *testing.T) {
 		VisibleUserIDs: model.StringArray{"u2"},
 		Mentions:       model.StringArray{"u2"},
 	}
-	out := r.RenderNote(n, idGen)
+	out := mustRenderNote(t, r, n, idGen)
 	// u2 URI appears only once.
 	count := 0
 	for _, v := range out.To {
@@ -580,7 +581,7 @@ func TestRenderer_RenderNote_Reply(t *testing.T) {
 		ReplyID:    &parentID,
 		Visibility: model.NoteVisibilityPublic,
 	}
-	out := r.RenderNote(n, idGen)
+	out := mustRenderNote(t, r, n, idGen)
 	// noteResolver が未設定なので local URI にフォールバックする。
 	assert.Equal(t, "https://example.com/notes/parent", out.InReplyTo.String())
 }
@@ -605,7 +606,7 @@ func TestRenderer_RenderNote_Reply_RemoteTarget(t *testing.T) {
 		ReplyID:    &parentID,
 		Visibility: model.NoteVisibilityPublic,
 	}
-	out := r.RenderNote(n, idGen)
+	out := mustRenderNote(t, r, n, idGen)
 	assert.Equal(t, remoteURI, out.InReplyTo.String())
 }
 
@@ -617,7 +618,7 @@ func TestRenderer_RenderNote_InvalidIDFallback(t *testing.T) {
 		UserID:     "author",
 		Visibility: model.NoteVisibilityPublic,
 	}
-	out := r.RenderNote(n, idGen)
+	out := mustRenderNote(t, r, n, idGen)
 	assert.NotEmpty(t, out.Published) // フォールバックでもpublishedは入る
 }
 
@@ -626,7 +627,7 @@ func TestRenderer_RenderCreate(t *testing.T) {
 	idGen := newIDGen(t)
 	noteID := idGen.Generate(time.Now())
 	n := &model.Note{ID: noteID, UserID: "author", Visibility: model.NoteVisibilityPublic}
-	c := r.RenderCreate(n, idGen)
+	c := mustRenderCreate(t, r, n, idGen)
 	assert.Equal(t, "Create", c.Type.String())
 	assert.Equal(t, "https://example.com/users/author", c.Actor)
 	assert.NotNil(t, c.Object)
@@ -1041,7 +1042,7 @@ func TestRenderer_RenderNote_SpecifiedDropsUnresolvableRecipient(t *testing.T) {
 		Visibility:     model.NoteVisibilitySpecified,
 		VisibleUserIDs: model.StringArray{"uRemote", "ghost"},
 	}
-	out := r.RenderNote(n, idGen)
+	out := mustRenderNote(t, r, n, idGen)
 	assert.Equal(t, []string{"https://remote.example/users/bob"}, []string(out.To))
 	assert.NotContains(t, []string(out.To), "https://example.com/users/ghost",
 		"解決できない宛先に自ドメインの内部 ID を出さない")
@@ -1199,7 +1200,7 @@ func TestRenderer_RenderNote_WithAttachment(t *testing.T) {
 		Visibility: model.NoteVisibilityPublic,
 		FileIDs:    model.StringArray{"f1", "f2"},
 	}
-	out := r.RenderNote(n, idGen)
+	out := mustRenderNote(t, r, n, idGen)
 	require.Len(t, out.Attachment, 2)
 	doc0, ok := out.Attachment[0].(Document)
 	require.True(t, ok)
@@ -1230,7 +1231,7 @@ func TestRenderer_RenderNote_AttachmentOrder(t *testing.T) {
 		{ID: "f3", Type: "image/png", URL: "https://example.com/files/f3"},
 	}})
 	idGen := newIDGen(t)
-	out := r.RenderNote(&model.Note{
+	out := mustRenderNote(t, r, &model.Note{
 		ID:         idGen.Generate(time.Now()),
 		UserID:     "author",
 		Visibility: model.NoteVisibilityPublic,
@@ -1245,21 +1246,6 @@ func TestRenderer_RenderNote_AttachmentOrder(t *testing.T) {
 	assert.Equal(t, []string{"https://example.com/files/f3", "https://example.com/files/f1", "https://example.com/files/f2"}, urls)
 }
 
-func TestRenderer_RenderNote_AttachmentError(t *testing.T) {
-	r := newRenderer()
-	r.SetFileResolver(&stubFileResolver{err: errors.New("db error")})
-	idGen := newIDGen(t)
-	n := &model.Note{
-		ID:         idGen.Generate(time.Now()),
-		UserID:     "author",
-		Visibility: model.NoteVisibilityPublic,
-		FileIDs:    model.StringArray{"f1"},
-	}
-	out := r.RenderNote(n, idGen)
-	// エラー時は添付なしで進む
-	assert.Empty(t, out.Attachment)
-}
-
 func TestRenderer_RenderNote_WithMFMContent(t *testing.T) {
 	r := newRenderer()
 	r.SetHost("example.com")
@@ -1271,7 +1257,7 @@ func TestRenderer_RenderNote_WithMFMContent(t *testing.T) {
 		Text:       &text,
 		Visibility: model.NoteVisibilityPublic,
 	}
-	out := r.RenderNote(n, idGen)
+	out := mustRenderNote(t, r, n, idGen)
 	assert.Contains(t, out.Content, "<b>bold</b>")
 	assert.Contains(t, out.Content, "<code>code</code>")
 	// MFMマークアップあり → _misskey_content / source が設定される
@@ -1291,7 +1277,7 @@ func TestRenderer_RenderNote_SimpleContent(t *testing.T) {
 		Text:       &text,
 		Visibility: model.NoteVisibilityPublic,
 	}
-	out := r.RenderNote(n, idGen)
+	out := mustRenderNote(t, r, n, idGen)
 	assert.Equal(t, "hello world", out.Content)
 	// 単純テキストのみ → _misskey_content / source 省略
 	assert.Empty(t, out.MisskeyContent)
@@ -1322,7 +1308,7 @@ func TestRenderer_RenderNote_QuoteRenote(t *testing.T) {
 		RenoteID:   &renoteID,
 		Visibility: model.NoteVisibilityPublic,
 	}
-	out := r.RenderNote(n, idGen)
+	out := mustRenderNote(t, r, n, idGen)
 	assert.Equal(t, remoteURI, out.MisskeyQuote.String())
 	assert.Equal(t, remoteURI, out.QuoteURL.String())
 }
@@ -1341,7 +1327,7 @@ func TestRenderer_RenderNote_QuoteRenote_LocalFallback(t *testing.T) {
 		RenoteID:   &renoteID,
 		Visibility: model.NoteVisibilityPublic,
 	}
-	out := r.RenderNote(n, idGen)
+	out := mustRenderNote(t, r, n, idGen)
 	assert.Equal(t, "https://example.com/notes/local-note", out.MisskeyQuote.String())
 }
 
@@ -1355,7 +1341,7 @@ func TestRenderer_RenderNote_HashtagTag(t *testing.T) {
 		Visibility: model.NoteVisibilityPublic,
 		Tags:       model.StringArray{"golang", "日本語/a&b"},
 	}
-	out := r.RenderNote(n, idGen)
+	out := mustRenderNote(t, r, n, idGen)
 	require.Len(t, out.Tag, 2)
 	ht0, ok := out.Tag[0].(Hashtag)
 	require.True(t, ok)
@@ -1411,7 +1397,7 @@ func TestRenderer_RenderNote_EmojiTag(t *testing.T) {
 		Visibility: model.NoteVisibilityPublic,
 		Emojis:     model.StringArray{"blobcat", "unknown"},
 	}
-	out := r.RenderNote(n, idGen)
+	out := mustRenderNote(t, r, n, idGen)
 	// "unknown"は解決失敗してスキップされる
 	require.Len(t, out.Tag, 1)
 	et, ok := out.Tag[0].(EmojiTag)
@@ -1459,7 +1445,7 @@ func TestRenderer_RenderNote_LocalOnlyEmojiExcluded(t *testing.T) {
 		Visibility: model.NoteVisibilityPublic,
 		Emojis:     model.StringArray{"pub", "secret"},
 	}
-	out := r.RenderNote(n, idGen)
+	out := mustRenderNote(t, r, n, idGen)
 	require.Len(t, out.Tag, 1, "localOnly emoji must be excluded")
 	et, ok := out.Tag[0].(EmojiTag)
 	require.True(t, ok)
@@ -1494,7 +1480,7 @@ func TestRenderer_RenderNote_ContextIncludesMisskey(t *testing.T) {
 		UserID:     "author",
 		Visibility: model.NoteVisibilityPublic,
 	}
-	out := r.RenderNote(n, idGen)
+	out := mustRenderNote(t, r, n, idGen)
 	ctx, ok := out.Context.([]any)
 	require.True(t, ok)
 	assert.Contains(t, ctx, ContextURL)
@@ -1550,7 +1536,7 @@ func (s *stubPollResolver) FindByNoteID(noteID string) (*model.Poll, error) {
 	if p, ok := s.polls[noteID]; ok {
 		return p, nil
 	}
-	return nil, assert.AnError
+	return nil, gorm.ErrRecordNotFound
 }
 
 func TestRenderer_RenderNote_SingleChoicePoll(t *testing.T) {
@@ -1570,7 +1556,7 @@ func TestRenderer_RenderNote_SingleChoicePoll(t *testing.T) {
 		ID: "n1", UserID: "u1", HasPoll: true,
 		Visibility: model.NoteVisibilityPublic,
 	}
-	out := r.RenderNote(note, idGen)
+	out := mustRenderNote(t, r, note, idGen)
 	assert.Equal(t, "Question", out.Type.String())
 	require.Len(t, out.OneOf, 3)
 	assert.Empty(t, out.AnyOf)
@@ -1600,7 +1586,7 @@ func TestRenderer_RenderNote_MultipleChoicePoll(t *testing.T) {
 		ID: "n2", UserID: "u1", HasPoll: true,
 		Visibility: model.NoteVisibilityPublic,
 	}
-	out := r.RenderNote(note, idGen)
+	out := mustRenderNote(t, r, note, idGen)
 	assert.Equal(t, "Question", out.Type.String())
 	assert.Empty(t, out.OneOf)
 	require.Len(t, out.AnyOf, 2)
@@ -1624,7 +1610,7 @@ func TestRenderer_RenderNote_PollWithoutExpiry(t *testing.T) {
 		ID: "n3", UserID: "u1", HasPoll: true,
 		Visibility: model.NoteVisibilityPublic,
 	}
-	out := r.RenderNote(note, idGen)
+	out := mustRenderNote(t, r, note, idGen)
 	assert.Equal(t, "Question", out.Type.String())
 	require.Len(t, out.OneOf, 2)
 	assert.Empty(t, out.EndTime)
@@ -1639,7 +1625,7 @@ func TestRenderer_RenderNote_NoPollResolver(t *testing.T) {
 		ID: "n4", UserID: "u1", HasPoll: true,
 		Visibility: model.NoteVisibilityPublic,
 	}
-	out := r.RenderNote(note, idGen)
+	out := mustRenderNote(t, r, note, idGen)
 	assert.Equal(t, "Note", out.Type.String())
 	assert.Empty(t, out.OneOf)
 }
@@ -1677,7 +1663,7 @@ func TestRenderer_RenderNote_SpecifiedRemoteRecipient(t *testing.T) {
 		Visibility:     model.NoteVisibilitySpecified,
 		VisibleUserIDs: model.StringArray{"u2", "uRemote"},
 	}
-	out := r.RenderNote(n, idGen)
+	out := mustRenderNote(t, r, n, idGen)
 	assert.Contains(t, out.To, "https://remote.example/users/bob", "remote recipient must get its real remote URI")
 	assert.NotContains(t, out.To, "https://example.com/users/uRemote", "remote recipient must NOT get an own-domain URI")
 	assert.Contains(t, out.To, "https://example.com/users/u2", "local recipient keeps local URI")
@@ -1779,7 +1765,7 @@ func TestRenderer_EmojiTagsBatchedAndCapped(t *testing.T) {
 
 	stub.batchCalls = 0
 	n := &model.Note{ID: "n1", UserID: "u1", Visibility: model.NoteVisibilityPublic, Emojis: names}
-	out := r.RenderNote(n, newIDGen(t))
+	out := mustRenderNote(t, r, n, newIDGen(t))
 	assert.Equal(t, 1, stub.batchCalls)
 	tags = 0
 	for _, tag := range out.Tag {

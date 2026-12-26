@@ -24,7 +24,7 @@ func TestRenderer_RenderNote_MentionHrefFromMentionedRemoteUsers(t *testing.T) {
 		Text:                 new(string("@Bob@Remote.Example @carol@other.example @dave")),
 		MentionedRemoteUsers: `[{"uri":"https://remote.example/users/1","url":"https://remote.example/@bob","username":"bob","host":"remote.example"}]`,
 	}
-	out := r.RenderNote(n, idGen)
+	out := mustRenderNote(t, r, n, idGen)
 	assert.Equal(t,
 		`<a href="https://remote.example/@bob" class="u-url mention">@Bob@Remote.Example</a> `+
 			`<a href="https://example.com/@carol@other.example" class="u-url mention">@carol@other.example</a> `+
@@ -46,6 +46,6 @@ func TestRenderer_RenderNote_BrokenMentionedRemoteUsers(t *testing.T) {
 		Text:                 new(string("@bob@remote.example")),
 		MentionedRemoteUsers: `{`,
 	}
-	out := r.RenderNote(n, idGen)
+	out := mustRenderNote(t, r, n, idGen)
 	assert.Equal(t, `<a href="https://example.com/@bob@remote.example" class="u-url mention">@bob@remote.example</a>`, out.Content)
 }

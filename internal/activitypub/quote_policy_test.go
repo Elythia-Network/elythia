@@ -14,7 +14,7 @@ import (
 func renderNoteJSON(t *testing.T, n *model.Note) map[string]any {
 	t.Helper()
 	r := newRenderer()
-	out := r.RenderNote(n, newIDGen(t))
+	out := mustRenderNote(t, r, n, newIDGen(t))
 	AddContext(out)
 	raw, err := json.Marshal(out)
 	require.NoError(t, err)
@@ -115,7 +115,7 @@ func TestRenderNote_QuoteAndAuthorization(t *testing.T) {
 
 	render := func(t *testing.T, r *Renderer, n *model.Note) map[string]any {
 		t.Helper()
-		raw, err := json.Marshal(r.RenderNote(n, idGen))
+		raw, err := json.Marshal(mustRenderNote(t, r, n, idGen))
 		require.NoError(t, err)
 		var m map[string]any
 		require.NoError(t, json.Unmarshal(raw, &m))
@@ -201,7 +201,7 @@ func TestRenderNote_QuoteWithoutText(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			n.ID, n.UserID, n.RenoteID, n.Visibility = idGen.Generate(time.Now()), "alice", &target, model.NoteVisibilityPublic
-			raw, err := json.Marshal(newRenderer().RenderNote(n, idGen))
+			raw, err := json.Marshal(mustRenderNote(t, newRenderer(), n, idGen))
 			require.NoError(t, err)
 			var m map[string]any
 			require.NoError(t, json.Unmarshal(raw, &m))
@@ -218,7 +218,9 @@ func TestRenderQuoteRequest(t *testing.T) {
 	text := "look"
 	target := "remote1"
 	n := &model.Note{ID: "q1", UserID: "alice", Text: &text, RenoteID: &target, Visibility: model.NoteVisibilityPublic}
-	raw, err := json.Marshal(newRenderer().RenderQuoteRequest(n, "https://remote.example/notes/9", idGen))
+	req, err := newRenderer().RenderQuoteRequest(n, "https://remote.example/notes/9", idGen)
+	require.NoError(t, err)
+	raw, err := json.Marshal(req)
 	require.NoError(t, err)
 	var m map[string]any
 	require.NoError(t, json.Unmarshal(raw, &m))
@@ -319,7 +321,7 @@ func TestRenderNote_UpdatedForEditedNote(t *testing.T) {
 	require.NoError(t, json.Unmarshal(raw, &m))
 	assert.Equal(t, "2026-12-03T01:02:03.456Z", m["object"].(map[string]any)["updated"])
 
-	raw, err = json.Marshal(newRenderer().RenderNote(n, idGen))
+	raw, err = json.Marshal(mustRenderNote(t, newRenderer(), n, idGen))
 	require.NoError(t, err)
 	require.NoError(t, json.Unmarshal(raw, &m))
 	assert.Equal(t, "2026-12-03T01:02:03.456Z", m["updated"], "取得にも載せる")
