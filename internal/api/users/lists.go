@@ -192,7 +192,10 @@ func (h *Handler) ListsFavorite(c *echo.Context) error {
 	// Misskey TS `users/lists/favorite` は既 fav を ALREADY_FAVORITED
 	// (HTTP 400) で弾く (旧 mk-go は 204 を返していて shape が乖離)。UUID は
 	// favorite.ts の alreadyFavorited と一致 (unfavorite の同 code とは別 UUID)。
-	already, _ := h.userListFavoriteRepo.Exists(user.ID, req.ListID)
+	already, err := h.userListFavoriteRepo.Exists(user.ID, req.ListID)
+	if err != nil {
+		return apierr.JSONInternalError(c)
+	}
 	if already {
 		return c.JSON(http.StatusBadRequest, apierr.Error("ALREADY_FAVORITED", "The list has already been favorited.", "6425bba0-985b-461e-af1b-518070e72081"))
 	}
@@ -236,7 +239,10 @@ func (h *Handler) ListsUnfavorite(c *echo.Context) error {
 	// fav row が無い場合は upstream の notFavorited (code は ALREADY_FAVORITED
 	// だが UUID は favorite の alreadyFavorited とは別) を返す。delete は冪等
 	// だが TS と shape を揃えるため exists を先に確認する。
-	exists, _ := h.userListFavoriteRepo.Exists(user.ID, req.ListID)
+	exists, err := h.userListFavoriteRepo.Exists(user.ID, req.ListID)
+	if err != nil {
+		return apierr.JSONInternalError(c)
+	}
 	if !exists {
 		return c.JSON(http.StatusBadRequest, apierr.Error("ALREADY_FAVORITED", "You have not favorited the list.", "835c4b27-463d-4cfa-969b-a9058678d465"))
 	}

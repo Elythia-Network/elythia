@@ -65,6 +65,17 @@ func (h *Handler) SetIDGen(g id.Generator) {
 	h.idGen = g
 }
 
+// userLookupError answers a failed ShowByID: 400 NO_SUCH_USER with the
+// endpoint's error id when the user does not exist, 500 for anything else.
+//
+// **DBの障害を「居ない」に丸めない** (#4577)。クライアントは相手が消えたと受け取る。
+func userLookupError(c *echo.Context, err error, notFoundID string) error {
+	if !errors.Is(err, coreuser.ErrUserNotFound) {
+		return apierr.JSONInternalError(c)
+	}
+	return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_USER", "No such user.", notFoundID))
+}
+
 // CreateRequest is the request body for following/create.
 type CreateRequest struct {
 	UserID      string `json:"userId"`
@@ -83,7 +94,7 @@ func (h *Handler) Create(c *echo.Context) error {
 	// followeeを先に取得し、エラー時はNO_SUCH_USERを返す
 	bundle, err := h.userService.ShowByID(req.UserID)
 	if err != nil {
-		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_USER", "No such user.", "fcd2eef9-a9b2-4c4f-8624-038099e90aa5"))
+		return userLookupError(c, err, "fcd2eef9-a9b2-4c4f-8624-038099e90aa5")
 	}
 	if bundle.User.Host != nil && *bundle.User.Host != "" && !h.gateExternalAction(c, me, *bundle.User.Host) {
 		return nil
@@ -135,7 +146,7 @@ func (h *Handler) Delete(c *echo.Context) error {
 
 	bundle, err := h.userService.ShowByID(req.UserID)
 	if err != nil {
-		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_USER", "No such user.", "5b12c78d-2b28-4dca-99d2-f56139b42ff8"))
+		return userLookupError(c, err, "5b12c78d-2b28-4dca-99d2-f56139b42ff8")
 	}
 	if bundle.User.Host != nil && *bundle.User.Host != "" && !h.gateExternalAction(c, me, *bundle.User.Host) {
 		return nil
@@ -173,7 +184,7 @@ func (h *Handler) AcceptRequest(c *echo.Context) error {
 	// (id 66ce1645) を返す。request 不在は別 error NO_FOLLOW_REQUEST (bcde4f8b)
 	// で区別する (#1911)。
 	if _, err := h.userService.ShowByID(req.UserID); err != nil {
-		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_USER", "No such user.", "66ce1645-d66c-46bb-8b79-96739af885bd"))
+		return userLookupError(c, err, "66ce1645-d66c-46bb-8b79-96739af885bd")
 	}
 	if err := h.followingService.AcceptRequest(me.ID, req.UserID); err != nil {
 		switch {
@@ -204,7 +215,7 @@ func (h *Handler) RejectRequest(c *echo.Context) error {
 	// upstream reject.ts は getUser を先に呼び、userId が無効なら NO_SUCH_USER
 	// (id abc2ffa6) を返す。reject.ts に NO_FOLLOW_REQUEST 系 error は無い (#1911)。
 	if _, err := h.userService.ShowByID(req.UserID); err != nil {
-		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_USER", "No such user.", "abc2ffa6-25b2-4380-ba99-321ff3a94555"))
+		return userLookupError(c, err, "abc2ffa6-25b2-4380-ba99-321ff3a94555")
 	}
 	// request 不在は upstream removeFollowRequest が silent return するため成功
 	// 扱い (204 No Content)。404 にしない (#1911)。
@@ -232,7 +243,7 @@ func (h *Handler) CancelRequest(c *echo.Context) error {
 
 	bundle, err := h.userService.ShowByID(req.UserID)
 	if err != nil {
-		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_USER", "No such user.", "4e68c551-fc4c-4e46-bb41-7d4a37bf9dab"))
+		return userLookupError(c, err, "4e68c551-fc4c-4e46-bb41-7d4a37bf9dab")
 	}
 
 	if err := h.followingService.CancelRequest(me.ID, req.UserID); err != nil {
