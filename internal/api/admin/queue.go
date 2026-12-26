@@ -8,8 +8,10 @@ import (
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+	"unicode/utf16"
 	"unicode/utf8"
 
 	"github.com/elythia-network/elythia/internal/activitypub"
@@ -507,17 +509,81 @@ func searchTerms(search string) []string {
 // jobMatchesSearch reports whether the packed job's JSON representation contains
 // every search term (upstream matches against JSON.stringify(job).toLowerCase()).
 func jobMatchesSearch(packed map[string]any, terms []string) bool {
-	b, err := json.Marshal(packed)
-	if err != nil {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(packed); err != nil {
 		return false
 	}
-	hay := strings.ToLower(string(b))
+	hay := strings.ToLower(unescapeJSONText(buf.Bytes()))
 	for _, t := range terms {
 		if !strings.Contains(hay, t) {
 			return false
 		}
 	}
 	return true
+}
+
+// unescapeJSONText undoes the escapes in serialized JSON that JSON.stringify
+// does not write: \uXXXX of printable characters and \/. The escapes it does
+// write (quotes, backslashes and control characters) stay.
+//
+// payload は書いた側の直列化のまま載る (activityPayloadFields)。Go の json.Marshal は
+// `<` `>` `&` を、相手の実装によっては `/` や ASCII 以外の文字もエスケープするので、
+// 戻さないと `&` を含む URL などで検索に当たらない。
+func unescapeJSONText(b []byte) string {
+	var out strings.Builder
+	out.Grow(len(b))
+	for i := 0; i < len(b); {
+		if b[i] != '\\' || i+1 >= len(b) {
+			out.WriteByte(b[i])
+			i++
+			continue
+		}
+		if b[i+1] == '/' {
+			out.WriteByte('/')
+			i += 2
+			continue
+		}
+		r, n := jsonUnicodeEscape(b[i:])
+		if n == 0 || r < 0x20 || r == '"' || r == '\\' {
+			// 2 バイトずつ進めるので、`\\` に続く `u003c` を取り違えない。
+			out.Write(b[i : i+2])
+			i += 2
+			continue
+		}
+		out.WriteRune(r)
+		i += n
+	}
+	return out.String()
+}
+
+// jsonUnicodeEscape reads a \uXXXX escape (or a surrogate pair of them) at the
+// start of b, and returns the character and the length read, or 0 when there
+// is none.
+func jsonUnicodeEscape(b []byte) (rune, int) {
+	unit := func(b []byte) (rune, bool) {
+		if len(b) < 6 || b[0] != '\\' || b[1] != 'u' {
+			return 0, false
+		}
+		v, err := strconv.ParseUint(string(b[2:6]), 16, 16)
+		return rune(v), err == nil
+	}
+	r, ok := unit(b)
+	if !ok {
+		return 0, 0
+	}
+	if !utf16.IsSurrogate(r) {
+		return r, 6
+	}
+	low, ok := unit(b[6:])
+	if !ok {
+		return 0, 0
+	}
+	if r = utf16.DecodeRune(r, low); r == utf8.RuneError {
+		return 0, 0
+	}
+	return r, 12
 }
 
 // parseStateField normalizes the `state` request field which can be a single
