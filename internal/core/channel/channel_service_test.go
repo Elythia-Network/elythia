@@ -2,6 +2,7 @@ package channel_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -669,4 +670,41 @@ func TestSetClock(t *testing.T) {
 	require.NoError(t, err)
 	// id は idGen で fixed タイムから派生する
 	assert.NotEmpty(t, c.ID)
+}
+
+// reversedChannelRepo returns the rows in the opposite order of the ids. DB は
+// IN で引いた行の順を約束しない。
+type reversedChannelRepo struct {
+	*testutil.MockChannelRepository
+}
+
+func (r *reversedChannelRepo) FindByIDs(ids []string) ([]*model.Channel, error) {
+	rows, err := r.MockChannelRepository.FindByIDs(ids)
+	slices.Reverse(rows)
+	return rows, err
+}
+
+// ShowMany keeps the order of the ids and leaves out the ones without a row.
+func TestShowMany(t *testing.T) {
+	inner := testutil.NewMockChannelRepository()
+	for _, cid := range []string{"c1", "c2", "c3"} {
+		inner.Channels[cid] = &model.Channel{ID: cid}
+	}
+	idGen, _ := id.NewGenerator("aidx")
+	svc := channel.NewService(&reversedChannelRepo{inner}, testutil.NewMockChannelFollowingRepository(), testutil.NewMockNoteRepository(), idGen)
+	got, err := svc.ShowMany([]string{"c3", "gone", "c1", "c2"})
+	require.NoError(t, err)
+	ids := make([]string, len(got))
+	for i, c := range got {
+		ids[i] = c.ID
+	}
+	assert.Equal(t, []string{"c3", "c1", "c2"}, ids)
+}
+
+func TestShowMany_ReadFailure(t *testing.T) {
+	idGen, _ := id.NewGenerator("aidx")
+	svc := channel.NewService(&brokenChannelRepo{MockChannelRepository: testutil.NewMockChannelRepository()},
+		testutil.NewMockChannelFollowingRepository(), testutil.NewMockNoteRepository(), idGen)
+	_, err := svc.ShowMany([]string{"c1"})
+	require.Error(t, err)
 }
