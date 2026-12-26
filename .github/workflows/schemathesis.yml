@@ -28,6 +28,11 @@ on:
 permissions:
   contents: read
 
+# PR に push し直したら古い実行を止める。push と手動・定期の実行は止めない (docs/ci.md)
+concurrency:
+  group: schemathesis-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   schemathesis:
     runs-on: ubuntu-latest

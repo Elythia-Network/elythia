@@ -51,6 +51,11 @@ on:
 permissions:
   contents: read
 
+# PR に push し直したら古い実行を止める。push と手動・定期の実行は止めない (docs/ci.md)
+concurrency:
+  group: upstream-backend-e2e-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   e2e:
     name: e2e (${{ matrix.shard }}/4)

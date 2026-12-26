@@ -29,6 +29,11 @@ on:
       - "frontend/**"
   workflow_dispatch:
 
+# PR に push し直したら古い実行を止める。push と手動・定期の実行は止めない (docs/ci.md)
+concurrency:
+  group: build-with-plugins-selftest-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     # push しないので packages の権限は要らない。
