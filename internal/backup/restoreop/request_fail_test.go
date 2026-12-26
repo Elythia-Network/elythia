@@ -480,3 +480,36 @@ func TestPrepare_AbortedWhileReadyCannotBeWritten(t *testing.T) {
 	writable.Store(true)
 	e.endedUnchanged(rec.OpID, StepAborted)
 }
+
+// ready を書けない状態が続いたら、運営者に 1 回だけ知らせる。
+func TestPrepare_ReadyNotWrittenNotifiesOnce(t *testing.T) {
+	start := time.Now()
+	var clock atomic.Int64
+	e := newEnv(t, func(o *Options) {
+		o.Now = func() time.Time { return start.Add(time.Duration(clock.Load())) }
+	})
+	var tries atomic.Int32
+	var writable atomic.Bool
+	e.m.failStep = func(to string) error {
+		if to == StepReady && !writable.Load() {
+			tries.Add(1)
+			return errors.New("OOM command not allowed when used memory > 'maxmemory'")
+		}
+		return nil
+	}
+	notes := func() []string {
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		return append([]string(nil), e.notes...)
+	}
+	rec := e.startPreparing()
+	require.Eventually(t, func() bool { return tries.Load() >= 2 }, 5*time.Second, time.Millisecond)
+	require.Empty(t, notes())
+	clock.Store(int64(stalledNotifyAfter))
+	n := tries.Load()
+	require.Eventually(t, func() bool { return tries.Load() >= n+4 }, 5*time.Second, time.Millisecond)
+	require.Len(t, notes(), 1)
+	assert.Contains(t, notes()[0], rec.OpID)
+	writable.Store(true)
+	e.waitStep(rec.OpID, StepReady)
+}
