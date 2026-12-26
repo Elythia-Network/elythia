@@ -2,6 +2,7 @@ package reversi
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"testing"
 	"time"
@@ -69,6 +70,31 @@ func TestMatchAny_SecondCallerPairs(t *testing.T) {
 	// 待機していた側は heartbeat を待たずに対局へ入れるよう通知する。
 	require.Len(t, pub.calls, 1)
 	assert.Equal(t, u1.ID, pub.calls[0].targetUserID)
+}
+
+// どちらかが「変則ルールなし」を指定していれば、作られる対局に入る (本家の matched)。
+func TestMatchAny_NoIrregularRulesReachesTheGame(t *testing.T) {
+	const with, without = `{"noIrregularRules":true}`, `{}`
+	for _, tc := range []struct {
+		name            string
+		waiting, caller string
+		want            bool
+	}{
+		{"waiting side", with, without, true},
+		{"calling side", without, with, true},
+		{"neither", without, without, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h, repo, _ := newMatchAnyHandler(t)
+			require.Equal(t, http.StatusNoContent, post(h.Match, tc.waiting, u1).Code)
+			rec := post(h.Match, tc.caller, matchAnyU2)
+			require.Equal(t, http.StatusOK, rec.Code)
+			var resp map[string]any
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &resp))
+			assert.Equal(t, tc.want, resp["noIrregularRules"])
+			assert.Equal(t, tc.want, onlyGame(t, repo).NoIrregularRules)
+		})
+	}
 }
 
 // heartbeat で何度呼んでも、相手が居なければ対局は生まれない。
