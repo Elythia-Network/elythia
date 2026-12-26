@@ -1,0 +1,13 @@
+-- drive_fileの"md5"に索引を張る。
+--
+-- アップロードのたびに、同じ中身のファイルを既に持っているかを("userId", "md5")で
+-- 確かめる(internal/repository/drive_file.goのFindByMD5。FindAllByMD5も同じ条件)。
+-- "userId"で始まる索引(000142)だけでは、その利用者のファイルを全部読む。同じ"md5"の
+-- 行はわずかなので、"md5"だけの索引で足りる。
+--
+-- 名前と定義は本家と同じにする。TS版から移したDBには元からあるので、
+-- IF NOT EXISTSで何もしない。
+-- CONCURRENTLYで書き込みを止めずに作る(トランザクションの外でしか流せないので、
+-- 1ファイル1文にする)。失敗したときの回復はdocs/deployment.mdの
+-- 「大きな表にindexを足すmigration」にある。
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_37bb9a1b4585f8a3beb24c62d6" ON "drive_file" ("md5");

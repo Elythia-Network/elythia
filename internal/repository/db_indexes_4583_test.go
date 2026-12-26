@@ -1,0 +1,106 @@
+package repository
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+)
+
+const (
+	driveUserHostIndex = "IDX_92779627994ac79277f070c91e"
+	driveMD5Index      = "IDX_37bb9a1b4585f8a3beb24c62d6"
+)
+
+// requireIndexMigrationTSBorn checks the same migration as
+// requireIndexMigration on a DB carried over from TS, where upstream's index
+// already has the name: up -> down -> up must pass and never leave two indexes
+// on col.
+func requireIndexMigrationTSBorn(t *testing.T, suffix string, version uint, name, table, col string) {
+	t.Helper()
+	db, m := openPerfIndexSchema(t, suffix)
+	require.NoError(t, runMigrate(func() error { return m.Migrate(version - 1) }))
+	upstream := `CREATE INDEX "` + name + `" ON "` + table + `" ("` + col + `")`
+	require.NoError(t, db.Exec(upstream).Error)
+	oid := func() (n int64) {
+		require.NoError(t, db.Raw(`SELECT to_regclass(?)::oid::bigint`, `"`+name+`"`).Scan(&n).Error)
+		return n
+	}
+	before := oid()
+	require.NoError(t, runMigrate(func() error { return m.Migrate(version) }))
+	assert.Equal(t, before, oid(), "本家の%sを作り直した", name)
+	assert.EqualValues(t, 1, indexesLeadingWith(t, db, table, col))
+
+	require.NoError(t, runMigrate(func() error { return m.Steps(-1) }))
+	assert.Zero(t, indexesLeadingWith(t, db, table, col))
+	require.NoError(t, runMigrate(func() error { return m.Migrate(version) }))
+	assert.True(t, perfIndexState(t, db)[name], "%sが無いか、INVALIDのまま", name)
+	assert.EqualValues(t, 1, indexesLeadingWith(t, db, table, col))
+}
+
+// requireAnalyzedIndexPlan is requireIndexPlan with statistics only: with
+// defaults, two usable indexes can cost the same.
+func requireAnalyzedIndexPlan(t *testing.T, db *gorm.DB, table, index, cond, sql string, vars []any) {
+	t.Helper()
+	require.NoError(t, db.Exec(`ANALYZE "`+table+`"`).Error)
+	requireIndexPlan(t, db, table, index, cond, sql, vars)
+}
+
+func TestMigration212_DriveFileUserHostIndex(t *testing.T) {
+	requireIndexMigration(t, "migrate212", 212, driveUserHostIndex, `.drive_file USING btree ("userHost")`)
+	requireIndexMigrationTSBorn(t, "migrate212ts", 212, driveUserHostIndex, "drive_file", "userHost")
+}
+
+func TestMigration213_DriveFileMD5Index(t *testing.T) {
+	requireIndexMigration(t, "migrate213", 213, driveMD5Index, `.drive_file USING btree (md5)`)
+	requireIndexMigrationTSBorn(t, "migrate213ts", 213, driveMD5Index, "drive_file", "md5")
+}
+
+// Listing and deleting a host's files, and the upload-time lookup of an
+// identical file, must not read every file of the table or of the user.
+func TestDriveFileByHostAndMD5_UseIndexes(t *testing.T) {
+	db, m := openPerfIndexSchema(t, "drivehostplan")
+	require.NoError(t, runMigrate(m.Up))
+	for _, stmt := range []string{
+		`INSERT INTO "user" ("id", "username", "usernameLower") VALUES ('u1', 'u1', 'u1')`,
+		// 1人が全ファイルの半分を持つ。残りは持ち主のいないリモートの添付。
+		`INSERT INTO "drive_file" ("id", "userId", "userHost", "md5", "name", "type", "size", "url", "storedInternal")
+			SELECT 'd' || lpad(i::text, 5, '0'), CASE WHEN i % 2 = 0 THEN 'u1' END,
+				CASE WHEN i % 2 = 1 THEN 'h' || (i % 1000) END,
+				md5((i / 4)::text), 'n', 'image/png', 1, 'https://local.example/' || i, true
+			FROM generate_series(1, 20000) i`,
+	} {
+		require.NoError(t, db.Exec(stmt).Error, stmt)
+	}
+
+	sql, vars := recordSQL(t, db, func(s *gorm.DB) {
+		rows, err := NewDriveFileRepository(s).ListForAdmin("", "remote", "h501", "", "", "", 100)
+		require.NoError(t, err)
+		require.Len(t, rows, 20)
+	})
+	requireAnalyzedIndexPlan(t, db, "drive_file", driveUserHostIndex, "userHost", sql, vars)
+
+	sql, vars = recordSQL(t, db, func(s *gorm.DB) {
+		rows, err := NewDriveFileRepository(s).ListByHost("h501")
+		require.NoError(t, err)
+		require.Len(t, rows, 20)
+	})
+	requireAnalyzedIndexPlan(t, db, "drive_file", driveUserHostIndex, "userHost", sql, vars)
+
+	var hash string
+	require.NoError(t, db.Raw(`SELECT md5('2500')`).Scan(&hash).Error)
+	sql, vars = recordSQL(t, db, func(s *gorm.DB) {
+		f, err := NewDriveFileRepository(s).FindByMD5("u1", hash)
+		require.NoError(t, err)
+		require.Equal(t, "d10002", f.ID, "同じ中身のうち、本人のいちばん新しいもの")
+	})
+	requireAnalyzedIndexPlan(t, db, "drive_file", driveMD5Index, "md5", sql, vars)
+
+	sql, vars = recordSQL(t, db, func(s *gorm.DB) {
+		n, err := NewDriveFileRepository(s).DeleteByHost("h501")
+		require.NoError(t, err)
+		require.EqualValues(t, 20, n)
+	})
+	requireAnalyzedIndexPlan(t, db, "drive_file", driveUserHostIndex, "userHost", sql, vars)
+}
