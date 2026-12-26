@@ -29,23 +29,33 @@ watch(customEmojis, emojis => {
 }, { immediate: true });
 
 // Elythia (#4586): 絵文字のイベントは 1 件ずつ届く。そのたびに一覧の全体を IndexedDB へ書くと、
-// まとめて追加したときに同じ書き込みが件数ぶん走るので、少し待って最後の一覧だけを書く。
+// まとめて追加したときに同じ書き込みが件数ぶん走る。最初の 1 件はすぐ書き、続いたぶんは
+// 少し待って最後の一覧だけを書く。最初から待つと、その間にページを読み込み直したときに
+// 書かれず、次に一覧を取り直す 1 時間後まで、追加した絵文字が出ない。
 const SAVE_DELAY = 1000;
 let saveTimer: number | null = null;
+let unsaved = false;
 
 function saveNow() {
-	if (saveTimer != null) window.clearTimeout(saveTimer);
-	saveTimer = null;
+	unsaved = false;
 	set('emojis', customEmojis.value);
 }
 
 function saveSoon() {
-	saveTimer ??= window.setTimeout(saveNow, SAVE_DELAY);
+	if (saveTimer != null) {
+		unsaved = true;
+		return;
+	}
+	saveNow();
+	saveTimer = window.setTimeout(() => {
+		saveTimer = null;
+		if (unsaved) saveSoon();
+	}, SAVE_DELAY);
 }
 
 // 閉じるとタイマーは動かないので、隠れるときに書いておく
 window.document.addEventListener('visibilitychange', () => {
-	if (window.document.visibilityState === 'hidden' && saveTimer != null) saveNow();
+	if (window.document.visibilityState === 'hidden' && unsaved) saveNow();
 });
 
 export function addCustomEmoji(emoji: Misskey.entities.EmojiSimple) {

@@ -29,36 +29,49 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-test('events in a row are written once, with the last list', () => {
+test('events in a row are written at once and then once more, with the last list', () => {
 	for (const name of ['a', 'b', 'c']) addCustomEmoji(emoji(name));
 	updateCustomEmojis([emoji('b')]);
 	removeCustomEmojis([emoji('a')]);
-	expect(saved()).toEqual([]);
+	// 最初の 1 件は待たずに書く。待つ間にページを読み込み直すと、追加した絵文字が消えるため
+	expect(saved()).toEqual([['a']]);
 	vi.advanceTimersByTime(1000);
-	expect(saved()).toEqual([['c', 'b']]);
+	expect(saved()).toEqual([['a'], ['c', 'b']]);
+	vi.advanceTimersByTime(5000);
+	expect(saved()).toHaveLength(2);
 
 	addCustomEmoji(emoji('d'));
-	vi.advanceTimersByTime(1000);
-	expect(saved()).toEqual([['c', 'b'], ['d', 'c', 'b']]);
+	expect(saved()).toEqual([['a'], ['c', 'b'], ['d', 'c', 'b']]);
+});
+
+test('events that keep coming are written once per interval', () => {
+	for (let i = 0; i < 30; i++) {
+		addCustomEmoji(emoji(`e${i}`));
+		vi.advanceTimersByTime(100);
+	}
+	expect(saved()).toHaveLength(4);
+	expect(saved().at(-1)).toHaveLength(30);
 });
 
 test('a pending list is written when the page is hidden', () => {
 	const visibility = vi.spyOn(window.document, 'visibilityState', 'get').mockReturnValue('hidden');
-	window.document.dispatchEvent(new Event('visibilitychange'));
-	expect(saved()).toEqual([]);
 	addCustomEmoji(emoji('a'));
 	window.document.dispatchEvent(new Event('visibilitychange'));
 	expect(saved()).toEqual([['a']]);
+	addCustomEmoji(emoji('b'));
+	window.document.dispatchEvent(new Event('visibilitychange'));
+	expect(saved()).toEqual([['a'], ['b', 'a']]);
 	visibility.mockRestore();
 	vi.advanceTimersByTime(5000);
-	expect(saved()).toHaveLength(1);
+	expect(saved()).toHaveLength(2);
 });
 
 test('a fetched list is written at once and replaces the pending write', async () => {
 	addCustomEmoji(emoji('old'));
+	addCustomEmoji(emoji('old2'));
 	api.misskeyApi.mockResolvedValue({ emojis: [emoji('new')] });
 	await fetchCustomEmojis(true);
-	expect(saved()).toEqual([['new']]);
+	expect(saved()).toEqual([['old'], ['new']]);
 	vi.advanceTimersByTime(5000);
-	expect(saved()).toHaveLength(1);
+	expect(saved()).toHaveLength(2);
 });
