@@ -1,12 +1,15 @@
 package federation_test
 
 import (
+	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/elythia-network/elythia/internal/activitypub"
 	"github.com/elythia-network/elythia/internal/core/federation"
 	"github.com/elythia-network/elythia/internal/misc/id"
+	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -98,4 +101,28 @@ func TestCacheAssertionMethods_OversizedKeyIDSkipped(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, extra.upserts, 1, "収まる keyId だけ保存される")
 	assert.Equal(t, "https://remote.example/users/alice#ed25519-key", extra.upserts[0].KeyID)
+}
+
+// A key that the actor still declares is kept when storing it again fails.
+func TestCacheAssertionMethods_FailedUpsertKeepsStoredKey(t *testing.T) {
+	const keyID = "https://remote.example/users/alice#ed25519-key"
+	r, _ := newResolver(t, ed25519ActorBody(t, keyID), nil)
+	extra := &stubPublickeyExtraRepo{}
+	r.SetPublickeyExtraRepo(extra)
+	r.SetActorTTL(time.Nanosecond)
+
+	user, err := r.ResolveActor("https://remote.example/users/alice")
+	require.NoError(t, err)
+	// 申告されなくなった鍵。purge 自体は走っていることを見る。
+	require.NoError(t, extra.Upsert(&model.UserPublickeyExtra{UserID: user.ID, KeyID: "https://remote.example/users/alice#gone"}))
+
+	extra.upsertErr = errors.New("connection refused")
+	time.Sleep(2 * time.Nanosecond)
+	_, err = r.ResolveActor("https://remote.example/users/alice")
+	require.NoError(t, err)
+
+	rows, err := extra.ListByUserID(user.ID)
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Equal(t, keyID, rows[0].KeyID)
 }
