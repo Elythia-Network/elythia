@@ -1814,7 +1814,7 @@ func (f *fakeRelayMarker) FindByID(_ context.Context, id string) (*model.Relay, 
 	}
 	rel, ok := f.relays[id]
 	if !ok {
-		return nil, errors.New("no such relay")
+		return nil, repository.ErrNotFound
 	}
 	return rel, nil
 }
@@ -2055,19 +2055,39 @@ func TestProcess_AcceptFollowRelay_UnknownRelayDropped(t *testing.T) {
 	assert.Equal(t, []string{"rel123"}, marker.lookups)
 }
 
-// TestProcess_AcceptFollowRelay_LookupErrorDropped は relay 行の取得が失敗した
-// ときに status を書き換えないこと (fail-closed) を固定する。
-func TestProcess_AcceptFollowRelay_LookupErrorDropped(t *testing.T) {
-	p, _, _, _ := newProcessor(t, aliceActor)
-	p.SetLocalBaseURLForTest("https://example.com")
-	marker := newFakeRelayMarker("rel123", "https://relay.example/inbox")
-	marker.findErr = errors.New("db down")
-	p.SetRelayMarker(marker)
+// TestProcess_FollowRelayReply_LookupErrorIsRetried は、relay 行を引く DB の障害では
+// status を書き換えず (fail-closed)、エラーを返して再試行させることを固定する。行が
+// 無いときは、再試行しても変わらないので捨てる。
+func TestProcess_FollowRelayReply_LookupErrorIsRetried(t *testing.T) {
+	dbErr := errors.New("db down")
+	for _, kind := range []string{"Accept", "Reject"} {
+		for _, tt := range []struct {
+			name    string
+			findErr error
+			wantErr error
+		}{
+			{"db failure", dbErr, dbErr},
+			{"no such relay", repository.ErrNotFound, nil},
+		} {
+			t.Run(kind+"/"+tt.name, func(t *testing.T) {
+				p, _, _, _ := newProcessor(t, aliceActor)
+				p.SetLocalBaseURLForTest("https://example.com")
+				marker := newFakeRelayMarker("rel123", "https://relay.example/inbox")
+				marker.findErr = tt.findErr
+				p.SetRelayMarker(marker)
 
-	body := relayAcceptBody("Accept", "https://relay.example/actor",
-		"https://example.com/activities/follow-relay/rel123")
-	require.NoError(t, p.Process(body))
-	assert.Empty(t, marker.accepted)
+				err := p.Process(relayAcceptBody(kind, "https://relay.example/actor",
+					"https://example.com/activities/follow-relay/rel123"))
+				if tt.wantErr != nil {
+					require.ErrorIs(t, err, tt.wantErr)
+				} else {
+					require.NoError(t, err)
+				}
+				assert.Empty(t, marker.accepted)
+				assert.Empty(t, marker.rejected)
+			})
+		}
+	}
 }
 
 // TestProcess_AcceptFollowRelay_NoLocalBaseURLDropped は localBaseURL が
