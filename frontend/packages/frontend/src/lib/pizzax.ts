@@ -20,6 +20,8 @@ import { deepMerge } from '@/utility/merge.js';
 type StateDef = Record<string, {
 	where: 'account' | 'device' | 'deviceAccount';
 	default: any;
+	/** Elythia: false にすると、ほかのタブで変えた値をこのタブへ反映しない (保存はする) */
+	syncTabs?: false;
 }>;
 
 type State<T extends StateDef> = { [K in keyof T]: T[K]['default']; };
@@ -129,9 +131,9 @@ export class Pizzax<T extends StateDef> {
 
 		this.pizzaxChannel.addEventListener('message', (ev) => {
 			const { where, key, value, userId } = ev.data;
-			// アカウント変更すればunisonReloadが効くため、このreturnが発火することは
-			// まずないと思うけど一応弾いておく
-			if (where === 'deviceAccount' && !($i && userId !== $i.id)) return;
+			// 別のアカウントで開いているタブの値は受け取らない
+			if (where === 'deviceAccount' && !($i && userId === $i.id)) return;
+			if (this.def[key].syncTabs === false) return;
 			this.r[key].value = this.s[key] = value;
 		});
 	}
