@@ -77,10 +77,31 @@ func (m *memRecords) DeleteExpired(time.Time) (int64, error) { return 0, nil }
 type blockPairs struct {
 	pairs map[[2]string]bool
 	err   error
+	calls *int // counts the lookups when set
 }
 
-func (b blockPairs) IsBlocked(blocker, blockee string) (bool, error) {
-	return b.pairs[[2]string{blocker, blockee}], b.err
+func (b blockPairs) FilterBlockingFromAnchor(anchor string, ids []string) ([]string, error) {
+	return b.filter(ids, func(id string) [2]string { return [2]string{anchor, id} })
+}
+
+func (b blockPairs) FilterBlockingToAnchor(anchor string, ids []string) ([]string, error) {
+	return b.filter(ids, func(id string) [2]string { return [2]string{id, anchor} })
+}
+
+func (b blockPairs) filter(ids []string, pair func(id string) [2]string) ([]string, error) {
+	if b.calls != nil {
+		*b.calls++
+	}
+	if b.err != nil {
+		return nil, b.err
+	}
+	var out []string
+	for _, id := range ids {
+		if b.pairs[pair(id)] {
+			out = append(out, id)
+		}
+	}
+	return out, nil
 }
 
 func endedRecord(id, u1, u2 string, pub1, pub2 bool) *model.BubbleGameVersusRecord {
@@ -299,4 +320,33 @@ func TestVersusHistory_RefillStopsAtLimit(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	got := listIDs(decodeList(t, rec.Body.Bytes()))
 	assert.Equal(t, []string{"m30", "m29", "m28", "m20", "m19", "m18", "m17", "m16", "m15", "m14"}, got)
+}
+
+// 他人の履歴のブロックは、対局の件数によらず向きごとに1回だけ引く (#4587)。
+func TestVersusHistory_BlockLookupsDoNotGrowWithRecords(t *testing.T) {
+	for _, n := range []int{2, 40} {
+		var recs []*model.BubbleGameVersusRecord
+		want := []string{}
+		for i := range n {
+			id, opponent := fmt.Sprintf("m%02d", n-i), fmt.Sprintf("p%d", i)
+			recs = append(recs, endedRecord(id, "alice", opponent, true, true))
+			if i > 1 {
+				want = append(want, id)
+			}
+		}
+		calls := 0
+		// 1件目は閲覧者がブロックした相手、2件目は閲覧者をブロックした相手。
+		e, _ := newRecordEnv(t, blockPairs{pairs: map[[2]string]bool{{"carol", "p0"}: true, {"p1", "carol"}: true}, calls: &calls}, recs...)
+		rec := post(e.h.History, `{"userId":"alice","limit":50}`, vCarol)
+		require.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, want, listIDs(decodeList(t, rec.Body.Bytes())))
+		assert.Equal(t, 2, calls, "%d件", n)
+
+		// 自分の履歴はブロックを見ない。
+		calls = 0
+		rec = post(e.h.History, `{"limit":50}`, vAlice)
+		require.Equal(t, http.StatusOK, rec.Code)
+		assert.Len(t, decodeList(t, rec.Body.Bytes()), n)
+		assert.Zero(t, calls)
+	}
 }

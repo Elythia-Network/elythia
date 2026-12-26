@@ -29,7 +29,7 @@ type VersusHandler struct {
 	svc     *bubbleversus.Service
 	users   UserFinder
 	records repository.BubbleVersusRepository
-	blocks  bubbleversus.BlockChecker
+	blocks  repository.BlockingAnchorFilter
 	// entityPacker は利用者を包むときの依存 (role 由来の値、メディアのプロキシ等) を
 	// 持つ (#3794)。組み立てで渡す。
 	entityPacker *entity.Packer
