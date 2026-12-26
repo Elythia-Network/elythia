@@ -122,7 +122,11 @@ func NewEmojiResolver(lookup EmojiLookup, notes []*model.Note) *EmojiResolver {
 		if n == nil {
 			continue
 		}
-		addNames(n.Emojis, n.UserHost)
+		// ローカルの投稿の絵文字名は引かない。ローカルの投稿は emojis を出さない
+		// (PopulateNoteEmojis 参照) ので、引いても結果を読む場所が無い。
+		if n.UserHost != nil {
+			addNames(n.Emojis, n.UserHost)
+		}
 		// ローカルの利用者の絵文字は解決しない (PopulateUserEmojis 参照) ので引かない。
 		// 上限の前に取り込んだ行もあるので、先頭の MaxUserEmojis 件だけを引く。
 		if n.User != nil && n.User.Host != nil {
