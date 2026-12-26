@@ -391,6 +391,13 @@ func TestPrintFsckReport(t *testing.T) {
 	printFsckReport(&all, r, true)
 	assert.Contains(t, all.String(), "1 件のカウンタを修正しました")
 	assert.NotContains(t, all.String(), "残りの")
+
+	// 検査の後に値が変わって 1 件も書かなかったときも、残りがあることを出す。
+	r.Repaired = 0
+	var none bytes.Buffer
+	printFsckReport(&none, r, true)
+	assert.Contains(t, none.String(), "0 件のカウンタを修正しました")
+	assert.Contains(t, none.String(), "残りの 1 件は")
 }
 
 func TestCloseDB_ToleratesBrokenHandle(t *testing.T) {

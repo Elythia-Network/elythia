@@ -109,7 +109,7 @@ func printFsckReport(w io.Writer, r fsck.Report, fix bool) {
 
 	fmt.Fprintln(w)
 	switch {
-	case fix && r.Repaired > 0:
+	case fix && len(r.Drifts) > 0:
 		fmt.Fprintf(w, "  %d 件のカウンタを修正しました。\n", r.Repaired)
 		if rest := r.DriftTotal() - int64(r.Repaired); rest > 0 {
 			fmt.Fprintf(w, "  残りの %d 件は、もう一度 -fix を付けて実行すると直します。\n", rest)
