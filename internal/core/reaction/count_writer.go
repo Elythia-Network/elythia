@@ -78,22 +78,32 @@ func (w *bufferedWriter) Increment(noteID, reaction string, delta int) error {
 // Lua script で HGETALL + DEL をアトミックに実行し、flush 中の Increment
 // ロスを防ぐ。
 func (w *bufferedWriter) Flush(ctx context.Context) error {
-	_, err := w.flushAll(ctx)
+	_, _, err := w.flushAll(ctx, nil)
 	return err
 }
 
-// flushAll is Flush that also reports how many keys it found.
-func (w *bufferedWriter) flushAll(ctx context.Context) (int, error) {
+// flushAll is Flush that also reports how many keys it found, and which of them
+// still hold counts the DB did not take. It leaves the keys of skip alone, but
+// counts them as found.
+func (w *bufferedWriter) flushAll(ctx context.Context, skip map[string]bool) (int, map[string]bool, error) {
+	kept := map[string]bool{}
 	// SCAN でバッファキーを探す
 	var cursor uint64
 	var flushed int
 	for {
 		keys, next, err := w.rdb.Scan(ctx, cursor, bufferKeyPrefix+"*", 100).Result()
 		if err != nil {
-			return flushed, fmt.Errorf("reaction flush: scan: %w", err)
+			return flushed, kept, fmt.Errorf("reaction flush: scan: %w", err)
 		}
 		for _, key := range keys {
-			if err := w.flushKey(ctx, key); err != nil {
+			if skip[key] {
+				flushed++
+				continue
+			}
+			err := w.flushKey(ctx, key)
+			if errors.Is(err, errCountsKept) {
+				kept[key] = true
+			} else if err != nil {
 				slog.Error("reaction flush: key failed", "key", key, "error", err)
 				continue
 			}
@@ -107,11 +117,16 @@ func (w *bufferedWriter) flushAll(ctx context.Context) (int, error) {
 	if flushed > 0 {
 		slog.Info("reaction flush: completed", "notes", flushed)
 	}
-	return flushed, nil
+	return flushed, kept, nil
 }
 
+// errCountsKept is returned by flushKey when the DB did not take some of the
+// counts and they are back in the buffer.
+var errCountsKept = errors.New("reaction flush: the DB did not take the counts; they are kept in Redis")
+
 // flushKey atomically reads and deletes one buffer key, then applies
-// the deltas to the DB. A delta the DB did not take goes back to the buffer.
+// the deltas to the DB. A delta the DB did not take goes back to the buffer,
+// and the error is then errCountsKept.
 func (w *bufferedWriter) flushKey(ctx context.Context, key string) error {
 	// Lua: HGETALL + DEL をアトミックに実行
 	script := redis.NewScript(`
@@ -144,27 +159,35 @@ func (w *bufferedWriter) flushKey(ctx context.Context, key string) error {
 		deltas[result[i]] = v
 	}
 
+	var kept bool
 	for reaction, delta := range deltas {
 		if err := w.noteRepo.IncrementReaction(noteID, reaction, int(delta)); err != nil {
 			slog.Error("reaction flush: DB increment failed; keeping the count in Redis", "note", noteID, "reaction", reaction, "error", err)
-			w.restore(ctx, key, reaction, delta)
+			if w.restore(ctx, key, reaction, delta) {
+				kept = true
+			}
 		}
+	}
+	if kept {
+		return errCountsKept
 	}
 	return nil
 }
 
 // restore puts back a delta that flushKey took out of the buffer and could not
-// write to the DB, for the next flush to apply.
+// write to the DB, for the next flush to apply. It reports whether it could.
 //
 // HINCRBY で足すので、その間に溜まった分とも合わさる。DB への書き込みが当たった
 // のに応答だけが失われたときは、次の flush がもう一度足して二重に数える。どちらの
 // 失敗かは見分けられず、DB が止まっている間の全部の差分を失うほうが害が大きいので、
 // 残す側に倒す。
-func (w *bufferedWriter) restore(ctx context.Context, key, reaction string, delta int64) {
+func (w *bufferedWriter) restore(ctx context.Context, key, reaction string, delta int64) bool {
 	// flush が打ち切られた後でも戻す。Redis からはもう消してある。
 	if err := w.rdb.HIncrBy(context.WithoutCancel(ctx), key, reaction, delta).Err(); err != nil {
 		slog.Error("reaction flush: could not put the count back; it is lost", "key", key, "reaction", reaction, "delta", delta, "error", err)
+		return false
 	}
+	return true
 }
 
 func (w *bufferedWriter) GetBuffered(ctx context.Context, noteID string) (map[string]int64, error) {
@@ -284,7 +307,8 @@ const BufferDrainWindow = repository.MetaCacheTTL + 3*FlushInterval
 //     DB の数は 0 未満にならない (IncrementReaction は 0 以下で key を消す)
 //     ので、溜まった +1 より先に取り消しの -1 を DB へ書くと -1 が消え、後の
 //     flush の +1 だけが残って数が 1 つ多いまま固まる。移してから書けば、
-//     DB へ当たる順序が付けた順・取り消した順と同じになる。ただし周期の
+//     DB へ当たる順序が付けた順・取り消した順と同じになる。DB が受け取らずに
+//     バッファへ戻したときは、直接は書かずにバッファへ足す。ただし周期の
 //     flush が同じ key を Redis から消して DB へ足すまでの間 (1 回の UPDATE の
 //     間) に取り消しが来ると、移す分がもう無く、順序は保証できない。複数の
 //     プロセスにまたがって閉じる手段 (DB と Redis をまたぐロック) の重さに
@@ -390,21 +414,40 @@ func (w *SwitchableWriter) Increment(noteID, reaction string, delta int) error {
 	if w.buffering.Load() {
 		return w.buffered.Increment(noteID, reaction, delta)
 	}
-	if w.drainsFormer() {
-		w.moveBeforeDirectWrite(w.former, noteID)
+	if w.drainsFormer() && !w.moveBeforeDirectWrite(w.former, noteID) {
+		w.extendFormer()
+		return w.incrementAfterKept(noteID, reaction, delta)
 	}
-	if w.NeedsFlush() {
-		w.moveBeforeDirectWrite(w.buffered, noteID)
+	if w.NeedsFlush() && !w.moveBeforeDirectWrite(w.buffered, noteID) {
+		return w.incrementAfterKept(noteID, reaction, delta)
 	}
 	return w.direct.Increment(noteID, reaction, delta)
 }
 
-func (w *SwitchableWriter) moveBeforeDirectWrite(from *bufferedWriter, noteID string) {
-	if err := from.flushKey(context.Background(), bufferKeyPrefix+noteID); err != nil {
+// incrementAfterKept adds the delta to the buffer although buffering is off,
+// because older counts of the note are still waiting there.
+//
+// DB へ直接書くと、残っている +1 より先に取り消しの -1 が当たって消え、後から
+// +1 だけが足される。以前の接続先に残ったときも、今の接続先へ足す。flush は
+// 以前の接続先を先に移すので、付けた順のまま当たる。
+func (w *SwitchableWriter) incrementAfterKept(noteID, reaction string, delta int) error {
+	w.extendDrain()
+	return w.buffered.Increment(noteID, reaction, delta)
+}
+
+// moveBeforeDirectWrite moves the counts of the note in from to the DB. It
+// returns false when the DB did not take them and they are still in from.
+func (w *SwitchableWriter) moveBeforeDirectWrite(from *bufferedWriter, noteID string) bool {
+	err := from.flushKey(context.Background(), bufferKeyPrefix+noteID)
+	if errors.Is(err, errCountsKept) {
+		return false
+	}
+	if err != nil {
 		// 移せなくても書き込みは止めない (リアクション自体は成立している)。
 		// 残った分は後の flush が移す。
 		slog.Warn("reaction: moving the buffered counts before a direct write failed", "note", noteID, "err", err)
 	}
+	return true
 }
 
 // Flush moves the Redis buffer to the DB whatever the current mode is.
@@ -414,14 +457,16 @@ func (w *SwitchableWriter) moveBeforeDirectWrite(from *bufferedWriter, noteID st
 func (w *SwitchableWriter) Flush(ctx context.Context) error {
 	// 以前の接続先を先に移す。そこの +1 より新しい側の -1 を先に DB へ書くと、
 	// DB は 0 未満を覚えないので数が 1 つ多く残る。
+	// 同じ理由で、以前の側に残った note は、今の側もこの回は移さない。
 	var former int
+	var formerKept map[string]bool
 	var formerErr error
 	if w.drainsFormer() {
-		if former, formerErr = w.former.flushAll(ctx); former > 0 {
+		if former, formerKept, formerErr = w.former.flushAll(ctx, nil); former > 0 {
 			w.extendFormer()
 		}
 	}
-	n, err := w.buffered.flushAll(ctx)
+	n, _, err := w.buffered.flushAll(ctx, formerKept)
 	// 延ばすのは残りを見つけたときだけ。SCAN の失敗では延ばさない (次の tick が
 	// 試し直す)。延ばすと、Redis が落ちている間ずっと窓が閉じず、無効なのに
 	// 書き込みと読みのたびに落ちた Redis を引く。
