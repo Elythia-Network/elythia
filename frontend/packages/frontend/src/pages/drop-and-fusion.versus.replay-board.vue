@@ -17,7 +17,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 </template>
 
 <script lang="ts" setup>
-import { computed, onMounted, onUnmounted, useTemplateRef } from 'vue';
+import { computed, onMounted, onUnmounted, useTemplateRef, watch } from 'vue';
 import * as Matter from 'matter-js';
 import { DropAndFusionGame, parseGameMode } from 'misskey-bubble-game';
 import type { GameMode, Mono } from 'misskey-bubble-game';
@@ -32,6 +32,8 @@ const props = defineProps<{
 	logs: number[][];
 	/** The frame this board ended at (the reported frame). */
 	endFrame: number;
+	/** Whether the page is shown. The board draws nothing while it is not. */
+	active: boolean;
 }>();
 
 const emit = defineEmits<{
@@ -107,8 +109,17 @@ onMounted(() => {
 		min: { x: 0, y: 0 },
 		max: { x: game.GAME_WIDTH, y: game.GAME_HEIGHT },
 	});
-	Matter.Render.run(renderer);
+	if (props.active) Matter.Render.run(renderer);
 	game.start();
+});
+
+watch(() => props.active, (active) => {
+	if (renderer == null) return;
+	if (active) {
+		Matter.Render.run(renderer);
+	} else {
+		Matter.Render.stop(renderer);
+	}
 });
 
 onUnmounted(() => {
