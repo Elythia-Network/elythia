@@ -109,7 +109,7 @@ func (w *bufferedWriter) flushAll(ctx context.Context) (int, error) {
 }
 
 // flushKey atomically reads and deletes one buffer key, then applies
-// the deltas to the DB.
+// the deltas to the DB. A delta the DB did not take goes back to the buffer.
 func (w *bufferedWriter) flushKey(ctx context.Context, key string) error {
 	// Lua: HGETALL + DEL をアトミックに実行
 	script := redis.NewScript(`
@@ -144,10 +144,25 @@ func (w *bufferedWriter) flushKey(ctx context.Context, key string) error {
 
 	for reaction, delta := range deltas {
 		if err := w.noteRepo.IncrementReaction(noteID, reaction, int(delta)); err != nil {
-			slog.Error("reaction flush: DB increment failed", "note", noteID, "reaction", reaction, "error", err)
+			slog.Error("reaction flush: DB increment failed; keeping the count in Redis", "note", noteID, "reaction", reaction, "error", err)
+			w.restore(ctx, key, reaction, delta)
 		}
 	}
 	return nil
+}
+
+// restore puts back a delta that flushKey took out of the buffer and could not
+// write to the DB, for the next flush to apply.
+//
+// HINCRBY で足すので、その間に溜まった分とも合わさる。DB への書き込みが当たった
+// のに応答だけが失われたときは、次の flush がもう一度足して二重に数える。どちらの
+// 失敗かは見分けられず、DB が止まっている間の全部の差分を失うほうが害が大きいので、
+// 残す側に倒す。
+func (w *bufferedWriter) restore(ctx context.Context, key, reaction string, delta int64) {
+	// flush が打ち切られた後でも戻す。Redis からはもう消してある。
+	if err := w.rdb.HIncrBy(context.WithoutCancel(ctx), key, reaction, delta).Err(); err != nil {
+		slog.Error("reaction flush: could not put the count back; it is lost", "key", key, "reaction", reaction, "delta", delta, "error", err)
+	}
 }
 
 func (w *bufferedWriter) GetBuffered(ctx context.Context, noteID string) (map[string]int64, error) {
