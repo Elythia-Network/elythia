@@ -40,6 +40,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 					:seed="record.seed!"
 					:logs="side.logs"
 					:endFrame="side.result.frame"
+					:active="active"
 					@score="v => liveScores[side.index] = v"
 				/>
 				<MkInfo v-else>{{ side.unplayableReason }}</MkInfo>
@@ -65,7 +66,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 </template>
 
 <script lang="ts" setup>
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, shallowRef } from 'vue';
+import { computed, nextTick, onActivated, onDeactivated, onMounted, onUnmounted, reactive, ref, shallowRef } from 'vue';
 import { DropAndFusionGame } from 'misskey-bubble-game';
 import XReplayBoard from './drop-and-fusion.versus.replay-board.vue';
 import { definePage } from '@/page.js';
@@ -94,6 +95,8 @@ const playKey = ref(0);
 const liveScores = reactive<Record<number, number>>({});
 const boards: Record<number, Board | null> = {};
 let raf: number | null = null;
+// ページは KeepAlive で残るので、別の画面へ移っている間は再生と描画を止める (#4586)。
+const active = ref(true);
 
 const sides = computed(() => {
 	const r = record.value;
@@ -133,6 +136,11 @@ function tick() {
 	}
 }
 
+function start() {
+	if (raf != null || !active.value || record.value == null) return;
+	raf = window.requestAnimationFrame(tick);
+}
+
 function stop() {
 	if (raf != null) window.cancelAnimationFrame(raf);
 	raf = null;
@@ -145,7 +153,7 @@ async function restart() {
 	playKey.value++;
 	// 盤面を作り直してから進め始める。
 	await nextTick();
-	raf = window.requestAnimationFrame(tick);
+	start();
 }
 
 onMounted(async () => {
@@ -157,7 +165,17 @@ onMounted(async () => {
 		return;
 	}
 	await nextTick();
-	raf = window.requestAnimationFrame(tick);
+	start();
+});
+
+onActivated(() => {
+	active.value = true;
+	start();
+});
+
+onDeactivated(() => {
+	active.value = false;
+	stop();
 });
 
 onUnmounted(stop);
