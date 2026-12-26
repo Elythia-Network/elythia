@@ -4,6 +4,7 @@ import (
 	"net/http"
 
 	"github.com/elythia-network/elythia/internal/api/apierr"
+	"github.com/elythia-network/elythia/internal/api/clipextras"
 	"github.com/elythia-network/elythia/internal/api/jsnum"
 	"github.com/elythia-network/elythia/internal/api/pagination"
 	"github.com/elythia-network/elythia/internal/entity"
@@ -48,10 +49,8 @@ func (h *Handler) Clips(c *echo.Context) error {
 	}
 	req.SinceID, req.UntilID = cursorSince, cursorUntil
 	viewer := middleware.GetUser(c)
-	isSelf := viewer != nil && viewer.ID == req.UserID
 	// upstream clips.ts:54 は viewer に関係なく公開 clip のみ返す (clip.isPublic=true)。
-	// owner の非公開 clip は i/clips 等で取得する設計 (#1784)。notesCount は owner
-	// 閲覧時のみ出すため isSelf は下の ClipExtras で引き続き使う。
+	// owner の非公開 clip は i/clips 等で取得する設計 (#1784)。
 	// offset は本家の paramDef に無いので、本家と同じく読まない (#3837)。
 	rows, err := h.clipRepo.ListPublicByUser(req.UserID, req.SinceID, req.UntilID, limit, 0)
 	if err != nil {
@@ -64,34 +63,15 @@ func (h *Handler) Clips(c *echo.Context) error {
 	if h.userRepo != nil {
 		owner, _ = h.userRepo.FindByID(req.UserID)
 	}
+	// rows はどれも req.UserID の clip なので、notesCount は本人の閲覧時だけ出る。
+	var countNotes clipextras.CountNotes
+	if h.clipNoteRepo != nil {
+		countNotes = h.clipNoteRepo.CountByClips
+	}
+	extrasOf := clipextras.Load(rows, viewer, countNotes, h.clipFavoriteRepo)
 	out := make([]map[string]any, 0, len(rows))
 	for _, cl := range rows {
-		// favoritedCount は常時実カウント、isFavorited は認証 viewer のみ、
-		// notesCount は owner 閲覧時のみ (#1562、upstream ClipEntityService.pack)。
-		extras := entity.ClipExtras{}
-		// notesCount は owner 閲覧時のみ。clip.notesCount 列は upstream に無く
-		// TS 製 DB では生えないため clip_note を実カウントする (#2243)。
-		if isSelf && h.clipNoteRepo != nil {
-			if n, err := h.clipNoteRepo.CountByClip(cl.ID); err == nil {
-				count := int(n)
-				extras.NotesCount = &count
-			}
-		}
-		if viewer != nil {
-			fav := false
-			extras.IsFavorited = &fav
-		}
-		if h.clipFavoriteRepo != nil {
-			if n, err := h.clipFavoriteRepo.CountByClip(cl.ID); err == nil {
-				extras.FavoritedCount = n
-			}
-			if viewer != nil {
-				if ok, err := h.clipFavoriteRepo.Exists(viewer.ID, cl.ID); err == nil {
-					extras.IsFavorited = &ok
-				}
-			}
-		}
-		out = append(out, h.entityPacker.PackClip(cl, h.idGen, owner, extras))
+		out = append(out, h.entityPacker.PackClip(cl, h.idGen, owner, extrasOf(cl)))
 	}
 	return c.JSON(http.StatusOK, out)
 }

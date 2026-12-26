@@ -277,20 +277,29 @@ func (s *Service) Exists(clipID string) (bool, error) {
 	return true, nil
 }
 
-// Get returns a clip by ID WITHOUT a visibility gate. Used by
-// clips/my-favorites which mirrors upstream (favorite 行に紐づく clip を
-// visibility 無検査で全件返す: 公開 clip を favorite した後に所有者が非公開化
-// しても自分の favorites には残す、#1830)。可視性判定が必要な経路は Show を使う。
-func (s *Service) Get(clipID string) (*model.Clip, error) {
-	c, err := s.repo.FindByID(clipID)
+// GetMany returns the clips with the given ids in the order of ids, read with
+// one query and WITHOUT a visibility gate. An id without a clip is left out; a
+// failed read is returned as an error, not as missing clips (#2799).
+//
+// clips/my-favorites が使う。upstream は favorite 行に紐づく clip を visibility
+// 無検査で全件返す (公開 clip を favorite した後に所有者が非公開化しても自分の
+// favorites には残す、#1830)。可視性判定が必要な経路は Show を使う。
+func (s *Service) GetMany(clipIDs []string) ([]*model.Clip, error) {
+	found, err := s.repo.FindByIDs(clipIDs)
 	if err != nil {
-		// **DB 障害を not-found に丸めない** (#2799)。
-		if !repository.IsNotFound(err) {
-			return nil, err
-		}
-		return nil, ErrClipNotFound
+		return nil, err
 	}
-	return c, nil
+	byID := make(map[string]*model.Clip, len(found))
+	for _, c := range found {
+		byID[c.ID] = c
+	}
+	out := make([]*model.Clip, 0, len(clipIDs))
+	for _, id := range clipIDs {
+		if c := byID[id]; c != nil {
+			out = append(out, c)
+		}
+	}
+	return out, nil
 }
 
 // UpdateInput holds the editable fields of a clip.
@@ -425,7 +434,7 @@ func (s *Service) AddNote(ownerID, clipID, noteID string) error {
 		return err
 	}
 	// clip.notesCount への increment は行わない。同列は upstream に存在せず
-	// TS 製 DB では生えないため、件数は CountNotes で clip_note を数える (#2243)。
+	// TS 製 DB では生えないため、件数は CountNotesByClips で clip_note を数える (#2243)。
 	// upstream ClipService.addNote:131 は note の clippedCount を increment する
 	// (#1768。これまで未維持で常に 0 だった)。
 	_ = s.notes.IncrementCount(noteID, "clippedCount", 1)
@@ -468,22 +477,19 @@ func (s *Service) RemoveNote(ownerID, clipID, noteID string) error {
 	return nil
 }
 
-// CountNotes returns how many notes the clip holds. upstream
+// CountNotesByClips returns how many notes each clip holds, read with one
+// query. A clip without notes is missing from the map. upstream
 // ClipEntityService.pack と同じく clip_note をその場で数える (#2243)。
 //
 // mk-go は以前 clip.notesCount 列に非正規化していたが、この列は upstream の
 // Clip entity に無く TS 製 DB では生えない。加えて TS ↔ mk-go を行き来すると
 // TS 側での add/remove がカウンタに反映されず恒久的にずれるため、実カウントに
 // 寄せている。notesCount は owner 閲覧時しか出さないので呼び出し頻度も低い。
-func (s *Service) CountNotes(clipID string) (int, error) {
+func (s *Service) CountNotesByClips(clipIDs []string) (map[string]int64, error) {
 	if s.noteRepo == nil {
-		return 0, nil
+		return nil, nil
 	}
-	n, err := s.noteRepo.CountByClip(clipID)
-	if err != nil {
-		return 0, err
-	}
-	return int(n), nil
+	return s.noteRepo.CountByClips(clipIDs)
 }
 
 // Notes returns the notes attached to the clip newest first. requesterID は

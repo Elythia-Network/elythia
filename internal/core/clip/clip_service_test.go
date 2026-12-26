@@ -110,20 +110,17 @@ func TestShow_NotFound(t *testing.T) {
 	assert.ErrorIs(t, err, clip.ErrClipNotFound)
 }
 
-// TestGet_RawNoVisibilityGate: Get は visibility gate 無しで raw に引く
-// (clips/my-favorites 用、#1830)。他人所有の非公開 clip も返す。
-func TestGet_RawNoVisibilityGate(t *testing.T) {
+// GetMany は visibility gate 無しで引く (clips/my-favorites 用、#1830)。他人所有の
+// 非公開 clip も返し、無い id は飛ばして、渡した順を保つ。
+func TestGetMany_RawNoVisibilityGate(t *testing.T) {
 	svc, repo, _, _ := newSvc(t)
 	repo.Clips["c1"] = &model.Clip{ID: "c1", UserID: "owner", IsPublic: false, Name: "private"}
-	got, err := svc.Get("c1")
+	repo.Clips["c2"] = &model.Clip{ID: "c2", UserID: "owner", IsPublic: true, Name: "public"}
+	got, err := svc.GetMany([]string{"c2", "missing", "c1"})
 	require.NoError(t, err)
-	assert.Equal(t, "private", got.Name)
-}
-
-func TestGet_NotFound(t *testing.T) {
-	svc, _, _, _ := newSvc(t)
-	_, err := svc.Get("missing")
-	assert.ErrorIs(t, err, clip.ErrClipNotFound)
+	require.Len(t, got, 2)
+	assert.Equal(t, "public", got[0].Name)
+	assert.Equal(t, "private", got[1].Name)
 }
 
 func TestShow_PrivateHiddenFromOthers(t *testing.T) {
@@ -234,9 +231,9 @@ func TestAddNote_HappyPath(t *testing.T) {
 	require.NoError(t, svc.AddNote("u1", "c1", "n1"))
 	assert.Len(t, noteRepo.Entries, 1)
 	// notesCount は clip 行に非正規化せず clip_note の実カウントで出す (#2243)。
-	n, err := svc.CountNotes("c1")
+	n, err := svc.CountNotesByClips([]string{"c1"})
 	require.NoError(t, err)
-	assert.Equal(t, 1, n)
+	assert.Equal(t, map[string]int64{"c1": 1}, n)
 	require.NotNil(t, repo.Clips["c1"].LastClippedAt)
 	// #1768: note の clippedCount も increment される。
 	assert.Equal(t, int16(1), notes.Notes["n1"].ClippedCount)
@@ -309,9 +306,9 @@ func TestRemoveNote_HappyPath(t *testing.T) {
 	notes.Notes["n1"] = &model.Note{ID: "n1"}
 	require.NoError(t, svc.AddNote("u1", "c1", "n1"))
 	require.NoError(t, svc.RemoveNote("u1", "c1", "n1"))
-	n, err := svc.CountNotes("c1")
+	n, err := svc.CountNotesByClips([]string{"c1"})
 	require.NoError(t, err)
-	assert.Equal(t, 0, n)
+	assert.Empty(t, n)
 }
 
 func TestRemoveNote_ClipNotFound(t *testing.T) {

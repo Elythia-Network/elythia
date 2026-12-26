@@ -272,6 +272,20 @@ func (f *failingFavRepo) CountByClip(clipID string) (int64, error) {
 	return f.MockClipFavoriteRepository.CountByClip(clipID)
 }
 
+func (f *failingFavRepo) ListFavoritedClipIDs(userID string, clipIDs []string) ([]string, error) {
+	if f.existsErr != nil {
+		return nil, f.existsErr
+	}
+	return f.MockClipFavoriteRepository.ListFavoritedClipIDs(userID, clipIDs)
+}
+
+func (f *failingFavRepo) CountByClips(clipIDs []string) (map[string]int64, error) {
+	if f.countErr != nil {
+		return nil, f.countErr
+	}
+	return f.MockClipFavoriteRepository.CountByClips(clipIDs)
+}
+
 func (f *failingFavRepo) Delete(userID, clipID string) error {
 	if f.deleteErr != nil {
 		return f.deleteErr

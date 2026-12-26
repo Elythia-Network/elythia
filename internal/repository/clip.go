@@ -9,6 +9,9 @@ import (
 type ClipRepository interface {
 	Create(c *model.Clip) error
 	FindByID(id string) (*model.Clip, error)
+	// FindByIDs returns the clips with the given ids in no particular order,
+	// public or not. Ids without a row are left out.
+	FindByIDs(ids []string) ([]*model.Clip, error)
 	UpdateFields(clipID string, fields map[string]any) error
 	Delete(c *model.Clip) error
 	// ListByUser returns clips owned by userID with cursor (sinceID/untilID)
@@ -49,6 +52,18 @@ func (r *clipRepository) FindByID(id string) (*model.Clip, error) {
 		return nil, err
 	}
 	return &c, nil
+}
+
+func (r *clipRepository) FindByIDs(ids []string) ([]*model.Clip, error) {
+	ids = storableIDs(ids)
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var clips []*model.Clip
+	if err := r.db.Where("id IN ?", ids).Find(&clips).Error; err != nil {
+		return nil, err
+	}
+	return clips, nil
 }
 
 func (r *clipRepository) ListPublicByIDs(ids []string) ([]*model.Clip, error) {

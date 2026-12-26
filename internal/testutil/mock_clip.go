@@ -35,6 +35,19 @@ func (m *MockClipRepository) FindByID(id string) (*model.Clip, error) {
 	return c, nil
 }
 
+// FindByIDs returns the stored clips among ids, each once.
+func (m *MockClipRepository) FindByIDs(ids []string) ([]*model.Clip, error) {
+	var out []*model.Clip
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if c, ok := m.Clips[id]; ok && !seen[id] {
+			seen[id] = true
+			out = append(out, c)
+		}
+	}
+	return out, nil
+}
+
 func (m *MockClipRepository) UpdateFields(clipID string, fields map[string]any) error {
 	if m.UpdateErr != nil {
 		return m.UpdateErr
@@ -223,6 +236,25 @@ func (m *MockClipNoteRepository) CountByClip(clipID string) (int64, error) {
 	return count, nil
 }
 
+// CountByClips counts the entries per clip.
+func (m *MockClipNoteRepository) CountByClips(clipIDs []string) (map[string]int64, error) {
+	return countByClips(clipIDs, m.CountByClip)
+}
+
+func countByClips(clipIDs []string, count func(string) (int64, error)) (map[string]int64, error) {
+	out := map[string]int64{}
+	for _, id := range clipIDs {
+		n, err := count(id)
+		if err != nil {
+			return nil, err
+		}
+		if n > 0 {
+			out[id] = n
+		}
+	}
+	return out, nil
+}
+
 // ListClipIDsByNote returns the distinct clipIds containing noteID.
 func (m *MockClipNoteRepository) ListClipIDsByNote(noteID string) ([]string, error) {
 	seen := make(map[string]struct{})
@@ -365,4 +397,20 @@ func (m *MockClipFavoriteRepository) CountByClip(clipID string) (int64, error) {
 		}
 	}
 	return count, nil
+}
+
+// CountByClips counts the favorites per clip.
+func (m *MockClipFavoriteRepository) CountByClips(clipIDs []string) (map[string]int64, error) {
+	return countByClips(clipIDs, m.CountByClip)
+}
+
+// ListFavoritedClipIDs returns the ids among clipIDs that userID favorited.
+func (m *MockClipFavoriteRepository) ListFavoritedClipIDs(userID string, clipIDs []string) ([]string, error) {
+	var out []string
+	for _, id := range clipIDs {
+		if _, ok := m.Favorites[userID+":"+id]; ok {
+			out = append(out, id)
+		}
+	}
+	return out, nil
 }

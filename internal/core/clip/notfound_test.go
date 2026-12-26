@@ -21,6 +21,8 @@ type failingClipRepo struct {
 
 func (r *failingClipRepo) FindByID(string) (*model.Clip, error) { return nil, r.err }
 
+func (r *failingClipRepo) FindByIDs([]string) ([]*model.Clip, error) { return nil, r.err }
+
 // failingNoteRepo makes every note lookup look like a database failure.
 type failingNoteRepo struct {
 	*testutil.MockNoteRepository
@@ -48,7 +50,7 @@ func TestClipService_DBFailureIsNotNotFound(t *testing.T) {
 		run  func(*clip.Service) error
 	}{
 		{"Show", func(s *clip.Service) error { _, err := s.Show("u1", "c1"); return err }},
-		{"Get", func(s *clip.Service) error { _, err := s.Get("c1"); return err }},
+		{"GetMany", func(s *clip.Service) error { _, err := s.GetMany([]string{"c1"}); return err }},
 		{"Update", func(s *clip.Service) error {
 			name := "n"
 			_, err := s.Update("u1", "c1", clip.UpdateInput{Name: &name})

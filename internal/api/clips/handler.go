@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/elythia-network/elythia/internal/api/apierr"
+	"github.com/elythia-network/elythia/internal/api/clipextras"
 	"github.com/elythia-network/elythia/internal/api/jsnum"
 	"github.com/elythia-network/elythia/internal/api/notehide"
 	"github.com/elythia-network/elythia/internal/api/pagination"
@@ -401,11 +402,7 @@ func (h *Handler) List(c *echo.Context) error {
 	if err != nil {
 		return apierr.JSONInternalError(c)
 	}
-	out := make([]map[string]any, 0, len(rows))
-	for _, cl := range rows {
-		out = append(out, h.clipToMap(cl, user))
-	}
-	return c.JSON(http.StatusOK, out)
+	return c.JSON(http.StatusOK, h.clipsToMaps(rows, user))
 }
 
 // AddNoteRequest is the request body for clips/add-note.
@@ -639,42 +636,53 @@ func (h *Handler) packClipNotes(ctx context.Context, viewer *model.User, notes [
 // favoritedCount を非null必須とするため、旧 ad-hoc map では落ちていた (#1245)。
 // viewer は favoritedCount / isFavorited / notesCount の出し分けに使う (#1562)。
 func (h *Handler) clipToMap(cl *model.Clip, viewer *model.User) map[string]any {
-	var owner *model.User
-	if h.userRepo != nil {
-		owner, _ = h.userRepo.FindByID(cl.UserID)
-	}
-	return h.entityPacker.PackClip(cl, h.idGen, owner, h.clipExtras(cl, viewer))
+	return h.clipsToMaps([]*model.Clip{cl}, viewer)[0]
 }
 
-// clipExtras resolves the viewer-dependent clip fields (#1562)。upstream
-// ClipEntityService.pack 同様 favoritedCount は実カウント、isFavorited は
-// 認証 viewer のみ、notesCount は owner 閲覧時のみ出す。favoriteRepo 未配線
-// や lookup 失敗時は count 0 / isFavorited false に degrade する。
-func (h *Handler) clipExtras(cl *model.Clip, viewer *model.User) entity.ClipExtras {
-	extras := entity.ClipExtras{}
-	// notesCount は owner 閲覧時のみ (upstream は他人には undefined を返し
-	// note 件数を露出しない、#1562)。件数は clip_note の実カウント (#2243)。
-	if viewer != nil && viewer.ID == cl.UserID && h.svc != nil {
-		if n, err := h.svc.CountNotes(cl.ID); err == nil {
-			extras.NotesCount = &n
+// clipsToMaps is clipToMap for a list. 所有者・件数・お気に入りを、それぞれまとめて引く。
+func (h *Handler) clipsToMaps(clips []*model.Clip, viewer *model.User) []map[string]any {
+	var countNotes clipextras.CountNotes
+	if h.svc != nil {
+		countNotes = h.svc.CountNotesByClips
+	}
+	extrasOf := clipextras.Load(clips, viewer, countNotes, h.favoriteRepo)
+	owners := h.clipOwners(clips)
+	out := make([]map[string]any, 0, len(clips))
+	for _, cl := range clips {
+		out = append(out, h.entityPacker.PackClip(cl, h.idGen, owners[cl.UserID], extrasOf(cl)))
+	}
+	return out
+}
+
+// clipOwners returns the owners of clips by id. 引けなかった所有者は載らない。
+func (h *Handler) clipOwners(clips []*model.Clip) map[string]*model.User {
+	owners := map[string]*model.User{}
+	if h.userRepo == nil {
+		return owners
+	}
+	var ids []string
+	seen := map[string]bool{}
+	for _, cl := range clips {
+		if !seen[cl.UserID] {
+			seen[cl.UserID] = true
+			ids = append(ids, cl.UserID)
 		}
 	}
-	if viewer != nil {
-		fav := false
-		extras.IsFavorited = &fav
+	// 1人だけ (clips/list など) なら、キャッシュの効く1件の引きを使う。
+	if len(ids) == 1 {
+		if u, err := h.userRepo.FindByID(ids[0]); err == nil && u != nil {
+			owners[u.ID] = u
+		}
+		return owners
 	}
-	if h.favoriteRepo == nil {
-		return extras
-	}
-	if n, err := h.favoriteRepo.CountByClip(cl.ID); err == nil {
-		extras.FavoritedCount = n
-	}
-	if viewer != nil {
-		if ok, err := h.favoriteRepo.Exists(viewer.ID, cl.ID); err == nil {
-			extras.IsFavorited = &ok
+	if len(ids) > 1 {
+		if users, err := h.userRepo.FindManyByIDs(ids); err == nil {
+			for _, u := range users {
+				owners[u.ID] = u
+			}
 		}
 	}
-	return extras
+	return owners
 }
 
 // NoteMaterializer promotes a relay-delivered note out of the ephemeral store

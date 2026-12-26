@@ -21,6 +21,12 @@ type ClipFavoriteRepository interface {
 	// CountByClip returns the favorite count used by the clip response's
 	// favoritedCount field (#1562).
 	CountByClip(clipID string) (int64, error)
+	// CountByClips returns CountByClip per clip in one query. A clip without
+	// favorites is missing from the map.
+	CountByClips(clipIDs []string) (map[string]int64, error)
+	// ListFavoritedClipIDs returns the ids among clipIDs that userID has
+	// favorited, in no particular order.
+	ListFavoritedClipIDs(userID string, clipIDs []string) ([]string, error)
 }
 
 // SetFavoriteRepo attaches a ClipFavoriteRepository for favorite endpoints.
@@ -114,17 +120,18 @@ func (h *Handler) MyFavorites(c *echo.Context) error {
 	if err != nil {
 		return apierr.JSONInternalError(c)
 	}
-	out := make([]map[string]any, 0, len(favs))
+	ids := make([]string, 0, len(favs))
 	for _, f := range favs {
-		// upstream clips/my-favorites は favorite に紐づく clip を visibility 無検査で
-		// 全件返す (公開時に favorite した clip を所有者が後で非公開化しても自分の
-		// favorites には残る、#1830)。Show は他人所有の非公開 clip を弾くので使わず、
-		// 可視性 gate 無しの Get を使う。clip 削除済み (orphan favorite) のみ drop。
-		cl, err := h.svc.Get(f.ClipID)
-		if err != nil {
-			continue
-		}
-		out = append(out, h.clipToMap(cl, user))
+		ids = append(ids, f.ClipID)
 	}
-	return c.JSON(http.StatusOK, out)
+	// upstream clips/my-favorites は favorite に紐づく clip を visibility 無検査で
+	// 全件返す (公開時に favorite した clip を所有者が後で非公開化しても自分の
+	// favorites には残る、#1830)。可視性 gate 無しの GetMany を使う。clip 削除済み
+	// (orphan favorite) のみ drop。まとめて引くので DB の障害は全件に及ぶ。空の
+	// 一覧にせずエラーを返す。
+	clips, err := h.svc.GetMany(ids)
+	if err != nil {
+		return apierr.JSONInternalError(c)
+	}
+	return c.JSON(http.StatusOK, h.clipsToMaps(clips, user))
 }
