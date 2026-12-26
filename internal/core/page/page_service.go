@@ -386,6 +386,11 @@ func (s *Service) Like(userID, pageID string) error {
 		PageID: pageID,
 	}
 	if err := s.likeRepo.Create(pl); err != nil {
+		// 同じいいねが同時に2つ来ると、どちらも「まだ無い」と判断してから作るので、
+		// 後の方が一意制約に当たる。利用者から見れば既にいいね済みなだけ。
+		if repository.IsUniqueViolation(err) {
+			return ErrAlreadyLiked
+		}
 		// 確かめた後に消されていた。
 		if repository.IsNotFound(err) {
 			return ErrPageNotFound
