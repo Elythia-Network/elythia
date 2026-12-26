@@ -48,7 +48,7 @@ func TestEncodeURIComponent(t *testing.T) {
 
 // TestSearch_MatchesUpstream checks the search node props against mfm-js 0.26.0
 // mfmparser.Parse() and the HTML against upstream MfmService.toHtml (search branch:
-// href = escapeHtml("https://www.google.com/search?q=" + EncodeURIComponent(query)),
+// href = escapeHtml("https://www.google.com/search?q=" + encodeURIComponent(query)),
 // text = escapeHtml(content)).
 func TestSearch_MatchesUpstream(t *testing.T) {
 	cases := []struct {

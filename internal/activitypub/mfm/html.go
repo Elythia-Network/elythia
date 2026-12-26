@@ -303,8 +303,9 @@ func renderChildren(b *strings.Builder, children []*mfmparser.Node, hc *htmlCont
 // JavaScript の encodeURIComponent は孤立したサロゲートで URIError を投げるが、
 // ここへ来る文字列は検索構文の query とハッシュタグ (本文のものと、DB の tags 列の
 // もの) だけで、Parse が入口で ToValidUTF8 を通した入力の部分文字列か、UTF-8 の
-// 列の値なので、常に正しい UTF-8 (サロゲートの符号も含まない) になる。不正なバイトの扱いを JavaScript に合わせる経路が無いので、
-// バイトごとにエスケープするままにしてある (#3329)。
+// 列の値なので、常に正しい UTF-8 (サロゲートの符号も含まない) になる。不正な
+// バイトの扱いを JavaScript に合わせる経路が無いので、バイトごとにエスケープする
+// ままにしてある (#3329)。
 func EncodeURIComponent(s string) string {
 	const hex = "0123456789ABCDEF"
 	var b strings.Builder
