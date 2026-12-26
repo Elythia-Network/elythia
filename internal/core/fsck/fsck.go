@@ -317,10 +317,13 @@ func Run(ctx context.Context, db *gorm.DB, opts Options) (Report, error) {
 			continue
 		}
 		for _, d := range rows {
-			if err := repair(ctx, db, d, c.raiseOnly); err != nil {
+			ok, err := repair(ctx, db, d, c.raiseOnly)
+			if err != nil {
 				return rep, err
 			}
-			rep.Repaired++
+			if ok {
+				rep.Repaired++
+			}
 		}
 	}
 
@@ -365,21 +368,26 @@ func collectDrift(ctx context.Context, db *gorm.DB, c counterCheck, limit int) (
 	return out, total, nil
 }
 
-// repair writes the recomputed value back.
+// repair writes the recomputed value back, and reports whether it did: a row
+// whose value has changed since the check is left alone.
 //
 // 列名は counterChecks の固定値なので識別子として埋め込んでよい。**id は
 // プレースホルダで渡す** (行データ由来なので)。
 //
 // raiseOnly のカウンタは GREATEST で書く。検査から書き戻しまでの間にも
 // サーバーは動いていて値が増えうるので、集めた時点の実件数で上書きすると
-// その間の増分を消してしまう。
-func repair(ctx context.Context, db *gorm.DB, d Drift, raiseOnly bool) error {
-	sql := fmt.Sprintf(`UPDATE %q SET %q = ? WHERE id = ?`, d.Table, d.Column)
+// その間の増分を消してしまう。それ以外は減ることもあるので、検査したときの値の
+// ままの行だけを書く。変わっていた行は、次の実行で数え直す。
+func repair(ctx context.Context, db *gorm.DB, d Drift, raiseOnly bool) (bool, error) {
+	sql := fmt.Sprintf(`UPDATE %q SET %q = ? WHERE id = ? AND %q = ?`, d.Table, d.Column, d.Column)
+	args := []any{d.Actual, d.ID, d.Stored}
 	if raiseOnly {
 		sql = fmt.Sprintf(`UPDATE %q SET %q = GREATEST(%q, ?) WHERE id = ?`, d.Table, d.Column, d.Column)
+		args = args[:2]
 	}
-	if err := db.WithContext(ctx).Exec(sql, d.Actual, d.ID).Error; err != nil {
-		return fmt.Errorf("fsck: %s.%s の修正 (%s): %w", d.Table, d.Column, d.ID, err)
+	res := db.WithContext(ctx).Exec(sql, args...)
+	if res.Error != nil {
+		return false, fmt.Errorf("fsck: %s.%s の修正 (%s): %w", d.Table, d.Column, d.ID, res.Error)
 	}
-	return nil
+	return res.RowsAffected > 0, nil
 }

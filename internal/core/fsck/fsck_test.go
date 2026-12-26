@@ -147,18 +147,38 @@ func TestRepair_RaiseOnlyNeverLowers(t *testing.T) {
 	// 検査の時点では 0 → 実際 1 だったが、書き戻す前に 5 まで増えた。
 	require.NoError(t, db.Exec(`UPDATE "user" SET "notesCount" = 5 WHERE id = 'u1'`).Error)
 
-	require.NoError(t, repair(context.Background(), db,
-		Drift{Table: "user", Column: "notesCount", ID: "u1", Stored: 0, Actual: 1}, true))
+	ok, err := repair(context.Background(), db,
+		Drift{Table: "user", Column: "notesCount", ID: "u1", Stored: 0, Actual: 1}, true)
+	require.NoError(t, err)
+	assert.True(t, ok)
 	var got int64
 	require.NoError(t, db.Raw(`SELECT "notesCount" FROM "user" WHERE id = 'u1'`).Scan(&got).Error)
 	assert.EqualValues(t, 5, got, "増えた値を下げない")
 
 	// raiseOnly でないカウンタは実件数で上書きする。
 	require.NoError(t, db.Exec(`UPDATE "user" SET "followersCount" = 7 WHERE id = 'u1'`).Error)
-	require.NoError(t, repair(context.Background(), db,
-		Drift{Table: "user", Column: "followersCount", ID: "u1", Stored: 7, Actual: 2}, false))
+	ok, err = repair(context.Background(), db,
+		Drift{Table: "user", Column: "followersCount", ID: "u1", Stored: 7, Actual: 2}, false)
+	require.NoError(t, err)
+	assert.True(t, ok)
 	require.NoError(t, db.Raw(`SELECT "followersCount" FROM "user" WHERE id = 'u1'`).Scan(&got).Error)
 	assert.EqualValues(t, 2, got)
+}
+
+// 実件数で上書きするカウンタは、検査の後に変わった値を書き換えず、直した数にも
+// 入れない (#4575)。
+func TestRepair_LeavesValuesChangedSinceTheCheck(t *testing.T) {
+	db := newTestDB(t)
+	seedUser(t, db, "u1")
+	require.NoError(t, db.Exec(`UPDATE "user" SET "followersCount" = 8 WHERE id = 'u1'`).Error)
+
+	ok, err := repair(context.Background(), db,
+		Drift{Table: "user", Column: "followersCount", ID: "u1", Stored: 7, Actual: 2}, false)
+	require.NoError(t, err)
+	assert.False(t, ok)
+	var got int64
+	require.NoError(t, db.Raw(`SELECT "followersCount" FROM "user" WHERE id = 'u1'`).Scan(&got).Error)
+	assert.EqualValues(t, 8, got)
 }
 
 func TestRun_DetectsFollowCounters(t *testing.T) {
@@ -590,7 +610,7 @@ func TestRun_ReturnsErrorWhenCheckFails(t *testing.T) {
 
 // 修正の書き込みが失敗したらエラーを返す。
 func TestRepair_ReturnsErrorOnWriteFailure(t *testing.T) {
-	err := repair(context.Background(), closedDB(t),
+	_, err := repair(context.Background(), closedDB(t),
 		Drift{Table: "user", Column: "notesCount", ID: "u1", Actual: 1}, true)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "notesCount")
