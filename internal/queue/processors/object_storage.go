@@ -6,7 +6,10 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"runtime/debug"
 	"time"
+
+	"golang.org/x/sync/errgroup"
 
 	coredrive "github.com/elythia-network/elythia/internal/core/drive"
 	"github.com/elythia-network/elythia/internal/model"
@@ -16,6 +19,10 @@ import (
 
 // cleanRemoteFilesBatchSize は 1 バッチで処理するファイル数。
 const cleanRemoteFilesBatchSize = 100
+
+// cleanRemoteFilesDeleteConcurrency は実体を同時に消すファイルの数
+// (upstream CleanRemoteFilesProcessorService の 1 バッチと同じ)。
+const cleanRemoteFilesDeleteConcurrency = 8
 
 // cleanRemoteFilesMaxBatches は無限ループ防止の安全弁 (= 約 100 万件)。
 // list が縮まない (= 削除が効いていない) 状況で worker を占有し続けないため。
@@ -126,10 +133,23 @@ func (p *ObjectStorageProcessor) HandleCleanRemoteFiles(ctx context.Context, _ d
 			break
 		}
 		ids := make([]string, 0, len(files))
+		// 実体は本家と同じく 8 件ずつ並行に消す (#4588)。行に触るのは、全て終わった後。
+		var eg errgroup.Group
+		eg.SetLimit(cleanRemoteFilesDeleteConcurrency)
 		for _, f := range files {
-			p.deleteObjects(f)
+			eg.Go(func() error {
+				// ジョブの recover はここの goroutine の panic を拾えず、プロセスが落ちる。
+				defer func() {
+					if r := recover(); r != nil {
+						slog.Error("cleanRemoteFiles: deleting objects panicked", "fileId", f.ID, "panic", r, "stack", string(debug.Stack()))
+					}
+				}()
+				p.deleteObjects(f)
+				return nil
+			})
 			ids = append(ids, f.ID)
 		}
+		_ = eg.Wait()
 		// **行は消さず link に倒す** (#3102)。upstream の
 		// `deleteFileSync(file, true)` と同じで、消すと `note.fileIds` の
 		// 指す先が無くなり過去の投稿から添付が黙って消える。実体は上の

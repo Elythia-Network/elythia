@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"strconv"
 	"strings"
@@ -134,7 +135,7 @@ func TestObjectStorageProcessor_HandleCleanRemoteFiles(t *testing.T) {
 	p := processors.NewObjectStorageProcessor(st, nil, repo)
 
 	require.NoError(t, p.HandleCleanRemoteFiles(context.Background(), driver.RawTask{}))
-	assert.Equal(t, []string{"a1", "t1", "w1", "a2"}, st.keys())
+	assert.ElementsMatch(t, []string{"a1", "t1", "w1", "a2"}, st.keys())
 	assert.Equal(t, []string{"f1", "f2"}, repo.deletedIDs)
 }
 
@@ -259,8 +260,8 @@ func TestObjectStorageProcessor_HandleCleanRemoteFiles_DeletesTheLocalCopyOfAMig
 	p := processors.NewObjectStorageProcessor(object, local, repo)
 
 	require.NoError(t, p.HandleCleanRemoteFiles(context.Background(), driver.RawTask{}))
-	assert.Equal(t, []string{"migrated", "migrated-thumb", "direct"}, object.keys())
-	assert.Equal(t, []string{"migrated", "migrated-thumb"}, local.keys())
+	assert.ElementsMatch(t, []string{"migrated", "migrated-thumb", "direct"}, object.keys())
+	assert.ElementsMatch(t, []string{"migrated", "migrated-thumb"}, local.keys())
 }
 
 type recordingCopyReleaser struct{ calls [][]string }
@@ -294,4 +295,71 @@ func TestObjectStorageProcessor_HandleCleanRemoteFiles_KeepsTheRestoredCopiesWhe
 	p.SetRestoredCopyReleaser(r)
 	require.Error(t, p.HandleCleanRemoteFiles(context.Background(), driver.RawTask{}))
 	assert.Empty(t, r.calls)
+}
+
+// gatedObjectStorage makes every Delete wait until want of them are running
+// at once.
+type gatedObjectStorage struct {
+	fakeObjectStorage
+	want, running, peak int
+	open                chan struct{}
+	once                sync.Once
+}
+
+func (g *gatedObjectStorage) Delete(key string) error {
+	g.mu.Lock()
+	g.running++
+	g.peak = max(g.peak, g.running)
+	if g.running == g.want {
+		// 1 つ抜けた後にもう一度 want に届きうる。
+		g.once.Do(func() { close(g.open) })
+	}
+	g.mu.Unlock()
+	select {
+	case <-g.open:
+	case <-time.After(time.Second):
+	}
+	g.mu.Lock()
+	g.running--
+	g.mu.Unlock()
+	return g.fakeObjectStorage.Delete(key)
+}
+
+// panickingObjectStorage panics while deleting bad.
+type panickingObjectStorage struct {
+	fakeObjectStorage
+	bad string
+}
+
+func (p *panickingObjectStorage) Delete(key string) error {
+	if key == p.bad {
+		panic("boom")
+	}
+	return p.fakeObjectStorage.Delete(key)
+}
+
+// 並行に消す goroutine の panic は、ジョブの recover では拾えない。1 件の panic で
+// プロセスを落とさず、残りを消す (#4588)。
+func TestObjectStorageProcessor_HandleCleanRemoteFiles_SurvivesAPanic(t *testing.T) {
+	bad, good := "bad", "good"
+	st := &panickingObjectStorage{bad: bad}
+	p := processors.NewObjectStorageProcessor(st, nil, &fakeRemoteFileCleaner{batches: [][]*model.DriveFile{
+		{{ID: bad, AccessKey: &bad}, {ID: good, AccessKey: &good}},
+	}})
+	require.NoError(t, p.HandleCleanRemoteFiles(context.Background(), driver.RawTask{}))
+	assert.Equal(t, []string{good}, st.keys())
+}
+
+// 実体は本家と同じ 8 件ずつ並行に消す (#4588)。
+func TestObjectStorageProcessor_HandleCleanRemoteFiles_DeletesConcurrently(t *testing.T) {
+	var files []*model.DriveFile
+	for i := range 20 {
+		key := fmt.Sprintf("k%d", i)
+		files = append(files, &model.DriveFile{ID: key, AccessKey: &key})
+	}
+	st := &gatedObjectStorage{want: 8, open: make(chan struct{})}
+	p := processors.NewObjectStorageProcessor(st, nil, &fakeRemoteFileCleaner{batches: [][]*model.DriveFile{files}})
+	require.NoError(t, p.HandleCleanRemoteFiles(context.Background(), driver.RawTask{}))
+	assert.Len(t, st.keys(), 20)
+	assert.Equal(t, 8, st.peak)
 }
