@@ -194,13 +194,17 @@ func (h *Handler) DraftsCreate(c *echo.Context) error {
 	}); status != 0 {
 		return c.JSON(status, body)
 	}
+	visibleUserIDs, err := h.existingDraftVisibleUsers(req.VisibleUserIDs)
+	if err != nil {
+		return apierr.JSONInternalError(c)
+	}
 	draft := &model.NoteDraft{
 		ID:                  h.idGen.Generate(now),
 		UserID:              user.ID,
 		Text:                req.Text,
 		CW:                  req.CW,
 		Visibility:          req.Visibility,
-		VisibleUserIDs:      model.StringArray(req.VisibleUserIDs),
+		VisibleUserIDs:      model.StringArray(visibleUserIDs),
 		LocalOnly:           req.LocalOnly,
 		ReactionAcceptance:  req.ReactionAcceptance,
 		FileIDs:             model.StringArray(req.FileIDs),
@@ -297,7 +301,11 @@ func (h *Handler) DraftsUpdate(c *echo.Context) error {
 		draft.Visibility = req.Visibility
 	}
 	if req.VisibleUserIDs != nil {
-		draft.VisibleUserIDs = model.StringArray(*req.VisibleUserIDs)
+		visibleUserIDs, err := h.existingDraftVisibleUsers(*req.VisibleUserIDs)
+		if err != nil {
+			return apierr.JSONInternalError(c)
+		}
+		draft.VisibleUserIDs = model.StringArray(visibleUserIDs)
 	}
 	if req.LocalOnly != nil {
 		draft.LocalOnly = *req.LocalOnly
@@ -866,6 +874,18 @@ func (h *Handler) PollsRecommendation(c *echo.Context) error {
 	}
 	// FindManyByIDsWithUser は noteIDs の順序 (noteId DESC) を保持する。
 	return c.JSON(http.StatusOK, h.packMany(c.Request().Context(), notes, user))
+}
+
+// existingDraftVisibleUsers narrows the recipients of a draft to the users that
+// exist, like notes/create does when the draft is published.
+//
+// 本家の下書きは送られた id をそのまま持つので、実在しない id は投稿するときに落ちる
+// だけで結果は変わらない。列の長さ (32) を超える id で保存が 500 になるのを防ぐ。
+func (h *Handler) existingDraftVisibleUsers(ids []string) ([]string, error) {
+	if len(ids) == 0 || h.userRepo == nil {
+		return ids, nil
+	}
+	return h.userRepo.FilterExistingIDsOnPrimary(ids)
 }
 
 // packDraft renders a NoteDraft into the upstream-compatible shape. 旧実装は

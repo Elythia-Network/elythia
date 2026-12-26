@@ -105,6 +105,8 @@ func (m *mockUserRepo) FindManyByIDs([]string) ([]*model.User, error) {
 	return nil, nil
 }
 
+func (m *mockUserRepo) FilterExistingIDsOnPrimary([]string) ([]string, error) { return nil, nil }
+
 func (m *mockUserRepo) FindManyByUsernamesAndHost([]string, *string) ([]*model.User, error) {
 	return nil, nil
 }
