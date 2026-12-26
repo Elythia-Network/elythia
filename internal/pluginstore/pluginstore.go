@@ -29,6 +29,7 @@ import (
 	"hash/fnv"
 	"sort"
 	"strings"
+	"time"
 
 	_ "github.com/jackc/pgx/v5/stdlib" // database/sql 用の pgx driver
 )
@@ -44,6 +45,13 @@ const SchemaPrefix = "plugin_"
 // 他の利用者に漏れる古典的なバグ源なので採らない。代わりに 1 つあたりを小さく
 // 抑える。
 const defaultMaxConns = 4
+
+// connMaxIdleTime is how long an unused connection stays open, the same as the
+// main pool's default (internal/db).
+//
+// プールはプラグインごとにあるので、期限が無いと、めったに DB を使わない
+// プラグインの接続が起動の間ずっと PostgreSQL の接続の枠を占める (#4590)。
+const connMaxIdleTime = 5 * time.Minute
 
 // Store is one plugin's storage handle.
 type Store struct {
@@ -83,6 +91,7 @@ func Open(baseDSN, name string, maxConns int) (*Store, error) {
 	}
 	db.SetMaxOpenConns(maxConns)
 	db.SetMaxIdleConns(maxConns)
+	db.SetConnMaxIdleTime(connMaxIdleTime)
 
 	return &Store{name: name, schema: schema, db: db}, nil
 }

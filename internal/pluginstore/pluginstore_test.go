@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -68,6 +70,17 @@ func TestSchemaName_Rejects(t *testing.T) {
 		_, err := SchemaName(bad)
 		assert.Errorf(t, err, "%q は拒否される", bad)
 	}
+}
+
+// Unused connections are closed after the same time as the main pool's.
+func TestOpen_SetsIdleTimeout(t *testing.T) {
+	s := openStore(t, "idletest")
+
+	// database/sql は設定値を読む手段を公開していない。5 分待たずに確かめるため、
+	// 非公開のフィールドを読む。
+	got := reflect.ValueOf(s.DB()).Elem().FieldByName("maxIdleTime")
+	require.True(t, got.IsValid(), "sql.DB no longer has maxIdleTime")
+	assert.Equal(t, 5*time.Minute, time.Duration(got.Int()))
 }
 
 func TestOpen_CreatesSchema(t *testing.T) {
