@@ -440,16 +440,14 @@ func (h *Handler) Match(c *echo.Context) error {
 		UserID string `json:"userId"`
 		// upstream match.ts paramDef の noIrregularRules / multiple (既定 false)。
 		// noIrregularRules は specific-match では upstream も matched() で false 固定
-		// (ReversiService.ts:125) で、any-match (mk-go は 204 stub) でしか効かないため
-		// ここでは accept するが live path では inert。multiple は下の outbound dedup を
-		// スキップするのに使う (#1774)。
+		// (ReversiService.ts:125) で、ランダムマッチ (matchAny) でだけ効く。multiple は
+		// 下の outbound dedup をスキップするのに使う (#1774)。
 		NoIrregularRules bool `json:"noIrregularRules"`
 		Multiple         bool `json:"multiple"`
 	}
 	if err := c.Bind(&req); err != nil {
 		return apierr.JSONInvalidParam(c)
 	}
-	_ = req.NoIrregularRules // accepted for paramDef parity; inert on specific-match
 
 	// acct 形式 (@user / @user@host) を local user id に解決する
 	if strings.HasPrefix(req.UserID, "@") && h.userRepo != nil {
@@ -1002,6 +1000,7 @@ func (h *Handler) matchAny(c *echo.Context, user *model.User, noIrregularRules, 
 		User2ID:              user.ID,
 		Map:                  defaultMap,
 		BW:                   "random",
+		NoIrregularRules:     res.NoIrregularRules,
 		TimeLimitForEachTurn: 90,
 		Logs:                 datatypes.JSON("[]"),
 	}
