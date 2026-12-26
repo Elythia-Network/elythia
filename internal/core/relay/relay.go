@@ -163,8 +163,13 @@ func (s *Service) Add(ctx context.Context, inbox string) (*model.Relay, error) {
 // 失敗はログで警告するに留める。
 func (s *Service) Remove(ctx context.Context, id string) error {
 	rel, err := s.repo.FindByID(id)
-	if err != nil {
+	if repository.IsNotFound(err) {
 		return nil
+	}
+	if err != nil {
+		// **DBの障害を「行が無い」に丸めない** (#4577)。行は残っているのに、消えたと
+		// 答えることになる。
+		return fmt.Errorf("relay: find row: %w", err)
 	}
 	if err := s.sendUndoFollow(ctx, rel); err != nil {
 		slog.Warn("relay: undo follow delivery failed; deleting row anyway",
