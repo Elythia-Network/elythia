@@ -79,6 +79,8 @@ type stubAPI struct {
 	assigned []string
 	// assignErr を返すと付与失敗になる。
 	assignErr error
+	// onAssign は付与のたびに、記録した後で呼ばれる。
+	onAssign func(userID string)
 	// actor は AsUser に渡された ID。**主体が誰かを確かめる。**
 	actor string
 	// listErr は admin/show-users を失敗させる。
@@ -113,6 +115,9 @@ func (c *stubCaller) Call(_ context.Context, endpoint string, params any) (json.
 			return nil, c.api.assignErr
 		}
 		c.api.assigned = append(c.api.assigned, p["userId"].(string))
+		if c.api.onAssign != nil {
+			c.api.onAssign(p["userId"].(string))
+		}
 		return json.RawMessage(`null`), nil
 	}
 	return nil, fmt.Errorf("stub: 未対応の endpoint %q", endpoint)
@@ -241,6 +246,35 @@ func TestReconcile_HeldUserIsNotGranted(t *testing.T) {
 	require(t, h.Jobs(Plugin).Run(t, "reconcile", ""))
 	if len(api.assigned) != 0 {
 		t.Fatalf("保留中なのに付与された: %v", api.assigned)
+	}
+}
+
+// 状態はページの先頭でまとめて読むが、その後で保留にした利用者にも付与しない。
+func TestReconcile_HeldDuringThePageIsNotGranted(t *testing.T) {
+	api := &stubAPI{users: []map[string]any{localUser("u-1", 30, 50, false), localUser("u-2", 30, 50, false)}}
+	h := newHarness(t, api, nil)
+	handlers := h.Routes(Plugin)
+	api.onAssign = func(string) {
+		_, err := handlers.Call(t, "POST /admin/hold", plugintest.Request{
+			Moderator: true, Body: `{"userId":"u-2","held":true}`,
+		})
+		require(t, err)
+	}
+	require(t, h.Jobs(Plugin).Run(t, "reconcile", ""))
+	if len(api.assigned) != 1 || api.assigned[0] != "u-1" {
+		t.Fatalf("途中で保留にした利用者に付与された: %v", api.assigned)
+	}
+}
+
+// 付与済みの利用者には、次の周で付与し直さない。
+func TestReconcile_GrantedUserIsNotGrantedAgain(t *testing.T) {
+	api := &stubAPI{users: []map[string]any{localUser("u-1", 30, 50, false), localUser("u-2", 1, 50, false)}}
+	h := newHarness(t, api, nil)
+	jobs := h.Jobs(Plugin)
+	require(t, jobs.Run(t, "reconcile", ""))
+	require(t, jobs.Run(t, "reconcile", ""))
+	if len(api.assigned) != 1 {
+		t.Fatalf("付与済みなのに付与し直した: %v", api.assigned)
 	}
 }
 
