@@ -649,6 +649,48 @@ func TestInbox_AsyncMode_DispatchesToQueue(t *testing.T) {
 	assert.Empty(t, followingRepo.Followings, "Process should NOT have been invoked synchronously")
 }
 
+// An activity wrapped in a one-element array (#1185) is accepted, and the queued
+// body is the one received, because the worker verifies its digest again. A
+// batch and a wrapped activity without an actor are still refused.
+func TestInbox_AsyncMode_SingletonArray(t *testing.T) {
+	const act = `{"type":"Follow","actor":"https://remote.example/users/alice","object":"https://example.com/users/bob"}`
+	for _, tt := range []struct {
+		name string
+		body string
+		want int
+	}{
+		{"one element", "[" + act + "]", http.StatusAccepted},
+		{"two elements", "[" + act + "," + act + "]", http.StatusBadRequest},
+		{"no actor", `[{"type":"Follow","object":"https://example.com/users/bob"}]`, http.StatusBadRequest},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			priv, pub, err := activitypub.GenerateRSAKeypair()
+			require.NoError(t, err)
+			key, err := activitypub.NewPrivateKey("https://remote.example/users/alice#main-key", priv)
+			require.NoError(t, err)
+			h, repo, _ := newHandler(t, pub)
+			enq := &recordingEnqueuer{}
+			h.enqueuer = enq
+			repo.Users["bob"] = &model.User{ID: "bob", Username: "bob"}
+
+			body := []byte(tt.body)
+			c, rec := newPost(t, body)
+			req := c.Request()
+			require.NoError(t, activitypub.SignRequest(req, key, activitypub.SHA256Digest(body), []string{"(request-target)", "date", "host", "digest"}))
+			req.Host = "example.com"
+
+			require.NoError(t, h.Inbox(c))
+			assert.Equal(t, tt.want, rec.Code)
+			if tt.want != http.StatusAccepted {
+				assert.Empty(t, enq.calls)
+				return
+			}
+			require.Len(t, enq.calls, 1)
+			assert.Equal(t, tt.body, string(enq.calls[0].Body))
+		})
+	}
+}
+
 // 非同期経路は、送り元の IP を正規化してジョブに載せる (#4339)。記録は worker が
 // 署名を確かめた後に行うので、ここでは載せるだけ。
 func TestInbox_AsyncMode_CarriesRemoteIP(t *testing.T) {

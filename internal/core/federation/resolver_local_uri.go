@@ -10,10 +10,17 @@ import (
 // ScanInboxBody delegates to activitypub.ScanInboxBody using this resolver's
 // canonical local origin. A nil resolver (or one without URLs) still reports
 // whether the body names an actor, and returns no references.
+//
+// 1 要素の配列で包んだ activity (#1185) は、剥がした中身を読む。配列のまま読むと
+// actor が無いと見なして受付で断り、worker の剥がす処理 (Processor.Process) まで
+// 届かない。Digest の検証と queue に積む本文は、受け取ったままのもの。
 func (r *Resolver) ScanInboxBody(serialized []byte) (hasActor bool, userIDs []string, noteIDs []string) {
 	baseURL := ""
 	if r != nil && r.urls != nil {
 		baseURL = r.urls.BaseURL()
+	}
+	if unwrapped, ok := tryUnwrapSingletonArray(serialized); ok {
+		serialized = unwrapped
 	}
 	return activitypub.ScanInboxBody(baseURL, serialized)
 }
