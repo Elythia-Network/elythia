@@ -124,14 +124,16 @@ type sent struct {
 
 type fakePeer struct {
 	plugin.Peer
-	mu       sync.Mutex
-	has      map[string]bool
-	sends    []sent
-	next     int
-	err      error
-	hasErr   bool
-	hasDelay time.Duration
-	hasCalls int
+	mu     sync.Mutex
+	has    map[string]bool
+	sends  []sent
+	next   int
+	err    error
+	hasErr bool // the host does not have the plugin
+	// hasFailure is the error Has returns (nodeinfo を取れなかったときの形)。
+	hasFailure error
+	hasDelay   time.Duration
+	hasCalls   int
 }
 
 func (p *fakePeer) Has(context.Context, string) (bool, error) {
@@ -140,6 +142,9 @@ func (p *fakePeer) Has(context.Context, string) (bool, error) {
 	p.mu.Unlock()
 	if p.hasDelay > 0 {
 		time.Sleep(p.hasDelay)
+	}
+	if p.hasFailure != nil {
+		return false, p.hasFailure
 	}
 	if p.hasErr {
 		return false, nil
@@ -423,6 +428,89 @@ func TestCache_SkipsHostWithoutPlugin(t *testing.T) {
 	var pendings int
 	require.NoError(t, db.QueryRow(`SELECT count(*) FROM peer_cache_pending`).Scan(&pendings))
 	assert.Equal(t, 0, pendings, "記録も残さない")
+}
+
+// Looking up a host again asks nothing and writes nothing while the first
+// answer (no plugin, unreachable, no reply yet) is remembered.
+func TestCache_RepeatedLookupsDoNotWrite(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		peer *fakePeer
+		ttl  time.Duration
+	}{
+		{"no plugin", &fakePeer{hasErr: true}, peercache.DefaultNegativeTTL},
+		{"nodeinfo unreachable", &fakePeer{hasFailure: assertErr{}}, time.Minute},
+		{"send failed", &fakePeer{err: assertErr{}}, time.Minute},
+		{"waiting for the reply", &fakePeer{}, time.Minute},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			db := testDB(t)
+			c, fc := newCache(t, db, tc.peer)
+			ctx := context.Background()
+			_, err := c.Lookup(ctx, "other.example", "alice")
+			require.NoError(t, err)
+			require.Equal(t, 1, fc.drain())
+
+			for range 5 {
+				got, err := c.Lookup(ctx, "other.example", "alice")
+				require.NoError(t, err)
+				assert.Nil(t, got)
+				assert.Zero(t, fc.drain(), "the lookup started another ask")
+			}
+			assert.Equal(t, 1, tc.peer.hasCalls)
+
+			var seconds float64
+			require.NoError(t, db.QueryRow(`SELECT extract(epoch from (expires_at - now())) FROM peer_cache`).Scan(&seconds))
+			assert.InDelta(t, tc.ttl.Seconds(), seconds, 5)
+		})
+	}
+}
+
+// A host that dropped the plugin keeps its last value until Sweep removes it,
+// and is not asked again on every view.
+func TestCache_HostWithoutPluginKeepsStaleValue(t *testing.T) {
+	db := testDB(t)
+	p := &fakePeer{hasErr: true}
+	c, fc := newCache(t, db, p)
+	ctx := context.Background()
+	_, err := db.Exec(`INSERT INTO peer_cache (host, key, payload, fetched_at, expires_at)
+		VALUES ('other.example', 'alice', '{"score":1}', now() - interval '8 days', now() - interval '7 days')`)
+	require.NoError(t, err)
+
+	for range 3 {
+		got, err := c.Lookup(ctx, "other.example", "alice")
+		require.NoError(t, err)
+		assert.JSONEq(t, `{"score":1}`, string(got))
+		fc.drain()
+	}
+	assert.Equal(t, 1, p.hasCalls)
+
+	require.NoError(t, c.Sweep(ctx))
+	got, err := c.Lookup(ctx, "other.example", "alice")
+	require.NoError(t, err)
+	assert.Nil(t, got, "the old value outlived Sweep")
+}
+
+// A reply that arrives while the ask is still running is not shortened.
+func TestCache_AskDoesNotShortenReply(t *testing.T) {
+	db := testDB(t)
+	p := &fakePeer{hasErr: true}
+	c, fc := newCache(t, db, p)
+	ctx := context.Background()
+	_, err := c.Lookup(ctx, "other.example", "alice")
+	require.NoError(t, err)
+	// 前の問い合わせの応答が、次の問い合わせの前に届いた形。
+	_, err = db.Exec(`INSERT INTO peer_cache_pending (id, host, key) VALUES ('id0', 'other.example', 'alice')`)
+	require.NoError(t, err)
+	require.NoError(t, c.Store(ctx, "id0", map[string]int{"score": 2}, true))
+	fc.drain()
+
+	got, err := c.Lookup(ctx, "other.example", "alice")
+	require.NoError(t, err)
+	assert.JSONEq(t, `{"score":2}`, string(got))
+	var seconds float64
+	require.NoError(t, db.QueryRow(`SELECT extract(epoch from (expires_at - now())) FROM peer_cache`).Scan(&seconds))
+	assert.InDelta(t, peercache.DefaultTTL.Seconds(), seconds, 5)
 }
 
 // Send が失敗しても Lookup はエラーにしない (描画は続く)。

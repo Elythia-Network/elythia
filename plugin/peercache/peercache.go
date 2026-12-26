@@ -59,7 +59,8 @@ type Options struct {
 	// **秒未満は切り捨てで 0 になる** (SQL に秒で渡すため)。1 秒未満を渡すと
 	// 常に期限切れとして扱われる。
 	TTL time.Duration
-	// NegativeTTL is how long "the other side has nothing" is remembered.
+	// NegativeTTL is how long "the other side has nothing" is remembered,
+	// including "the other side does not have this plugin".
 	// 0 は DefaultNegativeTTL。
 	NegativeTTL time.Duration
 }
@@ -270,11 +271,20 @@ func (c *Cache) ask(ctx context.Context, host, key string) {
 	if !won {
 		return
 	}
+	// 答えが出るまでの間、読むだけで「まだ取り直さない」と分かるようにする
+	// (#4590)。行が無いと、表示のたびに claimAsk の書き込みのトランザクションが
+	// 走る。Has や Send に失敗したときも、この期限までは試し直さない。
+	c.hold(ctx, host, key, askInterval)
 
 	peer := c.ctx.Peer()
 	ok, err := peer.Has(ctx, host)
-	if err != nil || !ok {
+	if err != nil {
+		return
+	}
+	if !ok {
 		// 相手が同じプラグインを持っていない。**普通のこと**なので黙って諦める。
+		// 応答が来ないので Store も呼ばれない。ここで否定として覚える。
+		c.hold(ctx, host, key, c.negativeTTL)
 		return
 	}
 	id, err := peer.Send(ctx, host, c.request(key))
@@ -287,6 +297,24 @@ func (c *Cache) ask(ctx context.Context, host, key string) {
 		ON CONFLICT (id) DO NOTHING
 	`, id, host, key); err != nil {
 		c.ctx.Logger().Warn("peercache: 問い合わせの記録に失敗しました", "id", id, "err", err)
+	}
+}
+
+// hold makes host/key count as fresh for d, as a negative entry when nothing is
+// cached. A cached payload stays as it is, and an entry that is fresh for
+// longer (a reply that arrived meanwhile) is not shortened.
+//
+// fetched_at は進めない。進めると、相手がプラグインを外した後の古い値が、
+// 見られているかぎり Sweep で消えなくなる。
+func (c *Cache) hold(ctx context.Context, host, key string, d time.Duration) {
+	if _, err := c.db.ExecContext(ctx, `
+		INSERT INTO peer_cache (host, key, payload, expires_at)
+		VALUES ($1, $2, 'null', now() + make_interval(secs => $3))
+		ON CONFLICT (host, key) DO UPDATE SET
+			expires_at = GREATEST(peer_cache.expires_at, EXCLUDED.expires_at)
+	`, host, key, int(d.Seconds())); err != nil {
+		// 覚えられなくても、次の表示で試し直すだけ。
+		c.ctx.Logger().Warn("peercache: 問い合わせの結果を覚えられません", "host", host, "err", err)
 	}
 }
 
