@@ -227,6 +227,7 @@ import MkRange from '@/components/MkRange.vue';
 import { copyToClipboard } from '@/utility/copy-to-clipboard.js';
 import { loadImage, uploadGameImage } from '@/utility/upload-game-image.js';
 import { prefer } from '@/preferences.js';
+import { loadHighScore, saveHighScore } from '@/utility/drop-and-fusion-high-score.js';
 import { clearDropAndFusionSave, writeDropAndFusionSave } from '@/utility/drop-and-fusion-save.js';
 import { fastForwardGame } from '@/utility/drop-and-fusion-fast-forward.js';
 import type { FastForwardResult } from '@/utility/drop-and-fusion-fast-forward.js';
@@ -339,6 +340,8 @@ const isGameOver = ref(false);
 const gameLoaded = ref(false);
 const readyGo = ref<'ready' | 'go' | null>('ready');
 const highScore = ref<number | null>(null);
+let highScoreKnown = false; // 記録済みの得点を読めたか
+let highScoreSaving: Promise<void> = Promise.resolve();
 // mk-go (#3216): YEN は物理が違っても累計を 1 つにまとめる (yen-bouncy / yen-friction の
 // 稼ぎも同じ財布に入る)。ハイスコアとランキングは組み合わせごとに分かれる。
 const yenTotal = ref<number | null>(null);
@@ -989,15 +992,11 @@ function attachGameEvents() {
 			});
 		}
 
-		if (score.value > (highScore.value ?? 0)) {
-			highScore.value = score.value;
-
-			misskeyApi('i/registry/set', {
-				scope: ['dropAndFusionGame'],
-				key: 'highScore:' + props.gameMode,
-				value: highScore.value,
-			});
-		}
+		// 読み直しが重なっても古い結果で上書きしないように、前の保存を待ってから比べる
+		const finished = { gameMode: props.gameMode, score: score.value };
+		highScoreSaving = highScoreSaving.then(async () => {
+			({ value: highScore.value, known: highScoreKnown } = await saveHighScore(finished.gameMode, finished.score, { value: highScore.value, known: highScoreKnown }));
+		});
 	});
 }
 
@@ -1101,15 +1100,7 @@ onMounted(async () => {
 	const mountedGeneration = generation;
 	// 対戦の得点はハイスコアに載せないので読まない。
 	if (props.versus == null) {
-		try {
-			// レジストリの値の形は書いた側しか知らないので、ここで表明する (#3439)
-			highScore.value = await misskeyApi('i/registry/get', {
-				scope: ['dropAndFusionGame'],
-				key: 'highScore:' + props.gameMode,
-			}) as number;
-		} catch (err) {
-			highScore.value = null;
-		}
+		({ value: highScore.value, known: highScoreKnown } = await loadHighScore(props.gameMode));
 	}
 
 	if (baseMode.value === 'yen' && props.versus == null) {
