@@ -28,9 +28,29 @@ watch(customEmojis, emojis => {
 	}
 }, { immediate: true });
 
+// Elythia (#4586): 絵文字のイベントは 1 件ずつ届く。そのたびに一覧の全体を IndexedDB へ書くと、
+// まとめて追加したときに同じ書き込みが件数ぶん走るので、少し待って最後の一覧だけを書く。
+const SAVE_DELAY = 1000;
+let saveTimer: number | null = null;
+
+function saveNow() {
+	if (saveTimer != null) window.clearTimeout(saveTimer);
+	saveTimer = null;
+	set('emojis', customEmojis.value);
+}
+
+function saveSoon() {
+	saveTimer ??= window.setTimeout(saveNow, SAVE_DELAY);
+}
+
+// 閉じるとタイマーは動かないので、隠れるときに書いておく
+window.document.addEventListener('visibilitychange', () => {
+	if (window.document.visibilityState === 'hidden' && saveTimer != null) saveNow();
+});
+
 export function addCustomEmoji(emoji: Misskey.entities.EmojiSimple) {
 	customEmojis.value = [emoji, ...customEmojis.value];
-	set('emojis', customEmojis.value);
+	saveSoon();
 }
 
 export function updateCustomEmojis(emojis: Misskey.entities.EmojiSimple[]) {
@@ -41,13 +61,13 @@ export function updateCustomEmojis(emojis: Misskey.entities.EmojiSimple[]) {
 		}
 	}
 	customEmojis.value = customEmojis.value.map(item => emojisByName.get(item.name) ?? item);
-	set('emojis', customEmojis.value);
+	saveSoon();
 }
 
 export function removeCustomEmojis(emojis: Misskey.entities.EmojiSimple[]) {
 	const emojiNames = new Set(emojis.map(emoji => emoji.name));
 	customEmojis.value = customEmojis.value.filter(item => !emojiNames.has(item.name));
-	set('emojis', customEmojis.value);
+	saveSoon();
 }
 
 type EmojisResponse = { emojis: Misskey.entities.EmojiSimple[] };
@@ -83,7 +103,7 @@ export async function fetchCustomEmojis(force = false, prefetched?: Promise<Emoj
 	}
 
 	customEmojis.value = res.emojis;
-	set('emojis', res.emojis);
+	saveNow();
 	set('lastEmojisFetchedAt', now);
 }
 
