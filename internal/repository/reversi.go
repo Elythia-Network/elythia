@@ -1,6 +1,8 @@
 package repository
 
 import (
+	"fmt"
+
 	"github.com/elythia-network/elythia/internal/model"
 	"gorm.io/gorm"
 )
@@ -17,6 +19,11 @@ type ReversiRepository interface {
 	// フラグを上書きするlost update (#1626) を防ぐため、自分のカラムだけを
 	// 単一UPDATEで書く。
 	UpdateReadyState(gameID string, user1 bool, ready bool) (*model.ReversiGame, error)
+	// UpdateSetting writes the one pre-start setting named key from game and
+	// clears both ready flags, only while the game is neither started nor
+	// ended. Returns whether a row was updated. 行全体を書き戻すと、読んでから
+	// 書くまでに始まった対局を未開始に戻すので、変えた列だけを条件付きで書く。
+	UpdateSetting(game *model.ReversiGame, key string) (bool, error)
 	// MarkStarted atomically claims the not-started -> started transition,
 	// persisting the start fields (black / isStarted / startedAt / crc32)
 	// only when the row is not yet started. Returns whether this caller won
@@ -148,6 +155,32 @@ func (r *reversiRepository) UpdateReadyState(gameID string, user1 bool, ready bo
 	// できる。両者の更新がどう交錯しても、少なくとも後にre-readした側は
 	// both-ready=trueを見る。
 	return r.FindByID(gameID)
+}
+
+func (r *reversiRepository) UpdateSetting(game *model.ReversiGame, key string) (bool, error) {
+	updates := map[string]any{"user1Ready": false, "user2Ready": false}
+	switch key {
+	case "map":
+		updates["map"] = game.Map
+	case "bw":
+		updates["bw"] = game.BW
+	case "isLlotheo":
+		updates["isLlotheo"] = game.IsLlotheo
+	case "canPutEverywhere":
+		updates["canPutEverywhere"] = game.CanPutEverywhere
+	case "loopedBoard":
+		updates["loopedBoard"] = game.LoopedBoard
+	case "timeLimitForEachTurn":
+		updates["timeLimitForEachTurn"] = game.TimeLimitForEachTurn
+	case "noIrregularRules":
+		updates["noIrregularRules"] = game.NoIrregularRules
+	default:
+		return false, fmt.Errorf("unknown reversi setting %q", key)
+	}
+	res := r.db.Model(&model.ReversiGame{}).
+		Where(`"id" = ? AND "isStarted" = false AND "isEnded" = false`, game.ID).
+		Updates(updates)
+	return res.RowsAffected > 0, res.Error
 }
 
 func (r *reversiRepository) MarkStarted(game *model.ReversiGame) (bool, error) {

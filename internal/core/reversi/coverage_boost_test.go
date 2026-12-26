@@ -95,14 +95,14 @@ func TestFederationIDCache_KeyHelpers(t *testing.T) {
 
 // --- service edge paths that existing tests miss ---
 
-// CancelGame の repo.Delete がエラーを返す経路をカバーする。
+// CancelGame の repo.DeleteNotStarted がエラーを返す経路をカバーする。
 // fakeRepo に deleteErr を付けた派生 stub を使う。
 type failingDeleteRepo struct {
 	*fakeRepo
 	deleteErr error
 }
 
-func (r *failingDeleteRepo) Delete(_ string) error { return r.deleteErr }
+func (r *failingDeleteRepo) DeleteNotStarted(_ string) (bool, error) { return false, r.deleteErr }
 
 func TestService_CancelGame_DeleteError(t *testing.T) {
 	repo := newFakeRepo()
@@ -127,7 +127,7 @@ func TestService_StartGame_UpdateError(t *testing.T) {
 	assert.Error(t, err)
 }
 
-// UpdateSettings の repo.Update エラー経路。
+// UpdateSettings の repo.UpdateSetting エラー経路。
 func TestService_UpdateSettings_UpdateError(t *testing.T) {
 	game, repo, _, svc := newPendingGame(t)
 	repo.updateErr = errors.New("update boom")

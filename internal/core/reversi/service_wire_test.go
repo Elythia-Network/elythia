@@ -31,6 +31,9 @@ type fakeRepo struct {
 	// beforeDeleteはDeleteNotStartedの直前に呼ばれ、読んでから消すまでの間に
 	// 対局が始まる・消える競合を作る。
 	beforeDelete func(id string)
+	// beforeSettingはUpdateSettingの直前に呼ばれ、読んでから書くまでの間に
+	// 対局が始まる・消える競合を作る。
+	beforeSetting func(id string)
 }
 
 func newFakeRepo() *fakeRepo {
@@ -93,6 +96,26 @@ func (r *fakeRepo) UpdateReadyState(gameID string, user1 bool, ready bool) (*mod
 	// both-readyを観測してStartGameへ二重到達し得る。fakeも同じ二段構成に
 	// して、MarkStartedのclaim排他をserviceテストで踏めるようにする。
 	return r.FindByID(gameID)
+}
+
+// UpdateSetting mirrors the repository: the row is written only while it is
+// not started.
+func (r *fakeRepo) UpdateSetting(g *model.ReversiGame, _ string) (bool, error) {
+	if r.beforeSetting != nil {
+		r.beforeSetting(g.ID)
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.updateErr != nil {
+		return false, r.updateErr
+	}
+	stored, ok := r.games[g.ID]
+	if !ok || stored.IsStarted || stored.IsEnded {
+		return false, nil
+	}
+	clone := *g
+	r.games[g.ID] = &clone
+	return true, nil
 }
 
 func (r *fakeRepo) MarkStarted(g *model.ReversiGame) (bool, error) {
@@ -438,6 +461,66 @@ func TestService_CancelGame_AlreadyStarted(t *testing.T) {
 	_ = repo.Update(game)
 	err := svc.CancelGame(context.Background(), game.ID, "alice")
 	assert.ErrorIs(t, err, ErrAlreadyStarted)
+}
+
+// 読んでから書く (消す) までに相手の操作が割り込んだとき。
+func TestService_PreStartChangeLosesToConcurrentTransition(t *testing.T) {
+	start := func(r *fakeRepo) func(string) {
+		return func(id string) {
+			r.mu.Lock()
+			defer r.mu.Unlock()
+			r.games[id].IsStarted = true
+		}
+	}
+	remove := func(r *fakeRepo) func(string) {
+		return func(id string) { _ = r.Delete(id) }
+	}
+	ctx := context.Background()
+
+	t.Run("a setting change keeps the started game", func(t *testing.T) {
+		game, repo, pub, svc := newPendingGame(t)
+		repo.beforeSetting = start(repo)
+		err := svc.UpdateSettings(ctx, game.ID, "alice", "isLlotheo", json.RawMessage(`true`))
+		assert.ErrorIs(t, err, ErrAlreadyStarted)
+		got, err := repo.FindByID(game.ID)
+		require.NoError(t, err)
+		assert.True(t, got.IsStarted)
+		assert.False(t, got.IsLlotheo)
+		assert.Empty(t, pub.types(), "書けなかった変更は知らせない")
+	})
+	t.Run("a setting change does not recreate the removed game", func(t *testing.T) {
+		game, repo, _, svc := newPendingGame(t)
+		repo.beforeSetting = remove(repo)
+		err := svc.UpdateSettings(ctx, game.ID, "alice", "isLlotheo", json.RawMessage(`true`))
+		assert.ErrorIs(t, err, ErrGameNotFound)
+		_, err = repo.FindByID(game.ID)
+		assert.Error(t, err)
+	})
+	t.Run("a cancel keeps the started game and tells nobody", func(t *testing.T) {
+		game, repo, pub, svc := newPendingGame(t)
+		d := wireFederated(t, svc, game, "sess-cancel-race")
+		repo.beforeDelete = start(repo)
+		assert.ErrorIs(t, svc.CancelGame(ctx, game.ID, "alice"), ErrAlreadyStarted)
+		_, err := repo.FindByID(game.ID)
+		assert.NoError(t, err)
+		assert.Empty(t, d.calls, "続いている対局の取り消しを相手に送らない")
+		assert.Empty(t, pub.types())
+	})
+	t.Run("a cancel after another cancel succeeds without telling twice", func(t *testing.T) {
+		game, repo, pub, svc := newPendingGame(t)
+		repo.beforeDelete = remove(repo)
+		require.NoError(t, svc.CancelGame(ctx, game.ID, "alice"))
+		assert.Empty(t, pub.types())
+	})
+	t.Run("a cancel reports a failed reload", func(t *testing.T) {
+		game, repo, _, svc := newPendingGame(t)
+		boom := errors.New("reload boom")
+		repo.beforeDelete = func(id string) {
+			_ = repo.Delete(id)
+			repo.findErr = boom
+		}
+		assert.ErrorIs(t, svc.CancelGame(ctx, game.ID, "alice"), boom)
+	})
 }
 
 // --- PutStone ---

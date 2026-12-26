@@ -164,6 +164,95 @@ func TestReversiRepository_UpdateReadyState_Guards(t *testing.T) {
 	assert.Nil(t, got)
 }
 
+// TestReversiRepository_UpdateSetting checks that a setting change writes only
+// its own column and the ready flags, and never touches a started, ended or
+// removed game (#4576).
+func TestReversiRepository_UpdateSetting(t *testing.T) {
+	repo := NewReversiRepository(testDB)
+	u1 := insertTestUser(t, "u_revset_1", "reversiset1")
+	defer cleanupUser(t, u1.ID)
+	u2 := insertTestUser(t, "u_revset_2", "reversiset2")
+	defer cleanupUser(t, u2.ID)
+
+	const gameID = "rev_set_1"
+	reset := func(t *testing.T) {
+		t.Helper()
+		require.NoError(t, repo.Delete(gameID))
+		require.NoError(t, repo.Create(&model.ReversiGame{
+			ID: gameID, User1ID: u1.ID, User2ID: u2.ID, User1Ready: true, User2Ready: true,
+			Map: model.StringArray{"--------"}, BW: "random", TimeLimitForEachTurn: 90, Logs: datatypes.JSON("[]"),
+		}))
+	}
+	defer func() { _ = repo.Delete(gameID) }()
+
+	// 渡す対局はすべての設定が変わっている。keyの列だけが書かれることを見る。
+	changed := &model.ReversiGame{
+		ID: gameID, Map: model.StringArray{"-b-", "-w-"}, BW: "2", TimeLimitForEachTurn: 30,
+		IsLlotheo: true, CanPutEverywhere: true, LoopedBoard: true, NoIrregularRules: true,
+		IsEnded: true,
+	}
+	settings := map[string]func(*model.ReversiGame) any{
+		"map":                  func(g *model.ReversiGame) any { return g.Map },
+		"bw":                   func(g *model.ReversiGame) any { return g.BW },
+		"timeLimitForEachTurn": func(g *model.ReversiGame) any { return g.TimeLimitForEachTurn },
+		"isLlotheo":            func(g *model.ReversiGame) any { return g.IsLlotheo },
+		"canPutEverywhere":     func(g *model.ReversiGame) any { return g.CanPutEverywhere },
+		"loopedBoard":          func(g *model.ReversiGame) any { return g.LoopedBoard },
+		"noIrregularRules":     func(g *model.ReversiGame) any { return g.NoIrregularRules },
+	}
+	for key := range settings {
+		t.Run(key, func(t *testing.T) {
+			reset(t)
+			before, err := repo.FindByID(gameID)
+			require.NoError(t, err)
+			ok, err := repo.UpdateSetting(changed, key)
+			require.NoError(t, err)
+			require.True(t, ok)
+			got, err := repo.FindByID(gameID)
+			require.NoError(t, err)
+			for name, value := range settings {
+				want := before
+				if name == key {
+					want = changed
+				}
+				assert.Equal(t, value(want), value(got), name)
+			}
+			assert.False(t, got.User1Ready)
+			assert.False(t, got.User2Ready)
+			assert.False(t, got.IsEnded)
+		})
+	}
+
+	for _, column := range []string{"isStarted", "isEnded"} {
+		t.Run("guard "+column, func(t *testing.T) {
+			reset(t)
+			require.NoError(t, testDB.Exec(`UPDATE "reversi_game" SET "`+column+`" = true WHERE id = ?`, gameID).Error)
+			ok, err := repo.UpdateSetting(changed, "bw")
+			require.NoError(t, err)
+			assert.False(t, ok)
+			got, err := repo.FindByID(gameID)
+			require.NoError(t, err)
+			assert.Equal(t, "random", got.BW)
+			assert.True(t, got.User1Ready)
+			assert.Equal(t, column == "isStarted", got.IsStarted)
+		})
+	}
+
+	t.Run("removed game is not recreated", func(t *testing.T) {
+		require.NoError(t, repo.Delete(gameID))
+		ok, err := repo.UpdateSetting(changed, "bw")
+		require.NoError(t, err)
+		assert.False(t, ok)
+		_, err = repo.FindByID(gameID)
+		assert.True(t, IsNotFound(err))
+	})
+
+	t.Run("unknown key", func(t *testing.T) {
+		_, err := repo.UpdateSetting(changed, "winnerId")
+		assert.Error(t, err)
+	})
+}
+
 // TestReversiRepository_UpdateReadyState_ConcurrentNoLostUpdate is the
 // regression test for #1626: concurrent per-player ready updates must not
 // clobber each other. full-row Saveに退行するとここが高確率で落ちる。

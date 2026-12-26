@@ -80,7 +80,23 @@ func (r *channelFakeRepo) ListOutdatedFederatedGames(string, int) ([]*model.Reve
 	return nil, nil
 }
 
-func (r *channelFakeRepo) DeleteNotStarted(string) (bool, error) { return false, nil }
+func (r *channelFakeRepo) DeleteNotStarted(id string) (bool, error) {
+	g, ok := r.games[id]
+	if !ok || g.IsStarted {
+		return false, nil
+	}
+	delete(r.games, id)
+	return true, nil
+}
+
+func (r *channelFakeRepo) UpdateSetting(g *model.ReversiGame, _ string) (bool, error) {
+	stored, ok := r.games[g.ID]
+	if !ok || stored.IsStarted || stored.IsEnded {
+		return false, nil
+	}
+	r.games[g.ID] = g
+	return true, nil
+}
 
 func (r *channelFakeRepo) DeleteOutdatedGames(thresholdID string) (int64, error) {
 	var n int64

@@ -181,7 +181,23 @@ func (m *mockReversiRepo) ListOutdatedFederatedGames(string, int) ([]*model.Reve
 	return nil, nil
 }
 
-func (m *mockReversiRepo) DeleteNotStarted(string) (bool, error) { return false, nil }
+func (m *mockReversiRepo) DeleteNotStarted(id string) (bool, error) {
+	g, ok := m.games[id]
+	if !ok || g.IsStarted {
+		return false, nil
+	}
+	delete(m.games, id)
+	return true, nil
+}
+
+func (m *mockReversiRepo) UpdateSetting(g *model.ReversiGame, _ string) (bool, error) {
+	stored, ok := m.games[g.ID]
+	if !ok || stored.IsStarted || stored.IsEnded {
+		return false, nil
+	}
+	m.games[g.ID] = g
+	return true, nil
+}
 
 func (m *mockReversiRepo) DeleteOutdatedGames(thresholdID string) (int64, error) {
 	var n int64
