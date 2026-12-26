@@ -157,7 +157,10 @@ export function uploadFile(file: File | Blob, options: UploadOptions = {}): Uplo
 	const chunked = getChunkedUploadCapability();
 	// 閾値もサーバー告知の chunkSize に従う。1 チャンクに収まるなら分割する意味が
 	// 無いので、従来経路のほうがラウンドトリップが少ない。
-	if (chunked != null && file.size > chunked.chunkSize) {
+	// ロールで使えないなら、分割は必ず断られるので従来経路で送る。misskey-js の型には無い独自の
+	// ポリシーなので、ここで表明する。
+	const allowed = ($i?.policies as { canUseChunkedUpload?: boolean } | undefined)?.canUseChunkedUpload !== false;
+	if (chunked != null && file.size > chunked.chunkSize && allowed) {
 		return uploadFileChunked(file, options);
 	}
 	return uploadFileSingle(file, options);
