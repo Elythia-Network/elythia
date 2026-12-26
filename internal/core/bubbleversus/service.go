@@ -33,6 +33,9 @@ const (
 	InviteTTL = 10 * time.Minute
 	// MatchTTL is how long an accepted or running match lives without activity.
 	MatchTTL = 30 * time.Minute
+	// StateInterval is the shortest gap between two relayed board summaries of a
+	// player. 画面は 1 秒ごとに送る (frontend の VERSUS_STATE_INTERVAL_MS)。
+	StateInterval = 500 * time.Millisecond
 	// EndedTTL is how long an ended match stays readable.
 	EndedTTL = 24 * time.Hour
 	// TimeLimit is the length of a match. 過ぎたら得点で決める。
@@ -211,6 +214,9 @@ func (s *Service) SetClockForTest(fn func() time.Time) { s.clock = fn }
 func matchKey(id string) string      { return "bubbleVersus:match:" + id }
 func invitesKey(uid string) string   { return "bubbleVersus:invites:" + uid }
 func seenKey(mid, uid string) string { return "bubbleVersus:seen:" + mid + ":" + uid }
+func stateGateKey(mid, uid string) string {
+	return "bubbleVersus:stateGate:" + mid + ":" + uid
+}
 
 func (s *Service) now() int64 { return s.clock().UnixMilli() }
 
@@ -583,11 +589,21 @@ func (s *Service) Attack(ctx context.Context, userID, matchID string, count int6
 
 // State relays a board summary of userID to the opponent. サーバーは中身を解釈
 // しない (相手の盤面を横に小さく出すための表示用)。
+//
+// 対局中のものだけを、StateInterval に 1 回まで中継する。超えた分は捨てる (次の盤面が
+// 届けば足りる)。受け取ったことは記録する。
 func (s *Service) State(ctx context.Context, userID, matchID string, state json.RawMessage) {
 	s.touch(ctx, matchID, userID, s.now())
-	if s.pub != nil {
-		s.pub.PublishMatch(matchID, "state", map[string]any{"userId": userID, "state": state})
+	if s.pub == nil {
+		return
 	}
+	if ok, err := s.rdb.SetNX(ctx, stateGateKey(matchID, userID), 1, StateInterval).Result(); err != nil || !ok {
+		return
+	}
+	if m, err := s.Get(ctx, matchID); err != nil || m.Status != StatusPlaying {
+		return
+	}
+	s.pub.PublishMatch(matchID, "state", map[string]any{"userId": userID, "state": state})
 }
 
 // touch records when userID was last heard from.
