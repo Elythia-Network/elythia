@@ -303,7 +303,7 @@ var cacheEntries = map[string]cacheEntry{
 	"internal/repository.CachedMetaRepository": {kindDropLocal, "",
 		[]string{"at", "inner", "mu", "onUpdate", "ttl", "val"}, nil},
 	"internal/repository.CachedUserRepository": {kindDropLocal, "",
-		[]string{"UserRepository", "allInvalidatedAt", "byURI", "invalidatedAt", "maxEntries", "mu", "onInvalidate", "profiles", "ttl", "uriInvalidatedAt", "urisByID", "users"}, nil},
+		[]string{"UserRepository", "allInvalidatedAt", "byURI", "invalidatedAt", "maxEntries", "mu", "onInvalidate", "profiles", "sweptAt", "ttl", "uriInvalidatedAt", "urisByID", "users"}, nil},
 	"internal/repository.EmojiInvalidationQueue": {kindWriteBuffer, "絵文字のキャッシュの無効化を他のプロセスへ送る前の待ち行列。捨てると通知を失う",
 		[]string{"cancel", "done", "drainTimeout", "lifeMu", "mu", "notify", "pending", "publish", "size", "started", "stopped"}, nil},
 	"internal/repository.RelationCache": {kindDropLocal, "",
