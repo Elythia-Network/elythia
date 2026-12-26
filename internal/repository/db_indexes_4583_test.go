@@ -13,6 +13,9 @@ const (
 	driveMD5Index      = "IDX_37bb9a1b4585f8a3beb24c62d6"
 	tokenSessionIndex  = "IDX_bf3a053c07d9fb5d87317c56ee"
 	pollUserHostIndex  = "IDX_7fa20a12319c7f6dc3aed98c0a"
+	hashtagNameIndex   = "IDX_hashtag_name_prefix"
+	hashtagLocalIndex  = "IDX_0c44bf4f680964145f2a68a341"
+	hashtagRemoteIndex = "IDX_0b03cbcd7e6a7ce068efa8ecc2"
 )
 
 // requireIndexMigrationTSBorn checks the same migration as
@@ -160,4 +163,14 @@ func TestListRecommendation_ReadsOnlyLocalPolls(t *testing.T) {
 		require.Equal(t, []string{"n20000", "n19000", "n18000"}, ids)
 	})
 	requireAnalyzedIndexPlan(t, db, "poll", pollUserHostIndex, "userHost", sql, vars)
+}
+
+func TestMigration216to218_HashtagIndexes(t *testing.T) {
+	requireIndexMigration(t, "migrate216", 216, hashtagNameIndex, `.hashtag USING btree (name text_pattern_ops)`)
+	requireIndexMigration(t, "migrate217", 217, hashtagLocalIndex,
+		`.hashtag USING btree ("attachedLocalUsersCount") WHERE ("attachedLocalUsersCount" <> 0)`)
+	requireIndexMigrationTSBorn(t, "migrate217ts", 217, hashtagLocalIndex, "hashtag", "attachedLocalUsersCount")
+	requireIndexMigration(t, "migrate218", 218, hashtagRemoteIndex,
+		`.hashtag USING btree ("attachedRemoteUsersCount") WHERE ("attachedRemoteUsersCount" <> 0)`)
+	requireIndexMigrationTSBorn(t, "migrate218ts", 218, hashtagRemoteIndex, "hashtag", "attachedRemoteUsersCount")
 }

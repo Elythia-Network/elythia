@@ -1,0 +1,16 @@
+-- hashtagの"name"に、前方一致で使える索引を張る。
+--
+-- ハッシュタグの候補(hashtags/search、internal/api/hashtags/handler.goのSearch)は
+-- "name"の前方一致で引き、投稿フォームでタグを1文字打つたびに呼ばれる。既存の一意の
+-- 索引は既定の並びで、DBの照合順序がC以外だと前方一致に使えない(postgresの公式imageの
+-- 既定はen_US.utf8)ので、hashtagを全部読む。text_pattern_opsはバイト順の索引で、
+-- 照合順序に依らず使える(000208と同じ)。
+--
+-- 既存の索引は一致と一意の制約に使うので残す。本家にあるのも既定の並びの索引だけで、
+-- 並びの違うこの索引とは重ならない。"name"は作った後に変わらないので、Elythiaで作った
+-- DBでは、ノートが届くたびの更新("mentioned*"の数だけを書く)でこの索引には書かない
+-- ("attached*"の数を書く更新は、000217・000218の索引があるので書く)。
+-- CONCURRENTLYで書き込みを止めずに作る(トランザクションの外でしか流せないので、
+-- 1ファイル1文にする)。失敗したときの回復はdocs/deployment.mdの
+-- 「大きな表にindexを足すmigration」にある。
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_hashtag_name_prefix" ON "hashtag" ("name" text_pattern_ops);

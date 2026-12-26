@@ -550,7 +550,7 @@ func (r *userRepository) SearchByUsernameAndHost(query string, host *string, loc
 		// 文が汎用の計画に切り替わったときに、パターンが定数でないので索引の範囲に
 		// ならない。~>=~ と ~<~ は text_pattern_ops の索引 (000208) の比較で、DB の
 		// 照合順序に依らない。
-		lower, upper, bounded := prefixRange(query)
+		lower, upper, bounded := PrefixRange(query)
 		q = q.Where(`"usernameLower" ~>=~ ?`, lower)
 		if bounded {
 			q = q.Where(`"usernameLower" ~<~ ?`, upper)

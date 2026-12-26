@@ -25,13 +25,13 @@ func escapeSQLLikePattern(s string) string {
 	return r.Replace(s)
 }
 
-// prefixRange returns the bounds [lower, upper) that hold exactly the strings
+// PrefixRange returns the bounds [lower, upper) that hold exactly the strings
 // starting with prefix in byte order. ok is false when there is no upper bound
 // (an empty prefix, or one made only of the last code point).
 //
 // UTF-8 はバイト順とコードポイント順が一致するので、最後の文字を 1 つ進めれば
 // 上端になる。PostgreSQL へ渡すので、サロゲートの範囲は飛ばす。
-func prefixRange(prefix string) (lower, upper string, ok bool) {
+func PrefixRange(prefix string) (lower, upper string, ok bool) {
 	runes := []rune(prefix)
 	for i := len(runes) - 1; i >= 0; i-- {
 		if runes[i] == utf8.MaxRune {
