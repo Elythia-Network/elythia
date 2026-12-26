@@ -18,10 +18,14 @@ import (
 	"github.com/elythia-network/elythia/internal/testutil"
 )
 
-type cnInApp struct{ reports []*model.AbuseUserReport }
+type cnInApp struct {
+	reports []*model.AbuseUserReport
+	mods    []*model.User
+}
 
-func (s *cnInApp) NotifyNewReport(_ context.Context, r *model.AbuseUserReport) {
+func (s *cnInApp) NotifyNewReport(_ context.Context, r *model.AbuseUserReport, mods []*model.User) {
 	s.reports = append(s.reports, r)
+	s.mods = mods
 }
 
 type cnMods struct {
@@ -51,9 +55,15 @@ type cnWebhook struct {
 		body      any
 		excludes  []string
 	}
+	// unsubscribed makes the dispatcher behave as when no webhook wants the event.
+	unsubscribed bool
 }
 
-func (s *cnWebhook) DispatchSystemExcluding(eventType string, body any, excludes []string) {
+func (s *cnWebhook) DispatchSystemLazy(eventType string, build func() (any, []string)) {
+	if s.unsubscribed {
+		return
+	}
+	body, excludes := build()
 	s.calls = append(s.calls, struct {
 		eventType string
 		body      any
@@ -362,4 +372,63 @@ func TestCreatedNotifier_HandsReportToPlugins(t *testing.T) {
 	inApp := &cnInApp{}
 	abuse.NewCreatedNotifier(inApp, nil, nil, nil, nil).NotifyCreated(context.Background(), report, nil, nil)
 	assert.Len(t, inApp.reports, 1)
+}
+
+type cnCountingMods struct {
+	cnMods
+	calls int
+}
+
+func (s *cnCountingMods) GetModerators() ([]*model.User, error) {
+	s.calls++
+	return s.cnMods.GetModerators()
+}
+
+// モデレーターの一覧は 1 回だけ読み、通知欄・admin stream・メールで同じものを使う (#4588)。
+func TestCreatedNotifier_ReadsTheModeratorsOnce(t *testing.T) {
+	idGen, err := id.NewGenerator("aidx")
+	require.NoError(t, err)
+	uid, email := "mod1", "mod1@example.test"
+	mods := &cnCountingMods{cnMods: cnMods{mods: []*model.User{{ID: uid}}}}
+	recipients := testutil.NewMockAbuseReportNotificationRecipientRepository()
+	require.NoError(t, recipients.Create(&model.AbuseReportNotificationRecipient{ID: "r", Method: "email", IsActive: true, UserID: &uid}))
+	users := testutil.NewMockUserRepository()
+	users.Profiles[uid] = &model.UserProfile{UserID: uid, Email: &email, EmailVerified: true}
+	inApp, admin, mail := &cnInApp{}, &cnAdmin{}, &cnMail{}
+	n := abuse.NewCreatedNotifier(inApp, mods, admin, nil, nil)
+	n.SetMail(mail.send, recipients, users, nil)
+
+	n.NotifyCreated(context.Background(), cnReport(t, idGen), nil, nil)
+	require.Eventually(t, func() bool { return len(mail.snapshot()) == 1 }, time.Second, 5*time.Millisecond)
+	assert.Equal(t, mods.mods, inApp.mods)
+	require.Len(t, admin.calls, 1)
+	assert.Equal(t, uid, admin.calls[0].userID)
+	assert.Equal(t, 1, mods.calls)
+}
+
+type cnCountingRecipients struct {
+	abuse.RecipientLister
+	calls int
+}
+
+func (r *cnCountingRecipients) List() ([]*model.AbuseReportNotificationRecipient, error) {
+	r.calls++
+	return r.RecipientLister.List()
+}
+
+// 購読している system webhook が無ければ、本文も除外する通知先も作らない (#4588)。
+func TestCreatedNotifier_BuildsTheWebhookBodyOnDemand(t *testing.T) {
+	idGen, err := id.NewGenerator("aidx")
+	require.NoError(t, err)
+	recipients := &cnCountingRecipients{RecipientLister: testutil.NewMockAbuseReportNotificationRecipientRepository()}
+	hook := &cnWebhook{unsubscribed: true}
+	n := abuse.NewCreatedNotifier(nil, nil, nil, nil, nil)
+	n.SetWebhook(hook, recipients, abuse.UserLookups{}, idGen)
+	n.NotifyCreated(context.Background(), cnReport(t, idGen), nil, nil)
+	assert.Zero(t, recipients.calls)
+
+	hook.unsubscribed = false
+	n.NotifyCreated(context.Background(), cnReport(t, idGen), nil, nil)
+	assert.Equal(t, 1, recipients.calls)
+	assert.Len(t, hook.calls, 1)
 }
