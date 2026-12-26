@@ -162,13 +162,12 @@ func (h *Handler) RegistryKeys(c *echo.Context) error {
 	if !validRegistryScope(req.Scope) || !storableRegistryValue("", req.Domain) {
 		return apierr.JSONInvalidParam(c)
 	}
-	keysMap, err := h.registryRepo.KeysWithType(u.ID, req.Scope, registryEffectiveDomain(c, req.Domain))
+	keys, err := h.registryRepo.Keys(u.ID, req.Scope, registryEffectiveDomain(c, req.Domain))
 	if err != nil {
 		return apierr.JSONInternalError(c)
 	}
-	keys := make([]string, 0, len(keysMap))
-	for k := range keysMap {
-		keys = append(keys, k)
+	if keys == nil {
+		keys = []string{}
 	}
 	return c.JSON(http.StatusOK, keys)
 }
