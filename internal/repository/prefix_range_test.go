@@ -22,7 +22,7 @@ func TestPrefixRange(t *testing.T) {
 		{"empty", "", "", false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			lower, upper, ok := prefixRange(tc.prefix)
+			lower, upper, ok := PrefixRange(tc.prefix)
 			assert.Equal(t, tc.prefix, lower)
 			assert.Equal(t, tc.upper, upper)
 			assert.Equal(t, tc.ok, ok)

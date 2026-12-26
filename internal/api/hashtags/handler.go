@@ -189,9 +189,18 @@ func (h *Handler) Search(c *echo.Context) error {
 	// を mentionedLocalUsersCount DESC で並べ offset を適用する。hashtag.name は
 	// normalizeForSearch 済 (lowercase) で格納されるため小文字化で一致する。
 	q := h.db.Model(&model.Hashtag{}).
-		Where(`"name" LIKE ? ESCAPE '\'`, escapeLike(strings.ToLower(query))+"%").
 		Order(`"mentionedLocalUsersCount" DESC`).
 		Limit(limit)
+	if query != "" {
+		// 前方一致を LIKE ではなくバイト順の範囲で書く (#4583)。LIKE だと、使い回した
+		// 文が汎用の計画に切り替わったときに、索引 (000216) の範囲にならない
+		// (利用者の候補の検索と同じ。repository の SearchByUsernameAndHost)。
+		lower, upper, bounded := repository.PrefixRange(strings.ToLower(query))
+		q = q.Where(`"name" ~>=~ ?`, lower)
+		if bounded {
+			q = q.Where(`"name" ~<~ ?`, upper)
+		}
+	}
 	if req.Offset > 0 {
 		q = q.Offset(int(req.Offset))
 	}
@@ -641,16 +650,6 @@ func (h *Handler) Users(c *echo.Context) error {
 		out = append(out, h.selfPacker.Pack(ctx, packed[i], u, profByID[u.ID], viewer))
 	}
 	return c.JSON(http.StatusOK, out)
-}
-
-// escapeLike escapes LIKE metacharacters so user input matches literally
-// (upstream sqlLikeEscape 相当)。PostgreSQL の既定 escape 文字は backslash
-// なので \ 自身もエスケープする。
-func escapeLike(s string) string {
-	s = strings.ReplaceAll(s, `\`, `\\`)
-	s = strings.ReplaceAll(s, `%`, `\%`)
-	s = strings.ReplaceAll(s, `_`, `\_`)
-	return s
 }
 
 func packTag(t *model.Hashtag) map[string]any {

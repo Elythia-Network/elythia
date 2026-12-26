@@ -1,0 +1,18 @@
+-- hashtagの"attachedLocalUsersCount"に、0でない行だけの部分索引を張る。
+--
+-- 「みつける」の利用者の画面は、プロフィールにタグを付けたローカルの利用者が多い順に
+-- タグを引く(hashtags/list、internal/api/hashtags/handler.goのList)。索引が無いと、
+-- 数件を出すためにhashtagを全部読んで並べ替える。
+--
+-- 本家は数の列6本すべてに全行の索引を持つ。ここでは画面が使う2本(これと000218)だけを、
+-- 0でない行に絞って張る。タグの付いたノートが届くたびに書くのは"mentioned*"の数で、
+-- その列に索引を張ると、数を1増やすたびにhashtagの索引すべてに書くことになる
+-- (HOT更新でなくなる)。画面が使わない並び("mentioned*"の数の順や、0の行を含む一覧)は、
+-- 今までどおり全部を読む。
+--
+-- 名前は本家の同じ列の索引(全行)と同じにする。TS版から移したDBには元からあるので、
+-- IF NOT EXISTSで何もしない。
+-- CONCURRENTLYで書き込みを止めずに作る(トランザクションの外でしか流せないので、
+-- 1ファイル1文にする)。失敗したときの回復はdocs/deployment.mdの
+-- 「大きな表にindexを足すmigration」にある。
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_0c44bf4f680964145f2a68a341" ON "hashtag" ("attachedLocalUsersCount") WHERE "attachedLocalUsersCount" <> 0;
