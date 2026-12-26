@@ -4,12 +4,14 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 
 	"github.com/labstack/echo/v5"
 
 	"github.com/elythia-network/elythia/internal/config"
+	coredrive "github.com/elythia-network/elythia/internal/core/drive"
 	"github.com/elythia-network/elythia/internal/model"
 )
 
@@ -315,8 +317,19 @@ func objectStorageOrigin(baseURL string) string {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return ""
 	}
+	// url.Parse は host に `;` や `'` を許す。混ざると directive が切れるので捨てる。
+	// `https://https://...` のように scheme が重なった値 (endpoint に scheme まで
+	// 書いた設定) は host が `https:` になるので、port の無い `:` も捨てる。
+	if !cspHostPattern.MatchString(u.Host) {
+		return ""
+	}
 	return u.Scheme + "://" + u.Host
 }
+
+// cspHostPattern matches the hosts that may appear in a CSP source expression:
+// a name or IPv4 address, or an IPv6 address in brackets, with an optional
+// port.
+var cspHostPattern = regexp.MustCompile(`^(?:[A-Za-z0-9._-]+|\[[0-9A-Fa-f:.]+\])(?::[0-9]+)?$`)
 
 // applyFrontendCSP sets the CSP header on a shell response.
 //
@@ -348,13 +361,12 @@ func applyFrontendCSP(c *echo.Context, mode string, extras cspExtras) {
 // 順序で決まるので、入れ替えると値だけ変わって差分がノイズになる。
 func cspMediaExtras(cfg *config.Config, m *model.Meta) []string {
 	var out []string
-	// useObjectStorage が false でも baseUrl が残っていることがあるので、
-	// **両方が揃っているときだけ**許可する。使っていない host を CSP に
-	// 載せる必要は無い。
-	if m != nil && m.UseObjectStorage && m.ObjectStorageBaseURL != nil {
-		if origin := objectStorageOrigin(*m.ObjectStorageBaseURL); origin != "" {
-			out = append(out, origin)
-		}
+	// ファイルの URL を組むのと同じ関数で求める。baseUrl が空のときは endpoint と
+	// bucket から URL を組むので、baseUrl だけを見ると配信元が抜ける (#4581)。
+	// object storage を使っていない構成 (useObjectStorage が false、bucket が無い) では
+	// 空が返る。使っていない host を CSP に載せる必要は無い。
+	if origin := objectStorageOrigin(coredrive.PublicBaseURL(m)); origin != "" {
+		out = append(out, origin)
 	}
 	// 外部 media proxy 構成では、リモート画像もカスタム絵文字も proxy の origin
 	// から配信される。internal proxy ('self') なら何も足さない (#2501)。

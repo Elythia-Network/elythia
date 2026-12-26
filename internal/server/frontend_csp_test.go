@@ -304,6 +304,11 @@ func TestObjectStorageOrigin(t *testing.T) {
 		{"ftp://objects.example/b", ""},
 		{"javascript:alert(1)", ""},
 		{"data:text/html,x", ""},
+		{"https://https://objects.example/b", ""},
+		{"https://objects.example;script-src/b", ""},
+		{"https://'unsafe-inline'/b", ""},
+		{"https://*/b", ""},
+		{"https://[2001:db8::1]:9000/b", "https://[2001:db8::1]:9000"},
 	}
 	for _, tc := range cases {
 		assert.Equalf(t, tc.want, objectStorageOrigin(tc.in), "objectStorageOrigin(%q)", tc.in)
@@ -483,6 +488,8 @@ var inlineScriptRe = regexp.MustCompile(`(?s)<script>(.*?)</script>`)
 func TestCSPMediaExtras(t *testing.T) {
 	const osBase = "https://s3.example.test/bucket"
 	osBaseCopy := osBase
+	bucket, endpoint, empty := "media", "s3.region.example.test", ""
+	port := 9000
 
 	tests := []struct {
 		name string
@@ -507,21 +514,34 @@ func TestCSPMediaExtras(t *testing.T) {
 		{
 			name: "object storage origin is added when enabled",
 			cfg:  &config.Config{},
-			meta: &model.Meta{UseObjectStorage: true, ObjectStorageBaseURL: &osBaseCopy},
+			meta: &model.Meta{UseObjectStorage: true, ObjectStorageBucket: &bucket, ObjectStorageBaseURL: &osBaseCopy},
 			want: []string{"https://s3.example.test"},
 		},
 		{
-			// 有効なのに baseUrl が未設定。nil 参照で落ちてはならない。
-			name: "enabled without a base url adds nothing",
+			// bucket が無いと、保存先はローカルになる (NewStorageFromMeta)。
+			name: "enabled without a bucket adds nothing",
 			cfg:  &config.Config{},
 			meta: &model.Meta{UseObjectStorage: true, ObjectStorageBaseURL: nil},
 			want: nil,
 		},
 		{
+			// baseUrl が空なら、ファイルの URL は endpoint と bucket から組まれる (#4581)。
+			name: "endpoint origin is added without a base url",
+			cfg:  &config.Config{},
+			meta: &model.Meta{UseObjectStorage: true, ObjectStorageUseSSL: true, ObjectStorageBucket: &bucket, ObjectStorageEndpoint: &endpoint, ObjectStorageBaseURL: &empty},
+			want: []string{"https://s3.region.example.test"},
+		},
+		{
+			name: "endpoint origin follows the scheme and port",
+			cfg:  &config.Config{},
+			meta: &model.Meta{UseObjectStorage: true, ObjectStorageUseSSL: false, ObjectStorageBucket: &bucket, ObjectStorageEndpoint: &endpoint, ObjectStoragePort: &port},
+			want: []string{"http://s3.region.example.test:9000"},
+		},
+		{
 			// cfg が無い経路。呼び出し元は必ず渡すが、ガードを外すと panic する。
 			name: "nil cfg is tolerated",
 			cfg:  nil,
-			meta: &model.Meta{UseObjectStorage: true, ObjectStorageBaseURL: &osBaseCopy},
+			meta: &model.Meta{UseObjectStorage: true, ObjectStorageBucket: &bucket, ObjectStorageBaseURL: &osBaseCopy},
 			want: []string{"https://s3.example.test"},
 		},
 		{
@@ -543,7 +563,7 @@ func TestCSPMediaExtras(t *testing.T) {
 			// ノイズになる。
 			name: "object storage comes before the media proxy",
 			cfg:  &config.Config{ExternalMediaProxyEnabled: true, MediaProxy: "https://proxy.example.test/proxy"},
-			meta: &model.Meta{UseObjectStorage: true, ObjectStorageBaseURL: &osBaseCopy},
+			meta: &model.Meta{UseObjectStorage: true, ObjectStorageBucket: &bucket, ObjectStorageBaseURL: &osBaseCopy},
 			want: []string{"https://s3.example.test", "https://proxy.example.test"},
 		},
 		{
