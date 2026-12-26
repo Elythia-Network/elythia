@@ -1,6 +1,7 @@
 package signup
 
 import (
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -46,9 +47,18 @@ func (h *Handler) UsernameAvailable(c *echo.Context) error {
 
 	// (1) 既存 local user
 	_, userErr := h.userRepo.FindByUsernameLower(lower, nil)
+	if userErr != nil && !repository.IsNotFound(userErr) {
+		// **DBの障害を「空いている」に丸めない** (#4577)。
+		slog.Error("username/available: cannot look up the user", "err", userErr)
+		return apierr.JSONInternalError(c)
+	}
 	existsUser := userErr == nil
 	// (2) used_usernames (過去に使われ解放された username)
-	usedExists, _ := h.usedUsernameRepo.Exists(lower)
+	usedExists, err := h.usedUsernameRepo.Exists(lower)
+	if err != nil {
+		slog.Error("username/available: cannot look up the used usernames", "err", err)
+		return apierr.JSONInternalError(c)
+	}
 	// (3) preservedUsernames (予約 username) と (4) 最小文字数 (#3015)
 	//
 	// **最小長をここで落とすと「空いています」と案内した名前が登録で弾かれる。**
@@ -57,7 +67,12 @@ func (h *Handler) UsernameAvailable(c *echo.Context) error {
 	preserved := false
 	tooShort := false
 	if h.metaRepo != nil {
-		if m, err := h.metaRepo.Fetch(); err == nil && m != nil {
+		m, err := h.metaRepo.Fetch()
+		if err != nil && !repository.IsNotFound(err) {
+			slog.Error("username/available: cannot load the meta", "err", err)
+			return apierr.JSONInternalError(c)
+		}
+		if err == nil && m != nil {
 			preserved = coresignup.IsReservedUsername(lower, m.PreservedUsernames)
 			tooShort = coresignup.ViolatesMinimumUsernameLength(req.Username, m, coresignup.UsernamePolicyPublic)
 		}
