@@ -492,8 +492,8 @@ func mergeReactionsJSON(reactionsJSON datatypes.JSON, buffered map[string]int64)
 }
 
 // applyNoteResolvers fills Instance + emojis on the packed entity and its
-// embedded renote/reply children. Preload は 1 段だけなので Renote.Renote や
-// Reply.Reply は常に nil で、深い再帰には成らない。
+// embedded renote/reply children. embed の深さは packer 側 (maxNoteEmbedDepth) が
+// 抑えるので、深い再帰には成らない。
 func applyNoteResolvers(n *model.Note, e *NoteEntity, instResolver *InstanceResolver, emojiResolver *EmojiResolver) {
 	instResolver.FillUserLite(&e.User)
 	emojiResolver.PopulateNoteEmojis(n, e)
@@ -509,27 +509,33 @@ func applyNoteResolvers(n *model.Note, e *NoteEntity, instResolver *InstanceReso
 	}
 }
 
-// flattenNotesPlusRelations returns notes plus any preloaded Renote/Reply
-// targets (1 level deep, since GORM only preloads the relations we ask for).
-// resolver 構築時に embed 先 note の author / emoji も拾うために使う。
+// flattenNotesPlusRelations returns notes plus every preloaded Renote / Reply
+// target that packNoteAtDepth embeds. resolver 構築時に embed 先 note の author /
+// emoji も拾うために使う。
 func flattenNotesPlusRelations(notes []*model.Note) []*model.Note {
-	// 最悪ケース (全 note が Renote + Reply 両方を持つ) で *3 要素になるので
-	// 容量もそれに合わせる。多くの note は片方以下なので余剰確保だが、
-	// timeline fetch 30 件 × 2 の再アロケートよりは安上がり。
+	// 多くの note は embed を持たないか 1 つなので、1 段目の最悪ケース (Renote と
+	// Reply の両方) に合わせて確保する。2 段目まで持つ note が続くときだけ伸びる。
 	flat := make([]*model.Note, 0, len(notes)*3)
 	for _, n := range notes {
-		if n == nil {
-			continue
-		}
-		flat = append(flat, n)
-		if n.Renote != nil {
-			flat = append(flat, n.Renote)
-		}
-		if n.Reply != nil {
-			flat = append(flat, n.Reply)
-		}
+		flat = appendNoteWithEmbeds(flat, n, 0, true)
 	}
 	return flat
+}
+
+// appendNoteWithEmbeds appends n and the notes packNoteAtDepth embeds in it.
+//
+// **辿る条件はpackNoteAtDepthと揃える。** 浅いと、応答に出るノートの絵文字や
+// インスタンスが空のまま返る (#4580)。深いと、出さないノートの分まで引く。
+func appendNoteWithEmbeds(dst []*model.Note, n *model.Note, depth int, detail bool) []*model.Note {
+	if n == nil {
+		return dst
+	}
+	dst = append(dst, n)
+	if !detail || depth >= maxNoteEmbedDepth {
+		return dst
+	}
+	dst = appendNoteWithEmbeds(dst, n.Renote, depth+1, true)
+	return appendNoteWithEmbeds(dst, n.Reply, depth+1, false)
 }
 
 // CollectNoteAuthors returns the author `User` pointer of each note that has

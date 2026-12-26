@@ -147,7 +147,7 @@ func (r *NoteFieldResolver) populateNoteFiles(n *NoteEntity, fileMap map[string]
 }
 
 // ResolveViewerFields fills MyReaction (when viewer != nil) and Channel on
-// each note plus its Renote / Reply embed using batch lookups.
+// each note plus its Renote / Reply embeds using batch lookups.
 func (r *NoteFieldResolver) ResolveViewerFields(notes []NoteEntity, viewer *model.User) {
 	if r == nil || len(notes) == 0 {
 		return
@@ -204,13 +204,13 @@ func (r *NoteFieldResolver) ResolveViewerFields(notes []NoteEntity, viewer *mode
 }
 
 // appendNoteFileIDs / appendNoteIDs / appendNoteChannelIDs / applyMyReaction /
-// applyChannel は NoteEntity と embed 1 階層を統一的に走査する補助関数。
+// applyChannel は NoteEntity と embed を統一的に走査する補助関数。
 // 元は internal/api/notes/handler.go に閉じていたが、本 resolver の他
 // handler への展開 (#426) に伴って entity に再配置している。
 
 // embed の深さは packer 側 (maxNoteEmbedDepth) が抑えるので、走査は素直に
-// 再帰する。depth-2 の renote.renote / renote.reply も files を持つため、
-// 1 階層で止めると添付が空のまま返る。
+// 再帰する。depth-2 の renote.renote / renote.reply も files・投票・チャンネルを
+// 持つため、1 階層で止めると空のまま返る。
 func appendNoteFileIDs(dst []string, n *NoteEntity) []string {
 	if n == nil {
 		return dst
@@ -242,16 +242,13 @@ func appendNoteIDs(dst []string, n *NoteEntity) []string {
 	if n.ReactionCount > 0 {
 		dst = append(dst, n.ID)
 	}
-	if n.Renote != nil && n.Renote.ReactionCount > 0 {
-		dst = append(dst, n.Renote.ID)
-	}
 	// reply embed は detail:false で pack され myReaction を出さない (#1816) ので
 	// fetch 対象に含めない (applyMyReaction も reply には適用しない)。
-	return dst
+	return appendNoteIDs(dst, n.Renote)
 }
 
 // appendPollNoteIDs collects note IDs that have an attached poll (top-level
-// + Renote / Reply embed) so the viewer's votes can be batch-fetched.
+// + Renote / Reply embeds) so the viewer's votes can be batch-fetched.
 func appendPollNoteIDs(dst []string, n *NoteEntity) []string {
 	if n == nil {
 		return dst
@@ -259,17 +256,12 @@ func appendPollNoteIDs(dst []string, n *NoteEntity) []string {
 	if n.Poll != nil {
 		dst = append(dst, n.ID)
 	}
-	if n.Renote != nil && n.Renote.Poll != nil {
-		dst = append(dst, n.Renote.ID)
-	}
-	if n.Reply != nil && n.Reply.Poll != nil {
-		dst = append(dst, n.Reply.ID)
-	}
-	return dst
+	dst = appendPollNoteIDs(dst, n.Renote)
+	return appendPollNoteIDs(dst, n.Reply)
 }
 
 // applyMyPollVotes marks Poll.choices[i].IsVoted=true for the viewer's
-// recorded choices (#690). Operates on top-level + Renote / Reply embed.
+// recorded choices (#690). Operates on top-level + Renote / Reply embeds.
 func applyMyPollVotes(n *NoteEntity, voteMap map[string][]int) {
 	if n == nil {
 		return
@@ -277,12 +269,8 @@ func applyMyPollVotes(n *NoteEntity, voteMap map[string][]int) {
 	if n.Poll != nil {
 		applyVotedChoices(n.Poll, voteMap[n.ID])
 	}
-	if n.Renote != nil && n.Renote.Poll != nil {
-		applyVotedChoices(n.Renote.Poll, voteMap[n.Renote.ID])
-	}
-	if n.Reply != nil && n.Reply.Poll != nil {
-		applyVotedChoices(n.Reply.Poll, voteMap[n.Reply.ID])
-	}
+	applyMyPollVotes(n.Renote, voteMap)
+	applyMyPollVotes(n.Reply, voteMap)
 }
 
 func applyVotedChoices(p *PollEntity, choices []int) {
@@ -303,13 +291,8 @@ func appendNoteChannelIDs(dst []string, n *NoteEntity) []string {
 	if n.ChannelID != nil && *n.ChannelID != "" {
 		dst = append(dst, *n.ChannelID)
 	}
-	if n.Renote != nil && n.Renote.ChannelID != nil && *n.Renote.ChannelID != "" {
-		dst = append(dst, *n.Renote.ChannelID)
-	}
-	if n.Reply != nil && n.Reply.ChannelID != nil && *n.Reply.ChannelID != "" {
-		dst = append(dst, *n.Reply.ChannelID)
-	}
-	return dst
+	dst = appendNoteChannelIDs(dst, n.Renote)
+	return appendNoteChannelIDs(dst, n.Reply)
 }
 
 func applyMyReaction(n *NoteEntity, reactionMap map[string]*model.NoteReaction) {
@@ -322,39 +305,28 @@ func applyMyReaction(n *NoteEntity, reactionMap map[string]*model.NoteReaction) 
 		nr := normalizeReactionWithLegacy(r.Reaction)
 		n.MyReaction = &nr
 	}
-	if n.Renote != nil {
-		if r, ok := reactionMap[n.Renote.ID]; ok {
-			nr := normalizeReactionWithLegacy(r.Reaction)
-			n.Renote.MyReaction = &nr
-		}
-	}
 	// reply embed は upstream で detail:false の pack のため myReaction を持たない
 	// (NoteEntityService.ts:437 reply は detail:false / :453-459 myReaction は
 	// detail block 内、#1816)。renote embed (detail:true) のみ myReaction を出す。
+	applyMyReaction(n.Renote, reactionMap)
 }
 
 func applyChannel(n *NoteEntity, chMap map[string]*model.Channel) {
 	if n == nil {
 		return
 	}
-	setChannel := func(target *NoteEntity) {
-		if target == nil || target.ChannelID == nil {
-			return
-		}
-		ch, ok := chMap[*target.ChannelID]
-		if !ok {
-			return
-		}
-		target.Channel = &ChannelLite{
-			ID:                    ch.ID,
-			Name:                  ch.Name,
-			UserID:                ch.UserID,
-			Color:                 ch.Color,
-			IsSensitive:           ch.IsSensitive,
-			AllowRenoteToExternal: ch.AllowRenoteToExternal,
+	if n.ChannelID != nil {
+		if ch, ok := chMap[*n.ChannelID]; ok {
+			n.Channel = &ChannelLite{
+				ID:                    ch.ID,
+				Name:                  ch.Name,
+				UserID:                ch.UserID,
+				Color:                 ch.Color,
+				IsSensitive:           ch.IsSensitive,
+				AllowRenoteToExternal: ch.AllowRenoteToExternal,
+			}
 		}
 	}
-	setChannel(n)
-	setChannel(n.Renote)
-	setChannel(n.Reply)
+	applyChannel(n.Renote, chMap)
+	applyChannel(n.Reply, chMap)
 }
