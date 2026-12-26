@@ -2,6 +2,7 @@ package gallery
 
 import (
 	"context"
+	"log/slog"
 	"net/http"
 	"sort"
 	"time"
@@ -13,6 +14,7 @@ import (
 	"github.com/elythia-network/elythia/internal/core/moderationlog"
 	"github.com/elythia-network/elythia/internal/core/notesfilter"
 	"github.com/elythia-network/elythia/internal/entity"
+	"github.com/elythia-network/elythia/internal/misc/colfit"
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
@@ -279,6 +281,40 @@ func (h *Handler) ownedFileIDs(fileIDs []string, userID string) ([]string, error
 	return out, nil
 }
 
+// findPost loads the gallery post with the given id into dst, using the
+// conditions and preloads already set on q.
+//
+// 列に入らないidに当たる投稿は無いので、引かずにnot-foundを返す。引くとPostgreSQLが
+// 値を断り、DBの障害と区別できない。
+func findPost(q *gorm.DB, postID string, dst *model.GalleryPost) error {
+	if !colfit.Storable(postID) {
+		return repository.ErrNotFound
+	}
+	return q.Where("id = ?", postID).First(dst).Error
+}
+
+// postLookupError answers a failed findPost: 400 NO_SUCH_POST with the
+// endpoint's error id when the post does not exist, 500 for anything else.
+//
+// **DBの障害をnot-foundに丸めない** (#4577)。
+func postLookupError(c *echo.Context, err error, notFoundID string) error {
+	if !repository.IsNotFound(err) {
+		slog.Error("gallery: cannot look up the post", "err", err)
+		return apierr.JSONInternalError(c)
+	}
+	return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_POST", "No such post.", notFoundID))
+}
+
+// addLikedCount applies expr to the post's likedCount.
+//
+// likeの行は書き終えているので、失敗しても応答は成功のままにする。黙って捨てると
+// 数がずれた理由が分からないので、ログに残す (#4577)。
+func (h *Handler) addLikedCount(postID, expr string) {
+	if err := h.db.Model(&model.GalleryPost{}).Where("id = ?", postID).UpdateColumn("\"likedCount\"", gorm.Expr(expr)).Error; err != nil {
+		slog.Warn("gallery: failed to update likedCount", "postId", postID, "err", err)
+	}
+}
+
 // PostsShow handles POST /api/gallery/posts/show.
 func (h *Handler) PostsShow(c *echo.Context) error {
 	var req struct {
@@ -288,8 +324,8 @@ func (h *Handler) PostsShow(c *echo.Context) error {
 		return c.JSON(http.StatusBadRequest, apierr.Error("INVALID_PARAM", "postId is required.", "3d81ceae-475f-4600-b2a8-2bc116157532"))
 	}
 	var post model.GalleryPost
-	if err := h.db.Preload("User").Where("id = ?", req.PostID).First(&post).Error; err != nil {
-		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_POST", "No such post.", "1137bf14-c5b0-4604-85bb-5b5371b1cd45"))
+	if err := findPost(h.db.Preload("User"), req.PostID, &post); err != nil {
+		return postLookupError(c, err, "1137bf14-c5b0-4604-85bb-5b5371b1cd45")
 	}
 	viewer := middleware.GetUser(c)
 	// 退会したローカルの利用者の投稿は、モデレーター以外には無い投稿と同じに見せる (#4385)。
@@ -309,8 +345,8 @@ func (h *Handler) PostsDelete(c *echo.Context) error {
 		return c.JSON(http.StatusBadRequest, apierr.Error("INVALID_PARAM", "postId is required.", "3d81ceae-475f-4600-b2a8-2bc116157532"))
 	}
 	var post model.GalleryPost
-	if err := h.db.Where("id = ?", req.PostID).First(&post).Error; err != nil {
-		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_POST", "No such post.", "ae52f367-4bd7-4ecd-afc6-5672fff427f5"))
+	if err := findPost(h.db, req.PostID, &post); err != nil {
+		return postLookupError(c, err, "ae52f367-4bd7-4ecd-afc6-5672fff427f5")
 	}
 	// upstream delete.ts: 所有者でもモデレータでもなければ ACCESS_DENIED。
 	// モデレータは他人の post も削除でき、その場合 moderationLog を残す (#1548)。
@@ -418,8 +454,8 @@ func (h *Handler) PostsUpdate(c *echo.Context) error {
 	}
 	// upstream は更新後の GalleryPost を返す (204 ではない)。
 	var post model.GalleryPost
-	if err := h.db.Preload("User").Where("id = ?", req.PostID).First(&post).Error; err != nil {
-		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_POST", "No such post.", "1137bf14-c27b-46e0-86d3-0cbbf8b0aca5"))
+	if err := findPost(h.db.Preload("User"), req.PostID, &post); err != nil {
+		return postLookupError(c, err, "1137bf14-c27b-46e0-86d3-0cbbf8b0aca5")
 	}
 	return c.JSON(http.StatusOK, h.packOne(&post, user))
 }
@@ -437,8 +473,8 @@ func (h *Handler) PostsLike(c *echo.Context) error {
 	// 既 like → ALREADY_LIKED の順で判定する (#1548)。
 	var post model.GalleryPost
 	// 退会したローカルの利用者の投稿には、閲覧者を問わず like させない (#4385)。
-	if err := h.db.Where("id = ?", req.PostID).Where(postAuthorNotDeletedSQL).First(&post).Error; err != nil {
-		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_POST", "No such post.", "56c06af3-1287-442f-9701-c93f7c4a62ff"))
+	if err := findPost(h.db.Where(postAuthorNotDeletedSQL), req.PostID, &post); err != nil {
+		return postLookupError(c, err, "56c06af3-1287-442f-9701-c93f7c4a62ff")
 	}
 	if post.UserID == user.ID {
 		return c.JSON(http.StatusBadRequest, apierr.Error("YOUR_POST", "You cannot like your post.", "f78f1511-5ebc-4478-a888-1198d752da68"))
@@ -446,7 +482,9 @@ func (h *Handler) PostsLike(c *echo.Context) error {
 	// 既 like は ALREADY_LIKED。upstream は insert 前に exists チェックするので、
 	// insert 自体の失敗 (= 想定外の DB error) は ALREADY_LIKED でなく 500 に倒す。
 	var existing int64
-	h.db.Model(&model.GalleryLike{}).Where("\"userId\" = ? AND \"postId\" = ?", user.ID, req.PostID).Count(&existing)
+	if err := h.db.Model(&model.GalleryLike{}).Where("\"userId\" = ? AND \"postId\" = ?", user.ID, req.PostID).Count(&existing).Error; err != nil {
+		return apierr.JSONInternalError(c)
+	}
 	if existing > 0 {
 		// upstream gallery/posts/like.ts の alreadyLiked は httpStatusCode 未指定で、
 		// ApiError は kind:'client' 既定の 400 を返す。flash/like も同 ALREADY_LIKED を
@@ -469,7 +507,7 @@ func (h *Handler) PostsLike(c *echo.Context) error {
 			_ = h.ranking.UpdateGalleryPostsRanking(c.Request().Context(), post.ID, 1)
 		}
 	}
-	h.db.Model(&model.GalleryPost{}).Where("id = ?", req.PostID).UpdateColumn("\"likedCount\"", gorm.Expr("\"likedCount\" + 1"))
+	h.addLikedCount(req.PostID, "\"likedCount\" + 1")
 	return c.NoContent(http.StatusNoContent)
 }
 
@@ -484,10 +522,14 @@ func (h *Handler) PostsUnlike(c *echo.Context) error {
 	}
 	// upstream unlike.ts: post 不在 → NO_SUCH_POST、未 like → NOT_LIKED (#1548)。
 	var post model.GalleryPost
-	if err := h.db.Where("id = ?", req.PostID).First(&post).Error; err != nil {
-		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_POST", "No such post.", "c32e6dd0-b555-4413-925e-b3757d19ed84"))
+	if err := findPost(h.db, req.PostID, &post); err != nil {
+		return postLookupError(c, err, "c32e6dd0-b555-4413-925e-b3757d19ed84")
 	}
 	result := h.db.Where("\"userId\" = ? AND \"postId\" = ?", user.ID, req.PostID).Delete(&model.GalleryLike{})
+	if result.Error != nil {
+		// **DBの障害を「likeしていない」にしない** (#4577)。
+		return apierr.JSONInternalError(c)
+	}
 	if result.RowsAffected == 0 {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NOT_LIKED", "You have not liked that post.", "e3e8e06e-be37-41f7-a5b4-87a8250288f0"))
 	}
@@ -497,7 +539,7 @@ func (h *Handler) PostsUnlike(c *echo.Context) error {
 			_ = h.ranking.UpdateGalleryPostsRanking(c.Request().Context(), post.ID, -1)
 		}
 	}
-	h.db.Model(&model.GalleryPost{}).Where("id = ?", req.PostID).UpdateColumn("\"likedCount\"", gorm.Expr("GREATEST(\"likedCount\" - 1, 0)"))
+	h.addLikedCount(req.PostID, "GREATEST(\"likedCount\" - 1, 0)")
 	return c.NoContent(http.StatusNoContent)
 }
 

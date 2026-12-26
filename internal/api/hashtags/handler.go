@@ -233,6 +233,11 @@ func (h *Handler) Show(c *echo.Context) error {
 	}
 	var tag model.Hashtag
 	if err := h.db.Where("name = ?", searchnorm.Normalize(tagName)).First(&tag).Error; err != nil {
+		if !repository.IsNotFound(err) {
+			// **DBの障害をnot-foundに丸めない** (#4577)。
+			slog.Error("hashtags/show: cannot look up the hashtag", "err", err)
+			return apierr.JSONInternalError(c)
+		}
 		// HTTP semantics 的には not-found = 404 が望ましいが、upstream
 		// Misskey TS は ApiError の既定動作で 400 を返している (#925)。
 		// drop-in 互換を優先して 400 + NO_SUCH_HASHTAG body に揃える。
