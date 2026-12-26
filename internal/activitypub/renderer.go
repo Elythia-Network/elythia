@@ -694,15 +694,23 @@ func (r *Renderer) RenderPerson(u *model.User, profile *model.UserProfile, publi
 	// user.tags を Hashtag として追加 (#1560、upstream renderHashtag)。
 	// href/name 形式は RenderNote の Hashtag と揃える。
 	for _, tag := range u.Tags {
-		p.Tag = append(p.Tag, Hashtag{
-			Type: "Hashtag",
-			Href: "https://" + r.host + "/tags/" + tag,
-			Name: "#" + tag,
-		})
+		p.Tag = append(p.Tag, r.hashtagTag(tag))
 	}
 
 	AddContext(p)
 	return p
+}
+
+// hashtagTag builds the Hashtag entry of a tag (upstream renderHashtag).
+//
+// hrefは本文のリンク (apmfm.ToHTML) と同じくencodeURIComponentで埋める。生のままだと、
+// 同じ文書の中で同じタグのURLが2通りになる。
+func (r *Renderer) hashtagTag(tag string) Hashtag {
+	return Hashtag{
+		Type: "Hashtag",
+		Href: "https://" + r.host + "/tags/" + apmfm.EncodeURIComponent(tag),
+		Name: "#" + tag,
+	}
 }
 
 // rewriteFieldURLValue wraps an http(s) PropertyValue field value in an
@@ -889,11 +897,7 @@ func (r *Renderer) renderNote(n *model.Note, idGen id.Generator, approvalOf func
 
 	// Hashtag tags
 	for _, tag := range n.Tags {
-		out.Tag = append(out.Tag, Hashtag{
-			Type: "Hashtag",
-			Href: "https://" + r.host + "/tags/" + tag,
-			Name: "#" + tag,
-		})
+		out.Tag = append(out.Tag, r.hashtagTag(tag))
 	}
 
 	// Custom emoji tags
