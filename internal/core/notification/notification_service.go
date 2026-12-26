@@ -1251,7 +1251,8 @@ const maxStaleStreamRetries = 10
 // n.IDでページを区切るので、2つの順序が食い違うと、境目で通知が抜ける。
 func (s *Service) appendToStream(ctx context.Context, userID string, n *Notification) (string, error) {
 	// 初回は `<ms>-*` でseqをRedisに採番させる。`*` だけだとRedisの時計でIDが
-	// 決まり、n.IDの時刻とずれる。
+	// 決まり、n.IDの時刻とずれる。同じmsに重なった通知どうしは、届いた順とn.IDの順が
+	// 逆になりうる。
 	streamID, err := s.xaddNotification(ctx, userID, toXAddID(n.ID, n.CreatedAt), n)
 	for range maxStaleStreamRetries {
 		if !isStaleStreamID(err) {
@@ -1259,7 +1260,9 @@ func (s *Service) appendToStream(ctx context.Context, userID string, n *Notifica
 		}
 		last, infoErr := s.lastStreamMillis(ctx, userID)
 		if infoErr != nil {
-			err = infoErr
+			// streamが消された直後や、XINFOを許していないACLでも通知は失わない。
+			// Redisに繋がらないのなら、下のXADDも失敗する。
+			slog.Warn("notification: cannot read the last stream id", "notifiee", userID, "error", infoErr)
 			break
 		}
 		// 時計が戻っている間は今の時刻では入らないので、末尾の次のmsを使う。
@@ -1270,8 +1273,8 @@ func (s *Service) appendToStream(ctx context.Context, userID string, n *Notifica
 		streamID, err = s.xaddNotification(ctx, userID, strconv.FormatInt(at, 10)+"-0", n)
 	}
 	if isStaleStreamID(err) {
-		// 競合が続いて入らなかった。順序が前後しうるが、失うよりはよい。
-		slog.Warn("notification: stream stayed ahead, storing with a server-assigned id", "notifiee", userID)
+		// 競合が続いたか、末尾を読めなかった。順序が前後しうるが、失うよりはよい。
+		slog.Warn("notification: storing with a server-assigned id", "notifiee", userID)
 		streamID, err = s.xaddNotification(ctx, userID, "*", n)
 	}
 	if err != nil {

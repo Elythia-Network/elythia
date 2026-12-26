@@ -244,7 +244,7 @@ func TestService_Create_StaleRetriesExhausted(t *testing.T) {
 		stored  int
 	}{
 		{name: "stored with a server-assigned id", stored: 2},
-		{name: "a failed lookup of the last id is returned", infoErr: errors.New("connection reset"), stored: 1},
+		{name: "stored even when the last id cannot be read", infoErr: errors.New("NOPERM no permissions to run XINFO"), stored: 2},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -258,7 +258,7 @@ func TestService_Create_StaleRetriesExhausted(t *testing.T) {
 			svc.SetUnreadPublishDelay(0)
 
 			_, err := svc.Create(ctx, CreateInput{NotifieeID: "u1", NotifierID: "u2", Type: TypeFollow})
-			assert.ErrorIs(t, err, tc.infoErr)
+			require.NoError(t, err)
 			n, err := testRedis.Client.XLen(ctx, "notificationTimeline:u1").Result()
 			require.NoError(t, err)
 			assert.EqualValues(t, tc.stored, n)
