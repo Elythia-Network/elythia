@@ -1352,6 +1352,114 @@ func TestOnNoteCreated_PublishesToEachMatchedAntenna(t *testing.T) {
 		"each matched antenna gets a publish to its own streamKey topic; non-matching is skipped")
 }
 
+// batchPublisher records the topics of each PublishNoteMany call.
+type batchPublisher struct {
+	stubStreamingPublisher
+	batches [][]string
+	// unlisted は、配信の時点でまだ一覧に載っていなかった topic。
+	unlisted []string
+}
+
+func (p *batchPublisher) PublishNoteMany(topics []string, n *model.Note, _ *model.User) {
+	p.batches = append(p.batches, topics)
+	for _, topic := range topics {
+		if err := testRedis.Client.ZScore(context.Background(), topic, n.ID).Err(); err != nil {
+			p.unlisted = append(p.unlisted, topic)
+		}
+	}
+}
+
+// countingUnreadRepo counts the calls to MarkUnread.
+type countingUnreadRepo struct {
+	*testutil.MockAntennaUnreadRepository
+	marks int
+}
+
+func (r *countingUnreadRepo) MarkUnread(marks []*model.AntennaUnread) error {
+	r.marks++
+	return r.MockAntennaUnreadRepository.MarkUnread(marks)
+}
+
+// 合ったアンテナの数だけ、Redis・配信・DB を往復しない (#4589)。
+func TestOnNoteCreated_WritesDoNotGrowWithAntennas(t *testing.T) {
+	arrive := func(antennas int) (int64, [][]string, *countingUnreadRepo) {
+		svc, repo := newSvc(t)
+		for i := range antennas {
+			id := fmt.Sprintf("a%03d", i)
+			repo.Antennas[id] = makeAntenna(t, id, "u"+id, [][]string{{"hit"}})
+		}
+		pub := &batchPublisher{}
+		svc.SetStreamingPublisher(pub)
+		unread := &countingUnreadRepo{MockAntennaUnreadRepository: testutil.NewMockAntennaUnreadRepository()}
+		svc.SetUnreadRepo(unread)
+		text := "hit this"
+		svc.client = redis.NewClient(testRedis.Client.Options())
+		t.Cleanup(func() { _ = svc.client.Close() })
+		trips := testutil.CountRedisRoundTrips(svc.client).During(func() {
+			svc.OnNoteCreated(
+				&model.Note{ID: "n1", UserID: "author", Text: &text, Visibility: model.NoteVisibilityPublic},
+				&model.User{ID: "author", Username: "a"},
+			)
+		})
+		for id := range repo.Antennas {
+			got, err := testRedis.Client.ZRange(context.Background(), streamKey(id), 0, -1).Result()
+			require.NoError(t, err)
+			require.Equal(t, []string{"n1"}, got, id)
+		}
+		assert.Empty(t, pub.unlisted, "一覧に載せる前に配信している")
+		assert.Empty(t, pub.calls, "まとめて送れる publisher に 1 件ずつ送っている")
+		return trips, pub.batches, unread
+	}
+	for _, antennas := range []int{2, 30} {
+		trips, batches, unread := arrive(antennas)
+		assert.EqualValues(t, 1, trips, "%d antennas", antennas)
+		require.Len(t, batches, 1)
+		assert.Len(t, batches[0], antennas)
+		assert.Equal(t, 1, unread.marks)
+		assert.Len(t, unread.Rows, antennas)
+	}
+	// 1 回に送る数には上限がある。
+	trips, batches, unread := arrive(matchBatchSize + 1)
+	assert.EqualValues(t, 2, trips)
+	assert.Len(t, batches, 2)
+	assert.Equal(t, 2, unread.marks)
+	assert.Len(t, unread.Rows, matchBatchSize+1)
+}
+
+// 旧 Stream が残っているアンテナがあっても、そのアンテナは張り替わり、ほかの
+// アンテナにも載る。上限も守る (#2465、#4589)。
+func TestOnNoteCreated_BatchKeepsStreamMigrationAndCap(t *testing.T) {
+	svc, repo := newSvc(t)
+	ctx := context.Background()
+	for _, id := range []string{"a1", "a2", "a3"} {
+		repo.Antennas[id] = makeAntenna(t, id, "u1", [][]string{{"hit"}})
+	}
+	require.NoError(t, testRedis.Client.XAdd(ctx, &redis.XAddArgs{
+		Stream: streamKey("a2"), Values: map[string]any{"noteId": "old"},
+	}).Err())
+	full := make([]redis.Z, MaxNotesPerAntenna)
+	for i := range full {
+		full[i] = redis.Z{Member: fmt.Sprintf("m%06d", i)}
+	}
+	require.NoError(t, testRedis.Client.ZAdd(ctx, streamKey("a3"), full...).Err())
+
+	text := "hit this"
+	svc.OnNoteCreated(
+		&model.Note{ID: "n1", UserID: "author", Text: &text, Visibility: model.NoteVisibilityPublic},
+		&model.User{ID: "author", Username: "a"},
+	)
+	for _, id := range []string{"a1", "a2"} {
+		got, err := testRedis.Client.ZRange(ctx, streamKey(id), 0, -1).Result()
+		require.NoError(t, err)
+		assert.Equal(t, []string{"n1"}, got, id)
+	}
+	got, err := testRedis.Client.ZRange(ctx, streamKey("a3"), 0, -1).Result()
+	require.NoError(t, err)
+	require.Len(t, got, MaxNotesPerAntenna)
+	assert.Equal(t, "m000001", got[0], "いちばん古いものを落とす")
+	assert.Equal(t, "n1", got[len(got)-1])
+}
+
 // TestOnNoteCreated_NilPublisherIsNoOp guards that an unwired publisher leaves
 // the stream XAdd path intact (REST `antennas/notes` still works).
 func TestOnNoteCreated_NilPublisherIsNoOp(t *testing.T) {
@@ -1489,11 +1597,11 @@ type orderedUnreadRepo struct {
 	onMark, onClear func()
 }
 
-func (r *orderedUnreadRepo) MarkUnread(userID, antennaID string) error {
+func (r *orderedUnreadRepo) MarkUnread(marks []*model.AntennaUnread) error {
 	if r.onMark != nil {
 		r.onMark()
 	}
-	return r.AntennaUnreadRepository.MarkUnread(userID, antennaID)
+	return r.AntennaUnreadRepository.MarkUnread(marks)
 }
 
 func (r *orderedUnreadRepo) DeleteByAntennaUser(userID, antennaID string) error {

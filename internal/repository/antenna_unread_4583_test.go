@@ -1,11 +1,16 @@
 package repository
 
 import (
+	"context"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
+
+	"github.com/elythia-network/elythia/internal/model"
 )
 
 // An antenna keeps one unread mark however many notes arrive, and clearing it
@@ -32,9 +37,9 @@ func TestAntennaUnreadRepository(t *testing.T) {
 
 	requireUnread(false)
 	for range 3 {
-		require.NoError(t, repo.MarkUnread(owner.ID, "au_a1"))
+		require.NoError(t, repo.MarkUnread(unreadMarks(owner.ID, "au_a1")))
 	}
-	require.NoError(t, repo.MarkUnread(owner.ID, "au_a2"))
+	require.NoError(t, repo.MarkUnread(unreadMarks(owner.ID, "au_a2")))
 	assert.Equal(t, []string{"au_a1", "au_a2"}, marks())
 	requireUnread(true)
 
@@ -58,7 +63,7 @@ func TestAntennaUnread_MarkDuringRead(t *testing.T) {
 	require.NoError(t, testDB.Create(newTestAntenna("au_race_a", owner.ID, "a")).Error)
 	defer cleanupAntenna(t, "au_race_a")
 	repo := NewAntennaUnreadRepository(testDB)
-	require.NoError(t, repo.MarkUnread(owner.ID, "au_race_a"))
+	require.NoError(t, repo.MarkUnread(unreadMarks(owner.ID, "au_race_a")))
 
 	read := testDB.Begin()
 	require.NoError(t, read.Error)
@@ -68,7 +73,7 @@ func TestAntennaUnread_MarkDuringRead(t *testing.T) {
 	require.NoError(t, NewAntennaUnreadRepository(read).DeleteByAntennaUser(owner.ID, "au_race_a"))
 
 	marked := make(chan error, 1)
-	go func() { marked <- repo.MarkUnread(owner.ID, "au_race_a") }()
+	go func() { marked <- repo.MarkUnread(unreadMarks(owner.ID, "au_race_a")) }()
 	assert.Eventually(t, func() bool {
 		var waiting int64
 		err := testDB.Raw(`SELECT count(*) FROM pg_stat_activity WHERE ? = ANY (pg_blocking_pids(pid))`, pid).Scan(&waiting).Error
@@ -130,4 +135,78 @@ func TestMigration220to221_AntennaUnread(t *testing.T) {
 	require.NoError(t, runMigrate(func() error { return m.Migrate(221) }))
 	assert.Equal(t, want, marks())
 	assert.Zero(t, oldRows())
+}
+
+// リストや利用者と一緒に消している最中のアンテナは、待たずに飛ばす。待つと、消す側と
+// 互いに待ち合いうる (#4589)。
+func TestAntennaUnread_MarkSkipsAntennasBeingDeleted(t *testing.T) {
+	owner := insertTestUser(t, "au_skip", "auskip")
+	defer cleanupUser(t, owner.ID)
+	for _, id := range []string{"au_s1", "au_s2"} {
+		require.NoError(t, testDB.Create(newTestAntenna(id, owner.ID, id)).Error)
+		defer cleanupAntenna(t, id)
+	}
+	deleting := testDB.Begin()
+	require.NoError(t, deleting.Error)
+	defer deleting.Rollback()
+	require.NoError(t, deleting.Exec(`DELETE FROM "antenna" WHERE "id" = 'au_s1'`).Error)
+
+	marked := func() (ids []string) {
+		require.NoError(t, testDB.Raw(`SELECT "antennaId" FROM "antenna_unread" WHERE "userId" = ? ORDER BY 1`, owner.ID).Scan(&ids).Error)
+		return ids
+	}
+	require.NoError(t, testDB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`SET LOCAL lock_timeout = '2s'`).Error; err != nil {
+			return err
+		}
+		return NewAntennaUnreadRepository(tx).MarkUnread(unreadMarks(owner.ID, "au_s1", "au_s2"))
+	}))
+	assert.Equal(t, []string{"au_s2"}, marked())
+
+	// 設定の変更とは衝突しない。
+	require.NoError(t, deleting.Rollback().Error)
+	updating := testDB.Begin()
+	require.NoError(t, updating.Error)
+	defer updating.Rollback()
+	require.NoError(t, updating.Exec(`UPDATE "antenna" SET "name" = 'renamed' WHERE "id" = 'au_s1'`).Error)
+	require.NoError(t, NewAntennaUnreadRepository(testDB).MarkUnread(unreadMarks(owner.ID, "au_s1")))
+	assert.Equal(t, []string{"au_s1", "au_s2"}, marked())
+}
+
+// statementCounter is a GORM logger that counts statements.
+type statementCounter struct {
+	logger.Interface
+	n int
+}
+
+func (c *statementCounter) Trace(context.Context, time.Time, func() (string, int64), error) { c.n++ }
+
+func unreadMarks(userID string, antennaIDs ...string) []*model.AntennaUnread {
+	marks := make([]*model.AntennaUnread, len(antennaIDs))
+	for i, id := range antennaIDs {
+		marks[i] = &model.AntennaUnread{AntennaID: id, UserID: userID}
+	}
+	return marks
+}
+
+// 照合に使うアンテナの一覧はキャッシュなので、消えたアンテナが混ざる。混ざっても、
+// ほかのアンテナの未読は付く (#4589)。
+func TestAntennaUnread_MarkManySkipsGoneAntennas(t *testing.T) {
+	repo := NewAntennaUnreadRepository(testDB)
+	owner := insertTestUser(t, "au_many", "aumany")
+	defer cleanupUser(t, owner.ID)
+	for _, id := range []string{"au_m1", "au_m2", "au_m3"} {
+		require.NoError(t, testDB.Create(newTestAntenna(id, owner.ID, id)).Error)
+		defer cleanupAntenna(t, id)
+	}
+	require.NoError(t, repo.MarkUnread(nil))
+	require.NoError(t, repo.MarkUnread(unreadMarks(owner.ID, "au_m2")))
+
+	counter := &statementCounter{Interface: logger.Discard}
+	counted := NewAntennaUnreadRepository(testDB.Session(&gorm.Session{Logger: counter}))
+	require.NoError(t, counted.MarkUnread(unreadMarks(owner.ID, "au_m1", "au_gone", "au_m2", "au_m3")))
+	assert.Equal(t, 1, counter.n)
+	var ids []string
+	require.NoError(t, testDB.Raw(`SELECT "antennaId" FROM "antenna_unread" WHERE "userId" = ? ORDER BY 1`, owner.ID).Scan(&ids).Error)
+	assert.Equal(t, []string{"au_m1", "au_m2", "au_m3"}, ids)
 }

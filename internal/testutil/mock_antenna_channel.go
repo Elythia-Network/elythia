@@ -1,6 +1,7 @@
 package testutil
 
 import (
+	"slices"
 	"strings"
 	"time"
 
@@ -511,14 +512,13 @@ func NewMockAntennaUnreadRepository() *MockAntennaUnreadRepository {
 	return &MockAntennaUnreadRepository{}
 }
 
-// MarkUnread records the unread mark unless the antenna already has one.
-func (m *MockAntennaUnreadRepository) MarkUnread(userID, antennaID string) error {
-	for _, r := range m.Rows {
-		if r.AntennaID == antennaID {
-			return nil
+// MarkUnread records the unread marks of the antennas that have none.
+func (m *MockAntennaUnreadRepository) MarkUnread(marks []*model.AntennaUnread) error {
+	for _, mark := range marks {
+		if !slices.ContainsFunc(m.Rows, func(r *model.AntennaUnread) bool { return r.AntennaID == mark.AntennaID }) {
+			m.Rows = append(m.Rows, mark)
 		}
 	}
-	m.Rows = append(m.Rows, &model.AntennaUnread{AntennaID: antennaID, UserID: userID})
 	return nil
 }
 

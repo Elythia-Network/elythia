@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -118,6 +119,13 @@ func isWrongType(err error) bool {
 // "antennaTimeline:<id>" 論理名で、AntennaChannel が Subscribe する topic と一致する。
 type StreamingPublisher interface {
 	PublishNote(topic string, n *model.Note, author *model.User)
+}
+
+// BatchStreamingPublisher is a StreamingPublisher that can publish one note to
+// many topics at once. OnNoteCreated uses it when the publisher implements it
+// (#4589).
+type BatchStreamingPublisher interface {
+	PublishNoteMany(topics []string, n *model.Note, author *model.User)
 }
 
 // Service provides antenna CRUD plus matchNote / OnNoteCreated push.
@@ -828,27 +836,17 @@ func (s *Service) OnNoteCreated(n *model.Note, author *model.User) {
 	// 叩くと push が note 作成に対して大きく遅れ、直後に antennas/notes を
 	// 読むと取りこぼす。
 	memo := newMatchMemo()
+	var matched []string
+	var unread []*model.AntennaUnread
 	for _, a := range rows {
 		if !s.matchNote(a, n, author, memo) {
 			continue
 		}
-		_ = s.pushNote(context.Background(), a.ID, n.ID, now)
-		// realtime 配信 (#1573): ZSET への追加 (= REST `antennas/notes`
-		// 用) とは別に、pubsub topic "antennaTimeline:<id>" へ packed note を
-		// publish する。ZSET と Pub/Sub は別プリミティブで、AntennaChannel は
-		// 後者を Subscribe しているため、これが無いと WS antenna channel に
-		// live note が1件も届かない。本家 AntennaService.addNoteToAntenna が
-		// redisForTimelines.xadd と globalEventService.publishAntennaStream の
-		// 両系統を呼ぶのと一致させる。可視性は push 時点で matchNote ->
-		// CanSeeNote (#1464) で owner 視点 gate 済みだが、subscriber 側でも
-		// stale-narrowing を OnRedisEvent で re-filter する (#1573 課題2)。
-		if s.publisher != nil {
-			s.publisher.PublishNote(streamKey(a.ID), n, author)
-		}
+		matched = append(matched, a.ID)
 		// unread tracking: antenna の所有者に対して未読の印を付ける。
 		// Self-authored note は未読扱いしない (TS本家の挙動に合わせる)。
 		//
-		// **pushNote の後に付ける。** 読む側 (Notes) は印を消してから ZSET を
+		// **一覧に載せた後に付ける。** 読む側 (Notes) は印を消してから ZSET を
 		// 読む。この順なら、既に印があって何もしなかったノートも、印を消した
 		// 読み取りの一覧に必ず出る。逆にすると、印が消えた後に ZSET へ載る
 		// ノートが、未読の付かないまま残りうる。
@@ -863,10 +861,76 @@ func (s *Service) OnNoteCreated(n *model.Note, author *model.User) {
 		// handleAnnounce が viaRelay /
 		// isRelayDelivery で gate し、publishRelayDeliveredNote では発火しない)。
 		if s.unreadRepo != nil && a.UserID != author.ID {
-			_ = s.unreadRepo.MarkUnread(a.UserID, a.ID)
+			unread = append(unread, &model.AntennaUnread{AntennaID: a.ID, UserID: a.UserID})
+		}
+	}
+	// 合ったアンテナの数だけ往復しない (#4589)。1 本の pipeline と 1 文が大きく
+	// なりすぎないよう、matchBatchSize ごとに区切る。
+	for ids := range slices.Chunk(matched, matchBatchSize) {
+		s.pushNoteMany(context.Background(), ids, n.ID, now)
+	}
+	// 配信は、全部の一覧に載せ終わってから行う。受け取った画面がすぐに一覧を読んでも
+	// 取りこぼさない。
+	for ids := range slices.Chunk(matched, matchBatchSize) {
+		s.publishNoteMany(ids, n, author)
+	}
+	for marks := range slices.Chunk(unread, matchBatchSize) {
+		if err := s.unreadRepo.MarkUnread(marks); err != nil {
+			slog.Warn("antenna: marking antennas unread failed", "noteId", n.ID, "antennas", len(marks), "err", err)
 		}
 	}
 	s.dropStaleKeywords(rows)
+}
+
+// matchBatchSize caps the antennas of one Redis pipeline and of one INSERT.
+const matchBatchSize = 500
+
+// publishNoteMany publishes the note to the stream of every matched antenna, in
+// one batch when the publisher supports it.
+//
+// realtime 配信 (#1573): ZSET への追加 (= REST `antennas/notes` 用) とは別に、
+// pubsub topic "antennaTimeline:<id>" へ packed note を publish する。ZSET と
+// Pub/Sub は別プリミティブで、AntennaChannel は後者を Subscribe しているため、
+// これが無いと WS antenna channel に live note が1件も届かない。本家
+// AntennaService.addNoteToAntenna が redisForTimelines.xadd と
+// globalEventService.publishAntennaStream の両系統を呼ぶのと一致させる。可視性は
+// matchNote -> CanSeeNote (#1464) で owner 視点 gate 済みだが、subscriber 側でも
+// stale-narrowing を OnRedisEvent で re-filter する (#1573 課題2)。
+func (s *Service) publishNoteMany(antennaIDs []string, n *model.Note, author *model.User) {
+	if s.publisher == nil || len(antennaIDs) == 0 {
+		return
+	}
+	topics := make([]string, len(antennaIDs))
+	for i, id := range antennaIDs {
+		topics[i] = streamKey(id)
+	}
+	if bp, ok := s.publisher.(BatchStreamingPublisher); ok {
+		bp.PublishNoteMany(topics, n, author)
+		return
+	}
+	for _, topic := range topics {
+		s.publisher.PublishNote(topic, n, author)
+	}
+}
+
+// pushNoteMany is pushNote for many antennas, in one round trip. Best-effort.
+func (s *Service) pushNoteMany(ctx context.Context, antennaIDs []string, noteID string, now time.Time) {
+	added := make([]*redis.IntCmd, len(antennaIDs))
+	// 失敗は下でコマンドごとに見る。
+	_, _ = s.client.Pipelined(ctx, func(p redis.Pipeliner) error {
+		for i, id := range antennaIDs {
+			key := streamKey(id)
+			added[i] = p.ZAdd(ctx, key, redis.Z{Score: 0, Member: noteID})
+			p.ZRemRangeByRank(ctx, key, 0, -int64(MaxNotesPerAntenna)-1)
+		}
+		return nil
+	})
+	for i, cmd := range added {
+		// 旧 Stream が残っているアンテナだけ、1 件ずつの経路で張り替える (#2465)。
+		if isWrongType(cmd.Err()) {
+			_ = s.pushNote(ctx, antennaIDs[i], noteID, now)
+		}
+	}
 }
 
 // pushNote appends a note id to the antenna's Redis ZSET and trims the oldest
