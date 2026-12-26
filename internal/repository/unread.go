@@ -8,9 +8,10 @@ import (
 // AntennaUnreadRepository tracks which antennas have notes their owner has not
 // read.
 type AntennaUnreadRepository interface {
-	// MarkUnread records that the user's antenna has unread notes. It does
-	// nothing when the antenna is already unread.
-	MarkUnread(userID, antennaID string) error
+	// MarkUnread records that the antennas of marks have unread notes, in one
+	// statement (#4589). It does nothing for an antenna that is already unread,
+	// or that no longer exists.
+	MarkUnread(marks []*model.AntennaUnread) error
 	// HasAnyByUser reports whether the user has any unread antenna.
 	// Used by /api/i to populate hasUnreadAntenna.
 	HasAnyByUser(userID string) (bool, error)
@@ -26,17 +27,33 @@ func NewAntennaUnreadRepository(db *gorm.DB) AntennaUnreadRepository {
 	return &antennaUnreadRepository{db: db}
 }
 
-func (r *antennaUnreadRepository) MarkUnread(userID, antennaID string) error {
+func (r *antennaUnreadRepository) MarkUnread(marks []*model.AntennaUnread) error {
+	if len(marks) == 0 {
+		return nil
+	}
+	ids := make([]string, len(marks))
+	for i, m := range marks {
+		ids[i] = m.AntennaID
+	}
 	// 印はアンテナごとに 1 行だけ持つ (#4583)。ノートごとに行を足すと、開かれない
 	// アンテナの行が増え続ける。
 	//
 	// 先に引いて無ければ入れる形にしない。既読にする DELETE が確定する前に引くと、
 	// 消える行を見て「既に未読」と判断し、後から届いたノートの未読が付かない。
 	// ON CONFLICT は、その DELETE の確定を待ってから入れる。
-	return r.db.Exec(
-		`INSERT INTO "antenna_unread" ("antennaId", "userId") VALUES (?, ?) ON CONFLICT DO NOTHING`,
-		antennaID, userID,
-	).Error
+	//
+	// 値を並べずに、今あるアンテナの行から入れる。届いたノートを照合するアンテナの
+	// 一覧はキャッシュなので、消えたアンテナが混ざりうる。並べると外部キー違反で
+	// 文ごと失敗し、ほかのアンテナの未読も付かない。FOR KEY SHARE は、読んでから
+	// 入れるまでに消されるのを防ぐ。id の順に入れるのは、同時に届いたノートが
+	// 互いを待ち合わないため。
+	//
+	// 消している最中のアンテナは待たずに飛ばす (SKIP LOCKED)。リストや利用者と
+	// 一緒に複数のアンテナを消す文は id の順に消すとは限らず、待つとデッドロック
+	// する。KEY SHARE と衝突するのは行を消す文だけなので、設定の変更とは衝突しない。
+	return r.db.Exec(`INSERT INTO "antenna_unread" ("antennaId", "userId")
+		SELECT "id", "userId" FROM "antenna" WHERE "id" IN ? ORDER BY "id" FOR KEY SHARE SKIP LOCKED
+		ON CONFLICT DO NOTHING`, ids).Error
 }
 
 func (r *antennaUnreadRepository) HasAnyByUser(userID string) (bool, error) {
