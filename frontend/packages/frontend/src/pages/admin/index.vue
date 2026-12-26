@@ -41,8 +41,6 @@ import MkInfo from '@/components/MkInfo.vue';
 import { instance } from '@/instance.js';
 import { $i, iAmAdmin } from '@/i.js';
 
-// Elythia 独自の meta (#2557)。型は elythia-js の MetaDetailed が持つ (#3418)。
-const approvalRequiredForSignup = instance.approvalRequiredForSignup === true;
 import { lookup } from '@/utility/lookup.js';
 import * as os from '@/os.js';
 import { misskeyApi } from '@/utility/misskey-api.js';
@@ -209,9 +207,10 @@ const menuDef = computed<SuperMenuDef[]>(() => [{
 		text: i18n.ts.invite,
 		to: '/admin/invites',
 		active: currentPage.value?.route.name === 'invites',
-	}, ...(approvalRequiredForSignup ? [{
+	}, ...(instance.approvalRequiredForSignup === true ? [{
 		// mk-go: 承認制の登録の審査 (#2555)。**承認制のときだけ出す** — 使って
 		// いないインスタンスのメニューに、押しても空の項目を並べない (#2557)。
+		// 設定を変えたらすぐ出るよう、ここで読む (instance はリアクティブ)。
 		icon: 'ti ti-user-plus',
 		text: i18n.ts._mkgoSignupApplication._admin.title,
 		to: '/admin/signup-applications',
