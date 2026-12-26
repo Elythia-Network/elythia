@@ -115,30 +115,6 @@ func TestFlashRepository_Delete(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestFlashRepository_IncrementCount(t *testing.T) {
-	repo := NewFlashRepository(testDB)
-	user := insertTestUser(t, "u_fla_4", "flashuser4")
-	defer cleanupUser(t, user.ID)
-
-	f := newTestFlash("fl_cr_4", user.ID, "delta")
-	require.NoError(t, repo.Create(f))
-	defer cleanupFlash(t, f.ID)
-
-	require.NoError(t, repo.IncrementCount(f.ID, "likedCount", 4))
-	got, err := repo.FindByID(f.ID)
-	require.NoError(t, err)
-	assert.Equal(t, 4, got.LikedCount)
-
-	require.NoError(t, repo.IncrementCount(f.ID, "likedCount", -3))
-	got, err = repo.FindByID(f.ID)
-	require.NoError(t, err)
-	assert.Equal(t, 1, got.LikedCount)
-	require.NoError(t, repo.IncrementCount(f.ID, "likedCount", -5))
-	got, err = repo.FindByID(f.ID)
-	require.NoError(t, err)
-	assert.Zero(t, got.LikedCount, "the count never goes below 0")
-}
-
 func TestFlashRepository_ListByUser(t *testing.T) {
 	repo := NewFlashRepository(testDB)
 	user := insertTestUser(t, "u_fla_5", "flashuser5")

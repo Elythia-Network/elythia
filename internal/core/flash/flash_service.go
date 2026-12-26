@@ -287,9 +287,12 @@ func (s *Service) Like(userID, flashID string) error {
 		FlashID: flashID,
 	}
 	if err := s.likeRepo.Create(fl); err != nil {
+		// 確かめた後に消されていた。
+		if repository.IsNotFound(err) {
+			return ErrFlashNotFound
+		}
 		return err
 	}
-	_ = s.repo.IncrementCount(flashID, "likedCount", 1)
 	return nil
 }
 
@@ -318,12 +321,10 @@ func (s *Service) Unlike(userID, flashID string) error {
 	if err != nil {
 		return err
 	}
-	// 同時に来たもう1つの要求が先に消していたら、数を減らすのはそちらだけにする。
-	// 両方が減らすと、likedCountが実際の件数より小さくなる。
+	// 同時に来たもう1つの要求が先に消していた。
 	if deleted == 0 {
 		return notLiked(f, userID)
 	}
-	_ = s.repo.IncrementCount(flashID, "likedCount", -1)
 	return nil
 }
 

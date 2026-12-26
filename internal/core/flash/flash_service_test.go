@@ -8,6 +8,7 @@ import (
 	"github.com/elythia-network/elythia/internal/core/flash"
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/model"
+	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/elythia-network/elythia/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -17,6 +18,7 @@ func newSvc(t *testing.T) (*flash.Service, *testutil.MockFlashRepository, *testu
 	t.Helper()
 	repo := testutil.NewMockFlashRepository()
 	likeRepo := testutil.NewMockFlashLikeRepository()
+	likeRepo.Flashes = repo
 	idGen, _ := id.NewGenerator("aidx")
 	return flash.NewService(repo, likeRepo, idGen), repo, likeRepo
 }
@@ -268,6 +270,21 @@ type failingCreateLikeRepo struct {
 }
 
 func (r *failingCreateLikeRepo) Create(_ *model.FlashLike) error { return errors.New("boom") }
+
+// parentGoneLikeRepo reports that the flash was deleted after it was looked up.
+type parentGoneLikeRepo struct {
+	*testutil.MockFlashLikeRepository
+}
+
+func (r *parentGoneLikeRepo) Create(_ *model.FlashLike) error { return repository.ErrNotFound }
+
+func TestLike_DeletedMeanwhile(t *testing.T) {
+	repo := testutil.NewMockFlashRepository()
+	repo.Flashes["x1"] = &model.Flash{ID: "x1", UserID: "u1", Visibility: "public"}
+	idGen, _ := id.NewGenerator("aidx")
+	svc := flash.NewService(repo, &parentGoneLikeRepo{testutil.NewMockFlashLikeRepository()}, idGen)
+	assert.ErrorIs(t, svc.Like("u2", "x1"), flash.ErrFlashNotFound)
+}
 
 func TestLike_CreateError(t *testing.T) {
 	repo := testutil.NewMockFlashRepository()
