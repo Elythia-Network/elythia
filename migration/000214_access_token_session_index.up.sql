@@ -1,0 +1,12 @@
+-- access_tokenの"session"に索引を張る。
+--
+-- MiAuthの確認(internal/repository/auth_session.goのFindAccessTokenBySession)は、
+-- アプリが結果を待つあいだ"session"だけでaccess_tokenを引く。索引が無いと、発行済みの
+-- トークンを毎回全部読む。
+--
+-- 名前と定義は本家と同じにする。TS版から移したDBには元からあるので、
+-- IF NOT EXISTSで何もしない。
+-- CONCURRENTLYで書き込みを止めずに作る(トランザクションの外でしか流せないので、
+-- 1ファイル1文にする)。失敗したときの回復はdocs/deployment.mdの
+-- 「大きな表にindexを足すmigration」にある。
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_bf3a053c07d9fb5d87317c56ee" ON "access_token" ("session");
