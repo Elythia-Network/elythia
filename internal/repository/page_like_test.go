@@ -31,7 +31,13 @@ func TestPageLikeRepository_LifeCycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, exists)
 
-	require.NoError(t, repo.Delete(pl))
+	n, err := repo.Delete(pl)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), n)
+	// 先に消されていたら0件。
+	n, err = repo.Delete(pl)
+	require.NoError(t, err)
+	assert.Zero(t, n)
 	_, err = repo.FindByPair(user.ID, p.ID)
 	assert.Error(t, err)
 }

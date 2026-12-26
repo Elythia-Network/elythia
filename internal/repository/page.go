@@ -329,9 +329,13 @@ func (r *pageRepository) ListFeatured(sinceID, untilID string, limit, offset int
 	return rows, nil
 }
 
-// IncrementCount adjusts a counter column on the page row by delta.
+// IncrementCount adjusts a counter column on the page row by delta. The result
+// never goes below 0.
+//
+// 数がずれていた行 (行と数を別々に書くので、途中で失敗するとずれる) を減らしても、
+// 負の値を応答に出さない。
 func (r *pageRepository) IncrementCount(pageID, column string, delta int) error {
 	return r.db.Model(&model.Page{}).
 		Where("id = ?", pageID).
-		UpdateColumn(column, gorm.Expr("\""+column+"\" + ?", delta)).Error
+		UpdateColumn(column, gorm.Expr("GREATEST(\""+column+"\" + ?, 0)", delta)).Error
 }

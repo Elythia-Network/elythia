@@ -926,7 +926,9 @@ type failingDeleteLikeRepo struct {
 	*testutil.MockPageLikeRepository
 }
 
-func (r *failingDeleteLikeRepo) Delete(_ *model.PageLike) error { return errors.New("boom") }
+func (r *failingDeleteLikeRepo) Delete(_ *model.PageLike) (int64, error) {
+	return 0, errors.New("boom")
+}
 
 func TestUnlike_RepoError(t *testing.T) {
 	repo := testutil.NewMockPageRepository()

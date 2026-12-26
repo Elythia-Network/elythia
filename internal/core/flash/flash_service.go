@@ -312,19 +312,31 @@ func (s *Service) Unlike(userID, flashID string) error {
 		if !repository.IsNotFound(err) {
 			return err
 		}
-		// like 後に非公開化されたものでも、自分の like は外せる (下の Delete)。
-		// ただし like していない非公開のものに NOT_LIKED を返すと存在が
-		// 分かってしまうので、Show と同じく not-found にする。
-		if !visibleTo(f, userID) {
-			return ErrFlashNotFound
-		}
-		return ErrNotLiked
+		return notLiked(f, userID)
 	}
-	if err := s.likeRepo.Delete(fl); err != nil {
+	deleted, err := s.likeRepo.Delete(fl)
+	if err != nil {
 		return err
+	}
+	// 同時に来たもう1つの要求が先に消していたら、数を減らすのはそちらだけにする。
+	// 両方が減らすと、likedCountが実際の件数より小さくなる。
+	if deleted == 0 {
+		return notLiked(f, userID)
 	}
 	_ = s.repo.IncrementCount(flashID, "likedCount", -1)
 	return nil
+}
+
+// notLiked is the error of Unlike for a flash userID has not liked.
+//
+// like 後に非公開化されたものでも、自分の like は外せる (Unlike の Delete)。
+// ただし like していない非公開のものに NOT_LIKED を返すと存在が分かって
+// しまうので、Show と同じく not-found にする。
+func notLiked(f *model.Flash, userID string) error {
+	if !visibleTo(f, userID) {
+		return ErrFlashNotFound
+	}
+	return ErrNotLiked
 }
 
 // IsLikedBy reports whether userID has liked flashID. Used by flash/show

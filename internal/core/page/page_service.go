@@ -413,19 +413,31 @@ func (s *Service) Unlike(userID, pageID string) error {
 		if !repository.IsNotFound(err) {
 			return err
 		}
-		// private の Page は、作者以外には「無い」と答える (#3479)。NOT_LIKED を
-		// 返すと、ID を持つ他人に Page の存在が分かる。like 済みの人は公開中に
-		// like した人なので、下の削除まで通して外せるようにしておく。
-		if p.Visibility != model.PageVisibilityPublic && p.UserID != userID {
-			return ErrPageNotFound
-		}
-		return ErrNotLiked
+		return notLiked(p, userID)
 	}
-	if err := s.likeRepo.Delete(pl); err != nil {
+	deleted, err := s.likeRepo.Delete(pl)
+	if err != nil {
 		return err
+	}
+	// 同時に来たもう1つの要求が先に消していたら、数を減らすのはそちらだけにする。
+	// 両方が減らすと、likedCountが実際の件数より小さくなる。
+	if deleted == 0 {
+		return notLiked(p, userID)
 	}
 	_ = s.repo.IncrementCount(pageID, "likedCount", -1)
 	return nil
+}
+
+// notLiked is the error of Unlike for a page userID has not liked.
+//
+// private の Page は、作者以外には「無い」と答える (#3479)。NOT_LIKED を
+// 返すと、ID を持つ他人に Page の存在が分かる。like 済みの人は公開中に
+// like した人なので、Unlike は可視性を見ずに削除まで通して外せるようにしておく。
+func notLiked(p *model.Page, userID string) error {
+	if p.Visibility != model.PageVisibilityPublic && p.UserID != userID {
+		return ErrPageNotFound
+	}
+	return ErrNotLiked
 }
 
 // HasLiked reports whether `userID` has already liked `pageID`. Used by

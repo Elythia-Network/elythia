@@ -35,7 +35,13 @@ func TestFlashLikeRepository_LifeCycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, rows, 1)
 
-	require.NoError(t, repo.Delete(fl))
+	n, err := repo.Delete(fl)
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), n)
+	// 先に消されていたら0件。
+	n, err = repo.Delete(fl)
+	require.NoError(t, err)
+	assert.Zero(t, n)
 	_, err = repo.FindByPair(user.ID, f.ID)
 	assert.Error(t, err)
 }

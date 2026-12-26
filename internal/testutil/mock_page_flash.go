@@ -154,7 +154,7 @@ func (m *MockPageRepository) IncrementCount(pageID, column string, delta int) er
 		return ErrNotFound
 	}
 	if column == "likedCount" {
-		p.LikedCount += delta
+		p.LikedCount = max(p.LikedCount+delta, 0)
 	}
 	return nil
 }
@@ -381,7 +381,7 @@ func (m *MockFlashRepository) IncrementCount(flashID, column string, delta int) 
 		return ErrNotFound
 	}
 	if column == "likedCount" {
-		f.LikedCount += delta
+		f.LikedCount = max(f.LikedCount+delta, 0)
 	}
 	return nil
 }
@@ -473,9 +473,12 @@ func (m *MockFlashLikeRepository) Create(l *model.FlashLike) error {
 	return nil
 }
 
-func (m *MockFlashLikeRepository) Delete(l *model.FlashLike) error {
+func (m *MockFlashLikeRepository) Delete(l *model.FlashLike) (int64, error) {
+	if _, ok := m.Likes[l.ID]; !ok {
+		return 0, nil
+	}
 	delete(m.Likes, l.ID)
-	return nil
+	return 1, nil
 }
 
 func (m *MockFlashLikeRepository) FindByPair(userID, flashID string) (*model.FlashLike, error) {
@@ -571,9 +574,12 @@ func (m *MockPageLikeRepository) Create(l *model.PageLike) error {
 	return nil
 }
 
-func (m *MockPageLikeRepository) Delete(l *model.PageLike) error {
+func (m *MockPageLikeRepository) Delete(l *model.PageLike) (int64, error) {
+	if _, ok := m.Likes[l.ID]; !ok {
+		return 0, nil
+	}
 	delete(m.Likes, l.ID)
-	return nil
+	return 1, nil
 }
 
 func (m *MockPageLikeRepository) FindByPair(userID, pageID string) (*model.PageLike, error) {
