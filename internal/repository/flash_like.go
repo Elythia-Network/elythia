@@ -10,7 +10,10 @@ import (
 // FlashLikeRepository provides data access for the `flash_like` table.
 type FlashLikeRepository interface {
 	Create(l *model.FlashLike) error
-	Delete(l *model.FlashLike) error
+	// Delete removes l and returns how many rows were actually deleted (0 when
+	// someone else deleted it first), so that only the caller that removed the
+	// row adjusts likedCount.
+	Delete(l *model.FlashLike) (int64, error)
 	FindByPair(userID, flashID string) (*model.FlashLike, error)
 	Exists(userID, flashID string) (bool, error)
 	// ListByUser supports cursor (sinceID/untilID) and offset pagination on
@@ -40,8 +43,9 @@ func (r *flashLikeRepository) Create(l *model.FlashLike) error {
 	return r.db.Create(l).Error
 }
 
-func (r *flashLikeRepository) Delete(l *model.FlashLike) error {
-	return r.db.Delete(l).Error
+func (r *flashLikeRepository) Delete(l *model.FlashLike) (int64, error) {
+	res := r.db.Delete(l)
+	return res.RowsAffected, res.Error
 }
 
 func (r *flashLikeRepository) FindByPair(userID, flashID string) (*model.FlashLike, error) {

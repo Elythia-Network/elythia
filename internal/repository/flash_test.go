@@ -128,6 +128,15 @@ func TestFlashRepository_IncrementCount(t *testing.T) {
 	got, err := repo.FindByID(f.ID)
 	require.NoError(t, err)
 	assert.Equal(t, 4, got.LikedCount)
+
+	require.NoError(t, repo.IncrementCount(f.ID, "likedCount", -3))
+	got, err = repo.FindByID(f.ID)
+	require.NoError(t, err)
+	assert.Equal(t, 1, got.LikedCount)
+	require.NoError(t, repo.IncrementCount(f.ID, "likedCount", -5))
+	got, err = repo.FindByID(f.ID)
+	require.NoError(t, err)
+	assert.Zero(t, got.LikedCount, "the count never goes below 0")
 }
 
 func TestFlashRepository_ListByUser(t *testing.T) {

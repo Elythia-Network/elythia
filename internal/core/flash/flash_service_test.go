@@ -313,7 +313,40 @@ type failingDeleteLikeRepo struct {
 	*testutil.MockFlashLikeRepository
 }
 
-func (r *failingDeleteLikeRepo) Delete(_ *model.FlashLike) error { return errors.New("boom") }
+func (r *failingDeleteLikeRepo) Delete(_ *model.FlashLike) (int64, error) {
+	return 0, errors.New("boom")
+}
+
+// alreadyDeletedLikeRepo finds the like, but another request deletes it first.
+type alreadyDeletedLikeRepo struct {
+	*testutil.MockFlashLikeRepository
+}
+
+func (r *alreadyDeletedLikeRepo) Delete(_ *model.FlashLike) (int64, error) { return 0, nil }
+
+// 同じいいねの取り消しが同時に2つ来たとき、行を消せなかった方は数を減らさない。
+func TestUnlike_LostRaceKeepsCount(t *testing.T) {
+	cases := []struct {
+		name       string
+		visibility string
+		wantErr    error
+	}{
+		{name: "public", visibility: "public", wantErr: flash.ErrNotLiked},
+		{name: "private", visibility: "private", wantErr: flash.ErrFlashNotFound},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := testutil.NewMockFlashRepository()
+			repo.Flashes["x1"] = &model.Flash{ID: "x1", UserID: "u1", Visibility: tc.visibility, LikedCount: 3}
+			mock := testutil.NewMockFlashLikeRepository()
+			mock.Likes["l1"] = &model.FlashLike{ID: "l1", UserID: "u2", FlashID: "x1"}
+			idGen, _ := id.NewGenerator("aidx")
+			svc := flash.NewService(repo, &alreadyDeletedLikeRepo{MockFlashLikeRepository: mock}, idGen)
+			assert.ErrorIs(t, svc.Unlike("u2", "x1"), tc.wantErr)
+			assert.Equal(t, 3, repo.Flashes["x1"].LikedCount)
+		})
+	}
+}
 
 func TestUnlike_DeleteError(t *testing.T) {
 	repo := testutil.NewMockFlashRepository()

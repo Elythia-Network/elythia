@@ -8,7 +8,10 @@ import (
 // PageLikeRepository provides data access for the `page_like` table.
 type PageLikeRepository interface {
 	Create(l *model.PageLike) error
-	Delete(l *model.PageLike) error
+	// Delete removes l and returns how many rows were actually deleted (0 when
+	// someone else deleted it first), so that only the caller that removed the
+	// row adjusts likedCount.
+	Delete(l *model.PageLike) (int64, error)
 	FindByPair(userID, pageID string) (*model.PageLike, error)
 	Exists(userID, pageID string) (bool, error)
 	// ListByUser returns page_like rows owned by userID with cursor
@@ -35,8 +38,9 @@ func (r *pageLikeRepository) Create(l *model.PageLike) error {
 	return r.db.Create(l).Error
 }
 
-func (r *pageLikeRepository) Delete(l *model.PageLike) error {
-	return r.db.Delete(l).Error
+func (r *pageLikeRepository) Delete(l *model.PageLike) (int64, error) {
+	res := r.db.Delete(l)
+	return res.RowsAffected, res.Error
 }
 
 func (r *pageLikeRepository) FindByPair(userID, pageID string) (*model.PageLike, error) {

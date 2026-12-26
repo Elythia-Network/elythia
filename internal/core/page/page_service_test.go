@@ -554,7 +554,40 @@ type failingDeleteLikeRepo struct {
 	*testutil.MockPageLikeRepository
 }
 
-func (r *failingDeleteLikeRepo) Delete(_ *model.PageLike) error { return errors.New("boom") }
+func (r *failingDeleteLikeRepo) Delete(_ *model.PageLike) (int64, error) {
+	return 0, errors.New("boom")
+}
+
+// alreadyDeletedLikeRepo finds the like, but another request deletes it first.
+type alreadyDeletedLikeRepo struct {
+	*testutil.MockPageLikeRepository
+}
+
+func (r *alreadyDeletedLikeRepo) Delete(_ *model.PageLike) (int64, error) { return 0, nil }
+
+// 同じいいねの取り消しが同時に2つ来たとき、行を消せなかった方は数を減らさない。
+func TestUnlike_LostRaceKeepsCount(t *testing.T) {
+	cases := []struct {
+		name       string
+		visibility model.PageVisibility
+		wantErr    error
+	}{
+		{name: "public", visibility: model.PageVisibilityPublic, wantErr: page.ErrNotLiked},
+		{name: "private", visibility: model.PageVisibilityPrivate, wantErr: page.ErrPageNotFound},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := testutil.NewMockPageRepository()
+			repo.Pages["x1"] = &model.Page{ID: "x1", UserID: "u1", Visibility: tc.visibility, LikedCount: 3}
+			mock := testutil.NewMockPageLikeRepository()
+			mock.Likes["l1"] = &model.PageLike{ID: "l1", UserID: "u2", PageID: "x1"}
+			idGen, _ := id.NewGenerator("aidx")
+			svc := page.NewService(repo, &alreadyDeletedLikeRepo{MockPageLikeRepository: mock}, idGen)
+			assert.ErrorIs(t, svc.Unlike("u2", "x1"), tc.wantErr)
+			assert.Equal(t, 3, repo.Pages["x1"].LikedCount)
+		})
+	}
+}
 
 func TestUnlike_DeleteError(t *testing.T) {
 	repo := testutil.NewMockPageRepository()

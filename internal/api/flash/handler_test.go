@@ -718,7 +718,9 @@ type failingDeleteLikeRepo struct {
 	*testutil.MockFlashLikeRepository
 }
 
-func (r *failingDeleteLikeRepo) Delete(_ *model.FlashLike) error { return errors.New("boom") }
+func (r *failingDeleteLikeRepo) Delete(_ *model.FlashLike) (int64, error) {
+	return 0, errors.New("boom")
+}
 
 func TestUnlike_RepoError(t *testing.T) {
 	repo := testutil.NewMockFlashRepository()
