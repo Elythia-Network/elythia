@@ -3,6 +3,7 @@ package drive_test
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"testing"
 	"time"
@@ -894,6 +895,29 @@ func TestAbortChunkedUpload_ExpiredSessionStillAbortable(t *testing.T) {
 	assert.Equal(t, 0, f.sessions.Count())
 }
 
+// ストレージ側で既に消えていれば、中断は成功として返し、行は GC に任せる。
+// finish が結合を済ませたところなら、中断できたとは返さない。
+func TestAbortChunkedUpload_UploadAlreadyGone(t *testing.T) {
+	for _, finishing := range []bool{false, true} {
+		f := newChunkedFixture(t)
+		sess := f.start(t, 10)
+		_, err := f.svc.AppendChunk(context.Background(), f.user, sess.ID, 0, chunkBytes(10))
+		require.NoError(t, err)
+		stored := f.sessions.Get(sess.ID)
+		stored.Finishing = finishing
+		require.NoError(t, f.sessions.Create(stored))
+		f.storage.AbortErr = fmt.Errorf("abort: %w", drive.ErrMultipartUploadNotFound)
+
+		err = f.svc.AbortChunkedUpload(context.Background(), f.user, sess.ID)
+		if finishing {
+			require.ErrorIs(t, err, drive.ErrUploadSessionBusy)
+		} else {
+			require.NoError(t, err)
+		}
+		assert.NotNil(t, f.sessions.Get(sess.ID))
+	}
+}
+
 // abort できないまま行を消すと追跡不能な孤児になるので、行は残す。
 func TestAbortChunkedUpload_BackendFailureKeepsSession(t *testing.T) {
 	f := newChunkedFixture(t)
@@ -1029,6 +1053,76 @@ func TestGCChunkedUploads_ReclaimsStuckFinish(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 1, n)
 	assert.Len(t, f.storage.Aborted, 1)
+}
+
+// failingAccessKeyLookup fails the lookup of a drive file by access key.
+type failingAccessKeyLookup struct {
+	*testutil.MockDriveFileRepository
+}
+
+func (failingAccessKeyLookup) FindByAnyAccessKey(string) (*model.DriveFile, error) {
+	return nil, errors.New("db down")
+}
+
+// ストレージ側で既に消えたアップロードの行は、期限から 1 日たったら回収する。
+// 結合だけ済んで finish が落ちたときのオブジェクトは、使われていないと確かめられた
+// ときだけ消す。
+func TestGCChunkedUploads_UploadAlreadyGone(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		// expired は期限を過ぎてからの時間。
+		expired   time.Duration
+		finishing bool
+		// file は、オブジェクトを指す drive_file があること。
+		file          bool
+		lookupFails   bool
+		deleteFails   bool
+		wantRow       bool
+		wantReclaimed int
+		wantObject    bool
+	}{
+		{name: "crashed after the assembly", expired: 25 * time.Hour, finishing: true, wantReclaimed: 1},
+		{name: "removed by the storage", expired: 25 * time.Hour, wantReclaimed: 1},
+		{name: "the file was created", expired: 25 * time.Hour, finishing: true, file: true, wantReclaimed: 1, wantObject: true},
+		{name: "a finish may still be running", expired: 23 * time.Hour, finishing: true, wantRow: true, wantObject: true},
+		{name: "the database cannot be read", expired: 25 * time.Hour, finishing: true, lookupFails: true, wantRow: true, wantObject: true},
+		{name: "the object cannot be deleted", expired: 25 * time.Hour, finishing: true, deleteFails: true, wantRow: true, wantObject: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newChunkedFixture(t)
+			now := time.Now()
+			sess := f.start(t, 10)
+			_, err := f.svc.AppendChunk(context.Background(), f.user, sess.ID, 0, chunkBytes(10))
+			require.NoError(t, err)
+			stored := f.sessions.Get(sess.ID)
+			_, err = f.storage.CompleteMultipartUpload(context.Background(), stored.AccessKey, *stored.UploadID,
+				[]drive.UploadedPart{{PartNumber: 1, ETag: etagOf(chunkBytes(10))}})
+			require.NoError(t, err)
+			stored.ExpiresAt = now.Add(-tc.expired)
+			stored.UpdatedAt = stored.ExpiresAt
+			stored.Finishing = tc.finishing
+			require.NoError(t, f.sessions.Create(stored))
+			f.storage.AbortErr = fmt.Errorf("abort: %w", drive.ErrMultipartUploadNotFound)
+			if tc.file {
+				require.NoError(t, f.files.Create(&model.DriveFile{ID: "f1", AccessKey: &stored.AccessKey}))
+			}
+			if tc.deleteFails {
+				f.storage.DeleteErr = errors.New("storage down")
+			}
+			svc := f.svc
+			if tc.lookupFails {
+				svc = drive.NewService(failingAccessKeyLookup{f.files}, f.folders, f.storage, nil, nil, nil, nil, nil)
+				svc.SetChunkedUpload(f.sessions, func() drive.ChunkedUploadSettings { return f.settings })
+			}
+
+			n, err := svc.GCChunkedUploads(context.Background(), now, 100)
+			require.NoError(t, err)
+			assert.Equal(t, tc.wantReclaimed, n)
+			assert.Equal(t, tc.wantRow, f.sessions.Get(sess.ID) != nil)
+			_, ok := f.storage.Object(stored.AccessKey)
+			assert.Equal(t, tc.wantObject, ok)
+		})
+	}
 }
 
 // **小数の policy でもゲートが効くこと。**

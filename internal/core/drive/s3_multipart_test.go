@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -166,4 +167,16 @@ func TestLocalStorage_IsNotMultipartCapable(t *testing.T) {
 	var s Storage = NewLocalStorage(t.TempDir(), "https://example.com/files")
 	_, ok := s.(MultipartStorage)
 	assert.False(t, ok)
+}
+
+// 「アップロードが無い」だけを見分ける。バケットの指定の誤りなども 404 で返るが、
+// それを「無い」とすると、GC が手がかりの行を消す。
+func TestS3Storage_AbortMultipartUpload_NotFound(t *testing.T) {
+	for code, gone := range map[string]bool{"NoSuchUpload": true, "NoSuchBucket": false, "NotFound": false, "AccessDenied": false} {
+		cause := &smithy.GenericAPIError{Code: code, Message: "m"}
+		st := newMultipartStorage(&mockS3API{abortErr: cause}, false)
+		err := st.AbortMultipartUpload(context.Background(), "abc123", "upload-1")
+		require.ErrorIs(t, err, cause, code)
+		assert.Equal(t, gone, errors.Is(err, ErrMultipartUploadNotFound), code)
+	}
 }

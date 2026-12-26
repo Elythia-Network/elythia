@@ -53,6 +53,14 @@ const (
 	// ストレージに当たると、これが無ければ claim を握ったまま戻らない。
 	// finishGracePeriod より短くして、GC が片付ける前に claim を戻す。
 	completeMultipartTimeout = 5 * time.Minute
+
+	// assembledObjectGrace is how long after a session expired the GC waits
+	// before it deletes an assembled object that no drive file refers to.
+	//
+	// finish は期限の前にしか始まらないので、期限からこれだけ過ぎていれば、
+	// 行を作っている途中の finish は残っていない。短くすると、時間のかかっている
+	// finish が、これから行を作るファイルの本体を消す。
+	assembledObjectGrace = 24 * time.Hour
 )
 
 // Chunked upload errors (#2313).
@@ -716,7 +724,11 @@ func (s *Service) AbortChunkedUpload(ctx context.Context, user *model.User, sess
 	}
 	if sess.UploadID != nil {
 		if ms, ok := ResolveStorage(s.storage).(MultipartStorage); ok {
-			if err := ms.AbortMultipartUpload(ctx, sess.AccessKey, *sess.UploadID); err != nil {
+			err := ms.AbortMultipartUpload(ctx, sess.AccessKey, *sess.UploadID)
+			if errors.Is(err, ErrMultipartUploadNotFound) {
+				return s.abortGoneUpload(user, sessionID)
+			}
+			if err != nil {
 				// abort できないまま行を消すと未完了アップロードが追跡不能に
 				// なるので、行は残して GC に再試行させる。
 				return err
@@ -724,6 +736,23 @@ func (s *Service) AbortChunkedUpload(ctx context.Context, user *model.User, sess
 		}
 	}
 	return s.chunkedRepo.Delete(sess.ID)
+}
+
+// abortGoneUpload answers an abort whose multipart upload the storage no longer
+// has. There is nothing left to abort, unless a finish has just assembled it.
+//
+// 行は消さず、GC (reclaimGoneUpload) に任せる。結合の応答だけが失われて、
+// オブジェクトが残っていることがあり、行を消すと手がかりが無くなる。
+func (s *Service) abortGoneUpload(user *model.User, sessionID string) error {
+	// 最初に読んだ後で finish が始まったかもしれないので、読み直す。
+	sess, err := s.loadOwnedSession(user, sessionID, time.Time{})
+	if err != nil {
+		return err
+	}
+	if sess.Finishing {
+		return ErrUploadSessionBusy
+	}
+	return nil
 }
 
 // GCChunkedUploads aborts and removes expired sessions, returning how many were
@@ -757,7 +786,14 @@ func (s *Service) GCChunkedUploads(ctx context.Context, now time.Time, limit int
 				slog.Warn("chunked upload: cannot abort multipart upload, storage backend no longer supports it",
 					"sessionId", sess.ID, "accessKey", sess.AccessKey)
 			default:
-				if err := ms.AbortMultipartUpload(ctx, sess.AccessKey, *sess.UploadID); err != nil {
+				err := ms.AbortMultipartUpload(ctx, sess.AccessKey, *sess.UploadID)
+				if errors.Is(err, ErrMultipartUploadNotFound) {
+					// ストレージ側でもう消えている。何度試しても同じなので、行を
+					// 残して再試行しない。
+					if !s.reclaimGoneUpload(sess, now) {
+						continue
+					}
+				} else if err != nil {
 					// 消さずに残して次回再試行する。
 					slog.Warn("chunked upload: abort multipart upload failed",
 						"sessionId", sess.ID, "accessKey", sess.AccessKey, "err", err)
@@ -772,6 +808,36 @@ func (s *Service) GCChunkedUploads(ctx context.Context, now time.Time, limit int
 		reclaimed++
 	}
 	return reclaimed, nil
+}
+
+// reclaimGoneUpload cleans up after an expired session whose multipart upload
+// the storage no longer has, and reports whether the session row can go.
+//
+// アップロードが消えているのは、バケットのライフサイクルルールなどが片付けたときと、
+// **結合が済んだ後で finish が落ちたとき**。後者では、どの行からも指されない
+// オブジェクトが残っている。このセッションの行が唯一の手がかりなので、
+// オブジェクトを片付けてから行を消す。使われているファイルを消さないよう、
+// drive_file に無いと確かめられたときだけ消し、DB を読めなければ次回に回す。
+func (s *Service) reclaimGoneUpload(sess *model.ChunkedUploadSession, now time.Time) bool {
+	if sess.ExpiresAt.After(now.Add(-assembledObjectGrace)) {
+		return false
+	}
+	_, err := s.fileRepo.FindByAnyAccessKey(sess.AccessKey)
+	if err == nil {
+		// finish はファイルの行を作り終えていて、セッションの行だけが残った。
+		return true
+	}
+	if !repository.IsNotFound(err) {
+		slog.Warn("chunked upload: look up the assembled object failed",
+			"sessionId", sess.ID, "accessKey", sess.AccessKey, "err", err)
+		return false
+	}
+	if err := s.storage.Delete(sess.AccessKey); err != nil {
+		slog.Warn("chunked upload: delete the unreferenced object failed",
+			"sessionId", sess.ID, "accessKey", sess.AccessKey, "err", err)
+		return false
+	}
+	return true
 }
 
 // loadOwnedSession fetches a session owned by user.
