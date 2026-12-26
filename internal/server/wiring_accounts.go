@@ -275,7 +275,7 @@ func (s *Server) wireAccounts(d accountsDeps) (*corefederation.RemoteStatsFetche
 	// 引き継ぐ。いずれも「旧側を消さずに新側を足す」片方向で、旧アカウントの関係は
 	// 残す。引き継ぎの repository は構築子の必須の引数で渡す (#3823)。
 	accountMover := coremove.NewService(userRepo, followingRepo, apURLs, apRenderer, federationResolver, deliverService,
-		blockingRepo, mutingRepo, userListRepo, idGen)
+		blockingRepo, mutingRepo, userListRepo, idGen, relationReloadPublisher)
 	accountMover.SetLocalFederationObserver(coreSvcs.localFederation)
 	// #2418: 移行時に旧アカウントのローカルフォロワーを移行先へ follow させる。
 	// relationship queue (#2403) に載るので AP 配送を詰まらせない。
