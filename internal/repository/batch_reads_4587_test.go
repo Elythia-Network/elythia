@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"math"
 	"testing"
 	"time"
 
@@ -239,5 +240,50 @@ func TestChatRepository_RoomStateBatchReads(t *testing.T) {
 	_, err = down.ListMembershipsInRooms(viewer.ID, ids)
 	assert.Error(t, err)
 	_, err = down.ListInvitedRoomIDs(viewer.ID, ids)
+	assert.Error(t, err)
+}
+
+func TestNoteRepository_ListReplyChainIDs(t *testing.T) {
+	repo := NewNoteRepository(testDB)
+	author := insertTestUser(t, "br_rch_u1", "brrchu1")
+	t.Cleanup(func() { cleanupUser(t, author.ID) })
+	text := "x"
+	add := func(id string, replyTo *string) {
+		createRows(t, &model.Note{ID: id, UserID: author.ID, Text: &text, Visibility: model.NoteVisibilityPublic, ReplyID: replyTo})
+	}
+	// idの順と返信の順を食い違わせる。
+	chain := []string{"br_rch_c", "br_rch_a", "br_rch_d", "br_rch_b"}
+	for i := len(chain) - 1; i >= 0; i-- {
+		var parent *string
+		if i+1 < len(chain) {
+			parent = &chain[i+1]
+		}
+		add(chain[i], parent)
+	}
+
+	for limit, want := range map[int][]string{1: chain[:1], 3: chain[:3], 4: chain, math.MaxInt: chain} {
+		got, err := repo.ListReplyChainIDs(chain[0], limit)
+		require.NoError(t, err)
+		assert.Equal(t, want, got, "limit=%d", limit)
+	}
+	got, err := repo.ListReplyChainIDs(chain[2], 10)
+	require.NoError(t, err)
+	assert.Equal(t, chain[2:], got, "途中からも始められる")
+
+	// 返信先が輪になっていても止まり、同じidを2度返さない。
+	require.NoError(t, testDB.Model(&model.Note{}).Where("id = ?", chain[3]).Update("replyId", chain[1]).Error)
+	got, err = repo.ListReplyChainIDs(chain[0], math.MaxInt)
+	require.NoError(t, err)
+	assert.Equal(t, chain, got)
+
+	for _, tc := range []struct {
+		id    string
+		limit int
+	}{{"missing", 10}, {"", 10}, {"a\x00b", 10}, {chain[0], 0}} {
+		got, err = repo.ListReplyChainIDs(tc.id, tc.limit)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	}
+	_, err = NewNoteRepository(canceledDB()).ListReplyChainIDs(chain[0], 10)
 	assert.Error(t, err)
 }

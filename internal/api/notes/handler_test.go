@@ -888,6 +888,9 @@ func (f *failingNoteRepo) ListByChannelID(_, _, _, _ string, _ int) ([]*model.No
 func (f *failingNoteRepo) ListLocalByChannelID(_, _, _, _ string, _ int) ([]*model.Note, error) {
 	return nil, nil
 }
+func (f *failingNoteRepo) ListReplyChainIDs(_ string, _ int) ([]string, error) {
+	return nil, nil
+}
 func (f *failingNoteRepo) FindManyByIDsWithUser(_ []string) ([]*model.Note, error) {
 	return nil, nil
 }

@@ -569,6 +569,28 @@ func (m *MockNoteRepository) ExistingNoteIDsOnPrimary(ids []string) ([]string, e
 	return out, nil
 }
 
+// ListReplyChainIDs walks replyId upwards starting at noteID.
+func (m *MockNoteRepository) ListReplyChainIDs(noteID string, limit int) ([]string, error) {
+	if m.FindManyErr != nil {
+		return nil, m.FindManyErr
+	}
+	var ids []string
+	seen := map[string]bool{}
+	for len(ids) < limit && !seen[noteID] {
+		n, ok := m.Notes[noteID]
+		if !ok {
+			break
+		}
+		seen[noteID] = true
+		ids = append(ids, noteID)
+		if n.ReplyID == nil {
+			break
+		}
+		noteID = *n.ReplyID
+	}
+	return ids, nil
+}
+
 func (m *MockNoteRepository) FindManyByIDsWithUser(ids []string) ([]*model.Note, error) {
 	if m.FindManyErr != nil {
 		return nil, m.FindManyErr
