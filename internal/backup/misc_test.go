@@ -373,7 +373,7 @@ func TestListGenerations_ReadsConcurrently(t *testing.T) {
 		id := fmt.Sprintf("202610%02dT000000Z", i+1)
 		require.NoError(t, st.Put(ctx, Key(id, MetaFile), strings.NewReader(`{"formatVersion":1,"id":"`+id+`"}`)))
 	}
-	g := &gatedStorage{Storage: st, want: generationReadConcurrency, open: make(chan struct{})}
+	g := &gatedStorage{Storage: st, want: GenerationReadConcurrency, open: make(chan struct{})}
 	gens, err := ListGenerations(ctx, g)
 	require.NoError(t, err)
 	require.Len(t, gens, generations)
@@ -382,7 +382,7 @@ func TestListGenerations_ReadsConcurrently(t *testing.T) {
 		assert.Equal(t, gen.ID, gen.Meta.ID)
 		assert.Equal(t, fmt.Sprintf("202610%02dT000000Z", i+1), gen.ID, "oldest first")
 	}
-	assert.EqualValues(t, generationReadConcurrency, g.peak.Load())
+	assert.EqualValues(t, GenerationReadConcurrency, g.peak.Load())
 }
 
 func TestReadMeta_Rejects(t *testing.T) {

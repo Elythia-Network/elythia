@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/elythia-network/elythia/internal/backup"
 )
 
@@ -73,18 +75,11 @@ func Scan(ctx context.Context, st backup.Storage, integrityKey []byte) ([]Genera
 	if err != nil {
 		return nil, fmt.Errorf("list generations: %w", err)
 	}
+	signed := signedGenerations(ctx, st, listed, integrityKey)
 	gens := make([]Generation, 0, len(listed))
-	for _, l := range listed {
+	for i, l := range listed {
 		t, _ := backup.IDTime(l.ID)
-		g := Generation{ID: l.ID, Time: t, Complete: l.Complete(), Verify: VerifyNone, Size: l.Size}
-		if g.Complete && len(integrityKey) > 0 {
-			if _, err := backup.ReadMetaVerified(ctx, st, l.ID, integrityKey, false); err != nil {
-				g.Complete = false
-				if errors.Is(err, backup.ErrBadSignature) {
-					slog.Warn("backup: a generation's signature does not match; not counting it", "id", l.ID)
-				}
-			}
-		}
+		g := Generation{ID: l.ID, Time: t, Complete: l.Complete() && signed[i], Verify: VerifyNone, Size: l.Size}
 		verifyKey := backup.Key(l.ID, backup.VerifyFile)
 		for _, o := range l.Objects {
 			if o.Key == verifyKey {
@@ -103,6 +98,36 @@ func Scan(ctx context.Context, st backup.Storage, integrityKey []byte) ([]Genera
 		gens = append(gens, g)
 	}
 	return gens, nil
+}
+
+// signedGenerations reports, for each of the complete generations in listed,
+// whether its meta.json is signed with integrityKey. Without a key every one
+// of them is.
+//
+// 世代ごとに 2 回読むので、並行に読む (#4588)。
+func signedGenerations(ctx context.Context, st backup.Storage, listed []backup.Generation, integrityKey []byte) []bool {
+	signed := make([]bool, len(listed))
+	var eg errgroup.Group
+	eg.SetLimit(backup.GenerationReadConcurrency)
+	for i, l := range listed {
+		if len(integrityKey) == 0 {
+			signed[i] = true
+			continue
+		}
+		if !l.Complete() {
+			continue
+		}
+		eg.Go(func() error {
+			_, err := backup.ReadMetaVerified(ctx, st, l.ID, integrityKey, false)
+			signed[i] = err == nil
+			if errors.Is(err, backup.ErrBadSignature) {
+				slog.Warn("backup: a generation's signature does not match; not counting it", "id", l.ID)
+			}
+			return nil
+		})
+	}
+	_ = eg.Wait()
+	return signed
 }
 
 // Latest returns the newest generation in gens (oldest first) that satisfies
