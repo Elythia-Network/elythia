@@ -31,6 +31,14 @@ const maxNoteTextLength = 3000
 // それは中継キャッシュ任せで origin には効かない。
 const CacheTTL = 10 * time.Minute
 
+// partialCacheTTL is how long a document missing a value that could not be
+// read is kept (#4581).
+//
+// 読めなかった値を既定値・0 件のまま CacheTTL の間配ると、DB の一時的な失敗が
+// 10 分残る。まったく積まないと、DB の調子が悪いあいだだけ未認証の要求ごとに
+// 全表 COUNT が走るので、短く積む。
+const partialCacheTTL = 5 * time.Second
+
 // defaultThemeColor mirrors upstream NodeinfoServerService の
 // `meta.themeColor ?? '#86b300'` fallback。
 const defaultThemeColor = "#86b300"
@@ -52,7 +60,7 @@ type Handler struct {
 	metaRepo      repository.MetaRepository
 	userRepo      repository.UserRepository
 	noteRepo      repository.NoteRepository
-	proxyAccount  func() (string, bool)
+	proxyAccount  func() (string, bool, error)
 	clock         func() time.Time
 
 	// Server-side cache: version ("2.0" / "2.1") ごとに marshal 済み body を
@@ -67,9 +75,16 @@ type Handler struct {
 	sf       singleflight.Group
 }
 
+// document is a marshalled nodeinfo document. partial は、読めなかった値を既定値の
+// まま入れたことを表す。
+type document struct {
+	body    []byte
+	partial bool
+}
+
 // cacheEntry は marshal 済みの nodeinfo document と、その有効期限。
 type cacheEntry struct {
-	body    []byte
+	doc     document
 	expires time.Time
 }
 
@@ -109,27 +124,28 @@ func (h *Handler) now() time.Time {
 	return h.clock()
 }
 
-// cacheGet returns the cached body for version when it is still fresh, and the
-// current cache generation.
-func (h *Handler) cacheGet(version string) ([]byte, uint64, bool) {
+// cacheGet returns the cached document for version when it is still fresh, and
+// the current cache generation.
+func (h *Handler) cacheGet(version string) (document, uint64, bool) {
 	h.cacheMu.Lock()
 	defer h.cacheMu.Unlock()
 	if h.cacheTTL <= 0 {
-		return nil, h.cacheGen, false
+		return document{}, h.cacheGen, false
 	}
 	e, ok := h.cache[version]
 	if !ok || !h.now().Before(e.expires) {
-		return nil, h.cacheGen, false
+		return document{}, h.cacheGen, false
 	}
-	return e.body, h.cacheGen, true
+	return e.doc, h.cacheGen, true
 }
 
-// cachePut stores the marshalled body for version, unless the cache was
-// dropped after generation gen was read.
+// cachePut stores the document for version, unless the cache was dropped after
+// generation gen was read. A partial document is kept for partialCacheTTL at
+// most.
 //
 // **捨てた後に積まない。** 捨てる前の meta で組み立てた document を、捨てた
 // 直後に積むと、そこから TTL (10 分) の間古いままになる。
-func (h *Handler) cachePut(version string, body []byte, gen uint64) {
+func (h *Handler) cachePut(version string, doc document, gen uint64) {
 	h.cacheMu.Lock()
 	defer h.cacheMu.Unlock()
 	if h.cacheTTL <= 0 || gen != h.cacheGen {
@@ -138,7 +154,11 @@ func (h *Handler) cachePut(version string, body []byte, gen uint64) {
 	if h.cache == nil {
 		h.cache = make(map[string]cacheEntry)
 	}
-	h.cache[version] = cacheEntry{body: body, expires: h.now().Add(h.cacheTTL)}
+	ttl := h.cacheTTL
+	if doc.partial {
+		ttl = min(ttl, partialCacheTTL)
+	}
+	h.cache[version] = cacheEntry{doc: doc, expires: h.now().Add(ttl)}
 }
 
 // invalidateCache drops every cached version. 配線 setter (SetMetaRepo /
@@ -177,31 +197,33 @@ func (h *Handler) DropLocal() {
 // **cache は version ごとに持つ。** upstream は 1 つの cache を共有して 2.0 で
 // `delete base.software.repository` するため、2.0 を先に引くと 2.1 からも
 // repository が消える。mk-go は version ごとに build して同じ穴を作らない。
-func (h *Handler) documentBody(version string) ([]byte, error) {
-	body, gen, ok := h.cacheGet(version)
+func (h *Handler) documentBody(version string) (document, error) {
+	doc, gen, ok := h.cacheGet(version)
 	if ok {
-		return body, nil
+		return doc, nil
 	}
 	// **世代を key に含める。** 捨てた後に来たリクエストを、捨てる前に始まった
 	// build に相乗りさせない (古い document を受け取ってしまう)。
 	v, err, _ := h.sf.Do(version+"@"+strconv.FormatUint(gen, 10), func() (any, error) {
 		// singleflight 入場時に再確認する。直前に coalesce された呼び出しが
 		// 積んでいれば build せずに済む。
-		body, gen, ok := h.cacheGet(version)
+		doc, gen, ok := h.cacheGet(version)
 		if ok {
-			return body, nil
+			return doc, nil
 		}
-		body, err := json.Marshal(h.buildDocument(version))
+		content, complete := h.buildDocument(version)
+		body, err := json.Marshal(content)
 		if err != nil {
 			return nil, err
 		}
-		h.cachePut(version, body, gen)
-		return body, nil
+		doc = document{body: body, partial: !complete}
+		h.cachePut(version, doc, gen)
+		return doc, nil
 	})
 	if err != nil {
-		return nil, err
+		return document{}, err
 	}
-	return v.([]byte), nil
+	return v.(document), nil
 }
 
 // SetPeeredPlugins declares the plugins that accept the mk-go-only plugin
@@ -241,7 +263,9 @@ func (h *Handler) SetClock(now func() time.Time) {
 
 // SetProxyAccountResolver wires the resolver used to populate the
 // metadata.proxyAccountName field (#1777)。未配線なら proxyAccountName は null。
-func (h *Handler) SetProxyAccountResolver(r func() (string, bool)) {
+// It must report a lookup that failed as an error, not as a missing account
+// (#4581)。
+func (h *Handler) SetProxyAccountResolver(r func() (string, bool, error)) {
 	h.proxyAccount = r
 	h.invalidateCache()
 }
@@ -266,25 +290,34 @@ func (h *Handler) Version2_0(c *echo.Context) error {
 // the document is written via c.Blob with an explicit Content-Type (#1948-22).
 //
 // 本体は documentBody が TTL 付きで cache する (upstream の MemorySingleCache
-// 相当)。ヘッダは cache hit / miss で同じものを返す。
+// 相当)。ヘッダは cache hit / miss で同じものを返す。読めなかった値のある document
+// だけは no-store で返し、相手や中継に持たせない (#4581)。
 func (h *Handler) serveDocument(c *echo.Context, version string) error {
-	body, err := h.documentBody(version)
+	doc, err := h.documentBody(version)
 	if err != nil {
 		return c.NoContent(http.StatusInternalServerError)
 	}
 	hdr := c.Response().Header()
-	hdr.Set("Cache-Control", "public, max-age=600")
+	cacheControl := "public, max-age=600"
+	if doc.partial {
+		cacheControl = "no-store"
+	}
+	hdr.Set("Cache-Control", cacheControl)
 	hdr.Set("Access-Control-Allow-Headers", "Accept")
 	hdr.Set("Access-Control-Allow-Methods", "GET, OPTIONS")
 	hdr.Set("Access-Control-Allow-Origin", "*")
 	hdr.Set("Access-Control-Expose-Headers", "Vary")
 	ct := `application/json; profile="http://nodeinfo.diaspora.software/ns/schema/` + version + `#"`
-	return c.Blob(http.StatusOK, ct, body)
+	return c.Blob(http.StatusOK, ct, doc.body)
 }
 
 // buildDocument assembles the nodeinfo document for the given schema version
 // ("2.0" / "2.1"). software.repository は 2.1 のみ (schema 2.0 には無い)。
-func (h *Handler) buildDocument(version string) map[string]any {
+//
+// complete is false when a value could not be read and its default was used
+// instead (#4581)。
+func (h *Handler) buildDocument(version string) (doc map[string]any, complete bool) {
+	complete = true
 	nodeName := h.cfg.Host
 	var (
 		nodeDescription              string
@@ -306,7 +339,12 @@ func (h *Handler) buildDocument(version string) map[string]any {
 		impressumURL, repoURL, fbURL any
 	)
 	if h.metaRepo != nil {
-		if m, err := h.metaRepo.Fetch(); err == nil && m != nil {
+		m, err := h.metaRepo.Fetch()
+		if err != nil {
+			slog.Warn("nodeinfo: meta fetch failed", "err", err)
+			complete = false
+		}
+		if err == nil && m != nil {
 			if m.Name != nil && *m.Name != "" {
 				nodeName = *m.Name
 			}
@@ -345,7 +383,12 @@ func (h *Handler) buildDocument(version string) map[string]any {
 
 	var proxyAccountName any
 	if h.proxyAccount != nil {
-		if name, ok := h.proxyAccount(); ok {
+		name, ok, err := h.proxyAccount()
+		switch {
+		case err != nil:
+			slog.Warn("nodeinfo: proxy account lookup failed", "err", err)
+			complete = false
+		case ok:
 			proxyAccountName = name
 		}
 	}
@@ -386,7 +429,8 @@ func (h *Handler) buildDocument(version string) map[string]any {
 
 	// 統計値は repo 経由で集計。未配線なら 0 (#403)。DB error は nodeinfo を
 	// 丸ごと failさせるより partial 値で返す方が federation crawler に優しい
-	// ので slog.Warn でログだけ残して 0 fallback する。
+	// ので slog.Warn でログを残して 0 fallback し、complete を false にして
+	// 長くキャッシュさせない (#4581)。
 	// upstream NodeinfoServerService は activeHalfyear/activeMonth を `null` 固定
 	// (コメント `// 重い`)、localComments を `0` 固定にしている。total と localPosts
 	// だけ実集計する。strict parity のため mk-go も同じ wire 値に揃え、month/halfyear
@@ -395,6 +439,7 @@ func (h *Handler) buildDocument(version string) map[string]any {
 	if h.userRepo != nil {
 		if v, err := h.userRepo.CountLocalUsers(); err != nil {
 			slog.Warn("nodeinfo: CountLocalUsers failed", "err", err)
+			complete = false
 		} else {
 			usersTotal = v
 		}
@@ -402,6 +447,7 @@ func (h *Handler) buildDocument(version string) map[string]any {
 	if h.noteRepo != nil {
 		if v, err := h.noteRepo.CountLocalNotes(); err != nil {
 			slog.Warn("nodeinfo: CountLocalNotes failed", "err", err)
+			complete = false
 		} else {
 			localPosts = v
 		}
@@ -470,7 +516,7 @@ func (h *Handler) buildDocument(version string) map[string]any {
 			"localComments": 0, // upstream は 0 固定
 		},
 		"metadata": metadata,
-	}
+	}, complete
 }
 
 // policyBool reads a boolean policy value with a conservative false default

@@ -148,7 +148,7 @@ func TestVersion2_1_FullMetadata(t *testing.T) {
 	}
 	h := NewHandler(&config.Config{Version: "0.0.0", Host: "fallback.example"})
 	h.SetMetaRepo(metaRepo)
-	h.SetProxyAccountResolver(func() (string, bool) { return "proxy.bot", true })
+	h.SetProxyAccountResolver(func() (string, bool, error) { return "proxy.bot", true, nil })
 
 	e := echo.New()
 	rec := httptest.NewRecorder()
@@ -305,6 +305,84 @@ func TestVersion2_1_UsageStatsCountErrorsFallbackToZero(t *testing.T) {
 	assert.Equal(t, float64(0), usage["localComments"])
 }
 
+// A document missing a value that could not be read is served with no-store
+// and rebuilt soon, instead of being kept for CacheTTL (#4581).
+func TestNodeinfo_PartialDocumentIsNotKept(t *testing.T) {
+	name := "Example"
+	tests := []struct {
+		name string
+		// breakIt は 1 つの読み取りだけを失敗させ、元に戻す関数を返す。
+		breakIt func(d *partialDeps) func()
+	}{
+		{"meta", func(d *partialDeps) func() {
+			d.meta.FetchErr = errForTest
+			return func() { d.meta.FetchErr = nil }
+		}},
+		{"proxy account", func(d *partialDeps) func() {
+			d.proxyErr = errForTest
+			return func() { d.proxyErr = nil }
+		}},
+		{"local users", func(d *partialDeps) func() {
+			d.users.err = errForTest
+			return func() { d.users.err = nil }
+		}},
+		{"local notes", func(d *partialDeps) func() {
+			d.notes.err = errForTest
+			return func() { d.notes.err = nil }
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			now := time.Date(2026, 12, 26, 12, 0, 0, 0, time.UTC)
+			h, users, notes := newCountingHandler(t, now)
+			h.clock = func() time.Time { return now }
+			d := &partialDeps{users: users, notes: notes, meta: testutil.NewMockMetaRepository()}
+			d.meta.Meta = &model.Meta{ID: "x", Name: &name}
+			h.SetMetaRepo(d.meta)
+			h.SetProxyAccountResolver(func() (string, bool, error) {
+				return "proxy.actor", d.proxyErr == nil, d.proxyErr
+			})
+			get := func() (string, map[string]any) {
+				rec := httptest.NewRecorder()
+				c := echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/nodeinfo/2.1", nil), rec)
+				require.NoError(t, h.Version2_1(c))
+				require.Equal(t, http.StatusOK, rec.Code)
+				var doc map[string]any
+				require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &doc))
+				return rec.Header().Get("Cache-Control"), doc
+			}
+
+			restore := tt.breakIt(d)
+			cc, broken := get()
+			assert.Equal(t, "no-store", cc)
+			// 失敗のあいだに全表 COUNT を要求ごとに走らせない。
+			calls := users.calls.Load()
+			cc, _ = get()
+			assert.Equal(t, "no-store", cc)
+			assert.Equal(t, calls, users.calls.Load(), "a partial document must be kept briefly")
+
+			restore()
+			now = now.Add(partialCacheTTL)
+			cc, healed := get()
+			assert.Equal(t, "public, max-age=600", cc)
+			assert.NotEqual(t, broken, healed)
+			assert.Equal(t, name, healed["metadata"].(map[string]any)["nodeName"])
+			assert.Equal(t, "proxy.actor", healed["metadata"].(map[string]any)["proxyAccountName"])
+			usage := healed["usage"].(map[string]any)
+			assert.Equal(t, float64(1), usage["users"].(map[string]any)["total"])
+			assert.Equal(t, float64(1), usage["localPosts"])
+		})
+	}
+}
+
+// partialDeps are the reads TestNodeinfo_PartialDocumentIsNotKept breaks.
+type partialDeps struct {
+	users    *countingUserRepo
+	notes    *countingNoteRepo
+	meta     *testutil.MockMetaRepository
+	proxyErr error
+}
+
 // 未配線時は 0 埋め
 func TestVersion2_1_UsageStatsZeroWhenReposMissing(t *testing.T) {
 	h := NewHandler(&config.Config{Version: "0.0.0", Host: "example.com"})
@@ -365,10 +443,15 @@ type countingUserRepo struct {
 	// before は COUNT に入った瞬間に呼ばれる hook。並行テストが「build 中」の
 	// 窓を掴むのに使う。
 	before func()
+	// err は CountLocalUsers を失敗させる。
+	err error
 }
 
 func (c *countingUserRepo) CountLocalUsers() (int64, error) {
 	c.calls.Add(1)
+	if c.err != nil {
+		return 0, c.err
+	}
 	if c.before != nil {
 		c.before()
 	}
@@ -378,10 +461,15 @@ func (c *countingUserRepo) CountLocalUsers() (int64, error) {
 type countingNoteRepo struct {
 	*testutil.MockNoteRepository
 	calls atomic.Int64
+	// err は CountLocalNotes を失敗させる。
+	err error
 }
 
 func (c *countingNoteRepo) CountLocalNotes() (int64, error) {
 	c.calls.Add(1)
+	if c.err != nil {
+		return 0, c.err
+	}
 	return c.MockNoteRepository.CountLocalNotes()
 }
 
