@@ -1014,7 +1014,16 @@ func (r *Renderer) addAttachments(out *Note, n *model.Note) {
 		slog.Warn("renderer: failed to load drive files", "noteId", n.ID, "err", err)
 		return
 	}
+	// FindByIDs の返す順は決まっていないので、本家と同じく fileIds の順に並べる。
+	byID := make(map[string]*model.DriveFile, len(files))
 	for _, f := range files {
+		byID[f.ID] = f
+	}
+	for _, id := range n.FileIDs {
+		f, ok := byID[id]
+		if !ok {
+			continue
+		}
 		// upstream renderDocument は mediaType: file.webpublicType ?? file.type、
 		// url: getPublicUrl(file) (= file.webpublicUrl ?? file.url) で web 最適化
 		// variant を優先する。連合先に転送する帯域/形式を抑えるため mk-go も揃える
