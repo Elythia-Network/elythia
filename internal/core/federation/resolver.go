@@ -75,6 +75,9 @@ var (
 	ErrLocalActor = fmt.Errorf("%w: cannot resolve local user", ErrInvalidActor)
 	// ErrInvalidNote is returned when a fetched Note cannot be parsed.
 	ErrInvalidNote = errors.New("invalid note document")
+	// ErrAuthorSuspended is returned when the author of a note to ingest is
+	// suspended here. It wraps ErrInvalidNote, so it is a permanent rejection.
+	ErrAuthorSuspended = fmt.Errorf("%w: author is suspended", ErrInvalidNote)
 	// ErrHostNotAllowed is returned when the resolver is asked to fetch /
 	// ingest content from a host that the local instance's federation policy
 	// (federation: none / specified, blockedHosts) does not allow.
@@ -494,6 +497,9 @@ type Resolver struct {
 	// (本番で nil だと、silenced instance の remote public note が public timeline に
 	// 出る)。構築子の必須の引数 (#3833。以前は setter と起動時の検査、#2708)。
 	silencedChecker SilencedHostChecker
+	// blockChecker は、ローカルの投稿のリノートを、投稿者がブロックしている利用者から
+	// 受けないために使う。
+	blockChecker BlockChecker
 	// rolePolicyProvider は受信した note の mentionLimit を投稿者の role policy
 	// から引くのに使う (#3330)。nil なら corenote.DefaultMentionLimit (本番で nil
 	// だと、base policy やリモートに当たるロールで絞った上限が効かない)。構築子の
@@ -761,6 +767,16 @@ type PollVoter interface {
 func (r *Resolver) SetFollowingRepo(repo repository.FollowingRepository) {
 	r.followingRepo = repo
 }
+
+// BlockChecker reports whether blockerID blocks blockeeID.
+// *core/blocking.Service satisfies it.
+type BlockChecker interface {
+	IsBlocked(blockerID, blockeeID string) (bool, error)
+}
+
+// SetBlockChecker attaches the check that keeps a user blocked by the author
+// of a local note from renoting it.
+func (r *Resolver) SetBlockChecker(c BlockChecker) { r.blockChecker = c }
 
 // SetPollVoter attaches a PollVoter so AP votes are routed to the local
 // poll service instead of being mistakenly persisted as reply notes (#690)。
