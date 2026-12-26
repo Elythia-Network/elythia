@@ -427,6 +427,9 @@ func (m *MockChatRepository) SearchMessages(meID, query string, limit int, userI
 func (m *MockChatRepository) CreateMembership(mem *model.ChatRoomMembership) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if m.CreateErr != nil {
+		return m.CreateErr
+	}
 	m.Memberships[membershipKey(mem.UserID, mem.RoomID)] = mem
 	return nil
 }

@@ -1781,7 +1781,10 @@ func (h *Handler) InvitationsAccept(c *echo.Context) error {
 		m := &model.ChatRoomMembership{
 			ID: h.idGen.Generate(time.Now()), UserID: user.ID, RoomID: req.RoomID,
 		}
-		_ = h.repo.CreateMembership(m)
+		// メンバーになれていないのに招待を消すと、入り直せなくなる。
+		if err := h.repo.CreateMembership(m); err != nil {
+			return apierr.JSONInternalError(c)
+		}
 	}
 	_ = h.repo.DeleteInvitation(inv.ID)
 	// remote room の招待なら Accept を owner へ配送する (#1205)。local room は
