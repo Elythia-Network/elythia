@@ -667,7 +667,9 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	}
 	reactionCountWriter := corereaction.NewSwitchableWriter(s.redis.Reactions, noteRepo, reactionBufferingAtStart)
 	reactionCountWriter.DrainFormerBuffer(s.redis.Default)
-	warnUnreachableReactionsRedis(s.redis)
+	if warnUnreachableReactionsRedis(s.redis) {
+		reactionCountWriter.SkipStartupDrain()
+	}
 	s.reactionCountWriter = reactionCountWriter
 	reactionService.SetCountWriter(reactionCountWriter)
 
