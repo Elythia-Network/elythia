@@ -304,6 +304,10 @@ func (r *Resolver) cacheAssertionMethods(userID, actorURI string, ams activitypu
 			receivedKeyIDs[ref] = true
 		}
 	}
+	// unsavedPEMs は、申告されたが保存に失敗した鍵 (keyId → PEM)。下の purge は、
+	// 保存済みの行がこれと同じ鍵のときだけ残す。同じ keyId で鍵が差し替えられて
+	// いたら、古い鍵は申告されなくなったものとして消す。
+	unsavedPEMs := make(map[string]string)
 	upserted := 0
 	for _, am := range ams.Keys {
 		// **検査だけでなく保存値も正規化する。** 生値のまま入れると HTTP
@@ -349,9 +353,6 @@ func (r *Resolver) cacheAssertionMethods(userID, actorURI string, ams activitypu
 				"userID", userID, "keyID", am.ID, "error", err)
 			continue
 		}
-		// **保存の前に「申告された鍵」に数える。** 保存に失敗したときに数えないと、
-		// 下の purge が、前に保存した同じ鍵の行を消す。
-		receivedKeyIDs[am.ID] = true
 		if err := r.publickeyExtraRepo.Upsert(&model.UserPublickeyExtra{
 			UserID: userID,
 			KeyID:  am.ID,
@@ -360,8 +361,10 @@ func (r *Resolver) cacheAssertionMethods(userID, actorURI string, ams activitypu
 		}); err != nil {
 			slog.Warn("assertionMethod persist failed",
 				"userID", userID, "keyID", am.ID, "error", err)
+			unsavedPEMs[am.ID] = pemStr
 			continue
 		}
+		receivedKeyIDs[am.ID] = true
 		upserted++
 	}
 	// この host が Ed25519 を expose していることを instance 単位で記録する
@@ -387,6 +390,9 @@ func (r *Resolver) cacheAssertionMethods(userID, actorURI string, ams activitypu
 	}
 	for _, row := range existing {
 		if receivedKeyIDs[row.KeyID] {
+			continue
+		}
+		if pemStr, ok := unsavedPEMs[row.KeyID]; ok && pemStr == row.KeyPEM {
 			continue
 		}
 		if err := r.publickeyExtraRepo.DeleteByKeyID(userID, row.KeyID); err != nil {

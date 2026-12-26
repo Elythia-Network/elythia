@@ -103,26 +103,49 @@ func TestCacheAssertionMethods_OversizedKeyIDSkipped(t *testing.T) {
 	assert.Equal(t, "https://remote.example/users/alice#ed25519-key", extra.upserts[0].KeyID)
 }
 
-// A key that the actor still declares is kept when storing it again fails.
-func TestCacheAssertionMethods_FailedUpsertKeepsStoredKey(t *testing.T) {
+// When storing a declared key fails, the stored row is kept if it holds the
+// same key, and purged if the actor has replaced the key under the same id.
+func TestCacheAssertionMethods_FailedUpsert(t *testing.T) {
 	const keyID = "https://remote.example/users/alice#ed25519-key"
-	r, _ := newResolver(t, ed25519ActorBody(t, keyID), nil)
-	extra := &stubPublickeyExtraRepo{}
-	r.SetPublickeyExtraRepo(extra)
-	r.SetActorTTL(time.Nanosecond)
+	for _, tt := range []struct {
+		name     string
+		replaced bool
+		want     int
+	}{
+		{"same key is kept", false, 1},
+		{"replaced key is purged", true, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			fetcher := &swappableFetcher{body: ed25519ActorBody(t, keyID)}
+			idGen, err := id.NewGenerator("aidx")
+			require.NoError(t, err)
+			r := federation.NewResolverNilDeps(testutil.NewMockUserRepository(), testutil.NewMockNoteRepository(),
+				activitypub.NewURLBuilder("https://example.com"), fetcher, idGen)
+			extra := &stubPublickeyExtraRepo{}
+			r.SetPublickeyExtraRepo(extra)
+			r.SetActorTTL(time.Nanosecond)
 
-	user, err := r.ResolveActor("https://remote.example/users/alice")
-	require.NoError(t, err)
-	// 申告されなくなった鍵。purge 自体は走っていることを見る。
-	require.NoError(t, extra.Upsert(&model.UserPublickeyExtra{UserID: user.ID, KeyID: "https://remote.example/users/alice#gone"}))
+			user, err := r.ResolveActor("https://remote.example/users/alice")
+			require.NoError(t, err)
+			require.Len(t, extra.entries, 1)
+			// 申告されていない鍵。purge 自体は走っていることを見る。
+			require.NoError(t, extra.Upsert(&model.UserPublickeyExtra{UserID: user.ID, KeyID: "https://remote.example/users/alice#gone"}))
 
-	extra.upsertErr = errors.New("connection refused")
-	time.Sleep(2 * time.Nanosecond)
-	_, err = r.ResolveActor("https://remote.example/users/alice")
-	require.NoError(t, err)
+			extra.upsertErr = errors.New("connection refused")
+			if tt.replaced {
+				// 呼ぶたびに新しい鍵を作る。
+				fetcher.body = ed25519ActorBody(t, keyID)
+			}
+			time.Sleep(2 * time.Nanosecond)
+			_, err = r.ResolveActor("https://remote.example/users/alice")
+			require.NoError(t, err)
 
-	rows, err := extra.ListByUserID(user.ID)
-	require.NoError(t, err)
-	require.Len(t, rows, 1)
-	assert.Equal(t, keyID, rows[0].KeyID)
+			rows, err := extra.ListByUserID(user.ID)
+			require.NoError(t, err)
+			require.Len(t, rows, tt.want)
+			for _, row := range rows {
+				assert.Equal(t, keyID, row.KeyID)
+			}
+		})
+	}
 }
