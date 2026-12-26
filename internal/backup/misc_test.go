@@ -4,12 +4,16 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"filippo.io/age"
 	"github.com/jackc/pgx/v5"
@@ -330,6 +334,55 @@ func TestListGenerations(t *testing.T) {
 	require.Error(t, err)
 	_, err = ListGenerations(ctx, &brokenStorage{Storage: st, failList: true})
 	require.Error(t, err)
+}
+
+// gatedStorage makes every Get wait until want of them are running at once.
+type gatedStorage struct {
+	Storage
+	want    int32
+	running atomic.Int32
+	peak    atomic.Int32
+	open    chan struct{}
+	once    sync.Once
+}
+
+func (g *gatedStorage) Get(ctx context.Context, key string) (io.ReadCloser, error) {
+	n := g.running.Add(1)
+	defer g.running.Add(-1)
+	for p := g.peak.Load(); n > p && !g.peak.CompareAndSwap(p, n); p = g.peak.Load() {
+	}
+	if n == g.want {
+		// 1 つ抜けた後にもう一度 want に届きうる。
+		g.once.Do(func() { close(g.open) })
+	}
+	select {
+	case <-g.open:
+	case <-time.After(5 * time.Second):
+		return nil, errors.New("the other objects are not being read")
+	}
+	return g.Storage.Get(ctx, key)
+}
+
+// 世代ごとの meta.json は並行に読む (#4588)。上限を超えて読まない。
+func TestListGenerations_ReadsConcurrently(t *testing.T) {
+	st, err := NewDirStorage(markedDir(t))
+	require.NoError(t, err)
+	ctx := context.Background()
+	const generations = 20
+	for i := range generations {
+		id := fmt.Sprintf("202610%02dT000000Z", i+1)
+		require.NoError(t, st.Put(ctx, Key(id, MetaFile), strings.NewReader(`{"formatVersion":1,"id":"`+id+`"}`)))
+	}
+	g := &gatedStorage{Storage: st, want: generationReadConcurrency, open: make(chan struct{})}
+	gens, err := ListGenerations(ctx, g)
+	require.NoError(t, err)
+	require.Len(t, gens, generations)
+	for i, gen := range gens {
+		require.NoError(t, gen.MetaError)
+		assert.Equal(t, gen.ID, gen.Meta.ID)
+		assert.Equal(t, fmt.Sprintf("202610%02dT000000Z", i+1), gen.ID, "oldest first")
+	}
+	assert.EqualValues(t, generationReadConcurrency, g.peak.Load())
 }
 
 func TestReadMeta_Rejects(t *testing.T) {
