@@ -1,7 +1,10 @@
 package reaction
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"log/slog"
 	"sync"
 	"testing"
 	"time"
@@ -20,6 +23,10 @@ type countingNoteRepo struct {
 	repository.NoteRepository
 	mu     sync.Mutex
 	counts map[string]map[string]int
+	// fail は、書き込みを失敗させるリアクション。
+	fail map[string]error
+	// onFail は、失敗を返す直前に呼ぶ。
+	onFail func()
 }
 
 func newCountingNoteRepo() *countingNoteRepo {
@@ -29,6 +36,12 @@ func newCountingNoteRepo() *countingNoteRepo {
 func (r *countingNoteRepo) IncrementReaction(noteID, reaction string, delta int) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if err := r.fail[reaction]; err != nil {
+		if r.onFail != nil {
+			r.onFail()
+		}
+		return err
+	}
 	if r.counts[noteID] == nil {
 		r.counts[noteID] = map[string]int{}
 	}
@@ -215,6 +228,53 @@ func TestSwitchableWriter_DrainWindowExpires(t *testing.T) {
 	// 同じ値を渡し直しても期限は延びない (自プロセスの更新は 2 回届く)。
 	w.SetBuffering(false)
 	assert.False(t, w.NeedsFlush())
+}
+
+// DB へ書けなかった差分だけをバッファへ戻し、次の flush でちょうど 1 回足す。
+func TestSwitchableWriter_FlushKeepsTheCountsTheDBRefused(t *testing.T) {
+	w, repo, _, clock := newSwitchableForTest(t, true)
+	require.NoError(t, w.Increment("n1", "a", 3))
+	require.NoError(t, w.Increment("n1", "b", 2))
+	require.NoError(t, w.Increment("n1", "c", -1))
+	repo.fail = map[string]error{"a": errors.New("db down"), "c": errors.New("db down")}
+
+	w.SetBuffering(false)
+	clock.advance(BufferDrainWindow - time.Second)
+	// Redis から消した後で flush が打ち切られても、その分は戻す。
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	repo.onFail = cancel
+	require.NoError(t, w.Flush(ctx))
+	assert.Equal(t, 2, repo.count("n1", "b"))
+	buf, err := w.GetBuffered(context.Background(), "n1")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int64{"a": 3, "c": -1}, buf)
+
+	// 戻した分が残っている間は、期限を過ぎて取り残さない。
+	clock.advance(BufferDrainWindow - time.Second)
+	require.True(t, w.NeedsFlush())
+
+	repo.fail = nil
+	require.NoError(t, w.Flush(context.Background()))
+	require.NoError(t, w.Flush(context.Background()))
+	assert.Equal(t, 3, repo.count("n1", "a"))
+	assert.Equal(t, 2, repo.count("n1", "b"))
+	buf, err = w.GetBuffered(context.Background(), "n1")
+	require.NoError(t, err)
+	assert.Empty(t, buf)
+}
+
+// 戻す先の Redis も落ちたら、失った数を記録に残す (黙って捨てない)。
+func TestBufferedWriter_LogsTheCountsItCouldNotPutBack(t *testing.T) {
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	rdb := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
+	require.NoError(t, rdb.Close())
+	(&bufferedWriter{rdb: rdb}).restore(context.Background(), bufferKeyPrefix+"n1", "a", 4)
+	assert.Contains(t, logs.String(), "delta=4")
+	assert.Contains(t, logs.String(), "level=ERROR")
 }
 
 // 無効で始めても、前の世代が溜めた分を移すために BufferDrainWindow の間は flush する。
