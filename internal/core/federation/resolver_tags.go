@@ -491,7 +491,12 @@ func (r *Resolver) upsertEmojis(tags []activitypub.EmojiTag, host string) model.
 		if uri != "" && fitsColumn(uri, emojiURLMaxRunes) {
 			emoji.URI = &uri
 		}
-		if err := r.emojiRepo.Create(emoji); err != nil {
+		if err := r.emojiRepo.Create(emoji); repository.IsUniqueViolation(err) {
+			// 同時に走る別の取り込みが、同じ絵文字を先に作った。行はあるので名前は
+			// 返す。落とすと、このノートでは絵文字が `:name:` のまま出る。
+			slog.Debug("upsertEmojis: already created by a concurrent ingest",
+				"name", name, "host", host)
+		} else if err != nil {
 			// createに失敗した場合、行が存在しないままになる可能性があるため
 			// 結果から除外する。EmojiResolverは欠損nameを単に解決しないだけで
 			// クライアント側のフォールバック表示が利く。

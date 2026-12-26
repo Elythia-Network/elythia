@@ -1,6 +1,8 @@
 package federation_test
 
 import (
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -9,6 +11,7 @@ import (
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/testutil"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -145,4 +148,32 @@ func TestUpsertEmojis_MaxLengthNameAndURLAccepted(t *testing.T) {
 	got, err := emojiRepo.FindByNameAndHost(name, &host)
 	require.NoError(t, err)
 	assert.Equal(t, url, got.OriginalURL)
+}
+
+// createErrEmojiRepo fails to create an emoji with err.
+type createErrEmojiRepo struct {
+	*testutil.MockEmojiRepository
+	err error
+}
+
+func (r *createErrEmojiRepo) Create(*model.Emoji) error { return r.err }
+
+// The name is kept when a concurrent ingest created the same emoji first, and
+// dropped when there is no row.
+func TestUpsertEmojis_CreateFailure(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		err  error
+		want []string
+	}{
+		{"created by a concurrent ingest", fmt.Errorf("create: %w", &pgconn.PgError{Code: "23505"}), []string{"race"}},
+		{"db failure", errors.New("connection refused"), []string{}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			r, emojiRepo := newEmojiResolver(t)
+			r.SetEmojiRepo(&createErrEmojiRepo{MockEmojiRepository: emojiRepo, err: tt.err})
+			names := r.UpsertEmojis([]activitypub.EmojiTag{emojiTag(":race:", "https://remote.example/race.png")}, "remote.example")
+			assert.ElementsMatch(t, tt.want, []string(names))
+		})
+	}
 }
