@@ -661,3 +661,40 @@ func holds(n int) [][]any {
 	}
 	return out
 }
+
+// 盤面は対局中だけ、StateInterval に 1 回まで中継する。
+func TestState_RelaysAtIntervalsWhilePlaying(t *testing.T) {
+	s, pub, mr, now := newTestService(t)
+	ctx := context.Background()
+	count := func(id string) int {
+		n := 0
+		for _, typ := range pub.types("match:" + id) {
+			if typ == "state" {
+				n++
+			}
+		}
+		return n
+	}
+
+	waiting := accepted(t, s)
+	s.State(ctx, "bob", waiting.ID, []byte(`{}`))
+	assert.Equal(t, 0, count(waiting.ID), "始まる前")
+
+	m := playing(t, s, now)
+	for range 5 {
+		s.State(ctx, "bob", m.ID, []byte(`{}`))
+	}
+	assert.Equal(t, 1, count(m.ID))
+	assert.Less(t, StateInterval, time.Second, "画面が送る間隔より短いこと")
+	s.State(ctx, "alice", m.ID, []byte(`{}`))
+	assert.Equal(t, 2, count(m.ID), "相手の分とは別に数える")
+	mr.FastForward(StateInterval)
+	s.State(ctx, "bob", m.ID, []byte(`{}`))
+	assert.Equal(t, 3, count(m.ID))
+
+	// Redis に届かないときは中継しない。
+	mr.SetError("down")
+	s.State(ctx, "alice", m.ID, []byte(`{}`))
+	mr.SetError("")
+	assert.Equal(t, 3, count(m.ID))
+}
