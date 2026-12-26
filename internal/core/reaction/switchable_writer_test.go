@@ -264,6 +264,53 @@ func TestSwitchableWriter_FlushKeepsTheCountsTheDBRefused(t *testing.T) {
 	assert.Empty(t, buf)
 }
 
+// 直接書く前に移そうとした分を DB が受け取らなければ、続く差分もバッファへ足す。
+// 直接書くと、取り消しの -1 が残っている +1 より先に当たって消える。
+func TestSwitchableWriter_DirectWriteWaitsForTheKeptCounts(t *testing.T) {
+	ctx := context.Background()
+	for _, inFormer := range []bool{false, true} {
+		w, repo, mr, clock := newSwitchableForTest(t, false)
+		former := withFormerBuffer(t, w)
+		old := mr
+		if inFormer {
+			old = former
+		}
+		old.HSet(bufferKeyPrefix+"n1", "a", "1")
+		clock.advance(BufferDrainWindow - time.Second)
+		repo.fail = map[string]error{"a": errors.New("db down")}
+		repo.onFail = func() { repo.fail = nil } // 移すのだけが失敗し、直接の書き込みは通る
+		require.NoError(t, w.Increment("n1", "a", -1))
+		assert.Equal(t, 0, repo.count("n1", "a"))
+
+		// 足した分を取り残さないよう、窓を延ばす。
+		clock.advance(BufferDrainWindow - time.Second)
+		require.True(t, w.NeedsFlush())
+		require.NoError(t, w.Flush(ctx))
+		assert.Equal(t, 0, repo.count("n1", "a"), "former: %v", inFormer)
+		assert.False(t, mr.Exists(bufferKeyPrefix+"n1"))
+		assert.False(t, former.Exists(bufferKeyPrefix+"n1"))
+	}
+}
+
+// 以前の接続先の分を DB が受け取らなければ、同じ note の新しい分も次の回まで待つ。
+// ほかの note は待たせない。
+func TestSwitchableWriter_FlushKeepsTheOrderAcrossTheFormerBuffer(t *testing.T) {
+	ctx := context.Background()
+	w, repo, mr, _ := newSwitchableForTest(t, true)
+	former := withFormerBuffer(t, w)
+	former.HSet(bufferKeyPrefix+"n1", "a", "1")
+	require.NoError(t, w.Increment("n1", "a", -1))
+	require.NoError(t, w.Increment("n2", "b", 1))
+	repo.fail = map[string]error{"a": errors.New("db down")}
+	repo.onFail = func() { repo.fail = nil }
+	require.NoError(t, w.Flush(ctx))
+	assert.Equal(t, 1, repo.count("n2", "b"))
+	assert.True(t, mr.Exists(bufferKeyPrefix+"n1"))
+	require.NoError(t, w.Flush(ctx))
+	assert.Equal(t, 0, repo.count("n1", "a"))
+	assert.False(t, mr.Exists(bufferKeyPrefix+"n1"))
+}
+
 // 戻す先の Redis も落ちたら、失った数を記録に残す (黙って捨てない)。
 func TestBufferedWriter_LogsTheCountsItCouldNotPutBack(t *testing.T) {
 	var logs bytes.Buffer
@@ -272,7 +319,7 @@ func TestBufferedWriter_LogsTheCountsItCouldNotPutBack(t *testing.T) {
 	t.Cleanup(func() { slog.SetDefault(old) })
 	rdb := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
 	require.NoError(t, rdb.Close())
-	(&bufferedWriter{rdb: rdb}).restore(context.Background(), bufferKeyPrefix+"n1", "a", 4)
+	assert.False(t, (&bufferedWriter{rdb: rdb}).restore(context.Background(), bufferKeyPrefix+"n1", "a", 4))
 	assert.Contains(t, logs.String(), "delta=4")
 	assert.Contains(t, logs.String(), "level=ERROR")
 }
