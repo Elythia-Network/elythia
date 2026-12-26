@@ -184,10 +184,11 @@ func (r *Resolver) ObserveLocalInboxBodyReferences(userIDs, noteIDs []string, ho
 		}
 		r.localReferenceCache.rememberUser(user.ID, r.clock())
 	}
-	if err := r.confirmInboundLocalNotes(notesToConfirm); err != nil {
-		return err
+	// 何も書いていなければ、書く前の確認からノートを見直す理由が無い (#4585)。
+	if len(toRecord) == 0 {
+		return nil
 	}
-	return nil
+	return r.confirmInboundLocalNotes(notesToConfirm)
 }
 
 func (r *Resolver) confirmInboundLocalNotes(expected map[string]string) error {
