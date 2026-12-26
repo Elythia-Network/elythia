@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	corenote "github.com/elythia-network/elythia/internal/core/note"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,15 +19,20 @@ type switchableNoteVisibility struct {
 	mu      sync.Mutex
 	note    model.Note
 	visible bool
-	calls   int
+	// err を入れると、見えるかどうかを判定できなかったことにする。
+	err   error
+	calls int
 }
 
 func (s *switchableNoteVisibility) RequireVisible(_ *model.User, noteID string) (*model.Note, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.calls++
+	if s.err != nil {
+		return nil, s.err
+	}
 	if !s.visible {
-		return nil, errors.New("not visible")
+		return nil, corenote.ErrNoteNotFound
 	}
 	n := s.note
 	n.ID = noteID
@@ -36,6 +42,12 @@ func (s *switchableNoteVisibility) RequireVisible(_ *model.User, noteID string) 
 func (s *switchableNoteVisibility) set(visible bool) {
 	s.mu.Lock()
 	s.visible = visible
+	s.mu.Unlock()
+}
+
+func (s *switchableNoteVisibility) setErr(err error) {
+	s.mu.Lock()
+	s.err = err
 	s.mu.Unlock()
 }
 
@@ -121,6 +133,29 @@ func TestDispatcher_FollowersNote_NotInSnapshotFallsBackToDB(t *testing.T) {
 	require.Eventually(t, func() bool { return fc.writeCount() == 1 }, time.Second, 5*time.Millisecond)
 	assert.Equal(t, 2, vis.callCount())
 	assert.True(t, noteSubscribed(d, bus, "n1"))
+}
+
+// 判定できなかったイベントは送らないが、購読は残し、DBが戻れば届く。
+func TestDispatcher_FollowersNote_LookupFailureKeepsSub(t *testing.T) {
+	vis := &switchableNoteVisibility{note: model.Note{UserID: "author", Visibility: model.NoteVisibilityFollowers}, visible: true}
+	d, bus, fc, conn := newRecheckDispatcher(t, &model.User{ID: "viewer"}, vis)
+	conn.SetFollowingSnapshot(map[string]bool{})
+	d.HandleClientMessage("s", json.RawMessage(`{"id":"n1"}`))
+
+	vis.setErr(errors.New("connection refused"))
+	bus.deliver("noteStream:n1", []byte(reactedEvent))
+	time.Sleep(50 * time.Millisecond)
+	assert.Zero(t, fc.writeCount(), "an event must not be sent while the visibility is unknown")
+	require.True(t, noteSubscribed(d, bus, "n1"), "the subscription must survive a transient failure")
+
+	vis.setErr(nil)
+	bus.deliver("noteStream:n1", []byte(reactedEvent))
+	require.Eventually(t, func() bool { return fc.writeCount() == 1 }, time.Second, 5*time.Millisecond)
+
+	// 退会した著者のノートも「見えない」に入る。
+	vis.setErr(corenote.ErrNoteAuthorDeleted)
+	bus.deliver("noteStream:n1", []byte(reactedEvent))
+	assert.False(t, noteSubscribed(d, bus, "n1"))
 }
 
 func TestDispatcher_NoteRecheck_NotNeeded(t *testing.T) {

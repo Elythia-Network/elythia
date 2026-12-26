@@ -3,10 +3,12 @@ package stream
 import (
 	"container/list"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"sync"
 	"unicode/utf8"
 
+	corenote "github.com/elythia-network/elythia/internal/core/note"
 	"github.com/elythia-network/elythia/internal/core/ugcvisibility"
 	"github.com/elythia-network/elythia/internal/model"
 )
@@ -44,7 +46,10 @@ type NotificationReader interface {
 // *core/note.QueryService が既存 RequireVisible(viewer, noteID) method で
 // 本 interface を自動 satisfy する (戻り値の (*model.Note, error) と
 // ErrNoteNotFound セマンティクスは存在隠蔽用)。dispatcher は note 本体は
-// 使わず err 有無だけで gate するので、interface に追加メソッドは不要。
+// 使わず err だけで gate するので、interface に追加メソッドは不要。
+//
+// ErrNoteNotFound means the viewer cannot see the note. Any other error means
+// that it could not be determined.
 type NoteVisibilityChecker interface {
 	RequireVisible(viewer *model.User, noteID string) (*model.Note, error)
 }
@@ -902,6 +907,10 @@ func needsFollowRecheck(viewer *model.User, n *model.Note) bool {
 // (一覧の上限を超えた、メンションや返信先として見えている、一覧を取れなかった)
 // だけ可視性の判定を引き直す。見えなくなった購読は外すので、外れた後の
 // イベントでDBを引き続けることはない。
+//
+// 判定できなかった (DBの一時的な失敗) ときは、そのイベントを送らないだけにして
+// 購読は残す。外すと、クライアントは外れたことを知らないので、DBが戻っても
+// 開き直すまでリアクションなどが届かなくなる。
 func (d *Dispatcher) noteStillVisible(noteID string) bool {
 	d.noteSubMu.Lock()
 	authorID, gated := d.noteFollowGates[noteID]
@@ -915,8 +924,13 @@ func (d *Dispatcher) noteStillVisible(noteID string) bool {
 			return true
 		}
 		if d.noteVisibility != nil {
-			if _, err := d.noteVisibility.RequireVisible(viewer, noteID); err == nil {
+			_, err := d.noteVisibility.RequireVisible(viewer, noteID)
+			if err == nil {
 				return true
+			}
+			if !errors.Is(err, corenote.ErrNoteNotFound) {
+				slog.Warn("stream: note visibility re-check failed", "noteId", noteID, "err", err)
+				return false
 			}
 		}
 	}
