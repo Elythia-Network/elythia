@@ -9,8 +9,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +23,7 @@ import (
 	"github.com/elythia-network/elythia/internal/safehttp"
 	"github.com/hashicorp/golang-lru/v2/expirable"
 	"golang.org/x/net/html/charset"
+	"golang.org/x/sync/singleflight"
 )
 
 var (
@@ -44,6 +47,8 @@ var (
 const (
 	cacheSize = 1000
 	cacheTTL  = time.Hour
+	// failureTTL は失敗を覚える長さ。直した相手をすぐ取り直せるよう短くする。
+	failureTTL = time.Minute
 )
 
 // Config holds URL preview settings read from Meta.
@@ -163,7 +168,10 @@ func NewFetcher(cfg Config, allowedPrivateNetworks []string, transportOpts ...sa
 		// ここに forward proxy を掛けると 127.0.0.1 への内向き呼び出しまで
 		// proxy 経由になって壊れるので、明示的に裸の Client を使う。
 		proxyClient: &http.Client{Timeout: previewTimeout(cfg)},
-		cache:       &previewCache{lru: expirable.NewLRU[string, []byte](cacheSize, nil, cacheTTL)},
+		cache: &previewCache{
+			lru:    expirable.NewLRU[string, []byte](cacheSize, nil, cacheTTL),
+			failed: expirable.NewLRU[string, error](cacheSize, nil, failureTTL),
+		},
 	}
 }
 
@@ -172,18 +180,52 @@ func NewFetcher(cfg Config, allowedPrivateNetworks []string, transportOpts ...sa
 type previewCache struct {
 	mu  sync.Mutex
 	lru *expirable.LRU[string, []byte]
+	// failed は取れなかった URL (#4590)。値は failureKind の番兵のエラーだけで、
+	// 相手や利用者が決める長さの文字列を持たない。
+	failed *expirable.LRU[string, error]
+	// flights は同じ URL の実行中の取得をまとめる。鍵に gen を入れるので、
+	// DropLocal の後に来た要求は、捨てる前に始まった取得に相乗りしない。
+	flights singleflight.Group
 	// gen は DropLocal で進める世代の番号 (#3776)。取得はロックの外で走るので、
 	// 捨てる前に始めた取得の結果を、捨てた後に積まないために使う。
 	gen uint64
 }
 
 // get returns the cached preview for key, and the generation to pass to add
-// when it is missing.
+// and addFailure when it is missing.
 func (c *previewCache) get(key string) (data []byte, gen uint64, ok bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	data, ok = c.lru.Get(key)
 	return data, c.gen, ok
+}
+
+// failure returns the remembered failure for key, or nil.
+func (c *previewCache) failure(key string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	err, _ := c.failed.Get(key)
+	return err
+}
+
+// addFailure remembers that key could not be fetched, unless the cache was
+// dropped since gen was read.
+func (c *previewCache) addFailure(key string, err error, gen uint64) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.gen == gen {
+		c.failed.Add(key, failureKind(err))
+	}
+}
+
+// failureKind returns the package's error value err wraps.
+func failureKind(err error) error {
+	for _, kind := range []error{ErrPrivateIP, ErrTooLarge} {
+		if errors.Is(err, kind) {
+			return kind
+		}
+	}
+	return ErrFetchFailed
 }
 
 // add stores data unless the cache was dropped since gen was read.
@@ -212,9 +254,12 @@ func (f *Fetcher) DropLocal() {
 	defer f.cache.mu.Unlock()
 	f.cache.gen++
 	f.cache.lru.Purge()
+	f.cache.failed.Purge()
 }
 
 // Fetch returns the URL preview, using the in-process cache when available.
+// Concurrent calls for one URL share a single fetch, and a failure is
+// remembered for failureTTL. The caller owns the returned Result.
 func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (*Result, error) {
 	f, err := f.forRequest()
 	if err != nil {
@@ -224,57 +269,105 @@ func (f *Fetcher) Fetch(ctx context.Context, rawURL string) (*Result, error) {
 		return nil, ErrDisabled
 	}
 
-	// 外部summarizer proxyが設定されていればそちらに委譲する。
-	if f.cfg.SummaryProxyURL != "" {
-		result, err := f.fetchViaProxy(ctx, rawURL)
-		if err != nil {
-			return nil, err
-		}
-		// upstream は fetcher クロージャで直取得/プロキシ両経路を検証する。
-		// プロキシは operator-trusted だが応答内容までは信頼しない
-		// (javascript: 等の scheme 混入で frontend の href/iframe に流れる)。
-		if err := validateResultSchemes(result); err != nil {
-			return nil, err
-		}
-		f.applySensitiveList(result)
-		return result, nil
-	}
-
-	// キャッシュ確認
+	// 外部の summarizer proxy を通した結果は、直接取った結果と鍵を分ける。
+	// 設定を変えたときに、もう一方の経路の結果を返さないため。
 	cacheKey := hashURL(rawURL)
+	if f.cfg.SummaryProxyURL != "" {
+		cacheKey = hashURL(f.cfg.SummaryProxyURL + "\n" + rawURL)
+	}
 	// 世代の番号は取得の前に読む。取得の途中で捨てられたら、取った値は積まない。
-	cached, gen, ok := f.cache.get(cacheKey)
-	if ok {
-		var result Result
-		// 旧バージョン期に検証前の値が入った可能性に備え、cache 読み出し
-		// にも scheme 検証を掛ける (不正 entry は miss 扱いで再取得)。
-		if json.Unmarshal(cached, &result) == nil && validateResultSchemes(&result) == nil {
-			// sensitive 上書きは cache 読み出し後に評価する (upstream 同様、
-			// リスト変更が cache 済み entry にも即時反映される)。
-			f.applySensitiveList(&result)
-			return &result, nil
+	data, gen, ok := f.cache.get(cacheKey)
+	if !ok {
+		if err := f.cache.failure(cacheKey); err != nil {
+			return nil, err
+		}
+		if data, err = f.fetchShared(ctx, rawURL, cacheKey, gen); err != nil {
+			return nil, err
 		}
 	}
 
-	result, err := f.fetchAndParse(ctx, rawURL)
+	// JSON から毎回作るので、返した値を呼び出し元が書き換えても、ほかの要求には
+	// 影響しない。
+	var result Result
+	if err := json.Unmarshal(data, &result); err != nil {
+		return nil, fmt.Errorf("%w: decode preview: %v", ErrFetchFailed, err)
+	}
+	if err := validateResultSchemes(&result); err != nil {
+		return nil, err
+	}
+	// sensitive の上書きはキャッシュの後に評価する (upstream と同じく、リストの
+	// 変更がキャッシュ済みの結果にもすぐ反映される)。
+	f.applySensitiveList(&result)
+	return &result, nil
+}
+
+// fetchShared fetches rawURL and stores the outcome under cacheKey, joining a
+// fetch of the same key that is already running. It returns the preview as
+// JSON.
+//
+// 取得は呼び出し元の ctx から切り離す (#4590)。先に来た要求が切れても、相乗り
+// している要求の分まで止めないため。長さは HTTP クライアントの timeout で
+// 抑えられる。待つ側は自分の ctx が切れたら先に戻る。
+func (f *Fetcher) fetchShared(ctx context.Context, rawURL, cacheKey string, gen uint64) ([]byte, error) {
+	flightKey := strconv.FormatUint(gen, 10) + ":" + cacheKey
+	ch := f.cache.flights.DoChan(flightKey, func() (any, error) {
+		// 前の取得が終わった直後に来た要求は、もう一度取らずにその結果を使う。
+		if data, _, ok := f.cache.get(cacheKey); ok {
+			return data, nil
+		}
+		if err := f.cache.failure(cacheKey); err != nil {
+			return nil, err
+		}
+		data, err := f.fetchPreview(context.WithoutCancel(ctx), rawURL)
+		if err != nil {
+			f.cache.addFailure(cacheKey, err, gen)
+			return nil, err
+		}
+		f.cache.add(cacheKey, data, gen)
+		return data, nil
+	})
+	select {
+	case res := <-ch:
+		if res.Err != nil {
+			return nil, res.Err
+		}
+		return res.Val.([]byte), nil
+	case <-ctx.Done():
+		return nil, fmt.Errorf("%w: %v", ErrFetchFailed, ctx.Err())
+	}
+}
+
+// fetchPreview fetches one preview, directly or through the summary proxy, and
+// returns it as JSON. The keyword-based sensitive flag is not applied yet.
+func (f *Fetcher) fetchPreview(ctx context.Context, rawURL string) (data []byte, err error) {
+	// 要求の goroutine の外で走るので、panic を echo の Recover が拾えず、
+	// そのままだとプロセスごと落ちる。
+	defer func() {
+		if r := recover(); r != nil {
+			slog.Error("urlpreview: プレビューの取得でpanicしました", "panic", r, "stack", string(debug.Stack()))
+			data, err = nil, fmt.Errorf("%w: panic", ErrFetchFailed)
+		}
+	}()
+
+	fetch := f.fetchAndParse
+	if f.cfg.SummaryProxyURL != "" {
+		fetch = f.fetchViaProxy
+	}
+	result, err := fetch(ctx, rawURL)
 	if err != nil {
 		return nil, err
 	}
-
-	// upstream 2026.7.0: summaly 結果の url / player.url が http(s) 以外なら
-	// 不正としてキャッシュせず失敗させる (javascript: 等の scheme 混入防止)。
+	// upstream は直接の取得と proxy の両方の結果を確かめる。proxy は
+	// operator-trusted だが、応答の中身までは信頼しない (javascript: 等の scheme が
+	// frontend の href / iframe に流れる)。
 	if err := validateResultSchemes(result); err != nil {
 		return nil, err
 	}
-
-	// キャッシュ保存 (keyword 由来の sensitive 上書き前の生値を保存し、
-	// リスト変更が過去 entry へ遡って効くようにする)。
-	if data, err := json.Marshal(result); err == nil {
-		f.cache.add(cacheKey, data, gen)
+	data, err = json.Marshal(result)
+	if err != nil {
+		return nil, fmt.Errorf("%w: encode preview: %v", ErrFetchFailed, err)
 	}
-
-	f.applySensitiveList(result)
-	return result, nil
+	return data, nil
 }
 
 // applySensitiveList forces Sensitive=true when the preview URL matches
