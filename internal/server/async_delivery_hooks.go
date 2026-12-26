@@ -132,14 +132,14 @@ func (h asyncReactionFederationHook) delivers(reactor *model.User, target *model
 	return reactor != nil && target != nil && reactor.IsLocal() && !target.LocalOnly
 }
 
-func (h asyncReactionFederationHook) OnReactionAdded(reactor *model.User, target *model.Note, reaction string) {
+func (h asyncReactionFederationHook) OnReactionAdded(reactor *model.User, target *model.Note, reaction *model.NoteReaction) {
 	if !h.delivers(reactor, target) {
 		return
 	}
 	h.runner.run("reaction delivery", reactor.ID+"/"+target.ID, func() { h.inner.OnReactionAdded(reactor, target, reaction) })
 }
 
-func (h asyncReactionFederationHook) OnReactionRemoved(reactor *model.User, target *model.Note, reaction string) {
+func (h asyncReactionFederationHook) OnReactionRemoved(reactor *model.User, target *model.Note, reaction *model.NoteReaction) {
 	if !h.delivers(reactor, target) {
 		return
 	}

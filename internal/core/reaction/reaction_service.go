@@ -110,9 +110,12 @@ type NoteLoadingNotificationHook interface {
 // FederationHook is invoked after a reaction is created or removed so that
 // the ActivityPub layer can deliver Like / Undo Like activities. パッケージ間
 // の循環依存を避けるためinterfaceで受け取る (実装は core/federation)。
+//
+// reaction is the stored row (for OnReactionRemoved, the one just deleted). Like の
+// id は行の ID から作るので、絵文字だけでなく行を渡す。
 type FederationHook interface {
-	OnReactionAdded(reactor *model.User, target *model.Note, reaction string)
-	OnReactionRemoved(reactor *model.User, target *model.Note, reaction string)
+	OnReactionAdded(reactor *model.User, target *model.Note, reaction *model.NoteReaction)
+	OnReactionRemoved(reactor *model.User, target *model.Note, reaction *model.NoteReaction)
 }
 
 // ChartHook is invoked after a reaction is created so the chart
@@ -396,7 +399,7 @@ func (s *Service) Create(user *model.User, noteID, rawReaction string) (string, 
 		_ = s.countWriter.Increment(target.ID, existing.Reaction, -1)
 		// 連合先には古いリアクションを Undo Like で送る
 		if s.federationHook != nil {
-			s.federationHook.OnReactionRemoved(user, target, existing.Reaction)
+			s.federationHook.OnReactionRemoved(user, target, existing)
 		}
 		// 古いリアクションの通知を消す (#3201)。残すと付け替えのたびに通知が
 		// 増え、取り消し済みのリアクションが並ぶ。新しい通知は下で作る。
@@ -449,7 +452,7 @@ func (s *Service) Create(user *model.User, noteID, rawReaction string) (string, 
 	}
 	// AP配信もベストエフォート。
 	if s.federationHook != nil {
-		s.federationHook.OnReactionAdded(user, target, reaction)
+		s.federationHook.OnReactionAdded(user, target, rec)
 	}
 	// チャート集計もベストエフォート。
 	if s.chartHook != nil {
@@ -561,7 +564,7 @@ func (s *Service) Delete(user *model.User, noteID string) error {
 	}
 	_ = s.countWriter.Increment(target.ID, existing.Reaction, -1)
 	if s.federationHook != nil {
-		s.federationHook.OnReactionRemoved(user, target, existing.Reaction)
+		s.federationHook.OnReactionRemoved(user, target, existing)
 	}
 	// 取り消したリアクションの通知を消す (#3201)。連合の Undo(Like) もここを通る。
 	// upstream は消さない。自分へのリアクションは通知を作っていない。

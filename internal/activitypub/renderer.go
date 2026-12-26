@@ -188,6 +188,15 @@ func (b *URLBuilder) VoteActivityURI(voterID, targetNoteID string) string {
 	return b.UserURI(voterID) + "#votes/" + targetNoteID
 }
 
+// LikeURI returns the activity ID of the Like sent for a reaction, the same form
+// as upstream's renderLike.
+//
+// リアクションの行のIDから作るので、取り消しのUndoに入れるLikeも、配ったLikeと
+// 同じidになる。idでLikeを覚える実装は、これが違うと取り消しを反映できない。
+func (b *URLBuilder) LikeURI(reactionID string) string {
+	return b.baseURL + "/likes/" + reactionID
+}
+
 // FollowURI returns the URI for a Follow activity.
 // followeeIDが完全なURIの場合はハッシュ化してパスセグメントに埋め込む。
 func (b *URLBuilder) FollowURI(followerID, followeeID string) string {
