@@ -91,7 +91,7 @@ var cacheEntries = map[string]cacheEntry{
 			"group": "実行中の読み込みをまとめるsingleflight。鍵に世代の番号を含める(4.4)",
 		}},
 	"internal/core/deliveryhealth.Aggregator": {kindWriteBuffer, "配送の結果の集計を溜め、DrainでRedisへまとめて出す。activityの種別ごとの数(#3060)もDrainKindsで出す。捨てると集計を失う",
-		[]string{"clock", "evicted", "hostKindCells", "hosts", "kinds", "kindsDropped", "mu", "succeeded"}, nil},
+		[]string{"clock", "draining", "evicted", "hostKindCells", "hosts", "kinds", "kindsDropped", "mu", "succeeded"}, nil},
 	"internal/core/relayhealth.Service": {kindWriteBuffer, "リレーからの受信の数を溜め、30秒ごとにRedisへまとめて出す(#3059)。捨てると数を失う。runMuとcancel・wgはRedisへ出すgoroutineの起動と停止を守る",
 		[]string{"cancel", "counts", "dropped", "interval", "last", "mu", "now", "runMu", "store", "wg"}, nil},
 	"internal/core/deliveryhealth.Service": {kindNotCache, "Redisへ出すgoroutineの起動と停止を守るlock",

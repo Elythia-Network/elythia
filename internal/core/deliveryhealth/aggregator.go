@@ -65,6 +65,9 @@ type Aggregator struct {
 	// evicted は上限超過で捨てたホスト数の累計。運用者が上限の妥当性を
 	// 判断できるよう外へ出す。
 	evicted int64
+	// draining は Drain が表を空にしている間だけ true。lru の Purge も evict の
+	// コールバックを呼ぶので、書き出し済みの行を捨てた数に入れないために見る。
+	draining bool
 	// kinds は種別ごとの数 (#3060)。Drain とは別に DrainKinds で取り出す。
 	kinds map[KindKey]int64
 	// hostKindCells は kinds のうち相手ごとの行の数。
@@ -101,7 +104,9 @@ func NewAggregator(maxHosts int) *Aggregator {
 	a := &Aggregator{clock: time.Now, succeeded: func(c OutcomeClass) bool { return c.Succeeded() }}
 	// lru.New はサイズが正なら error を返さない。上で正に正規化済み。
 	cache, _ := lru.NewWithEvict[string, *hostCounters](maxHosts, func(string, *hostCounters) {
-		a.evicted++
+		if !a.draining {
+			a.evicted++
+		}
 	})
 	a.hosts = cache
 	return a
@@ -186,7 +191,9 @@ func (a *Aggregator) Drain() []Delta {
 		d.Latency = c.latency
 		out = append(out, d)
 	}
+	a.draining = true
 	a.hosts.Purge()
+	a.draining = false
 	return out
 }
 
