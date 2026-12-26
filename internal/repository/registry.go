@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"encoding/json"
 	"time"
 
 	"github.com/elythia-network/elythia/internal/model"
@@ -56,20 +57,41 @@ func (r *registryRepository) Get(userID, key string, scope []string, domain *str
 	return &item, nil
 }
 
+// registryLockNamespace keeps the advisory lock key of Set from colliding with
+// other features that lock on a hashed string.
+const registryLockNamespace = 4574
+
+// Set は検索してから書くので、同じキーを同時に書くと行が 2 つできる。本家と同じく
+// 表に一意制約は無い (TS 版から引き継いだ DB には重複がありうる) ので、キーごとの
+// アドバイザリロックで直列にする。トランザクション版なので、commit / rollback で
+// 自動的に外れる。
 func (r *registryRepository) Set(item *model.RegistryItem) error {
-	// 既存のアイテムを検索
-	var existing model.RegistryItem
-	q := r.db.Where("\"userId\" = ? AND key = ?", item.UserID, item.Key)
-	q = r.scopeQuery(q, item.Scope, item.Domain)
-	if err := q.First(&existing).Error; err == nil {
-		// 既存アイテムを更新
-		return r.db.Model(&existing).Updates(map[string]any{
+	// 区切りの曖昧さが無いよう JSON にする。domain の nil と空文字も区別される。
+	lockKey, err := json.Marshal([]any{item.UserID, item.Key, []string(item.Scope), item.Domain})
+	if err != nil {
+		return err
+	}
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec(`SELECT pg_advisory_xact_lock(?, hashtext(?))`,
+			registryLockNamespace, string(lockKey)).Error; err != nil {
+			return err
+		}
+		var existing model.RegistryItem
+		q := tx.Where("\"userId\" = ? AND key = ?", item.UserID, item.Key)
+		q = r.scopeQuery(q, item.Scope, item.Domain)
+		err := q.First(&existing).Error
+		if IsNotFound(err) {
+			return tx.Create(item).Error
+		}
+		// **DB 障害を「無い」に丸めない。** 丸めると、既にあるキーの行をもう 1 つ作る。
+		if err != nil {
+			return err
+		}
+		return tx.Model(&existing).Updates(map[string]any{
 			"value":     item.Value,
 			"updatedAt": time.Now(),
 		}).Error
-	}
-	// 新規作成
-	return r.db.Create(item).Error
+	})
 }
 
 func (r *registryRepository) GetAll(userID string, scope []string, domain *string) ([]*model.RegistryItem, error) {
