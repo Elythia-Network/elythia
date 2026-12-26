@@ -30,13 +30,12 @@ func (s *stubGalleryRepo) ListLikesByUser(_, _, _ string, _, _ int) ([]*model.Ga
 func (s *stubGalleryRepo) FindPostsByIDs(_ []string) ([]*model.GalleryPost, error) {
 	return s.posts, s.err
 }
-func (s *stubGalleryRepo) ExistsLike(_, postID string) (bool, error) {
+func (s *stubGalleryRepo) ListLikedPostIDs(_ string, _ []string) ([]string, error) {
+	var ids []string
 	for _, l := range s.likes {
-		if l.PostID == postID {
-			return true, nil
-		}
+		ids = append(ids, l.PostID)
 	}
-	return false, nil
+	return ids, nil
 }
 
 func TestGalleryLikes(t *testing.T) {
@@ -77,7 +76,7 @@ func TestGalleryPosts_ResolvesFilesAndIsLiked(t *testing.T) {
 	postID := idGen.Generate(time.Now())
 	h.SetGalleryRepo(&stubGalleryRepo{
 		posts: []*model.GalleryPost{{ID: postID, Title: "t", UserID: stubUser.ID, FileIDs: []string{"f1"}}},
-		// stub.ExistsLike は likes に postID があれば true を返す。
+		// stub.ListLikedPostIDs は likes の postID を返す。
 		likes: []*model.GalleryLike{{ID: "l1", PostID: postID, UserID: stubUser.ID}},
 	})
 	driveRepo := testutil.NewMockDriveFileRepository()

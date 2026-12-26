@@ -91,6 +91,7 @@ func (h *Handler) GalleryLikes(c *echo.Context) error {
 	for _, p := range posts {
 		postByID[p.ID] = p
 	}
+	filesOf := h.galleryFileResolver(posts)
 	out := make([]map[string]any, 0, len(likes))
 	liked := true // この経路の post は viewer が like 済 (= isLiked true)。
 	for _, l := range likes {
@@ -106,39 +107,71 @@ func (h *Handler) GalleryLikes(c *echo.Context) error {
 		}
 		out = append(out, map[string]any{
 			"id":   l.ID,
-			"post": packGalleryPost(h.entityPacker, p, h.idGen, h.resolveGalleryFiles(p.FileIDs), &liked),
+			"post": packGalleryPost(h.entityPacker, p, h.idGen, filesOf(p.FileIDs), &liked),
 		})
 	}
 	return c.JSON(http.StatusOK, out)
 }
 
-// resolveGalleryFiles resolves a gallery post's fileIds into packed DriveFile
-// entities in fileIds order (upstream driveFileEntityService.packManyByIds)。
+// galleryFileResolver reads the files of posts with one query and returns a
+// function that packs fileIds into DriveFile entities in fileIds order
+// (upstream driveFileEntityService.packManyByIds)。
 // driveFileRepo 未配線 / fileIds 空 / lookup miss は空配列で degrade する。
 // gallery post / file は公開前提なので owner-scope filter はしない (upstream 同様)。
-func (h *Handler) resolveGalleryFiles(fileIDs []string) []any {
-	files := []any{}
-	if h.driveFileRepo == nil || len(fileIDs) == 0 {
-		return files
-	}
-	found, err := h.driveFileRepo.FindByIDs([]string(fileIDs))
-	if err != nil {
-		return files
-	}
-	byID := make(map[string]*model.DriveFile, len(found))
-	for _, f := range found {
-		byID[f.ID] = f
-	}
-	for _, fid := range fileIDs {
-		if f, ok := byID[fid]; ok {
-			files = append(files, h.entityPacker.PackDriveFile(f, h.idGen))
+func (h *Handler) galleryFileResolver(posts []*model.GalleryPost) func(fileIDs []string) []any {
+	byID := map[string]*model.DriveFile{}
+	var ids []string
+	seen := map[string]bool{}
+	for _, p := range posts {
+		for _, fid := range p.FileIDs {
+			if !seen[fid] {
+				seen[fid] = true
+				ids = append(ids, fid)
+			}
 		}
 	}
-	return files
+	if h.driveFileRepo != nil && len(ids) > 0 {
+		// 引けなかったときは、投稿は返して files だけを空にする。
+		if found, err := h.driveFileRepo.FindByIDs(ids); err == nil {
+			for _, f := range found {
+				byID[f.ID] = f
+			}
+		}
+	}
+	return func(fileIDs []string) []any {
+		files := []any{}
+		for _, fid := range fileIDs {
+			if f, ok := byID[fid]; ok {
+				files = append(files, h.entityPacker.PackDriveFile(f, h.idGen))
+			}
+		}
+		return files
+	}
+}
+
+// likedGalleryPosts returns the ids among posts that userID has liked, read
+// with one query. 引けなかったときは、どれも未いいねとして返す (一覧は返す)。
+func (h *Handler) likedGalleryPosts(userID string, posts []*model.GalleryPost) map[string]bool {
+	ids := make([]string, 0, len(posts))
+	for _, p := range posts {
+		ids = append(ids, p.ID)
+	}
+	liked := make(map[string]bool, len(ids))
+	if len(ids) == 0 {
+		return liked
+	}
+	found, err := h.galleryRepo.ListLikedPostIDs(userID, ids)
+	if err != nil {
+		return liked
+	}
+	for _, id := range found {
+		liked[id] = true
+	}
+	return liked
 }
 
 // packGalleryPost は upstream の GalleryPost shape (createdAt / user 含む)
-// に揃えてレスポンス用の map を返す。files は呼び出し側が resolveGalleryFiles
+// に揃えてレスポンス用の map を返す。files は呼び出し側が galleryFileResolver
 // で解決した DriveFile entity 群、isLiked は viewer の like 状態 (nil で省略、
 // upstream は me==null 時に undefined)。
 func packGalleryPost(pk *entity.Packer, p *model.GalleryPost, idGen id.Generator, files []any, isLiked *bool) map[string]any {
@@ -199,6 +232,7 @@ func (h *Handler) GalleryPosts(c *echo.Context) error {
 	if err != nil {
 		return apierr.JSONInternalError(c)
 	}
+	filesOf, liked := h.galleryFileResolver(posts), h.likedGalleryPosts(u.ID, posts)
 	out := make([]map[string]any, 0, len(posts))
 	for _, p := range posts {
 		// golden GalleryPost は user (UserLite) を必須とする。i/gallery/posts は
@@ -208,12 +242,9 @@ func (h *Handler) GalleryPosts(c *echo.Context) error {
 			p.User = u
 		}
 		// isLiked は viewer が自分の post を like しているか (upstream
-		// galleryLikesRepository.exists)。list は小さい前提で per-post lookup。
-		liked := false
-		if ok, err := h.galleryRepo.ExistsLike(u.ID, p.ID); err == nil {
-			liked = ok
-		}
-		out = append(out, packGalleryPost(h.entityPacker, p, h.idGen, h.resolveGalleryFiles(p.FileIDs), &liked))
+		// galleryLikesRepository.exists)。
+		isLiked := liked[p.ID]
+		out = append(out, packGalleryPost(h.entityPacker, p, h.idGen, filesOf(p.FileIDs), &isLiked))
 	}
 	return c.JSON(http.StatusOK, out)
 }

@@ -3,6 +3,7 @@ package repository
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -84,5 +85,38 @@ func TestFlashRepository_FindByIDs(t *testing.T) {
 		assert.Empty(t, got)
 	}
 	_, err = NewFlashRepository(canceledDB()).FindByIDs([]string{"br_fla_1"})
+	assert.Error(t, err)
+}
+
+func TestGalleryRepository_ListLikedPostIDs(t *testing.T) {
+	repo := NewGalleryRepository(testDB)
+	liker, other := insertTestUser(t, "br_gal_u1", "brgalu1"), insertTestUser(t, "br_gal_u2", "brgalu2")
+	t.Cleanup(func() { cleanupUser(t, liker.ID); cleanupUser(t, other.ID) })
+	ids := []string{"br_gal_1", "br_gal_2", "br_gal_3"}
+	for _, id := range ids {
+		createRows(t, &model.GalleryPost{ID: id, UserID: other.ID, Title: "t", UpdatedAt: time.Now()})
+	}
+	createRows(t,
+		&model.GalleryLike{ID: "br_gl_1", UserID: liker.ID, PostID: "br_gal_1"},
+		&model.GalleryLike{ID: "br_gl_2", UserID: other.ID, PostID: "br_gal_2"},
+		&model.GalleryLike{ID: "br_gl_3", UserID: liker.ID, PostID: "br_gal_3"},
+	)
+
+	got, err := repo.ListLikedPostIDs(liker.ID, []string{"br_gal_2", "br_gal_1", "br_gal_1", "missing", "a\x00b"})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"br_gal_1"}, got, "渡したidのうち、本人がいいねしたものだけ")
+	for _, id := range ids {
+		one, err := repo.ExistsLike(liker.ID, id)
+		require.NoError(t, err)
+		got, err := repo.ListLikedPostIDs(liker.ID, []string{id})
+		require.NoError(t, err)
+		assert.Equal(t, one, len(got) == 1, id)
+	}
+	for _, in := range [][]string{nil, {"a\x00b"}} {
+		got, err = repo.ListLikedPostIDs(liker.ID, in)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	}
+	_, err = NewGalleryRepository(canceledDB()).ListLikedPostIDs(liker.ID, ids)
 	assert.Error(t, err)
 }
