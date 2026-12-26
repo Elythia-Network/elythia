@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/alicebob/miniredis/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/driver/postgres"
@@ -180,6 +182,52 @@ func TestDoctor_WithDatabaseAndRedis(t *testing.T) {
 	assert.Equal(t, 1, doctor(e, []string{"-config", path}))
 	assert.True(t, closed, "doctor must close the DB it opened")
 	assert.Contains(t, stdout.String(), "FAIL")
+}
+
+// Redis に UNIX ソケットで繋ぐ構成でも、サーバーと同じ宛先を確かめる (#4575)。
+func TestOpenDoctorRedis(t *testing.T) {
+	assert.Nil(t, openDoctorRedis(&config.Config{}), "no Redis is configured")
+
+	mr := miniredis.RunT(t)
+	sock := filepath.Join(t.TempDir(), "r.sock")
+	ln, err := net.Listen("unix", sock)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer func() { _ = conn.Close() }()
+				up, err := net.Dial("tcp", mr.Addr())
+				if err != nil {
+					return
+				}
+				defer func() { _ = up.Close() }()
+				go func() { _, _ = io.Copy(up, conn) }()
+				_, _ = io.Copy(conn, up)
+			}()
+		}
+	}()
+
+	port, err := strconv.Atoi(mr.Port())
+	require.NoError(t, err)
+	for name, opts := range map[string]config.RedisOptions{
+		"path":               {Path: sock},
+		"path over host":     {Path: sock, Host: "192.0.2.1", Port: 6379},
+		"host as a socket":   {Host: sock, Port: 6379},
+		"tcp host and port ": {Host: mr.Host(), Port: port},
+	} {
+		t.Run(name, func(t *testing.T) {
+			rdb := openDoctorRedis(&config.Config{Redis: opts})
+			require.NotNil(t, rdb)
+			defer func() { _ = rdb.Close() }()
+			assert.Equal(t, selfcheck.StatusOK,
+				selfcheck.CheckRedis(context.Background(), selfcheck.LocalDeps{Redis: rdb}).Status)
+		})
+	}
 }
 
 func TestCountMigrations(t *testing.T) {

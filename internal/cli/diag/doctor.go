@@ -11,6 +11,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/cli/migrate"
 	"github.com/elythia-network/elythia/internal/config"
+	"github.com/elythia-network/elythia/internal/core/cache"
 	"github.com/elythia-network/elythia/internal/core/dbhealth"
 	"github.com/elythia-network/elythia/internal/core/relayhealth"
 	"github.com/elythia-network/elythia/internal/core/selfcheck"
@@ -116,15 +117,12 @@ func latestLocalMigration(dir string) int64 {
 
 // openDoctorRedis dials Redis. nil を返したら検査は skip になる。
 func openDoctorRedis(cfg *config.Config) redis.UniversalClient {
-	if cfg.Redis.Host == "" {
+	if cfg.Redis.Host == "" && cfg.Redis.Path == "" {
 		return nil
 	}
-	return redis.NewClient(&redis.Options{
-		Addr:     fmt.Sprintf("%s:%d", cfg.Redis.Host, cfg.Redis.Port),
-		Password: cfg.Redis.Pass,
-		Username: cfg.Redis.Username,
-		DB:       cfg.Redis.DB,
-	})
+	// サーバーと同じ作り方にする。UNIX ソケットの指定 (path か、/ で始まる host) も
+	// 同じように解く。
+	return cache.NewClient(cfg.Redis)
 }
 
 // statusMark renders a status for a terminal. 色は付けない (ログへリダイレクト
