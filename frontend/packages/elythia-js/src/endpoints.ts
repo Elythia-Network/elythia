@@ -663,7 +663,7 @@ export type ElythiaEndpoints = {
 		/** Only the sender may edit the message. */
 		req: {
 			messageId: string;
-			/** The new text. Omitting it (or `null`) clears the text to an empty string. */
+			/** The new text. Omitting it (or `null`) keeps the current text; an empty string clears it. */
 			text?: string | null;
 		};
 		res: undefined;

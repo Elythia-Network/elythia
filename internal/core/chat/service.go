@@ -1825,8 +1825,9 @@ func (s *Service) DeleteMessage(ctx context.Context, userID, messageID string) e
 	return nil
 }
 
-// UpdateMessage edits a message text and fires `edited`. Author-only.
-func (s *Service) UpdateMessage(ctx context.Context, userID, messageID, text string) (*model.ChatMessage, error) {
+// UpdateMessage edits a message text and fires `edited`. Author-only. A nil
+// text leaves the message unchanged and fires nothing.
+func (s *Service) UpdateMessage(ctx context.Context, userID, messageID string, text *string) (*model.ChatMessage, error) {
 	msg, err := s.repo.FindMessageByID(messageID)
 	if err != nil {
 		// **DB 障害を not-found に丸めない** (#2792)。handler の mapChatErr は
@@ -1840,7 +1841,10 @@ func (s *Service) UpdateMessage(ctx context.Context, userID, messageID, text str
 	if msg.FromUserID != userID {
 		return nil, ErrForbidden
 	}
-	msg.Text = &text
+	if text == nil {
+		return msg, nil
+	}
+	msg.Text = text
 	if err := s.repo.UpdateMessage(msg); err != nil {
 		return nil, fmt.Errorf("update message: %w", err)
 	}

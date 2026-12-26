@@ -1368,11 +1368,7 @@ func (h *Handler) MessagesUpdate(c *echo.Context) error {
 		}
 		return c.NoContent(http.StatusNoContent)
 	}
-	text := ""
-	if req.Text != nil {
-		text = *req.Text
-	}
-	if _, err := h.svc.UpdateMessage(c.Request().Context(), user.ID, req.MessageID, text); err != nil {
+	if _, err := h.svc.UpdateMessage(c.Request().Context(), user.ID, req.MessageID, req.Text); err != nil {
 		return h.mapChatErr(c, err)
 	}
 	return c.NoContent(http.StatusNoContent)

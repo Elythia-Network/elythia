@@ -123,7 +123,7 @@ func TestUpdateMessage_StreamCarriesTheFile(t *testing.T) {
 	svc, _, pub, _ := newFileSvc(t)
 	msg, err := svc.CreateMessageToUser(context.Background(), "alice", "bob", "before", "file_x")
 	require.NoError(t, err)
-	_, err = svc.UpdateMessage(context.Background(), "alice", msg.ID, "after")
+	_, err = svc.UpdateMessage(context.Background(), "alice", msg.ID, new("after"))
 	require.NoError(t, err)
 	require.Len(t, pub.userCalls, 2)
 	assert.Equal(t, corechat.EventEdited, pub.userCalls[1].eventType)

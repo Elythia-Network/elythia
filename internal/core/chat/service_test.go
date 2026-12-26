@@ -422,12 +422,28 @@ func TestUpdateMessage_Success(t *testing.T) {
 	msg, _ := svc.CreateMessageToUser(context.Background(), "alice", "bob", "original", "")
 	pub.userCalls = nil
 
-	updated, err := svc.UpdateMessage(context.Background(), "alice", msg.ID, "edited")
+	updated, err := svc.UpdateMessage(context.Background(), "alice", msg.ID, new("edited"))
 	require.NoError(t, err)
 	require.NotNil(t, updated.Text)
 	assert.Equal(t, "edited", *updated.Text)
 	require.Len(t, pub.userCalls, 1)
 	assert.Equal(t, corechat.EventEdited, pub.userCalls[0].eventType)
+}
+
+// 本文を渡さない編集は、本文を残し、編集も知らせない。
+func TestUpdateMessage_NilTextKeepsTheMessage(t *testing.T) {
+	svc, repo, pub := newSvc(t)
+	msg, _ := svc.CreateMessageToUser(context.Background(), "alice", "bob", "original", "")
+	pub.userCalls = nil
+
+	updated, err := svc.UpdateMessage(context.Background(), "alice", msg.ID, nil)
+	require.NoError(t, err)
+	assert.Equal(t, "original", *updated.Text)
+	assert.Equal(t, "original", *repo.Messages[msg.ID].Text)
+	assert.Empty(t, pub.userCalls)
+
+	_, err = svc.UpdateMessage(context.Background(), "carol", msg.ID, nil)
+	assert.ErrorIs(t, err, corechat.ErrForbidden, "本文が無くても、送った本人だけが呼べる")
 }
 
 func TestUpdateMessage_Room(t *testing.T) {
@@ -436,7 +452,7 @@ func TestUpdateMessage_Room(t *testing.T) {
 	msg, _ := svc.CreateMessageToRoom(context.Background(), "alice", "r1", "original", "")
 	pub.roomCalls = nil
 
-	_, err := svc.UpdateMessage(context.Background(), "alice", msg.ID, "edited")
+	_, err := svc.UpdateMessage(context.Background(), "alice", msg.ID, new("edited"))
 	require.NoError(t, err)
 	require.Len(t, pub.roomCalls, 1)
 	assert.Equal(t, corechat.EventEdited, pub.roomCalls[0].eventType)
@@ -444,14 +460,14 @@ func TestUpdateMessage_Room(t *testing.T) {
 
 func TestUpdateMessage_NotFound(t *testing.T) {
 	svc, _, _ := newSvc(t)
-	_, err := svc.UpdateMessage(context.Background(), "alice", "ghost", "x")
+	_, err := svc.UpdateMessage(context.Background(), "alice", "ghost", new("x"))
 	assert.ErrorIs(t, err, corechat.ErrNotFound)
 }
 
 func TestUpdateMessage_NotAuthor(t *testing.T) {
 	svc, _, _ := newSvc(t)
 	msg, _ := svc.CreateMessageToUser(context.Background(), "alice", "bob", "hi", "")
-	_, err := svc.UpdateMessage(context.Background(), "carol", msg.ID, "edited")
+	_, err := svc.UpdateMessage(context.Background(), "carol", msg.ID, new("edited"))
 	assert.ErrorIs(t, err, corechat.ErrForbidden)
 }
 
@@ -459,7 +475,7 @@ func TestUpdateMessage_RepoError(t *testing.T) {
 	svc, repo, _ := newSvc(t)
 	msg, _ := svc.CreateMessageToUser(context.Background(), "alice", "bob", "hi", "")
 	repo.UpdateErr = errors.New("db boom")
-	_, err := svc.UpdateMessage(context.Background(), "alice", msg.ID, "edited")
+	_, err := svc.UpdateMessage(context.Background(), "alice", msg.ID, new("edited"))
 	assert.Error(t, err)
 }
 
