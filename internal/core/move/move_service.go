@@ -394,9 +394,14 @@ func (s *Service) PostMoveProcess(src, dst *model.User) {
 // 飛ばす。`adjustFollowingCounts` が既に引いているので、ここで引くと二重になる。
 // **このガードが外れると本処理がカウントを壊す**ので、両者はセットで扱うこと。
 //
+// # ローカルの移行元だけ
+//
+// 本家は `moveFromLocal` にだけ置いている。リモートの移行元のフォローは相手のサーバーの
+// もので、こちらで外すと相手へ Reject を送り、フォロー先の followersCount もずれる。
+//
 // best-effort。移行そのものは確定済みなのでエラーは log に落とす。
 func (s *Service) scheduleOutgoingUnfollow(src *model.User) {
-	if s.followQueue == nil || s.followingRepo == nil || src == nil {
+	if s.followQueue == nil || s.followingRepo == nil || src == nil || !src.IsLocal() {
 		return
 	}
 	followeeIDs, err := s.followingRepo.ListFolloweeIDs(src.ID)

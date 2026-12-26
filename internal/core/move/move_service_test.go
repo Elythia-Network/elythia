@@ -1233,6 +1233,29 @@ func TestMove_SchedulesDelayedUnfollowOfOwnFollows(t *testing.T) {
 		"src をフォローしている人 (localA) は対象外")
 }
 
+// リモートの移行元のフォローは相手のサーバーのものなので、外さない。
+func TestPostMoveProcess_RemoteSourceKeepsItsFollows(t *testing.T) {
+	host := "old.example"
+	for _, tt := range []struct {
+		name string
+		host *string
+		want int
+	}{
+		{"remote source", &host, 0},
+		{"local source", nil, 1},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			svc, _, followingRepo := newService(&fakeResolver{}, &fakeDeliverer{})
+			fq := &fakeFollowQueue{}
+			svc.SetFollowQueue(fq)
+			putLocalFollowing(followingRepo, "old", "followee")
+
+			svc.PostMoveProcess(&model.User{ID: "old", Host: tt.host}, &model.User{ID: "dst"})
+			assert.Equal(t, tt.want, fq.unfollowCalls)
+		})
+	}
+}
+
 // 旧アカウントが誰もフォローしていなければ何も積まない。
 func TestMove_NoOutgoingFollowsSchedulesNothing(t *testing.T) {
 	resolver := &fakeResolver{}
