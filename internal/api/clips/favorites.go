@@ -1,10 +1,12 @@
 package clips
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
 	"github.com/elythia-network/elythia/internal/api/apierr"
+	coreclip "github.com/elythia-network/elythia/internal/core/clip"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/server/middleware"
 	"github.com/labstack/echo/v5"
@@ -41,6 +43,10 @@ func (h *Handler) Favorite(c *echo.Context) error {
 	// クリップの存在確認 (private clip の他人は Show が ErrClipNotFound を
 	// 返すので upstream favorite.ts と同じく NO_SUCH_CLIP に落ちる)
 	if _, err := h.svc.Show(user.ID, req.ClipID); err != nil {
+		if !errors.Is(err, coreclip.ErrClipNotFound) {
+			// **DBの障害をnot-foundに丸めない** (#4577)。
+			return apierr.JSONInternalError(c)
+		}
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_CLIP", "No such clip.", "4c2aaeae-80d8-4250-9606-26cb1fdb77a5"))
 	}
 	already, err := h.favoriteRepo.Exists(user.ID, req.ClipID)

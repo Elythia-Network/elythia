@@ -53,13 +53,16 @@ func (h *Handler) MuteCreate(c *echo.Context) error {
 		return c.NoContent(http.StatusNoContent)
 	}
 	if _, err := h.svc.Show(req.ChannelID); err != nil {
-		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_CHANNEL", "No such channel.", "7174361e-d58f-31d6-2e7c-6fb830786a3f"))
+		return channelLookupError(c, err, "7174361e-d58f-31d6-2e7c-6fb830786a3f")
 	}
 	// 本家 create.ts は alreadyMuting → expiresAt-past の順でチェックする。
 	// 本家 create.ts は alreadyMuting → expiresAt-past の順でチェックする。既ミュート
 	// 済みは ALREADY_MUTING_CHANNEL を返す (#1540)。Exists は期限切れを除外するため
 	// (#1603)、ここで true=能動的 mute。
-	already, _ := h.mutingRepo.Exists(user.ID, req.ChannelID)
+	already, err := h.mutingRepo.Exists(user.ID, req.ChannelID)
+	if err != nil {
+		return apierr.JSONInternalError(c)
+	}
 	if already {
 		return c.JSON(http.StatusBadRequest, apierr.Error("ALREADY_MUTING_CHANNEL", "You are already muting that channel.", "5a251978-769a-da44-3e89-3931e43bb592"))
 	}
@@ -101,9 +104,14 @@ func (h *Handler) MuteDelete(c *echo.Context) error {
 	// 本家 delete.ts は channel 不在 → NO_SUCH_CHANNEL、未ミュート → NOT_MUTING_CHANNEL
 	// の順でチェックしてから削除する (#1540)。
 	if _, err := h.svc.Show(req.ChannelID); err != nil {
-		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_CHANNEL", "No such channel.", "e7998769-6e94-d9c2-6b8f-94a527314aba"))
+		return channelLookupError(c, err, "e7998769-6e94-d9c2-6b8f-94a527314aba")
 	}
-	if muting, _ := h.mutingRepo.Exists(user.ID, req.ChannelID); !muting {
+	muting, err := h.mutingRepo.Exists(user.ID, req.ChannelID)
+	if err != nil {
+		// **DBの障害を「ミュートしていない」にしない** (#4577)。
+		return apierr.JSONInternalError(c)
+	}
+	if !muting {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NOT_MUTING_CHANNEL", "You are not muting that channel.", "14d55962-6ea8-d990-1333-d6bef78dc2ab"))
 	}
 	if err := h.mutingRepo.Delete(user.ID, req.ChannelID); err != nil {
