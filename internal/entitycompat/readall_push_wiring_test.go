@@ -291,3 +291,9 @@ func TestRemoteStatsGateUsesFailClosedPredicate(t *testing.T) {
 			"`ShouldSkipDelivery` は meta が読めないとき配送する側へ倒れるので、\n"+
 			"反転して渡すと DB 障害のあいだ defederate した相手へ出てしまう")
 }
+
+// 連合で届いたチャットで、受信者のロールの chatAvailability を見るための配線。
+func TestChatRecipientPolicyIsWired(t *testing.T) {
+	assertWired(t, serverPkg, "chatService.SetPolicyResolver(roleService)",
+		"チャットを使えないロールの利用者にも、連合で届いたメッセージが保存される。")
+}

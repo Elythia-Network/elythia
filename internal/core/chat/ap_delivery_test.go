@@ -2,6 +2,7 @@ package chat_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/elythia-network/elythia/internal/activitypub"
@@ -476,4 +477,50 @@ func TestCreateMessageToRoom_LeavesUnavailableLocalMembersOutOfTheAudience(t *te
 	assert.Contains(t, body, remoteURI)
 	assert.Contains(t, body, "https://local.example/users/alice")
 	assert.NotContains(t, body, "https://local.example/users/off", "連合 OFF のメンバーの URI が外へ出ている")
+}
+
+type fixedPolicies struct {
+	value any
+	err   error
+}
+
+func (f fixedPolicies) GetUserPoliciesCheckedForKeys(string, ...string) (map[string]any, error) {
+	return map[string]any{"chatAvailability": f.value}, f.err
+}
+
+// 受信者がロールでチャットを使えないときは、過去にやり取りした相手からでも保存しない。
+// ロールを読めないときは、断ったことにせず再試行に任せる。
+func TestCreateMessageViaAP_RecipientRoleWithoutChat(t *testing.T) {
+	down := errors.New("db down")
+	for _, tt := range []struct {
+		name     string
+		policies fixedPolicies
+		want     error
+	}{
+		{"available", fixedPolicies{value: "available"}, nil},
+		{"unknown value", fixedPolicies{value: ""}, nil},
+		{"readonly", fixedPolicies{value: "readonly"}, corechat.ErrRecipientChatUnavailable},
+		{"unavailable", fixedPolicies{value: "unavailable"}, corechat.ErrRecipientChatUnavailable},
+		{"policies cannot be read", fixedPolicies{value: "unavailable", err: down}, down},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			chatRepo := newFakeRepo()
+			idGen, _ := id.NewGenerator("aidx")
+			svc := corechat.NewService(chatRepo, idGen, nil, nil, nil)
+			approvals := newFakeApprovalRepo()
+			approvals.approvals["local1/remote1"] = true
+			svc.SetApprovalRepo(approvals)
+			svc.SetPolicyResolver(tt.policies)
+			uri := "https://remote.example/chat-messages/1"
+			msg, err := svc.CreateMessageViaAP(context.Background(), uri, &model.User{ID: "remote1"}, "local1", "hi", "")
+			if tt.want == nil {
+				require.NoError(t, err)
+				assert.NotNil(t, msg)
+				return
+			}
+			require.ErrorIs(t, err, tt.want)
+			_, err = chatRepo.FindMessageByURI(uri)
+			assert.Error(t, err)
+		})
+	}
 }

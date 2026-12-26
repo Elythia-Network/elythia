@@ -12,6 +12,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/activitypub"
 	coreblocking "github.com/elythia-network/elythia/internal/core/blocking"
+	corechat "github.com/elythia-network/elythia/internal/core/chat"
 	"github.com/elythia-network/elythia/internal/core/federation"
 	corefollowing "github.com/elythia-network/elythia/internal/core/following"
 	"github.com/elythia-network/elythia/internal/misc/id"
@@ -2155,6 +2156,42 @@ func TestProcess_ChatMessage_HappyPath(t *testing.T) {
 	assert.Equal(t, "https://remote.example/chat-messages/1", chatSvc.lastURI)
 	assert.Equal(t, "bob", chatSvc.lastTo)
 	assert.Equal(t, "hello via AP", chatSvc.lastText)
+}
+
+// 受信者がロールでチャットを使えないときは、送り直させずに受け流す。
+func TestProcess_Chat_RecipientWithoutChatIsNotRetried(t *testing.T) {
+	for name, body := range map[string]string{
+		"ChatMessage": `{
+			"id": "https://remote.example/chat-messages/1",
+			"type": "Misskey:ChatMessage",
+			"actor": "https://remote.example/users/alice",
+			"attributedTo": "https://remote.example/users/alice",
+			"to": "https://example.com/users/bob",
+			"content": "hi"
+		}`,
+		"Create Note": `{
+			"id": "https://remote.example/activities/1",
+			"type": "Create",
+			"actor": "https://remote.example/users/alice",
+			"object": {
+				"id": "https://remote.example/notes/1",
+				"type": "Note",
+				"attributedTo": "https://remote.example/users/alice",
+				"to": ["https://example.com/users/bob"],
+				"content": "hi",
+				"_misskey_talk": true
+			}
+		}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			p, repo, _, _ := newProcessor(t, aliceActor)
+			repo.Users["bob"] = &model.User{ID: "bob", Username: "bob"}
+			chatSvc := &stubChatReceiver{returnErr: corechat.ErrRecipientChatUnavailable}
+			p.SetChatService(chatSvc)
+			assert.ErrorIs(t, p.Process([]byte(body)), federation.ErrUnsupportedActivity)
+			assert.Equal(t, 1, chatSvc.called)
+		})
+	}
 }
 
 func TestProcess_ChatMessage_NoChatService(t *testing.T) {

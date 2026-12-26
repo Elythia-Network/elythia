@@ -228,10 +228,24 @@ type Service struct {
 	// プラグインが管理するアカウント宛のメッセージを、そのプラグインへ届ける
 	// のに使う。未配線なら呼ばない。
 	messageObserver MessageObserver
+	// policies はロールで決まるチャットの可否 (chatAvailability) を引く。連合で届いた
+	// 1:1 のメッセージの受信者に使う。API から送る経路は handler が同じ値を見る。
+	// 未配線なら確かめない。
+	policies PolicyResolver
 	// entityPacker は利用者を包むときの依存 (role 由来の値、メディアのプロキシ等) を
 	// 持つ (#3794)。組み立てで渡す。
 	entityPacker *entity.Packer
 }
+
+// PolicyResolver resolves a user's role policies and reports a failure instead
+// of falling back to the base policies. Satisfied by *core/role.Service.
+type PolicyResolver interface {
+	GetUserPoliciesCheckedForKeys(userID string, keys ...string) (map[string]any, error)
+}
+
+// SetPolicyResolver wires the role policies that decide whether a local
+// recipient may receive chats over ActivityPub.
+func (s *Service) SetPolicyResolver(p PolicyResolver) { s.policies = p }
 
 // MessageObserver is told about each direct (1:1) chat message after it has
 // been stored (#3469).
@@ -466,6 +480,10 @@ func (s *Service) SetFollowingRepo(repo repository.FollowingRepository) {
 // the recipient's chatScope does not allow the sender. CherryPick の
 // `Error('recipient is cannot chat (...)')` 相当 (#692)。
 var ErrChatScopeViolation = errors.New("chat scope violation")
+
+// ErrRecipientChatUnavailable is returned when a chat message arrives over
+// ActivityPub for a local user whose role does not allow receiving chats.
+var ErrRecipientChatUnavailable = errors.New("recipient cannot use chat")
 
 // ErrChatScopeUnconfigured is returned when canChat() needs to consult the
 // following graph (chatScope = followers / following / mutual) but no
@@ -1245,6 +1263,19 @@ func (s *Service) CreateMessageViaAP(ctx context.Context, uri string, fromUser *
 	if uri != "" {
 		if existing, err := s.repo.FindMessageByURI(uri); err == nil {
 			return existing, nil
+		}
+	}
+	// 受信者がロールでチャットを使えないなら受け取らない。API から送る経路
+	// (chat/messages/create-to-user) と同じく、chatApproval でも通さない。
+	// ロールを読めなかったときは、断らずにエラーを返して再試行に任せる。
+	if s.policies != nil {
+		policies, err := s.policies.GetUserPoliciesCheckedForKeys(toUserID, "chatAvailability")
+		if err != nil {
+			return nil, fmt.Errorf("chat recipient policy: %w", err)
+		}
+		// 判定は middleware.ChatAvailabilityAllows(…, "write") と同じ。
+		if v, _ := policies["chatAvailability"].(string); v == "readonly" || v == "unavailable" {
+			return nil, ErrRecipientChatUnavailable
 		}
 	}
 	// inbound でも chatApproval bypass を適用する: local recipient が過去に remote

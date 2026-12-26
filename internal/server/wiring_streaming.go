@@ -366,6 +366,8 @@ func (s *Server) wireStreaming(d streamingDeps) (*coreabuse.CreatedNotifier, *co
 	chatService.SetAPDelivery(userRepo, apRenderer, apURLs, deliverService)
 	// chatScope=followers/following/mutual 判定用に following repo を渡す (#692)。
 	chatService.SetFollowingRepo(followingRepo)
+	// 連合で届いた 1:1 のメッセージで、受信者のロールの chatAvailability を見る。
+	chatService.SetPolicyResolver(roleService)
 	// chat/rooms/show の権限 gate で moderator bypass を効かせる
 	// (upstream 2026.5.4 hasPermissionToViewRoomInfo 互換、#1164 Phase C)。
 	chatService.SetModeratorChecker(roleService)
