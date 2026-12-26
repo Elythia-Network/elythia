@@ -760,15 +760,23 @@ func (c *Client) EnqueueImportResolve(payload ImportResolvePayload) error {
 		driver.WithBackoff(driver.BackoffExponential, importResolveBackoff))
 }
 
+// relationshipBackoff is the base of the exponential retry delay of the
+// relationship jobs (10, 20, 40 seconds) unless the caller sets its own.
+//
+// 間隔が無いと、DB や Redis が数秒止まっただけで 3 回の再試行を一瞬で使い切り、
+// フォローやブロックの操作が失われる。
+const relationshipBackoff = 10 * time.Second
+
 // enqueueRelationship is the shared enqueue path for the per-pair
 // relationship jobs (follow / unfollow / block / unblock)。
 func (c *Client) enqueueRelationship(taskType string, body []byte, opts ...driver.EnqueueOption) error {
 	base := []driver.EnqueueOption{
 		driver.WithQueue(RelationshipQueueName),
 		driver.WithMaxRetry(3),
+		driver.WithBackoff(driver.BackoffExponential, relationshipBackoff),
 	}
 	base = append(base, c.retentionOpts(RelationshipQueueName)...)
-	// caller 指定は後ろに置いて上書きを効かせる (現状は WithProcessIn のみ)。
+	// caller 指定は後ろに置いて上書きを効かせる (WithProcessIn と WithBackoff)。
 	base = append(base, opts...)
 	return c.inner.Enqueue(context.Background(), taskType, body, base...)
 }

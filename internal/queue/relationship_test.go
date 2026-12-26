@@ -3,6 +3,7 @@ package queue_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -279,4 +280,24 @@ func TestClient_EnqueueUnblockBulk_PartialFailureJoinsErrors(t *testing.T) {
 	require.Error(t, err)
 	assert.ErrorIs(t, err, assert.AnError)
 	require.Len(t, rc.enqueued, 1)
+}
+
+// 間隔が無いと、DB や Redis の短い停止で 3 回の再試行を一瞬で使い切る。
+func TestClient_RelationshipJobsRetryWithBackoff(t *testing.T) {
+	c, rc := newRecordingClient(nil)
+	require.NoError(t, c.EnqueueFollow(queue.FollowPayload{FollowerID: "a", FolloweeID: "b"}))
+	require.NoError(t, c.EnqueueUnfollow(queue.UnfollowPayload{FollowerID: "a", FolloweeID: "b"}))
+	require.NoError(t, c.EnqueueBlock(queue.BlockPayload{BlockerID: "a", BlockeeID: "b"}))
+	require.NoError(t, c.EnqueueUnblock(queue.UnblockPayload{BlockerID: "a", BlockeeID: "b"}))
+	require.NoError(t, c.EnqueueUnfollowBulkDelayed([]queue.UnfollowPayload{{FollowerID: "a", FolloweeID: "b"}}, time.Hour))
+	require.Len(t, rc.enqueued, 5)
+	for _, task := range rc.enqueued {
+		assert.Equal(t, 3, task.opts.MaxRetry, task.taskType)
+		assert.Equal(t, driver.BackoffExponential, task.opts.BackoffType, task.taskType)
+		assert.Equal(t, 10*time.Second, task.opts.BackoffDelay, task.taskType)
+	}
+
+	// 自分の間隔を渡すジョブは、その値のまま。
+	require.NoError(t, c.EnqueueRevokeQuoteApproval(queue.RevokeQuoteApprovalPayload{}))
+	assert.Equal(t, time.Minute, rc.enqueued[5].opts.BackoffDelay)
 }
