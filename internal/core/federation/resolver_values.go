@@ -141,6 +141,31 @@ func remoteNoteURL(noteURI, href string) string {
 	return href
 }
 
+// userProfileURLMaxRunes は `user_profile.url` の varchar(512) (migration/000001_initial.up.sql)。
+const userProfileURLMaxRunes = 512
+
+// remoteProfileURL turns the `url` of a remote actor into the value to store in
+// `user_profile.url`, or nil when the actor has none or it must be dropped.
+//
+// 本家は、http(s) でないときと、(更新では) actor の id とホストが違うときに、actor の
+// 取り込みごと失敗させる。Elythia は `note.url` と同じく値だけを捨てる。表示用のリンク
+// なので、これだけで利用者ごと失うほうが害が大きい。ホストの違いは取り込みのときも見る。
+// 「リモートで表示」の行き先になるので、他人のサイトを指せないようにする。
+func remoteProfileURL(actorID, href string) *string {
+	href = trimWHATWGURL(href)
+	if href == "" {
+		return nil
+	}
+	lower := strings.ToLower(href)
+	if (!strings.HasPrefix(lower, "http://") && !strings.HasPrefix(lower, "https://")) ||
+		!fitsColumn(href, userProfileURLMaxRunes) || !sameDeliveryHost(href, actorID) {
+		slog.Warn("federation: dropping the url of a remote actor",
+			"actor", truncateRunes(actorID, noteURIMaxRunes), "len", len([]rune(href)))
+		return nil
+	}
+	return &href
+}
+
 // inboxPtr returns nil for an empty inbox so the column stays NULL.
 func inboxPtr(inbox string) *string {
 	if inbox == "" {

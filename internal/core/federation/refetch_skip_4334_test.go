@@ -18,6 +18,7 @@ const refetchSkipActor4334 = `{ "@context": "https://www.w3.org/ns/activitystrea
 	"type": "Person",
 	"preferredUsername": "ivy",
 	"inbox": "https://mstdn.example/users/ivy/inbox",
+	"url": "https://mstdn.example/@ivy",
 	"summary": "bio",
 	"vcard:Address": "Osaka",
 	"vcard:bday": "2001-12-24",
@@ -69,16 +70,16 @@ func refetchProfileWritesWith(t *testing.T, actor string, profile *model.UserPro
 // when the stored fields JSON differs only in key order and spacing (jsonb
 // normalizes them), and that a changed column is still written alone (#4334).
 func TestRefreshActor_SkipsUnchangedProfileColumns(t *testing.T) {
-	desc, loc, bday := "bio", "Osaka", "2001-12-24"
+	desc, loc, bday, url := "bio", "Osaka", "2001-12-24", "https://mstdn.example/@ivy"
 	written := refetchProfileWrites(t, &model.UserProfile{
-		Description: &desc, Location: &loc, Birthday: &bday,
+		Description: &desc, Location: &loc, Birthday: &bday, URL: &url,
 		Fields: []byte(`[{"value": "example.org", "name": "Site"}]`),
 	})
 	assert.Empty(t, written, "変わっていない列を書いた")
 
 	oldDesc := "old bio"
 	written = refetchProfileWrites(t, &model.UserProfile{
-		Description: &oldDesc, Location: &loc, Birthday: &bday,
+		Description: &oldDesc, Location: &loc, Birthday: &bday, URL: &url,
 		Fields: []byte(`[{"name":"Site","value":"example.org"}]`),
 	})
 	require.Contains(t, written, "description", "変わった列を書いていない")
@@ -90,10 +91,11 @@ func TestRefreshActor_SkipsUnchangedProfileColumns(t *testing.T) {
 	assert.Contains(t, written, "location")
 	assert.Contains(t, written, "birthday")
 	assert.Contains(t, written, "fields")
+	assert.Contains(t, written, "url")
 
 	// 一覧の公開範囲が変わったら書く。
 	written = refetchProfileWrites(t, &model.UserProfile{
-		Description: &desc, Location: &loc, Birthday: &bday,
+		Description: &desc, Location: &loc, Birthday: &bday, URL: &url,
 		Fields:              []byte(`[{"name":"Site","value":"example.org"}]`),
 		FollowingVisibility: model.FollowingVisibilityPublic,
 		FollowersVisibility: model.FollowingVisibilityPublic,
@@ -109,7 +111,7 @@ func TestRefreshActor_SkipsUnchangedProfileColumns(t *testing.T) {
 		"publicKey": {"publicKeyPem": "REFRESHED"}
 	}`
 	written = refetchProfileWritesWith(t, bare, &model.UserProfile{
-		Description: &desc, Location: &loc, Birthday: &bday,
+		Description: &desc, Location: &loc, Birthday: &bday, URL: &url,
 		Fields: []byte(`[{"name":"Site","value":"example.org"}]`),
 	})
 	for _, col := range []string{"description", "location", "birthday"} {

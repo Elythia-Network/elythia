@@ -194,6 +194,14 @@ func TestPackUserLite_ExistingAvatarURL(t *testing.T) {
 	assert.Equal(t, "https://example.com/avatar.png", lite.AvatarURL)
 }
 
+// url is the profile's url, and null when there is no profile.
+func TestPackUserDetailed_URL(t *testing.T) {
+	url := "https://remote.example/@alice"
+	u := &model.User{ID: "u1", Username: "alice"}
+	assert.Equal(t, &url, currentPacker().PackUserDetailed(u, &model.UserProfile{UserID: "u1", URL: &url}).URL)
+	assert.Nil(t, currentPacker().PackUserDetailed(u, nil).URL)
+}
+
 func TestPackUserDetailed(t *testing.T) {
 	name := "Detailed User"
 	bannerURL := "https://example.com/banner.png"

@@ -1211,6 +1211,10 @@ func applyProfileFields(p *model.UserProfile, fields map[string]any) error {
 			if s, ok := v.(*string); ok {
 				p.Location = s
 			}
+		case "url":
+			if s, ok := v.(*string); ok {
+				p.URL = s
+			}
 		case "birthday":
 			if s, ok := v.(*string); ok {
 				p.Birthday = s

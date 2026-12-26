@@ -467,6 +467,7 @@ func (r *Resolver) resolveActorOnceWithID(uri string, allowCrossHost bool, preas
 		Location:            extras.location,
 		Birthday:            extras.birthday,
 		Fields:              extras.fields,
+		URL:                 extras.url,
 		UserHost:            &hostCopy,
 		FollowingVisibility: followingVis,
 		FollowersVisibility: followersVis,
@@ -701,6 +702,7 @@ type remoteProfileExtras struct {
 	location *string
 	birthday *string
 	fields   datatypes.JSON
+	url      *string
 }
 
 // extractRemoteProfileExtras maps the actor's vcard / attachment properties to
@@ -712,6 +714,7 @@ type remoteProfileExtras struct {
 //	fields:   analyzeAttachments(person.attachment ?? [])
 //	birthday: person['vcard:bday']?.match(/^\d{4}-\d{2}-\d{2}/)?.[0] ?? null
 //	location: person['vcard:Address'] ?? null
+//	url:      getOneApHrefNullable(person.url) (捨てる条件は remoteProfileURL)
 func extractRemoteProfileExtras(actor *activitypub.Person) remoteProfileExtras {
 	var out remoteProfileExtras
 	if loc := strings.TrimSpace(sanitizeRemoteText(actor.VcardAddress.String())); loc != "" {
@@ -724,6 +727,7 @@ func extractRemoteProfileExtras(actor *activitypub.Person) remoteProfileExtras {
 		out.birthday = &bday
 	}
 	out.fields = extractRemoteFields(actor.Attachment)
+	out.url = remoteProfileURL(actor.ID, actor.URL.String())
 	return out
 }
 
