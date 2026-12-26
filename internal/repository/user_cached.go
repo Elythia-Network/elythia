@@ -71,6 +71,9 @@ type CachedUserRepository struct {
 	// は、これ以降に始まっていない読み込みを書き戻させない (in-flight の読み
 	// 込みを壊さない全消し)。
 	allInvalidatedAt time.Time
+	// sweptAt は、期限切れの entry を最後に全部の map から掃いた時刻
+	// (sweepExpiredLocked)。
+	sweptAt time.Time
 	// onInvalidate は自プロセスのキャッシュを捨てた後に呼ぶ (#3664)。他の
 	// プロセスへ伝える配線 (core/cachebus) が入る。構築時に 1 回だけ設定する。
 	onInvalidate func(UserCacheInvalidation)
@@ -122,15 +125,20 @@ type uriCacheEntry struct {
 // だが、保守的に 5 分を採用する。
 const userCacheTTL = 5 * time.Minute
 
-// userCacheMaxEntries は per-map (users / profiles) のエントリ上限。
+// userCacheMaxEntries は per-map (users / profiles / byURI) のエントリ上限。
 // 連合インスタンスでは reachable な remote user 数だけ unique ID lookup が
-// 走り得るので、エントリは monotonically に増え続ける。しきい値超過時に
-// 期限切れエントリの一括 sweep を走らせて O(1) amortized で抑える。
-// それでも上限以上なら、期限の残っているものからも捨てる。キーは列の幅
-// (userCacheIDMaxLen / userCacheURIMaxLen) を超えないので、件数の上限が
-// そのままメモリの上限になる。幅は文字数で数えるので、URI のキーは最大
-// 2048 バイト (4 バイトの文字 512 個)。byURI は、最悪で 50000 件 x 約 2KB の
-// 約 100MB、ASCII だけなら約 30MB。
+// 走り得る。期限切れは TTL ごとに掃く (sweepExpiredLocked) ので、ふだん残るのは
+// 直近の TTL 2 回分までで、上限が効くのはその間に引いた数が多いとき。上限に
+// 届いたら、期限の残っているものからも捨てる。
+//
+// メモリは 2 つに分けて見積もる。
+//   - キー: 列の幅 (userCacheIDMaxLen / userCacheURIMaxLen) を超えない。幅は文字数で
+//     数えるので、URI のキーは最大 2048 バイト (4 バイトの文字 512 個)。byURI が
+//     上限まで埋まると、キーだけで最悪約 100MB、ASCII だけなら約 30MB
+//   - 行: 構造体だけで model.User が 456 バイト、model.UserProfile が 536 バイト
+//     (unsafe.Sizeof)。users と profiles が上限まで埋まると、それだけで約 50MB。
+//     表示名・自己紹介・fields などの文字列と JSON はこの外にあり、その長さの分だけ
+//     増える。FindByURI で引いた行は、byURI と users が同じものを指す
 const userCacheMaxEntries = 50000
 
 // userCacheIDMaxLen and userCacheURIMaxLen are the widths of user.id and
@@ -538,9 +546,52 @@ func (c *CachedUserRepository) storeURIMissing(uri string, readStart time.Time) 
 	c.mu.Unlock()
 }
 
-// evictExpiredUsersLocked は users map のサイズが maxEntries に届いていたら、
-// 期限切れエントリを一括削除して memory growth を抑える。呼び出し側で
-// c.mu.Lock 済みである必要がある。
+// sweepExpiredLocked drops the expired entries of every map, at most once per
+// TTL. Caller must hold c.mu.
+//
+// 件数が上限に届くまで待つと、期限切れの行を最大 userCacheMaxEntries 件持ち
+// 続ける。どの行も、もう返されることは無い。積むついでに TTL ごとに 1 回だけ掃く
+// ので、走査の回数は積む回数に比例しない。
+//
+// 無効化の印も、進行中の読み込みに効かなくなったものは消す。一括の取得は
+// bulkWarmLagAllowance だけ前の印まで見るので、TTL とそれの長い方まで残す。
+func (c *CachedUserRepository) sweepExpiredLocked(now time.Time) {
+	if now.Sub(c.sweptAt) < c.ttl {
+		return
+	}
+	c.sweptAt = now
+	for k, e := range c.users {
+		if now.After(e.expiresAt) {
+			delete(c.users, k)
+		}
+	}
+	for k, e := range c.profiles {
+		if now.After(e.expiresAt) {
+			delete(c.profiles, k)
+		}
+	}
+	for k, e := range c.byURI {
+		if now.After(e.expiresAt) {
+			c.unindexURILocked(k)
+			delete(c.byURI, k)
+		}
+	}
+	cutoff := now.Add(-max(c.ttl, bulkWarmLagAllowance))
+	for k, t := range c.invalidatedAt {
+		if t.Before(cutoff) {
+			delete(c.invalidatedAt, k)
+		}
+	}
+	for k, t := range c.uriInvalidatedAt {
+		if t.Before(cutoff) {
+			delete(c.uriInvalidatedAt, k)
+		}
+	}
+}
+
+// evictExpiredUsersLocked は、TTL ごとの掃除 (sweepExpiredLocked) をしてから、
+// users map のサイズが maxEntries に届いていたら、期限切れエントリを一括削除して
+// memory growth を抑える。呼び出し側で c.mu.Lock 済みである必要がある。
 //
 // **期限切れを消しても上限以上なら、残りからも捨てる。** 期限切れだけを消す形
 // だと、TTL の間に上限を超える数のキーを送り続けるだけで、件数が上限を超えて
@@ -548,10 +599,11 @@ func (c *CachedUserRepository) storeURIMissing(uri string, readStart time.Time) 
 // 走査順 (不定) で選ぶ。キャッシュなので、捨てても次に引くときに DB から戻る。
 // 毎回の走査を避けるため、上限より userCacheEvictSlack だけ下まで減らす。
 func (c *CachedUserRepository) evictExpiredUsersLocked() {
+	now := time.Now()
+	c.sweepExpiredLocked(now)
 	if len(c.users) < c.maxEntries {
 		return
 	}
-	now := time.Now()
 	for k, e := range c.users {
 		if now.After(e.expiresAt) {
 			delete(c.users, k)
@@ -567,10 +619,11 @@ func (c *CachedUserRepository) evictExpiredUsersLocked() {
 }
 
 func (c *CachedUserRepository) evictExpiredProfilesLocked() {
+	now := time.Now()
+	c.sweepExpiredLocked(now)
 	if len(c.profiles) < c.maxEntries {
 		return
 	}
-	now := time.Now()
 	for k, e := range c.profiles {
 		if now.After(e.expiresAt) {
 			delete(c.profiles, k)
@@ -586,10 +639,11 @@ func (c *CachedUserRepository) evictExpiredProfilesLocked() {
 }
 
 func (c *CachedUserRepository) evictExpiredURIsLocked() {
+	now := time.Now()
+	c.sweepExpiredLocked(now)
 	if len(c.byURI) < c.maxEntries {
 		return
 	}
-	now := time.Now()
 	for k, e := range c.byURI {
 		if now.After(e.expiresAt) {
 			c.unindexURILocked(k)
