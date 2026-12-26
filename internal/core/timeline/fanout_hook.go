@@ -516,6 +516,29 @@ func (h *FanoutHook) fanoutToFollowersAndStream(ctx context.Context, authorID st
 // realtime に漏れる。本人 (`ownerID == author.ID`) は CanSeeNote の short-circuit
 // と同じく無条件 pass。public / home は従来どおり全 list に push する。
 func (h *FanoutHook) fanoutToUserLists(ctx context.Context, n *model.Note, author *model.User, listCap int) {
+	// リストごとに往復しない (#4589)。先に一覧へ載せてから配信する。
+	for chunk := range slices.Chunk(h.userListTargets(n, author), userListFanoutChunk) {
+		names := make([]Name, len(chunk))
+		topics := make([]string, len(chunk))
+		for i, listID := range chunk {
+			names[i] = UserListTimelineName(listID)
+			topics[i] = "userListTimeline:" + listID
+		}
+		h.pushManyWithLimit(ctx, names, n.ID, listCap)
+		// WS へも流す。push だけだと userList channel に live note が届かず、
+		// 再読込するまで出てこない。
+		h.publishNoteMany(topics, n, author)
+	}
+}
+
+// userListFanoutChunk is how many lists one pipeline of fanoutToUserLists and
+// removeFromUserLists covers.
+const userListFanoutChunk = 500
+
+// userListTargets returns the lists that contain the author and may receive
+// the note.
+func (h *FanoutHook) userListTargets(n *model.Note, author *model.User) []string {
+	var targets []string
 	// followers 以外 (public / home) は per-list owner の follow check 不要なので
 	// 旧経路 (ListIDsByMember + 全 list へ push) のままで済ます。これにより
 	// 通常 note の hot path に lookup を増やさない。
@@ -525,30 +548,23 @@ func (h *FanoutHook) fanoutToUserLists(ctx context.Context, n *model.Note, autho
 		owners, err := h.userListRepo.ListIDsAndOwnersByMember(author.ID)
 		if err != nil {
 			slog.Warn("fanoutToUserLists: list+owner lookup failed", "err", err, "author", author.ID)
-			return
+			return targets
 		}
 		for listID, ownerID := range owners {
 			if ownerID != author.ID && !slices.Contains([]string(n.VisibleUserIDs), ownerID) {
 				continue
 			}
-			h.pushWithLimit(ctx, UserListTimelineName(listID), n.ID, listCap)
-			// 他の分岐と同じく WS へも流す。push だけだと userList channel に
-			// live note が届かず、再読込するまで DM が出てこない。
-			h.publishNote("userListTimeline:"+listID, n, author)
+			targets = append(targets, listID)
 		}
-		return
+		return targets
 	}
 	if n.Visibility != model.NoteVisibilityFollowers {
 		listIDs, err := h.userListRepo.ListIDsByMember(author.ID)
 		if err != nil {
 			slog.Warn("fanoutToUserLists: list lookup failed", "err", err, "author", author.ID)
-			return
+			return targets
 		}
-		for _, listID := range listIDs {
-			h.pushWithLimit(ctx, UserListTimelineName(listID), n.ID, listCap)
-			h.publishNote("userListTimeline:"+listID, n, author)
-		}
-		return
+		return listIDs
 	}
 
 	// followers visibility: list owner ごとに author を follow しているかを check。
@@ -556,10 +572,10 @@ func (h *FanoutHook) fanoutToUserLists(ctx context.Context, n *model.Note, autho
 	owners, err := h.userListRepo.ListIDsAndOwnersByMember(author.ID)
 	if err != nil {
 		slog.Warn("fanoutToUserLists: list+owner lookup failed", "err", err, "author", author.ID)
-		return
+		return targets
 	}
 	if len(owners) == 0 {
-		return
+		return targets
 	}
 	// followingRepo 未配線時は fail-closed に倒す (= followers visibility note は
 	// 本人 list へのみ push し、他 owner の list には push しない)。
@@ -569,10 +585,9 @@ func (h *FanoutHook) fanoutToUserLists(ctx context.Context, n *model.Note, autho
 			if ownerID != author.ID {
 				continue
 			}
-			h.pushWithLimit(ctx, UserListTimelineName(listID), n.ID, listCap)
-			h.publishNote("userListTimeline:"+listID, n, author)
+			targets = append(targets, listID)
 		}
-		return
+		return targets
 	}
 	// distinct な non-self owner を 1 query で「author を follow しているか」
 	// 判定する (#1144 batch method の前例に揃える)。owner ごとに `Exists` を
@@ -605,10 +620,9 @@ func (h *FanoutHook) fanoutToUserLists(ctx context.Context, n *model.Note, autho
 				if ownerID != author.ID {
 					continue
 				}
-				h.pushWithLimit(ctx, UserListTimelineName(listID), n.ID, listCap)
-				h.publishNote("userListTimeline:"+listID, n, author)
+				targets = append(targets, listID)
 			}
-			return
+			return targets
 		}
 		for _, ownerID := range filtered {
 			followingOwners[ownerID] = struct{}{}
@@ -620,9 +634,9 @@ func (h *FanoutHook) fanoutToUserLists(ctx context.Context, n *model.Note, autho
 				continue
 			}
 		}
-		h.pushWithLimit(ctx, UserListTimelineName(listID), n.ID, listCap)
-		h.publishNote("userListTimeline:"+listID, n, author)
+		targets = append(targets, listID)
 	}
+	return targets
 }
 
 // channelFollowerPageSize は channel follower fanout の cursor batch サイズ。
@@ -672,8 +686,12 @@ func (h *FanoutHook) removeFromChannelFollowerHomes(ctx context.Context, channel
 		if len(ids) == 0 {
 			return
 		}
-		for _, fid := range ids {
-			h.removeBestEffort(ctx, HomeTimelineName(fid), noteID)
+		names := make([]Name, len(ids))
+		for i, fid := range ids {
+			names[i] = HomeTimelineName(fid)
+		}
+		if err := h.fanout.RemoveMany(ctx, names, []string{noteID}); err != nil {
+			slog.Warn("removeFromChannelFollowerHomes: timeline remove failed", "channel", channelID, "id", noteID, "timelines", len(names), "err", err)
 		}
 		if next == "" {
 			return
@@ -894,8 +912,14 @@ func (h *FanoutHook) removeFromUserLists(ctx context.Context, authorID, noteID s
 		slog.Warn("removeFromUserLists: list lookup failed", "err", err, "author", authorID)
 		return
 	}
-	for _, listID := range listIDs {
-		h.removeBestEffort(ctx, UserListTimelineName(listID), noteID)
+	for chunk := range slices.Chunk(listIDs, userListFanoutChunk) {
+		names := make([]Name, len(chunk))
+		for i, listID := range chunk {
+			names[i] = UserListTimelineName(listID)
+		}
+		if err := h.fanout.RemoveMany(ctx, names, []string{noteID}); err != nil {
+			slog.Warn("removeFromUserLists: timeline remove failed", "author", authorID, "id", noteID, "timelines", len(names), "err", err)
+		}
 	}
 }
 

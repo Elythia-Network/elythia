@@ -353,6 +353,17 @@ func TestFanoutHook_ChannelFollowersAcrossPages(t *testing.T) {
 	for i, cmd := range cmds {
 		require.Equal(t, []string{noteID}, cmd.Val(), "home of %s", fids[i])
 	}
+
+	// 消すときも、フォロワーごとではなくページごとに 1 往復 (#4589)。
+	trips := testutil.CountRedisRoundTrips(testRedis.Client).During(func() {
+		h.OnNoteDeleted(&model.Note{ID: noteID, UserID: "author", Visibility: model.NoteVisibilityPublic, ChannelID: &ch}, &model.User{ID: "author"})
+	})
+	assert.EqualValues(t, 1+3, trips, "the author's timeline and three pages")
+	for _, fid := range fids {
+		n, err := testRedis.Client.Exists(ctx, "list:homeTimeline:"+fid).Result()
+		require.NoError(t, err)
+		require.Zero(t, n, "home of %s", fid)
+	}
 }
 
 // 猶予より古いノートの経路でも、失敗はその宛先のエラーとして返す。
@@ -388,4 +399,50 @@ func TestFanoutHook_FollowerPushSomeFail(t *testing.T) {
 	assert.Equal(t, []any{"homeTimeline:" + followers[1], "homeTimeline:" + followers[3]}, recs[0]["names"])
 	assert.EqualValues(t, 2, recs[0]["failed"])
 	assert.EqualValues(t, 4, recs[0]["total"])
+}
+
+// 入っているリストやチャンネルのフォロワーが増えても、配る往復と消す往復は
+// 増えない (#4589)。
+func TestFanoutHook_ListRoundTripsDoNotGrow(t *testing.T) {
+	h, fanout, _ := newTestHook(t)
+	ctx := context.Background()
+	lookup := &stubUserListLookup{memberToLists: map[string][]string{"one": {"l0"}}, listOwners: map[string]string{"l0": "one"}}
+	for i := range 20 {
+		id := fmt.Sprintf("m%02d", i)
+		lookup.memberToLists["many"] = append(lookup.memberToLists["many"], id)
+		lookup.listOwners[id] = "many"
+	}
+	h.SetUserListRepo(lookup)
+	pub := &batchStreamingPublisher{fanout: fanout, pushedBefore: true}
+	h.SetStreamingPublisher(pub)
+	trips := testutil.CountRedisRoundTrips(testRedis.Client)
+
+	for _, visibility := range []model.NoteVisibility{model.NoteVisibilityPublic, model.NoteVisibilityFollowers, model.NoteVisibilitySpecified} {
+		push, remove := map[string]int64{}, map[string]int64{}
+		for _, author := range []string{"one", "many"} {
+			n := &model.Note{ID: idGen.Generate(time.Now()), UserID: author, Visibility: visibility}
+			lists := lookup.memberToLists[author]
+			pub.batches, pub.single = nil, nil
+			push[author] = trips.During(func() { h.fanoutToUserLists(ctx, n, &model.User{ID: author}, 100) })
+			topics := make([]string, len(lists))
+			for i, id := range lists {
+				topics[i] = "userListTimeline:" + id
+				ids, err := fanout.Get(ctx, UserListTimelineName(id), "", "", 10)
+				require.NoError(t, err)
+				require.Contains(t, ids, n.ID, id)
+			}
+			require.Len(t, pub.batches, 1)
+			assert.ElementsMatch(t, topics, pub.batches[0])
+			assert.True(t, pub.pushedBefore, "the list push reaches Redis before the publish")
+			remove[author] = trips.During(func() { h.removeFromUserLists(ctx, author, n.ID) })
+			for _, id := range lists {
+				ids, err := fanout.Get(ctx, UserListTimelineName(id), "", "", 10)
+				require.NoError(t, err)
+				require.NotContains(t, ids, n.ID, id)
+			}
+		}
+		// batchStreamingPublisher の確かめの読み取りは宛先ごとに 1 往復する。
+		assert.Equal(t, push["one"]-1, push["many"]-20, visibility)
+		assert.Equal(t, remove["one"], remove["many"], visibility)
+	}
 }
