@@ -8,6 +8,7 @@ import (
 	"maps"
 	"runtime/debug"
 	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -1386,6 +1387,10 @@ func handlerDeadlineFor(taskType string, configured time.Duration) time.Duration
 // the handler's goroutine keeps running and is never reclaimed.
 var ErrHandlerAbandoned = errors.New("mkqdriver: handler did not return before its deadline; the dispatcher moved on and the handler's goroutine keeps running")
 
+// scheduledJobIDPrefix starts the ID of every job a schedule fires
+// ("repeat:<schedule id>:<ms>"). mkq は自分で決めた ID にこの接頭辞を許さない。
+const scheduledJobIDPrefix = "repeat:"
+
 // newDispatchHandler builds the mkq handler closure that demuxes
 // incoming jobs to the registered driver.HandlerFunc. The handlers
 // map is captured by reference; callers must guarantee it is not
@@ -1441,7 +1446,12 @@ func newDispatchHandler(handlers map[string]driver.HandlerFunc, qname string, ob
 		// job (driver.DelayError、#3048) は試行回数を消費しないので AttemptsMade は
 		// 0 のまま戻ってくる。そちらだけで見ると、意図して待たせた時間を混雑として
 		// 数える。
-		if job.AttemptsMade == 0 && job.AttemptsStarted <= 1 && !job.Timestamp.IsZero() {
+		//
+		// **遅延を付けて積んだ job と、cron の発火も外す (#4578)。** どちらも
+		// 作成時刻から予定の時刻までは意図して待たせている。cron の発火は前回の
+		// 発火のときに次回分が作られるので、間隔 (1 時間や 1 日) がそのまま載る。
+		if job.AttemptsMade == 0 && job.AttemptsStarted <= 1 && !job.Timestamp.IsZero() &&
+			!job.Data.Delayed && !strings.HasPrefix(job.ID, scheduledJobIDPrefix) {
 			obs.ObserveDispatchWait(qname, time.Since(job.Timestamp))
 		}
 		started := time.Now()

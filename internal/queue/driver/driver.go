@@ -299,7 +299,8 @@ type Driver interface {
 type Observer interface {
 	// ObserveDispatchWait reports the gap between enqueue and the worker
 	// picking the job up. Drivers that cannot determine the enqueue time
-	// skip this call entirely.
+	// skip this call entirely, and jobs that waited on purpose (enqueued with
+	// WithProcessIn, or fired by a schedule) are not reported.
 	ObserveDispatchWait(queue string, d time.Duration)
 	// ObserveProcessing reports handler wall time and whether it failed.
 	ObserveProcessing(queue string, d time.Duration, failed bool)
