@@ -19,6 +19,12 @@ import (
 type roomMessageBenchmarkUserRepo struct {
 	repository.UserRepository
 	findByIDCalls int
+	findManyCalls int
+}
+
+func (r *roomMessageBenchmarkUserRepo) FindManyByIDs(ids []string) ([]*model.User, error) {
+	r.findManyCalls++
+	return r.UserRepository.FindManyByIDs(ids)
 }
 
 func (r *roomMessageBenchmarkUserRepo) FindByID(id string) (*model.User, error) {

@@ -39,17 +39,18 @@ func (p *Processor) handleChatCreate(sender *model.User, noteURI, content, mfmSo
 	if err != nil {
 		return fmt.Errorf("chat create: %w", err)
 	}
-	recipient, err := p.userRepo.FindByURI(to)
+	// chat は cherrypick 由来で本家に対応が無いので、ExtractLocalUserID
+	// (本家 fetchPerson の最後の段) ではなく従来どおり `users` の次の段で読む
+	// (#3330)。ローカルの利用者の行に uri は無いので、自分のサーバーの URI は uri では
+	// 引かない (#4585)。
+	var recipient *model.User
+	if localID := p.resolver.localUserIDFromAPID(to); localID != "" {
+		recipient, err = p.userRepo.FindByID(localID)
+	} else {
+		recipient, err = p.userRepo.FindByURI(to)
+	}
 	if err != nil {
-		// chat は cherrypick 由来で本家に対応が無いので、ExtractLocalUserID
-		// (本家 fetchPerson の最後の段) ではなく従来どおり `users` の次の段で読む
-		// (#3330)。
-		if localID := p.resolver.localUserIDFromAPID(to); localID != "" {
-			recipient, err = p.userRepo.FindByID(localID)
-		}
-		if err != nil {
-			return fmt.Errorf("chat create: resolve recipient: %w", err)
-		}
+		return fmt.Errorf("chat create: resolve recipient: %w", err)
 	}
 	if !recipient.IsLocal() {
 		return fmt.Errorf("chat create: recipient %s is not local", to)

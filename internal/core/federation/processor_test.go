@@ -2292,6 +2292,30 @@ func TestProcess_CreateChat_HappyPath_ToArray(t *testing.T) {
 	assert.Equal(t, "yo via cherrypick", chatSvc.lastText)
 }
 
+// 自分のサーバーの利用者の URI は、id で引く。uri の列では引かない (#4585)。
+func TestProcess_CreateChat_LocalRecipientIsFoundByID(t *testing.T) {
+	p, repo, _, _ := newProcessor(t, aliceActor)
+	repo.Users["bob"] = &model.User{ID: "bob", Username: "bob"}
+	uri := "https://example.com/users/bob"
+	repo.Users["decoy"] = &model.User{ID: "decoy", Username: "decoy", URI: &uri}
+	chatSvc := &stubChatReceiver{}
+	p.SetChatService(chatSvc)
+	require.NoError(t, p.Process([]byte(`{
+		"id": "https://remote.example/activities/create-chat-3",
+		"type": "Create",
+		"actor": "https://remote.example/users/alice",
+		"object": {
+			"id": "https://remote.example/chat-messages/cm3",
+			"type": "Note",
+			"attributedTo": "https://remote.example/users/alice",
+			"content": "hi",
+			"to": ["https://example.com/users/bob"],
+			"_misskey_talk": true
+		}
+	}`)))
+	assert.Equal(t, "bob", chatSvc.lastTo)
+}
+
 func TestProcess_CreateChat_HappyPath_ToString(t *testing.T) {
 	// to が array でなく単一 string でも受け付ける (legacy 実装互換)。
 	p, repo, _, _ := newProcessor(t, aliceActor)
