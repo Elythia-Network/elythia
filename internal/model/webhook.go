@@ -16,6 +16,10 @@ type Webhook struct {
 	LatestSentAt *time.Time  `gorm:"column:latestSentAt;type:timestamp with time zone" json:"latestSentAt"`
 	LatestStatus *int        `gorm:"column:latestStatus;type:integer" json:"latestStatus"`
 
+	// AccessTokenID は、アプリのアクセストークンで作られたときのトークンの ID。
+	// トークンを失効させたら、その webhook も無効にする。
+	AccessTokenID *string `gorm:"column:accessTokenId;type:varchar(32)" json:"-"`
+
 	User *User `gorm:"foreignKey:UserID" json:"user,omitempty"`
 }
 

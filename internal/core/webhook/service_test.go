@@ -83,7 +83,8 @@ func (r *fakeWebhookRepo) Update(_ *model.Webhook) error { return nil }
 func (r *fakeWebhookRepo) UpdateLatestStatus(_ string, _ time.Time, _ int) error {
 	return nil
 }
-func (r *fakeWebhookRepo) Delete(_, _ string) error { return nil }
+func (r *fakeWebhookRepo) Delete(_, _ string) error                  { return nil }
+func (r *fakeWebhookRepo) DeactivateByAccessToken(_, _ string) error { return nil }
 
 type fakeSystemWebhookRepo struct {
 	hooks  map[string]*model.SystemWebhook

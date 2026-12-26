@@ -171,6 +171,16 @@ func (c *CachedWebhookRepository) Delete(id, userID string) error {
 	return nil
 }
 
+// DeactivateByAccessToken turns off the webhooks created with a token and drops
+// the cache.
+func (c *CachedWebhookRepository) DeactivateByAccessToken(userID, tokenID string) error {
+	if err := c.inner.DeactivateByAccessToken(userID, tokenID); err != nil {
+		return err
+	}
+	c.afterWrite()
+	return nil
+}
+
 // FindByID passes through to the inner repository.
 func (c *CachedWebhookRepository) FindByID(id string) (*model.Webhook, error) {
 	if !storable(id) {

@@ -47,9 +47,9 @@
 
 `__chart__*` / `__chart_day__*` 24 テーブルは独自ではない (upstream では `models/` ではなく `core/chart/charts/entities/` で定義されるため、`models/` だけを見ると誤検出する)。
 
-### 2-2. 独自カラム (53 = 実使用 50 + 未使用の残存 3)
+### 2-2. 独自カラム (54 = 実使用 51 + 未使用の残存 3)
 
-うち **Elythia が実際に読み書きするのは 50 件** (cherrypick 由来 6 + Elythia 独自 44)。残り 3 件は fresh な Elythia DB に列だけ残る未使用列で、#2243 で依存を外した。`user_profile` の `followApprovalLocalSeconds` / `followApprovalRemoteSeconds` (#3466 で本家 PR 17998 から先に取り込んだ列) と `announcement` の `autoArchiveAt` (#3809) は、本家 2026.10.1 に同じ列が入ったので独自ではなくなった。`following` の `requestId` (#4277) も、本家 2026.11.1 の列なので独自に数えない。
+うち **Elythia が実際に読み書きするのは 51 件** (cherrypick 由来 6 + Elythia 独自 45)。残り 3 件は fresh な Elythia DB に列だけ残る未使用列で、#2243 で依存を外した。`user_profile` の `followApprovalLocalSeconds` / `followApprovalRemoteSeconds` (#3466 で本家 PR 17998 から先に取り込んだ列) と `announcement` の `autoArchiveAt` (#3809) は、本家 2026.10.1 に同じ列が入ったので独自ではなくなった。`following` の `requestId` (#4277) も、本家 2026.11.1 の列なので独自に数えない。
 
 | テーブル | カラム | 由来 | 理由 |
 |---|---|---|---|
@@ -89,6 +89,7 @@
 | `meta` | `enableEphemeralRelayNotes` / `ephemeralRelayNoteTtlMinutes` | Elythia 独自 | リレー経由投稿の揮発化 (#2332)。リレーでしか観測しない投稿は Redis に TTL 付きで置き、ローカルユーザーが触ったときだけ DB へ materialize する。既定 false は既存インスタンスの挙動を変えないため — 有効にするとグローバルタイムラインは FTT の窓より過去に遡れなくなる。**どちらかのフラグ (これか `enableRelayOrphanUserCleanup`) が有効なら、owner 無しのリモート添付を掃除する日次ジョブ (`maintenance:orphanAttachmentCleanup`、05:30) も回る** (#2722)。著者が materialize されていないリモート添付は owner 無しで保存され、ephemeral note が TTL で消えても `drive_file` の行は残るため。消すのは **(a) どの DB 上の note からも参照されておらず、(b) 生きている ephemeral note の印も無く、(c) 猶予より古い** link-only の行だけ。**TTL は寿命の上限ではない** (`Touch` が閲覧のたびに打ち直す) ので、猶予だけでは表示中の添付を守れない。生存判定は Redis の印が担い、猶予は「行を作ってから印を打つまでの窓」を覆うだけ。**Redis を `maxmemory` + `allkeys-lru` で運用する場合は注意**: タイムラインの hydrate は note (`ephNote:*`) だけを読み、印 (`ephFile:*`) には触れないので、印だけが先に evict される側に偏り (`/api/notes/show` の `Touch` は印にも `EXPIRE` を打つため LRU の idle time も更新される。偏るのは hydrate しか通らないノート)、その状態で古い行が再利用されていると表示中の添付が消えうる (`volatile-ttl` なら TTL 順なのでこの偏りは出ない)。**この機能を有効にした直後の 1 TTL ぶん**も、既存の ephemeral note には印が無い (`Touch` は `Expire` なので印を作らない)。cron の時刻は TZ 未指定なので mkq はプロセスの TZ で解釈する |
 | `meta` | `enableRelayOrphanUserCleanup` / `relayOrphanUserGraceDays` | Elythia 独自 | リレー由来の孤児 user の掃除 (#2340)。対象の限定には `relay_observed_user` を使う。投稿・フォローなどの関係に加え、凍結・削除した user と、モデレーターの記録 (凍結の解除・通報・ロール・モデレーションノート) やこちらの利用者の記録 (リスト・メモ・リノートミュート・チャット・投票・対局など) がある user も残す |
 | `meta` | `chunkedUploadEnabled` / `chunkedUploadChunkSizeMb` / `chunkedUploadSessionTtlMinutes` / `chunkedUploadMaxSessionsPerUser` / `chunkedUploadMaxPendingMbPerUser` | Elythia 独自 | 分割アップロード (#2313) の設定。**コントロールパネル (オブジェクトストレージ) に出ているのは `chunkedUploadEnabled` / `chunkedUploadChunkSizeMb` / `chunkedUploadSessionTtlMinutes` の 3 つだけ**で、ロール policy の上限になる `chunkedUploadMaxSessionsPerUser` / `chunkedUploadMaxPendingMbPerUser` は `admin/update-meta` を直接呼ぶしかない (#2900 で確認)。TS は未知の列を無視するので drop-in の復路は壊れない |
+| `webhook` | `accessTokenId` | Elythia 独自 | アプリのアクセストークンで作られた webhook の、そのトークンの ID。`i/revoke-token` でトークンを失効させたときに、その webhook を無効にするために使う ([security.md](security.md))。ログインのトークンで作ったものと、この列を足す前に作られたものは NULL。TS へ戻すと読まれず、失効しても webhook が動き続ける (本家と同じ) |
 | `user_ip` | `lastSeenAt` / `observationCount` | Elythia 独自 | IP ごとの最終観測と観測回数 (#3103)。`user_ip` は `UNIQUE (userId, ip)` で 1 ペア 1 行しか持てないので、列を足さずに出す方法が無い。**`createdAt` は初回観測** (upstream の `ApiCallService.logIp` が `INSERT ... orIgnore` なのに合わせた。#3103 より前の Elythia は衝突時に上書きしており最終観測を意味していたので、**純正から引き継いだ DB では同じ列に両方の意味の行が混ざっていた**)。既存の Elythia 行は初回を復元できないため、migration 000094 の backfill では初回 = 最終になる。**その値は「初回観測」ではなく「migration を流した時点での最終観測」**なので、それより前の観測がある行では実際より新しい日時が出る。**TS はこの 2 列を知らない**ので DEFAULT を持たせてあり (`lastSeenAt` は `now()`、`observationCount` は 1)、TS 側が `(createdAt, userId, ip)` だけを INSERT しても落ちない。TS へ戻すと最終観測と観測回数の更新が止まる (行は残る) |
 
 ### 2-3. index の差分

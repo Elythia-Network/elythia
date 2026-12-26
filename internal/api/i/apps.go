@@ -3,6 +3,7 @@ package i
 import (
 	"crypto/sha256"
 	"fmt"
+	"log/slog"
 	"net/http"
 
 	"github.com/elythia-network/elythia/internal/api/apierr"
@@ -245,6 +246,14 @@ func (h *Handler) RevokeToken(c *echo.Context) error {
 	if sc := middleware.GetAuthScope(c); sc != nil && sc.IsApp && sc.TokenID != tok.ID {
 		return c.JSON(http.StatusForbidden, apierr.Error("PERMISSION_DENIED", "Permission denied.", "fc20d118-5705-4462-b6c5-2b5b43092cf3"))
 	}
+	// アプリがそのトークンで作った webhook も無効にする。有効のままだと、連携を
+	// 解除した後も投稿と通知が送られ続ける。**トークンより先に行う** — 後だと、失敗した
+	// ときに解除をやり直しても、もう無いトークンとして成功になり、webhook が残る。
+	if h.webhookRevoker != nil {
+		if err := h.webhookRevoker.DeactivateByAccessToken(u.ID, tok.ID); err != nil {
+			return apierr.JSONInternalError(c)
+		}
+	}
 	if err := h.accessTokenRepo.DeleteByID(tok.ID); err != nil {
 		return apierr.JSONInternalError(c)
 	}
@@ -266,6 +275,13 @@ func (h *Handler) RevokeToken(c *echo.Context) error {
 	// この endpoint を通る。
 	if h.streamRevoker != nil {
 		h.streamRevoker.RevokeAccessTokenStreams(u.ID, tok.ID)
+	}
+	// 消し終わるまでの間に作られた分も無効にする。トークンはもう無いので、失敗しても
+	// 成功として返す。
+	if h.webhookRevoker != nil {
+		if err := h.webhookRevoker.DeactivateByAccessToken(u.ID, tok.ID); err != nil {
+			slog.Error("i/revoke-token: cannot turn off webhooks", "userId", u.ID, "tokenId", tok.ID, "err", err)
+		}
 	}
 	return c.NoContent(http.StatusNoContent)
 }

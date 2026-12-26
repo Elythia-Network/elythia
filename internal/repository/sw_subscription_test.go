@@ -127,3 +127,21 @@ func TestSwSubscriptionRepository_FindByEndpointAuthKeyAndDeleteByIDs(t *testing
 	require.NoError(t, testDB.Model(&model.SwSubscription{}).Where(`"endpoint" = ?`, endpoint).Order("id").Pluck("id", &left).Error)
 	assert.Equal(t, []string{"sw_ek_3"}, left)
 }
+
+func TestSwSubscriptionRepository_DeleteByUserID(t *testing.T) {
+	repo := NewSwSubscriptionRepository(testDB)
+	a, b := insertTestUser(t, "u_sw_d1", "swdeluser1"), insertTestUser(t, "u_sw_d2", "swdeluser2")
+	defer cleanupUser(t, a.ID)
+	defer cleanupUser(t, b.ID)
+	for id, uid := range map[string]string{"sw_d1": a.ID, "sw_d2": a.ID, "sw_d3": b.ID} {
+		require.NoError(t, repo.Create(&model.SwSubscription{ID: id, UserID: uid, Endpoint: "https://push.example/" + id, Auth: "a", PublicKey: "p"}))
+		defer testDB.Exec(`DELETE FROM "sw_subscription" WHERE id = ?`, id)
+	}
+	require.NoError(t, repo.DeleteByUserID(a.ID))
+	subs, err := repo.FindByUserID(a.ID)
+	require.NoError(t, err)
+	assert.Empty(t, subs)
+	subs, err = repo.FindByUserID(b.ID)
+	require.NoError(t, err)
+	assert.Len(t, subs, 1)
+}

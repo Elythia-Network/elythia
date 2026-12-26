@@ -565,3 +565,5 @@ func TestWebPushProcessor_PanicIsContained(t *testing.T) {
 	})))
 	assert.Len(t, sender.calls, 1)
 }
+
+func (r *fakeSwRepoForProcessor) DeleteByUserID(_ string) error { return nil }

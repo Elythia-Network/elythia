@@ -501,6 +501,17 @@ func (h *Handler) RegenerateToken(c *echo.Context) error {
 	if h.authInvalidator != nil && oldToken != "" {
 		h.authInvalidator.InvalidateUserToken(u.ID, oldToken)
 	}
+	// 購読は登録した token を持たないので、旧 token で登録された分だけを選べない。
+	// 全部消し、使い続ける端末では設定から登録し直してもらう。token はもう書き換わって
+	// いるので、失敗しても 500 にしない (送り直しは新しい token を求められる)。
+	if h.swRepo != nil {
+		if err := h.swRepo.DeleteByUserID(u.ID); err != nil {
+			slog.Error("i/regenerate-token: cannot delete the push subscriptions", "userId", u.ID, "err", err)
+		}
+		if h.pushCache != nil {
+			h.pushCache.Invalidate(c.Request().Context(), u.ID)
+		}
+	}
 	// TS本家 regenerate-token.ts:60 と同じく、token再生成成功後にmainへ
 	// publishする。body無し(type のみで、他セッションはtoken無効化を
 	// 検知してログアウトする用途)。

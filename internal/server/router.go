@@ -2267,6 +2267,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 		userMemoRepo:            userMemoRepo,
 		galleryRepo:             galleryRepo,
 		accessTokenRepo:         accessTokenRepo,
+		webhookRepo:             webhookRepo,
 		chartHooks:              chartHooks,
 		roleService:             roleService,
 		entityPacker:            entityPacker,
@@ -2686,6 +2687,8 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 
 	// sw/* — Service Worker push notifications (実データ)
 	swHandler := apisw.NewHandler(swSubRepo, metaRepo, idGen, webPushCache)
+	// 失効させた資格情報で作られた webhook と、プッシュ通知の購読も止める。
+	iHandler.SetCredentialRevocation(webhookRepo, swSubRepo, webPushCache)
 
 	// reversi/* — オセロゲーム (実データ)
 	reversiHandler := apireversi.NewHandler(reversiRepo, idGen, entityPacker,
