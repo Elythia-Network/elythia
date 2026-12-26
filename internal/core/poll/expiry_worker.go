@@ -3,6 +3,7 @@ package poll
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/elythia-network/elythia/internal/core/notification"
@@ -139,38 +140,41 @@ func (w *ExpiryWorker) notifyOne(ctx context.Context, p *model.Poll, now time.Ti
 	}
 	// Collect target user IDs (author + voters) and dedup to avoid double
 	// notifications when the author also voted on their own poll.
-	targets := map[string]struct{}{p.UserID: {}}
+	targets := []string{p.UserID}
+	seen := map[string]bool{p.UserID: true}
 	if w.pollVoteRepo != nil {
 		votes, err := w.pollVoteRepo.ListByNoteID(p.NoteID)
 		if err == nil {
 			for _, v := range votes {
-				targets[v.UserID] = struct{}{}
+				if !seen[v.UserID] {
+					seen[v.UserID] = true
+					targets = append(targets, v.UserID)
+				}
 			}
 		} else {
 			slog.WarnContext(ctx, "poll expiry worker: list votes failed",
 				"noteId", p.NoteID, "err", err)
 		}
 	}
-	// Resolve note visibility once for the notification record (read path
-	// uses noteVisibility to filter unread counts without a join).
+	if w.userRepo != nil {
+		targets = w.localUserIDs(targets)
+	}
+	// Read the note once for every recipient: the visibility goes into the
+	// notification record (read path uses noteVisibility to filter unread
+	// counts without a join), the note itself into the streamed payload.
+	// 渡さないと、通知を1件作るごとに同じノートを関連まで引き直す。
 	var noteVisibility string
+	var source *notification.NoteSource
 	if w.noteRepo != nil {
-		if n, err := w.noteRepo.FindByID(p.NoteID); err == nil && n != nil {
+		if n, err := w.noteRepo.FindByIDWithRelations(p.NoteID); err == nil && n != nil {
+			noteVisibility = string(n.Visibility)
+			source = notification.LoadedNoteSource(n)
+		} else if n, err := w.noteRepo.FindByID(p.NoteID); err == nil && n != nil {
+			// 関連まで引けなくても、未読の数を絞るのに使う公開範囲は記録する。
 			noteVisibility = string(n.Visibility)
 		}
 	}
-	for uid := range targets {
-		// Skip remote voters (Misskey TS は host=NULL のローカル user に
-		// 限定する; リモート user の通知は連合先側で発火する責任)。
-		if w.userRepo != nil {
-			u, err := w.userRepo.FindByID(uid)
-			if err != nil || u == nil {
-				continue
-			}
-			if u.Host != nil && *u.Host != "" {
-				continue
-			}
-		}
+	for _, uid := range targets {
 		if w.notifier == nil {
 			continue
 		}
@@ -179,12 +183,46 @@ func (w *ExpiryWorker) notifyOne(ctx context.Context, p *model.Poll, now time.Ti
 			Type:           notification.TypePollEnded,
 			NoteID:         p.NoteID,
 			NoteVisibility: noteVisibility,
+			NoteSource:     source,
 		}); err != nil {
 			slog.WarnContext(ctx, "poll expiry worker: notify failed",
 				"noteId", p.NoteID, "userId", uid, "err", err)
 		}
 	}
 	w.markNotified(ctx, p.NoteID, now)
+}
+
+// userBatchSize caps the users read per query. 投票者の数に上限は無いので、1 回の
+// 問い合わせのパラメータの数の上限 (65535) に当たらないよう区切る。
+const userBatchSize = 1000
+
+// localUserIDs returns the ids among userIDs that belong to local users, in
+// order. Misskey TS は host=NULL のローカル user に限定する; リモート user の
+// 通知は連合先側で発火する責任。
+func (w *ExpiryWorker) localUserIDs(userIDs []string) []string {
+	out := make([]string, 0, len(userIDs))
+	for batch := range slices.Chunk(userIDs, userBatchSize) {
+		byID := make(map[string]*model.User, len(batch))
+		if users, err := w.userRepo.FindManyByIDs(batch); err == nil {
+			for _, u := range users {
+				byID[u.ID] = u
+			}
+		} else {
+			// 通知は引き直さない (notifyOne が通知済みの印を付ける) ので、まとめて
+			// 引けなかっただけで全員の通知を失わないよう、1 人ずつ引く。
+			for _, uid := range batch {
+				if u, err := w.userRepo.FindByID(uid); err == nil {
+					byID[uid] = u
+				}
+			}
+		}
+		for _, uid := range batch {
+			if u := byID[uid]; u != nil && (u.Host == nil || *u.Host == "") {
+				out = append(out, uid)
+			}
+		}
+	}
+	return out
 }
 
 func (w *ExpiryWorker) markNotified(ctx context.Context, noteID string, now time.Time) {
