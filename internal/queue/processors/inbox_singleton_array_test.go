@@ -15,14 +15,14 @@ import (
 // element that is processed, so wrapping does not get anything past them.
 func TestInboxProcessor_SingletonArray(t *testing.T) {
 	const noteURI = "https://m.example/users/bob/statuses/1"
-	create := func(actor string, extra map[string]any) map[string]any {
+	create := func(extra map[string]any) map[string]any {
 		doc := map[string]any{
 			"@context": "https://www.w3.org/ns/activitystreams",
 			"id":       noteURI + "/activity",
 			"type":     "Create",
-			"actor":    actor,
+			"actor":    ldFwdVictimURI,
 			"object": map[string]any{
-				"id": noteURI, "type": "Note", "attributedTo": actor, "content": "hello",
+				"id": noteURI, "type": "Note", "attributedTo": ldFwdVictimURI, "content": "hello",
 				"to": []any{"https://www.w3.org/ns/activitystreams#Public"},
 			},
 		}
@@ -32,25 +32,27 @@ func TestInboxProcessor_SingletonArray(t *testing.T) {
 		return doc
 	}
 	signature := map[string]any{"type": "RsaSignature2017", "creator": ldFwdVictimKeyID, "signatureValue": "AAAA"}
-	otherID := map[string]any{"id": "https://evil.example/activities/1"}
 	for _, tc := range []struct {
 		name string
 		body any
-		want bool
+		// forwarded sends it with mallory's HTTP signature instead of bob's.
+		forwarded bool
+		want      bool
 	}{
-		{"wrapped", []any{create(ldFwdVictimURI, nil)}, true},
-		{"wrapped with an LD signature", []any{create(ldFwdVictimURI, map[string]any{"signature": signature})}, true},
-		{"wrapped with an LD signature and a graph", []any{create(ldFwdVictimURI, map[string]any{"signature": signature, "@graph": []any{}})}, false},
-		{"wrapped activity of another actor", []any{create(ldFwdAttackerURI, otherID)}, false},
-		{"wrapped activity of another actor with a bad LD signature", []any{create(ldFwdAttackerURI, map[string]any{"id": otherID["id"], "signature": signature})}, false},
-		{"two elements", []any{create(ldFwdVictimURI, nil), create(ldFwdVictimURI, nil)}, false},
+		{"wrapped", []any{create(nil)}, false, true},
+		{"wrapped with an LD signature", []any{create(map[string]any{"signature": signature})}, false, true},
+		{"wrapped with an LD signature and a graph", []any{create(map[string]any{"signature": signature, "@graph": []any{}})}, false, false},
+		{"wrapped activity of another actor", []any{create(nil)}, true, false},
+		{"wrapped activity of another actor with a bad LD signature", []any{create(map[string]any{"signature": signature})}, true, false},
+		{"two elements", []any{create(nil), create(nil)}, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newLDForwardEnv(t)
-			// HTTP 署名者を、取り込み済みの bob にする。
-			key, err := activitypub.NewPrivateKey(ldFwdVictimKeyID, env.attackerPriv)
-			require.NoError(t, err)
-			env.attackerKey = key
+			if !tc.forwarded {
+				key, err := activitypub.NewPrivateKey(ldFwdVictimKeyID, env.attackerPriv)
+				require.NoError(t, err)
+				env.attackerKey = key
+			}
 			body, err := json.Marshal(tc.body)
 			require.NoError(t, err)
 			env.forward(t, body)
