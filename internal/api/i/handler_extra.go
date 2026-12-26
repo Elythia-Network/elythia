@@ -75,8 +75,8 @@ func (h *Handler) ChangePassword(c *echo.Context) error {
 	var use twoFAUse
 	if profile.TwoFactorEnabled {
 		var ok bool
-		if use, ok = h.check2FAToken(c.Request().Context(), profile, req.Token); !ok {
-			return c.JSON(http.StatusForbidden, apierr.InvalidToken())
+		if use, ok = h.begin2FACheck(c, profile, req.Token); !ok {
+			return nil
 		}
 	}
 	committed := false
@@ -185,8 +185,8 @@ func (h *Handler) DeleteAccount(c *echo.Context) error {
 	var use twoFAUse
 	if profile.TwoFactorEnabled {
 		var ok bool
-		if use, ok = h.check2FAToken(c.Request().Context(), profile, req.Token); !ok {
-			return c.JSON(http.StatusForbidden, apierr.InvalidToken())
+		if use, ok = h.begin2FACheck(c, profile, req.Token); !ok {
+			return nil
 		}
 	}
 	committed := false
@@ -463,8 +463,8 @@ func (h *Handler) RegenerateToken(c *echo.Context) error {
 	var use twoFAUse
 	if profile.TwoFactorEnabled {
 		var ok bool
-		if use, ok = h.check2FAToken(c.Request().Context(), profile, req.Token); !ok {
-			return c.JSON(http.StatusForbidden, apierr.InvalidToken())
+		if use, ok = h.begin2FACheck(c, profile, req.Token); !ok {
+			return nil
 		}
 	}
 	committed := false

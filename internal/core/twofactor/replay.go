@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -125,8 +126,14 @@ func (g *RedisReplayGuard) MarkUsed(ctx context.Context, userID, code string) (b
 		// 未設定時は TOTP acceptance window をカバーする default を使う。
 		ttl = defaultReplayTTL
 	}
-	key := fmt.Sprintf("%s:%s:%s", prefix, userID, code)
-	return g.Client.SetNX(ctx, key, "1", ttl).Result()
+	return g.Client.SetNX(ctx, replayKey(prefix, userID, code), "1", ttl).Result()
+}
+
+// replayKey builds the Redis key of a consumed code.
+//
+// TOTP の照合は前後の空白を無視するので、記録も同じ正規化に揃える。
+func replayKey(prefix, userID, code string) string {
+	return fmt.Sprintf("%s:%s:%s", prefix, userID, strings.TrimSpace(code))
 }
 
 // Release removes the (userID, code) entry recorded by MarkUsed.
@@ -141,7 +148,7 @@ func (g *RedisReplayGuard) Release(ctx context.Context, userID, code string) err
 	if prefix == "" {
 		prefix = "mk:2fa:totp:used"
 	}
-	return g.Client.Del(ctx, fmt.Sprintf("%s:%s:%s", prefix, userID, code)).Err()
+	return g.Client.Del(ctx, replayKey(prefix, userID, code)).Err()
 }
 
 // releaseReplay undoes a MarkUsed when the guard supports it.

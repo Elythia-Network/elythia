@@ -396,3 +396,22 @@ func TestBackupCodeGuardKey_NamespacesAwayFromTOTP(t *testing.T) {
 	assert.NotEqual(t, "123456", BackupCodeGuardKey("123456"),
 		"TOTP と同じ keyspace を使うと互いを弾き合う")
 }
+
+// 記録の鍵は、照合と同じ正規化に揃える。
+func TestRedisReplayGuard_IgnoresSurroundingSpace(t *testing.T) {
+	_, client := newMiniRedis(t)
+	g := NewRedisReplayGuard(client)
+	ctx := context.Background()
+	secret, _, err := GenerateSecret("Misskey", "user")
+	require.NoError(t, err)
+	code, err := totp.GenerateCode(secret, time.Now())
+	require.NoError(t, err)
+	require.True(t, ValidateWithReplay(ctx, g, "u1", code, secret, false))
+	for _, again := range []string{code + " ", " " + code, code + "\n"} {
+		assert.False(t, ValidateWithReplay(ctx, g, "u1", again, secret, false), "%q", again)
+	}
+	require.NoError(t, g.Release(ctx, "u1", code+" "))
+	ok, err := g.MarkUsed(ctx, "u1", code)
+	require.NoError(t, err)
+	assert.True(t, ok, "取り消しも同じ記録を指す")
+}

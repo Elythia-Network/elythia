@@ -53,8 +53,8 @@ func (h *Handler) TwoFARegister(c *echo.Context) error {
 	var use twoFAUse
 	if profile.TwoFactorEnabled {
 		var ok bool
-		if use, ok = h.check2FAToken(c.Request().Context(), profile, req.Token); !ok {
-			return c.JSON(http.StatusForbidden, apierr.InvalidToken())
+		if use, ok = h.begin2FACheck(c, profile, req.Token); !ok {
+			return nil
 		}
 	}
 	committed := false
@@ -243,8 +243,8 @@ func (h *Handler) TwoFAUnregister(c *echo.Context) error {
 	var use twoFAUse
 	if profile.TwoFactorEnabled {
 		var ok bool
-		if use, ok = h.check2FAToken(c.Request().Context(), profile, req.Token); !ok {
-			return c.JSON(http.StatusForbidden, apierr.InvalidToken())
+		if use, ok = h.begin2FACheck(c, profile, req.Token); !ok {
+			return nil
 		}
 	}
 	committed := false
@@ -431,13 +431,39 @@ func (h *Handler) check2FAToken(ctx context.Context, profile *model.UserProfile,
 	}}, true
 }
 
+// begin2FACheck runs check2FAToken under the per-account failure budget shared
+// with the current-password checks.
+//
+// It writes the response (429, or 403 INVALID_TOKEN) and returns ok=false when
+// the check did not pass.
+//
+// password の照合だけを数えると、token を先に見る経路では、外れたコードが
+// どこにも数えられない。空の token は当てようとしたものではないので数えない。
+func (h *Handler) begin2FACheck(c *echo.Context, profile *model.UserProfile, token string) (twoFAUse, bool) {
+	if token == "" {
+		_ = c.JSON(http.StatusForbidden, apierr.InvalidToken())
+		return twoFAUse{}, false
+	}
+	attempt, ok := h.beginPasswordCheck(c, profile.UserID)
+	if !ok {
+		return twoFAUse{}, false
+	}
+	use, ok := h.check2FAToken(c.Request().Context(), profile, token)
+	if !ok {
+		_ = c.JSON(http.StatusForbidden, apierr.InvalidToken())
+		return twoFAUse{}, false
+	}
+	attempt.Release(context.WithoutCancel(c.Request().Context()))
+	return use, true
+}
+
 // verify2FAToken validates a 2FA token and consumes it immediately.
 //
 // **password を先に検証している経路だけが使ってよい。** 2FA gate が password
-// より前にある経路は check2FAToken を使い、password が通ってから Commit すること
+// より前にある経路は begin2FACheck を使い、password が通ってから Commit すること
 // (#2852)。
-func (h *Handler) verify2FAToken(ctx context.Context, profile *model.UserProfile, token string) bool {
-	use, ok := h.check2FAToken(ctx, profile, token)
+func (h *Handler) verify2FAToken(c *echo.Context, profile *model.UserProfile, token string) bool {
+	use, ok := h.begin2FACheck(c, profile, token)
 	if !ok {
 		return false
 	}
@@ -445,7 +471,11 @@ func (h *Handler) verify2FAToken(ctx context.Context, profile *model.UserProfile
 	// 前に Commit するので拒否できる。通すと、書き込みが落ちているあいだ
 	// 同じバックアップコードで何度でも操作が成立する (予約は Commit の中で
 	// 解放されるので TTL も待たない)。signin と同じ判断。
-	return use.Commit() == nil
+	if use.Commit() != nil {
+		_ = c.JSON(http.StatusForbidden, apierr.InvalidToken())
+		return false
+	}
+	return true
 }
 
 // twoFAKeyNameMaxLen mirrors upstream の paramDef `name: { minLength: 1,
@@ -495,8 +525,8 @@ func (h *Handler) TwoFARegisterKey(c *echo.Context) error {
 		return nil
 	}
 	// **password を先に検証している経路なので即時消費でよい** (#2852)。
-	if profile.TwoFactorEnabled && !h.verify2FAToken(c.Request().Context(), profile, req.Token) {
-		return c.JSON(http.StatusForbidden, apierr.InvalidToken())
+	if profile.TwoFactorEnabled && !h.verify2FAToken(c, profile, req.Token) {
+		return nil
 	}
 	if !profile.TwoFactorEnabled {
 		return c.JSON(http.StatusBadRequest, apierr.Error("TWO_FACTOR_NOT_ENABLED", "2fa not enabled.", "bf32b864-449b-47b8-974e-f9a5468546f1"))
@@ -546,8 +576,8 @@ func (h *Handler) TwoFAKeyDone(c *echo.Context) error {
 		return nil
 	}
 	// **password を先に検証している経路なので即時消費でよい** (#2852)。
-	if profile.TwoFactorEnabled && !h.verify2FAToken(c.Request().Context(), profile, req.Token) {
-		return c.JSON(http.StatusForbidden, apierr.InvalidToken())
+	if profile.TwoFactorEnabled && !h.verify2FAToken(c, profile, req.Token) {
+		return nil
 	}
 	if !profile.TwoFactorEnabled {
 		return c.JSON(http.StatusBadRequest, apierr.Error("TWO_FACTOR_NOT_ENABLED", "2fa not enabled.", "798d6847-b1ed-4f9c-b1f9-163c42655995"))
@@ -684,8 +714,8 @@ func (h *Handler) TwoFARemoveKey(c *echo.Context) error {
 	var use twoFAUse
 	if profile.TwoFactorEnabled {
 		var ok bool
-		if use, ok = h.check2FAToken(c.Request().Context(), profile, req.Token); !ok {
-			return c.JSON(http.StatusForbidden, apierr.InvalidToken())
+		if use, ok = h.begin2FACheck(c, profile, req.Token); !ok {
+			return nil
 		}
 	}
 	committed := false
