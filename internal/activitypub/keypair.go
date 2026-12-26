@@ -194,6 +194,16 @@ func ParsePublicKey(pemStr string) (crypto.PublicKey, KeyType, error) {
 	}
 	pub, err := x509.ParsePKIXPublicKey(block.Bytes)
 	if err != nil {
+		// 鍵をPKCS#1で出す実装がある。LD署名の検証 (ld/verify.go) は受けているので、
+		// HTTP署名も受ける。先にPKIXを試すのは、見出しだけRSA PUBLIC KEYで中身が
+		// PKIXの鍵を、今までどおり読むため。
+		if block.Type == "RSA PUBLIC KEY" {
+			rsaPub, perr := x509.ParsePKCS1PublicKey(block.Bytes)
+			if perr != nil {
+				return nil, 0, perr
+			}
+			return rsaPub, KeyTypeRSA, nil
+		}
 		return nil, 0, err
 	}
 	switch k := pub.(type) {
