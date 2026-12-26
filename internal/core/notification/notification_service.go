@@ -1309,14 +1309,14 @@ func (s *Service) lastStreamMillis(ctx context.Context, userID string) (int64, e
 		return 0, err
 	}
 	ms, _ := parseStreamID(info.LastGeneratedID)
-	return int64(ms), nil
+	return ms, nil
 }
 
 // parseStreamID splits a Redis stream id "<ms>-<seq>". A part that is missing
 // or not a number is 0.
-func parseStreamID(streamID string) (ms, seq uint64) {
+func parseStreamID(streamID string) (ms int64, seq uint64) {
 	msPart, seqPart, _ := strings.Cut(streamID, "-")
-	ms, _ = strconv.ParseUint(msPart, 10, 64)
+	ms, _ = strconv.ParseInt(msPart, 10, 64)
 	seq, _ = strconv.ParseUint(seqPart, 10, 64)
 	return ms, seq
 }
