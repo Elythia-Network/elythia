@@ -28,6 +28,8 @@ import (
 
 // mockTicketStore is a test double for signup.TicketStore.
 type mockTicketStore struct {
+	// findErr makes FindByCode fail, like a database outage.
+	findErr     error
 	tickets     map[string]*model.RegistrationTicket // keyed by code
 	markUsed    map[string]string                    // ticketID → userID
 	markPending map[string]string                    // ticketID → pendingID
@@ -49,9 +51,12 @@ func newMockTicketStore() *mockTicketStore {
 }
 
 func (m *mockTicketStore) FindByCode(code string) (*model.RegistrationTicket, error) {
+	if m.findErr != nil {
+		return nil, m.findErr
+	}
 	t, ok := m.tickets[code]
 	if !ok {
-		return nil, errors.New("not found")
+		return nil, testutil.ErrNotFound
 	}
 	return t, nil
 }

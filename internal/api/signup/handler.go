@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -246,6 +247,10 @@ func (h *Handler) Signup(c *echo.Context) error {
 	var ticket *model.RegistrationTicket
 	if !h.testMode && meta.DisableRegistration {
 		t, vErr := h.validateInvitationCode(req.InvitationCode, meta.EmailRequiredForSignup)
+		if vErr != nil && !errors.Is(vErr, errInvalidCode) {
+			slog.Error("signup: cannot look up the invitation code", "err", vErr)
+			return apierr.JSONInternalError(c)
+		}
 		if vErr != nil {
 			return c.JSON(http.StatusBadRequest, apierr.Error("INVITATION_CODE_INVALID", "Invalid invitation code.", "11e71a03-43c4-4a99-92cf-bb7e2c581998"))
 		}
@@ -592,11 +597,16 @@ func (h *Handler) releaseInvitation(ticket *model.RegistrationTicket) {
 // emailRequired は emailRequiredForSignup。upstream SignupApiService の usedAt
 // gate (#2083) を再現する: email 確認制では確認メール送信から 30 分以内の ticket を
 // 弾き (再送防止)、非 email 制では usedAt が立っている ticket を弾く。
+// errInvalidCode以外のエラーは、コードを調べられなかったことを表す。
 func (h *Handler) validateInvitationCode(code string, emailRequired bool) (*model.RegistrationTicket, error) {
 	if code == "" || h.ticketStore == nil {
 		return nil, errInvalidCode
 	}
 	ticket, err := h.ticketStore.FindByCode(code)
+	if err != nil && !repository.IsNotFound(err) {
+		// **DBの障害を「無効なコード」に丸めない** (#4577)。
+		return nil, fmt.Errorf("find the invitation code: %w", err)
+	}
 	if err != nil {
 		return nil, errInvalidCode
 	}
