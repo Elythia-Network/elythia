@@ -373,7 +373,7 @@ var cacheEntries = map[string]cacheEntry{
 	"internal/stream.Connection": {kindPerConnection, "1本のストリームの接続の状態。フォロー・ハードミュート・ミュートとブロック・policyの写しは接続のときにDBから読み、dropAllの後も接続が続く間は古いまま残る。メンテナンスでは世代ごと作り直し、接続を1012で閉じる(4.4、#3802)。Loadsの3つは読み込みの順番を数える番号で、DBから読んだ値ではない(#4580)",
 		[]string{"closeC", "closeFlushTimeout", "closeFrame", "closeHandler", "closeOnce", "closed", "closedMu", "conn", "credential", "drainC", "drainOnce", "followingLoads", "followingMu", "followingSnapshot", "handler", "hardMuteLoads", "hardMuteMu", "hardMuteRules", "id", "muteBlock", "muteBlockLoads", "muteBlockMu", "permissions", "pingInterval", "policies", "policiesMu", "send", "user"}, nil},
 	"internal/stream.Dispatcher": {kindPerConnection, "1本の接続のチャンネルと購読と、接続が閉じた印",
-		[]string{"bus", "busCancels", "channels", "closed", "conn", "mu", "noteCancels", "noteClosed", "noteElems", "noteFollowGates", "noteOrder", "noteSubMu", "noteSubs", "noteVisibility", "notifReader", "registry", "topics", "ugcVisibility"}, nil},
+		[]string{"bus", "busCancels", "channels", "closed", "conn", "mu", "noteCancels", "noteClosed", "noteElems", "noteFollowGates", "noteOrder", "noteRecheckWarnAt", "noteSubMu", "noteSubs", "noteVisibility", "notifReader", "now", "registry", "topics", "ugcVisibility"}, nil},
 	"internal/stream.Manager": {kindPerConnection, "今ある接続の一覧と、接続ごとの購読の解除",
 		[]string{"bus", "busCancelMu", "busCancels", "closing", "conns", "followingLookup", "hardMute", "lastActive", "lastActiveEvery", "mu", "muteBlockLookup", "nextID", "noteVisibility", "notifReader", "policyProvider", "registry", "revokeMu", "revokeObservers", "revokeRecheck", "revokeSettle", "ugcVisibility"}, nil},
 	"internal/stream.NotePublisher": {kindDropLocal, "",

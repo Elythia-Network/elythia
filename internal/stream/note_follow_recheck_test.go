@@ -140,6 +140,8 @@ func TestDispatcher_FollowersNote_LookupFailureKeepsSub(t *testing.T) {
 	vis := &switchableNoteVisibility{note: model.Note{UserID: "author", Visibility: model.NoteVisibilityFollowers}, visible: true}
 	d, bus, fc, conn := newRecheckDispatcher(t, &model.User{ID: "viewer"}, vis)
 	conn.SetFollowingSnapshot(map[string]bool{})
+	now := time.Now()
+	d.now = func() time.Time { return now }
 	d.HandleClientMessage("s", json.RawMessage(`{"id":"n1"}`))
 
 	vis.setErr(errors.New("connection refused"))
@@ -149,6 +151,7 @@ func TestDispatcher_FollowersNote_LookupFailureKeepsSub(t *testing.T) {
 	require.True(t, noteSubscribed(d, bus, "n1"), "the subscription must survive a transient failure")
 
 	vis.setErr(nil)
+	now = now.Add(noteRecheckBackoff)
 	bus.deliver("noteStream:n1", []byte(reactedEvent))
 	require.Eventually(t, func() bool { return fc.writeCount() == 1 }, time.Second, 5*time.Millisecond)
 
@@ -156,6 +159,54 @@ func TestDispatcher_FollowersNote_LookupFailureKeepsSub(t *testing.T) {
 	vis.setErr(corenote.ErrNoteAuthorDeleted)
 	bus.deliver("noteStream:n1", []byte(reactedEvent))
 	assert.False(t, noteSubscribed(d, bus, "n1"))
+}
+
+// DBの障害の間、イベントのたびにDBを引いたりログを出したりしない。
+func TestDispatcher_FollowersNote_LookupFailureBacksOff(t *testing.T) {
+	logs := captureSlog(t)
+	vis := &switchableNoteVisibility{note: model.Note{UserID: "author", Visibility: model.NoteVisibilityFollowers}, visible: true}
+	d, bus, fc, conn := newRecheckDispatcher(t, &model.User{ID: "viewer"}, vis)
+	conn.SetFollowingSnapshot(map[string]bool{})
+	now := time.Now()
+	d.now = func() time.Time { return now }
+	d.HandleClientMessage("s", json.RawMessage(`{"id":"n1"}`))
+	d.HandleClientMessage("s", json.RawMessage(`{"id":"n2"}`))
+	vis.setErr(errors.New("connection refused"))
+	deliver := func(noteID string) int {
+		before := vis.callCount()
+		bus.deliver("noteStream:"+noteID, []byte(reactedEvent))
+		return vis.callCount() - before
+	}
+	warns := func() int { return len(logs.records(t, "stream: note visibility re-check failed")) }
+
+	assert.Equal(t, 1, deliver("n1"))
+	assert.Zero(t, deliver("n1"), "the DB must not be asked again right after a failure")
+	assert.Equal(t, 1, deliver("n2"), "the pause is per subscription")
+	assert.Equal(t, 1, warns(), "one log per connection and interval")
+
+	now = now.Add(noteRecheckBackoff - time.Millisecond)
+	assert.Zero(t, deliver("n1"))
+	now = now.Add(time.Millisecond)
+	assert.Equal(t, 1, deliver("n1"), "asked again after the pause")
+	assert.Zero(t, deliver("n1"), "a repeated failure pauses again")
+	assert.Equal(t, 1, warns())
+	now = now.Add(noteRecheckWarnInterval)
+	assert.Equal(t, 1, deliver("n1"))
+	assert.Equal(t, 2, warns())
+	assert.Zero(t, fc.writeCount())
+
+	// 待っている間でも、フォローの一覧で見えると分かれば届く。
+	conn.SetFollowingSnapshot(map[string]bool{"author": false})
+	assert.Zero(t, deliver("n1"))
+	require.Eventually(t, func() bool { return fc.writeCount() == 1 }, time.Second, 5*time.Millisecond)
+
+	// 引いている間に外れた購読の記録は作り直さない。
+	d.HandleClientMessage("un", json.RawMessage(`{"id":"n1"}`))
+	d.noteRecheckFailed("n1", errors.New("late"))
+	d.noteSubMu.Lock()
+	_, gated := d.noteFollowGates["n1"]
+	d.noteSubMu.Unlock()
+	assert.False(t, gated)
 }
 
 func TestDispatcher_NoteRecheck_NotNeeded(t *testing.T) {
