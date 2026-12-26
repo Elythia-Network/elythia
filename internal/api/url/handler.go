@@ -60,8 +60,10 @@ func (h *Handler) Preview(c *echo.Context) error {
 			return c.JSON(http.StatusForbidden, apierr.Error("URL_PREVIEW_DISABLED",
 				"URL preview is disabled", "58b36e13-d2f5-0323-b0c6-76aa9dabefb8"))
 		}
-		// upstream 同様、失敗も 1 日キャッシュして同一 URL の re-fetch を抑止する。
-		c.Response().Header().Set("Cache-Control", "max-age=86400, immutable")
+		// upstream は失敗も 1 日キャッシュさせる。こちらは失敗をサーバーで 1 分覚えて
+		// 使い回す (urlpreview.Fetcher、#4590) ので、同じ長さにする。1 日のままだと、
+		// 1 回の失敗が、その 1 分に見た全員のブラウザに 1 日残る。
+		c.Response().Header().Set("Cache-Control", "max-age=60")
 		return c.JSON(http.StatusUnprocessableEntity, apierr.Error("URL_PREVIEW_FAILED",
 			"Failed to get preview", "09d01cb5-53b9-4856-82e5-38a50c290a3b"))
 	}

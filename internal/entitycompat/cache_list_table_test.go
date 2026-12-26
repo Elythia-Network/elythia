@@ -230,8 +230,10 @@ var cacheEntries = map[string]cacheEntry{
 		[]string{"mu", "now", "until"}, nil},
 	"internal/core/urlpreview.Fetcher": {kindDropLocal, "",
 		[]string{"cache", "cfg", "cfgProvider", "client", "proxyClient", "sensitiveList"}, nil},
-	"internal/core/urlpreview.previewCache": {kindDroppedByOwner, "URLごとのプレビュー。urlpreview.Fetcher.DropLocalがlruを捨て、genを進める",
-		[]string{"gen", "lru", "mu"}, nil},
+	"internal/core/urlpreview.previewCache": {kindDroppedByOwner, "URLごとのプレビュー。urlpreview.Fetcher.DropLocalがlruとfailedを捨て、genを進める",
+		[]string{"failed", "flights", "gen", "lru", "mu"}, map[string]string{
+			"flights": "実行中の取得。鍵にgenを入れるので、捨てる前に始まった取得に相乗りしない",
+		}},
 	"internal/core/webpush.SubscriptionCache": {kindDropLocal, "",
 		[]string{"gen", "mem", "mu", "redis", "repo"}, nil},
 	"internal/core/wordmute.matchMemo": {kindContentKeyed, "(解析した規則の集合のid、本文のhash)で引く照合の結果。規則を解析し直せば別のidになる",

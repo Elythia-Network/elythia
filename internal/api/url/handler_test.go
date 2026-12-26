@@ -83,7 +83,7 @@ func TestPreview_FetchFailed_Returns422(t *testing.T) {
 	require.True(t, ok, "error object であること")
 	assert.Equal(t, "URL_PREVIEW_FAILED", e["code"])
 	assert.Equal(t, "09d01cb5-53b9-4856-82e5-38a50c290a3b", e["id"])
-	assert.Equal(t, "max-age=86400, immutable", rec.Header().Get("Cache-Control"))
+	assert.Equal(t, "max-age=60", rec.Header().Get("Cache-Control"))
 }
 
 // fetcher が成功したとき、parse された Result をそのまま 200 で返す。
