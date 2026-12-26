@@ -160,7 +160,28 @@ func (r *fedFakeReversiRepo) ListOutdatedFederatedGames(string, int) ([]*model.R
 	return nil, nil
 }
 
-func (r *fedFakeReversiRepo) DeleteNotStarted(string) (bool, error) { return false, nil }
+func (r *fedFakeReversiRepo) DeleteNotStarted(id string) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	g, ok := r.games[id]
+	if !ok || g.IsStarted {
+		return false, nil
+	}
+	delete(r.games, id)
+	return true, nil
+}
+
+func (r *fedFakeReversiRepo) UpdateSetting(g *model.ReversiGame, _ string) (bool, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	stored, ok := r.games[g.ID]
+	if !ok || stored.IsStarted || stored.IsEnded {
+		return false, nil
+	}
+	clone := *g
+	r.games[g.ID] = &clone
+	return true, nil
+}
 
 func (r *fedFakeReversiRepo) DeleteOutdatedGames(thresholdID string) (int64, error) {
 	r.mu.Lock()

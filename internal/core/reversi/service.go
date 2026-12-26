@@ -555,8 +555,18 @@ func (s *Service) UpdateSettings(ctx context.Context, gameID, userID, key string
 	// 設定変更は ready 状態をリセットする (本家挙動)
 	game.User1Ready = false
 	game.User2Ready = false
-	if err := s.repo.Update(game); err != nil {
+	// 読んでから書くまでに始まった対局を未開始に戻さないよう、未開始の間だけ、
+	// 変えた列だけを書く。
+	updated, err := s.repo.UpdateSetting(game, key)
+	if err != nil {
 		return err
+	}
+	if !updated {
+		// 始まったか、終わったか、取り消された
+		if _, err := s.Get(ctx, gameID); err != nil {
+			return err
+		}
+		return ErrAlreadyStarted
 	}
 	var valueAny any
 	_ = json.Unmarshal(value, &valueAny)
@@ -590,16 +600,29 @@ func (s *Service) CancelGame(ctx context.Context, gameID, userID string) error {
 	if !isPlayer(game, userID) {
 		return ErrNotPlayer
 	}
-	// 終了 AP activity の配信は Delete 前に行う (配信に必要な session
-	// マッピングが残っているうちに送る)。成功後に fedCache も片付ける
-	// (#417 Devin review で全終了経路に統一)。
+	// 先に行を消し、消せたときだけ知らせる。読んでから消すまでに始まった対局を
+	// 消したり、続いている対局の取り消しを相手に送ったりしないため。
+	deleted, err := s.repo.DeleteNotStarted(gameID)
+	if err != nil {
+		return err
+	}
+	if !deleted {
+		if _, err := s.Get(ctx, gameID); err != nil {
+			// 並行した取り消しが先に消した。知らせるのもそちらが済ませるので、
+			// 取り消しは成功として扱う。
+			if errors.Is(err, ErrGameNotFound) {
+				return nil
+			}
+			return err
+		}
+		return ErrAlreadyStarted
+	}
+	// 終了 AP activity の配信は fedCache を片付ける前に行う (配信に必要な
+	// session マッピングが残っているうちに送る)。
 	// CherryPick protocol-wise: pre-start + actor が招待側は Undo(Invite)、
 	// それ以外は Leave (#417 P4)。CancelGame は pre-start 用 API なので
 	// Undo(Invite) 分岐、Surrender 経路は引き続き Leave。
 	s.deliverUndoInviteToOpponent(ctx, game, userID)
-	if err := s.repo.Delete(gameID); err != nil {
-		return err
-	}
 	s.cleanupFedCache(ctx, gameID)
 	s.publish(ctx, game, "canceled", map[string]any{"userId": userID})
 	return nil
