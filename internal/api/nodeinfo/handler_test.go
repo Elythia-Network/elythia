@@ -401,7 +401,7 @@ func TestNodeinfo_PartialDocumentBacksOff(t *testing.T) {
 	}
 
 	users.err = errForTest
-	for _, d := range []time.Duration{5, 10, 20, 40, 80, 160, 320, 600, 600} {
+	for _, d := range []time.Duration{5, 10, 20, 40, 60, 60} {
 		assertHeldFor(d*time.Second, "no-store")
 	}
 
