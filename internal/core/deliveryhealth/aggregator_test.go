@@ -114,3 +114,19 @@ func TestAggregator_TruncatesErrorMessage(t *testing.T) {
 	require.NotNil(t, d.LastError)
 	assert.Equal(t, maxErrMessageLen, len([]rune(d.LastError.Message)))
 }
+
+// Drain で書き出した行は、上限で捨てた数に入れない。入れると、ホストの数が
+// 上限より少なくても、書き出すたびに増えて「一覧は全体の一部」と警告し続ける。
+func TestAggregator_DrainIsNotCountedAsEviction(t *testing.T) {
+	a := NewAggregator(2)
+	a.Record("a", Outcome{Class: ClassSuccess})
+	a.Record("b", Outcome{Class: ClassSuccess})
+	require.Len(t, a.Drain(), 2)
+	assert.Zero(t, a.EvictedHosts())
+
+	// 書き出した後も、上限を超えた分は数える。
+	for _, h := range []string{"a", "b", "c"} {
+		a.Record(h, Outcome{Class: ClassSuccess})
+	}
+	assert.Equal(t, int64(1), a.EvictedHosts())
+}
