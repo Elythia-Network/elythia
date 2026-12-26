@@ -52,7 +52,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 </template>
 
 <script lang="ts" setup>
-import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, inject, onBeforeUnmount, onMounted, ref } from 'vue';
+import type { Ref } from 'vue';
 import * as Misskey from 'misskey-js';
 import { host } from '@@/js/config.js';
 import * as os from '@/os.js';
@@ -64,6 +65,7 @@ import { pleaseLogin } from '@/utility/please-login.js';
 import { $i } from '@/i.js';
 import { prefer } from '@/preferences.js';
 import { haptic } from '@/utility/haptic.js';
+import { ITEM_DISPOSE, ITEM_STATE } from '@/utility/far-items.js';
 import { shouldBlockRemoteFederationAction } from '@/utility/account-federation.js';
 
 const props = withDefaults(defineProps<{
@@ -89,20 +91,38 @@ const emit = defineEmits<{
 	(_: 'update:user', value: Misskey.entities.UserDetailed): void
 }>();
 
-const isFollowing = ref(props.user.isFollowing);
+type FollowState = {
+	isFollowing: Ref<boolean | undefined>;
+	hasPendingFollowRequestFromYou: Ref<boolean | undefined>;
+	fetchedIsLocked: Ref<boolean | null>;
+	/** Whether users/show has to be called when the button is mounted again. */
+	failed: boolean;
+};
+
+// Elythia (#4586): 一覧が画面から遠い項目を外すときは、フォローの状態を項目の側に預け、
+// 外している間の変更も受ける。部品の中にだけ持つと、戻すたびに users/show を引き直す
+const itemState = inject(ITEM_STATE, null);
+const itemDispose = inject(ITEM_DISPOSE, null);
+const stateKey = `follow:${props.user.id}`;
+const kept = itemState?.get(stateKey) as FollowState | undefined;
+const state: FollowState = kept ?? {
+	isFollowing: ref(props.user.isFollowing),
+	hasPendingFollowRequestFromYou: ref(props.user.hasPendingFollowRequestFromYou),
+	fetchedIsLocked: ref(null),
+	failed: false,
+};
+const { isFollowing, hasPendingFollowRequestFromYou, fetchedIsLocked } = state;
 // mk-go (#3185): users/show で補ったときに鍵の有無も拾う。通知の `user` (UserLite) は
 // `isLocked` を持たないので、拾わないとフォローした後に「フォロー申請中」ではなく
 // 「処理中」のまま止まる (申請中かどうかの判定が鍵の有無に依存している)。
 // **拾っていなければ props を読む (computed)。** ref に写すと、プロフィールの
 // 引っ張って更新 (`user` の差し替え) に追従しなくなる。
-const fetchedIsLocked = ref<boolean | null>(null);
 const isLocked = computed(() => fetchedIsLocked.value ?? props.user.isLocked);
-const hasPendingFollowRequestFromYou = ref(props.user.hasPendingFollowRequestFromYou);
 const wait = ref(false);
 const isRemoteActionBlocked = computed(() => shouldBlockRemoteFederationAction($i?.federationStatus, props.user.host != null));
-const connection = useStream().useChannel('main');
 
-if (props.user.isFollowing == null && $i) {
+if (props.user.isFollowing == null && $i && (kept == null || kept.failed)) {
+	state.failed = false;
 	misskeyApi('users/show', {
 		userId: props.user.id,
 	})
@@ -110,7 +130,8 @@ if (props.user.isFollowing == null && $i) {
 		// mk-go (#3185): 相手が凍結 / 削除されていると失敗する (フォローされた通知では
 		// 普通に起きる)。握らないと未処理の reject になる。状態が分からないままなので、
 		// disableIfFollowing のときはボタンを出さない。
-		.catch(() => {});
+		// 一時的な失敗なら、戻したときに引き直す
+		.catch((err) => { state.failed = err?.code !== 'NO_SUCH_USER'; });
 }
 
 function onFollowChange(user: Misskey.entities.UserDetailed) {
@@ -220,14 +241,23 @@ async function onClick() {
 	}
 }
 
-onMounted(() => {
+function listen() {
+	const connection = useStream().useChannel('main');
 	connection.on('follow', onFollowChange);
 	connection.on('unfollow', onFollowChange);
-});
+	return () => connection.dispose();
+}
 
-onBeforeUnmount(() => {
-	connection.dispose();
-});
+if (itemState != null && itemDispose != null) {
+	if (kept == null) {
+		itemState.set(stateKey, state);
+		itemDispose(listen());
+	}
+} else {
+	let dispose: (() => void) | null = null;
+	onMounted(() => { dispose = listen(); });
+	onBeforeUnmount(() => dispose?.());
+}
 </script>
 
 <style lang="scss" module>
