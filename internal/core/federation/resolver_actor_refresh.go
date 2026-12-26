@@ -344,6 +344,7 @@ func (r *Resolver) refreshActorInMove(existing *model.User, uri string, skipFeat
 			Location:            extras.location,
 			Birthday:            extras.birthday,
 			Fields:              extras.fields,
+			URL:                 extras.url,
 			UserHost:            existing.Host,
 			FollowingVisibility: followingVis,
 			FollowersVisibility: followersVis,
@@ -358,6 +359,10 @@ func (r *Resolver) refreshActorInMove(existing *model.User, uri string, skipFeat
 			"location":    extras.location,
 			"birthday":    extras.birthday,
 			"fields":      string(extras.fields),
+		}
+		// url が無い・捨てたときは、保存済みの値を残す (本家も undefined の列は書かない)。
+		if extras.url != nil {
+			profileFields["url"] = extras.url
 		}
 		if followingOK {
 			profileFields["followingVisibility"] = string(followingVis)
@@ -726,6 +731,8 @@ func dropUnchangedProfileFields(p *model.UserProfile, fields map[string]any) {
 			same = sameStringPtr(p.Location, v)
 		case "birthday":
 			same = sameStringPtr(p.Birthday, v)
+		case "url":
+			same = sameStringPtr(p.URL, v)
 		case "fields":
 			s, ok := v.(string)
 			same = ok && sameJSON(p.Fields, []byte(s))

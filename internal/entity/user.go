@@ -698,6 +698,7 @@ func (pkr *Packer) PackUserDetailed(u *model.User, profile *model.UserProfile, i
 
 	if profile != nil {
 		d.Description = profile.Description
+		d.URL = profile.URL
 		d.Location = profile.Location
 		d.Birthday = profile.Birthday
 		d.Lang = profile.Lang
