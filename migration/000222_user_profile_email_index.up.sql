@@ -1,0 +1,16 @@
+-- user_profileの"email"に、値のある行だけの部分索引を張る。
+--
+-- 登録とメールアドレスの変更は、確認済みの同じアドレスが無いかを
+-- user_profileで確かめる(internal/repository/user.goのEmailVerifiedInUse)。
+-- 登録は認証の無いまま呼べるので、索引が無いと1回ごとに表の全体を読む。
+-- 管理画面のメールアドレスでの検索(FindProfileByEmail)も使う。
+--
+-- リモートの利用者と、アドレスを設定していない人はNULLなので、索引には入らない。
+-- "email" = $1からNOT NULLが導けるので、これらの問い合わせで使える。
+-- 列はvarchar(128)なので、btreeの1行の上限には届かない。
+--
+-- 本家にはこの索引は無い。TS版から移したDBでも二重にならない。
+-- CONCURRENTLYで書き込みを止めずに作る(トランザクションの外でしか流せないので、
+-- 1ファイル1文にする)。失敗したときの回復はdocs/deployment.mdの
+-- 「大きな表にindexを足すmigration」にある。
+CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_user_profile_email" ON "user_profile" ("email") WHERE "email" IS NOT NULL;
