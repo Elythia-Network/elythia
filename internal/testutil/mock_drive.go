@@ -43,6 +43,8 @@ type MockDriveFileRepository struct {
 	ListByUserAllErr   error
 	ListOrphansErr     error
 	DeleteByIDsErr     error
+	// ListByHostSizes records how many rows each ListByHost call returned.
+	ListByHostSizes []int
 	// DeleteByIDsNoOp を true にすると DeleteByIDs が err=nil で 0 件削除する
 	// (= 行が縮小しない degenerate ケース。maxBatches 安全弁の終了性検証用)。
 	DeleteByIDsNoOp bool
@@ -894,15 +896,18 @@ func (m *MockDriveFileRepository) DeleteByHost(host string) (int64, error) {
 	return n, nil
 }
 
-func (m *MockDriveFileRepository) ListByHost(host string) ([]*model.DriveFile, error) {
+func (m *MockDriveFileRepository) ListByHost(host, afterID string, limit int) ([]*model.DriveFile, error) {
 	if host == "" {
 		return nil, nil
 	}
 	var rows []*model.DriveFile
 	for _, f := range m.Files {
-		if f.UserHost != nil && *f.UserHost == host {
+		if f.UserHost != nil && *f.UserHost == host && f.ID > afterID {
 			rows = append(rows, f)
 		}
 	}
+	sortpkg.Slice(rows, func(i, j int) bool { return rows[i].ID < rows[j].ID })
+	rows = rows[:min(len(rows), limit)]
+	m.ListByHostSizes = append(m.ListByHostSizes, len(rows))
 	return rows, nil
 }

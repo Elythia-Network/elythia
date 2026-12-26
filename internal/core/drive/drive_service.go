@@ -387,22 +387,23 @@ type ObjectDeleteEnqueuer interface {
 	EnqueueDeleteObjectStorageFile(key string) error
 }
 
-// RestoredCopyReleaser deletes the copies a drive file moved back to the
-// local storage left in object storage (#4197). StorageMigrator implements
-// it. It takes one file, for the paths that delete one file at a time (the
-// cleanup of the object storage queue and the admin drive); Service takes a
-// RestoredCopiesReleaser instead.
-type RestoredCopyReleaser interface {
-	ReleaseRestoredCopies(ctx context.Context, fileID string)
-}
-
 // RestoredCopiesReleaser deletes the copies drive files moved back to the
 // local storage left in object storage, reading the copies of all the files
-// at once (#4267). StorageMigrator implements it. Unlike
-// RestoredCopyReleaser it takes several files, which Service needs for
-// DeleteFilesObjects.
+// at once (#4267). StorageMigrator implements it.
 type RestoredCopiesReleaser interface {
 	ReleaseRestoredCopiesOfFiles(ctx context.Context, fileIDs []string)
+}
+
+// RestorableFileIDs returns the ids of the files among files that may have
+// left copies in object storage by being moved back to the local storage.
+func RestorableFileIDs(files []*model.DriveFile) []string {
+	var ids []string
+	for _, f := range files {
+		if f.StoredInternal && !f.IsLink {
+			ids = append(ids, f.ID)
+		}
+	}
+	return ids
 }
 
 // SetRestoredCopyReleaser attaches what deletes the copies a deleted file
@@ -555,13 +556,7 @@ func (s *Service) deleteMigrationCopiesOf(files []*model.DriveFile) {
 	// 行の削除が失敗するのは DB の障害のときだけなので、消そうとしたファイルの写しが先に
 	// 無くなるだけになる (アカウントの削除は、ジョブの再試行で同じ行を消し直す)。
 	if s.restoredCopies != nil {
-		var ids []string
-		for _, f := range files {
-			if f.StoredInternal && !f.IsLink {
-				ids = append(ids, f.ID)
-			}
-		}
-		if len(ids) > 0 {
+		if ids := RestorableFileIDs(files); len(ids) > 0 {
 			s.restoredCopies.ReleaseRestoredCopiesOfFiles(context.Background(), ids)
 		}
 	}
@@ -2054,34 +2049,56 @@ func (s *Service) DeleteSystemFile(id string) error {
 	return nil
 }
 
+// deleteByHostBatchSize is how many files DeleteAllByHost handles at once.
+const deleteByHostBatchSize = 100
+
 // DeleteAllByHost physically deletes every drive file uploaded from the given
-// remote host and decrements drive usage charts, then bulk-deletes the rows.
+// remote host, deletes the rows and decrements drive usage charts, a batch of
+// files at a time.
 // Used by admin/federation/delete-all-files (upstream iterates driveService
 // .deleteFile per file). Unlike Delete it performs no owner check (an admin
 // purges another instance's files). Storage deletes are best-effort so a single
 // missing object does not abort the purge; the chart hook decrements usage per
 // file. Returns the number of rows deleted (#1772)。
+//
+// **読んだ行だけを、id で名指しして消す (#4588)。** ホスト名でまとめて消すと、読んだ後に
+// 増えた行まで消え、その実体を指すものが無くなる。全件を読み込まないので、ファイルの多い
+// ホストでもメモリを使い切らない。途中で失敗しても、もう一度呼べば残りから続けられる。
 func (s *Service) DeleteAllByHost(host string) (int64, error) {
 	if host == "" {
 		return 0, nil
 	}
-	files, err := s.fileRepo.ListByHost(host)
-	if err != nil {
-		return 0, err
-	}
-	for _, f := range files {
-		if derr := s.deleteFileObjects(f); derr != nil {
-			slog.Warn("drive: delete-all-by-host storage delete failed", "host", host, "fileId", f.ID, "err", derr)
-			// 本体を消せなくても、この後で行は必ず消える。deleteFileObjects は本体の
-			// 失敗では写しを残すので、ここで消す (残すと誰も指さない写しになる)。
-			s.deleteMigrationCopies(f)
+	var total int64
+	afterID := ""
+	for {
+		files, err := s.fileRepo.ListByHost(host, afterID, deleteByHostBatchSize)
+		if err != nil {
+			return total, err
 		}
-		// usedRemote / instanceChart 等の使用量を per-file で減算する。
+		if len(files) == 0 {
+			return total, nil
+		}
+		ids := make([]string, len(files))
+		for i, derr := range s.DeleteFilesObjects(files) {
+			ids[i] = files[i].ID
+			if derr != nil {
+				slog.Warn("drive: delete-all-by-host storage delete failed", "host", host, "fileId", files[i].ID, "err", derr)
+			}
+		}
+		n, err := s.fileRepo.DeleteByIDs(ids)
+		if err != nil {
+			return total, err
+		}
+		total += n
+		// usedRemote / instanceChart 等の使用量を per-file で減算する。行を消せた後で行う
+		// (消せなかった行は次に呼ばれたときも読むので、先に減算すると二重に減る)。
 		if s.chartHook != nil {
-			s.chartHook.OnFileDeleted(f)
+			for _, f := range files {
+				s.chartHook.OnFileDeleted(f)
+			}
 		}
+		afterID = files[len(files)-1].ID
 	}
-	return s.fileRepo.DeleteByHost(host)
 }
 
 // CreateFolder creates a new drive folder owned by user.

@@ -132,10 +132,10 @@ func TestDriveCleanup_DeletesTheLocalCopyOfAMigratedFile(t *testing.T) {
 	assert.Equal(t, []string{"ak1", "tk1"}, local.deleted)
 }
 
-type recordingCopyReleaser struct{ ids []string }
+type recordingCopyReleaser struct{ calls [][]string }
 
-func (r *recordingCopyReleaser) ReleaseRestoredCopies(_ context.Context, fileID string) {
-	r.ids = append(r.ids, fileID)
+func (r *recordingCopyReleaser) ReleaseRestoredCopiesOfFiles(_ context.Context, fileIDs []string) {
+	r.calls = append(r.calls, fileIDs)
 }
 
 // ローカルへ戻したファイル (#4183) の写しはバケットに残っている。cleanup でローカルの行を
@@ -145,6 +145,7 @@ func TestDriveCleanup_ReleasesTheRestoredCopies(t *testing.T) {
 	h, _ := setupDriveFileHandler(t,
 		&model.DriveFile{ID: "o1", UserID: nil, StoredInternal: true, AccessKey: &ak},
 		&model.DriveFile{ID: "o2", UserID: nil, AccessKey: &bk},
+		&model.DriveFile{ID: "o3", UserID: nil, StoredInternal: true, AccessKey: &ak},
 	)
 	h.SetStorageDeleter(&stubStorageDeleter{})
 	h.SetLocalStorageDeleter(&stubStorageDeleter{})
@@ -152,7 +153,8 @@ func TestDriveCleanup_ReleasesTheRestoredCopies(t *testing.T) {
 	h.SetRestoredCopyReleaser(r)
 	rec := doPost(h.DriveCleanup, `{}`, adminUser)
 	require.Equal(t, http.StatusNoContent, rec.Code)
-	assert.Equal(t, []string{"o1"}, r.ids)
+	require.Len(t, r.calls, 1, "the files of a batch are released at once")
+	assert.ElementsMatch(t, []string{"o1", "o3"}, r.calls[0])
 }
 
 // 行を消せなかったときは写しを消さない。消すと、ローカルを消した行の最後の実体まで無くなる。
@@ -166,5 +168,5 @@ func TestDriveCleanup_KeepsTheRestoredCopiesWhenTheRowsStay(t *testing.T) {
 	h.SetRestoredCopyReleaser(r)
 	rec := doPost(h.DriveCleanup, `{}`, adminUser)
 	require.Equal(t, http.StatusInternalServerError, rec.Code)
-	assert.Empty(t, r.ids)
+	assert.Empty(t, r.calls)
 }

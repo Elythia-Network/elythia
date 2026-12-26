@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/jpeg"
@@ -1471,6 +1472,34 @@ func TestDeleteAllByHost(t *testing.T) {
 	assert.Contains(t, fileRepo.Files, "lf", "local file は残る")
 	assert.Contains(t, fileRepo.Files, "of", "他ホスト file は残る")
 	assert.ElementsMatch(t, []string{"rf1", "rf2"}, hook.deleted, "usage chart を per-file で減算")
+}
+
+// 100 件ずつ読み、読んだ行だけを消す (#4588)。途中の DB 障害では、消せなかった行の使用量を
+// 減算せず、もう一度呼べば残りを消せる。
+func TestDeleteAllByHost_InBatches(t *testing.T) {
+	svc, mock, _ := newSvc(t)
+	hook := &stubChartHook{}
+	svc.SetChartHook(hook)
+	host := "remote.example"
+	for i := range 250 {
+		require.NoError(t, mock.Create(&model.DriveFile{ID: fmt.Sprintf("rf%03d", i), UserHost: &host}))
+	}
+	mock.DeleteByIDsErr = errors.New("db down")
+	_, err := svc.DeleteAllByHost(host)
+	require.Error(t, err)
+	assert.Len(t, mock.Files, 250)
+	assert.Empty(t, hook.deleted)
+
+	mock.DeleteByIDsErr = nil
+	mock.ListByHostSizes = nil
+	n, err := svc.DeleteAllByHost(host)
+	require.NoError(t, err)
+	assert.Equal(t, int64(250), n)
+	for _, size := range mock.ListByHostSizes {
+		assert.LessOrEqual(t, size, 100)
+	}
+	assert.Empty(t, mock.Files)
+	assert.Len(t, hook.deleted, 250)
 }
 
 func TestDeleteAllByHost_EmptyHost(t *testing.T) {

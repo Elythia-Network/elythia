@@ -109,10 +109,9 @@ func (h *Handler) cleanupFilesBatched(c *echo.Context, list func(limit int) ([]*
 		// 削除と同じく、記録した写しを消す (#4197)。行を消せた後で消す。先に消すと、行を
 		// 消せなかったときに、ローカルを消した行の最後の実体まで無くなる。
 		if h.restoredCopies != nil {
-			for _, f := range files {
-				if f.StoredInternal && !f.IsLink {
-					h.restoredCopies.ReleaseRestoredCopies(c.Request().Context(), f.ID)
-				}
+			// 写しの一覧はバッチで 1 回だけ引く (#4588)。
+			if restored := coredrive.RestorableFileIDs(files); len(restored) > 0 {
+				h.restoredCopies.ReleaseRestoredCopiesOfFiles(c.Request().Context(), restored)
 			}
 		}
 		if len(files) < driveCleanupBatchSize {
