@@ -130,6 +130,21 @@ func TestObserveLocalInboxBodyReferencesBatchesColdReferencesAndReusesWarmCache(
 	assert.Equal(t, firstNoteReads, notes.metadataReads)
 }
 
+// 書き込みが無ければ、書いた後の確認は要らない (#4585)。
+func TestObserveLocalInboxBodyReferencesSkipsTheRecheckWithoutWrites(t *testing.T) {
+	users := testutil.NewMockUserRepository()
+	seen := time.Now()
+	users.Users["author"] = &model.User{ID: "author", FederationStatus: model.FederationStatusOn, FirstExternalReferenceAt: &seen}
+	notes := &countingInboundNoteRepository{MockNoteRepository: testutil.NewMockNoteRepository()}
+	notes.Notes["note"] = &model.Note{ID: "note", UserID: "author"}
+	observer := &inboundReferenceObserver{}
+	r := &Resolver{userRepo: users, noteRepo: notes, localFederationObserver: observer, clock: time.Now}
+
+	require.NoError(t, r.ObserveLocalInboxBodyReferences(nil, []string{"note"}, "remote.example"))
+	assert.Zero(t, observer.observed)
+	assert.Equal(t, 2, notes.metadataReads)
+}
+
 func TestObserveLocalInboxBodyReferencesRechecksLocalOnlyAfterObservation(t *testing.T) {
 	users := testutil.NewMockUserRepository()
 	users.Users["author"] = &model.User{ID: "author", FederationStatus: model.FederationStatusOn}
