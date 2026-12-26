@@ -361,9 +361,9 @@ func TestEmbedShell_CSP(t *testing.T) {
 	t.Run("object storage origin is allowed for media", func(t *testing.T) {
 		cfg := base()
 		cfg.FrontendContentSecurityPolicy = CSPModeEnforce
-		baseURL := "https://s3.example.test/bucket"
+		baseURL, bucket := "https://s3.example.test/bucket", "bucket"
 		rec := render(t, cfg, &model.Meta{
-			ID: "x", UseObjectStorage: true, ObjectStorageBaseURL: &baseURL,
+			ID: "x", UseObjectStorage: true, ObjectStorageBucket: &bucket, ObjectStorageBaseURL: &baseURL,
 		})
 
 		// drive のファイルが object storage から直接配信される構成では、
