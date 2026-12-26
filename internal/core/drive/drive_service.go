@@ -1051,8 +1051,14 @@ func (s *Service) Upload(ctx context.Context, in UploadInput) (*model.DriveFile,
 	}
 
 	if in.User != nil && !in.Force {
-		if existing, err := s.fileRepo.FindByMD5(in.User.ID, info.MD5); err == nil {
+		existing, err := s.fileRepo.FindByMD5(in.User.ID, info.MD5)
+		if err == nil {
 			return existing, nil
+		}
+		if !repository.IsNotFound(err) {
+			// **DBの障害を「同じ中身のファイルが無い」に丸めない** (#4577)。丸めると、
+			// 同じファイルを二重に保存する。
+			return nil, fmt.Errorf("find a file with the same content: %w", err)
 		}
 	}
 
