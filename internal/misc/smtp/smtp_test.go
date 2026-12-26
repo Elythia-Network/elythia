@@ -2,8 +2,10 @@ package smtp
 
 import (
 	"bufio"
+	"bytes"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime"
 	"mime/quotedprintable"
 	"net"
@@ -65,7 +67,8 @@ func TestSanitizeHeaderValue(t *testing.T) {
 type fakeSMTP struct {
 	ln        net.Listener
 	offerAuth bool
-	// rejectAt: "MAIL", "RCPT", "DATA", or "" for happy path.
+	// rejectAt: "MAIL", "RCPT", "DATA", "BODY" (the reply after the message),
+	// "DROP" (disconnects instead of replying to the message), or "" for happy path.
 	rejectAt string
 	mu       sync.Mutex
 	received []string
@@ -177,6 +180,13 @@ func (f *fakeSMTP) serve() {
 				}
 				body.WriteString(dline)
 			}
+			if f.rejectAt == "DROP" {
+				return
+			}
+			if f.rejectAt == "BODY" {
+				fmt.Fprint(conn, "552 message size exceeds limit\r\n")
+				continue
+			}
 			f.record(body.String())
 			fmt.Fprint(conn, "250 OK\r\n")
 		case strings.HasPrefix(upper, "QUIT"):
@@ -263,6 +273,31 @@ func TestSend_RejectionPathsAreBestEffort(t *testing.T) {
 			}()
 			Send("127.0.0.1", srv.port(), nil, nil,
 				"from@example.com", "to@example.com", "subj", "body")
+		})
+	}
+}
+
+// 本文を送った後に断られたメールを「送った」と記録しない。
+func TestSend_LogsSentOnlyWhenBodyAccepted(t *testing.T) {
+	for _, tc := range []struct {
+		rejectAt string
+		sent     bool
+	}{{"", true}, {"BODY", false}, {"DROP", false}} {
+		t.Run("reject="+tc.rejectAt, func(t *testing.T) {
+			var buf bytes.Buffer
+			prev := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+			t.Cleanup(func() { slog.SetDefault(prev) })
+
+			srv := newRejectingSMTP(t, tc.rejectAt)
+			Send("127.0.0.1", srv.port(), nil, nil, "from@example.com", "to@example.com", "subj", "body")
+
+			if got := strings.Contains(buf.String(), "email sent"); got != tc.sent {
+				t.Errorf("logged as sent = %v, want %v: %s", got, tc.sent, buf.String())
+			}
+			if got := strings.Contains(buf.String(), "message was not accepted"); got == tc.sent {
+				t.Errorf("logged as refused = %v, want %v: %s", got, !tc.sent, buf.String())
+			}
 		})
 	}
 }
