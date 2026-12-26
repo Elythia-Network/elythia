@@ -97,6 +97,19 @@ func (m *MockNoteRepository) CreateWithTx(note *model.Note, _ *gorm.DB) error {
 	return m.Create(note)
 }
 
+// CreateThen mirrors the production transaction: an error from after removes
+// the note again.
+func (m *MockNoteRepository) CreateThen(note *model.Note, after func(tx *gorm.DB) error) error {
+	if err := m.Create(note); err != nil {
+		return err
+	}
+	if err := after(nil); err != nil {
+		delete(m.Notes, note.ID)
+		return err
+	}
+	return nil
+}
+
 func (m *MockNoteRepository) FindByID(id string) (*model.Note, error) {
 	if m.FindErr != nil {
 		return nil, m.FindErr
@@ -1508,6 +1521,11 @@ func NewMockPollRepository() *MockPollRepository {
 func (m *MockPollRepository) Create(poll *model.Poll) error {
 	m.Polls[poll.NoteID] = poll
 	return nil
+}
+
+// CreateWithTx mirrors Create on the caller's transaction.
+func (m *MockPollRepository) CreateWithTx(poll *model.Poll, _ *gorm.DB) error {
+	return m.Create(poll)
 }
 
 func (m *MockPollRepository) FindByNoteID(noteID string) (*model.Poll, error) {

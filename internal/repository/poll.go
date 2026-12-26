@@ -11,6 +11,9 @@ import (
 // PollRepository provides data access for polls.
 type PollRepository interface {
 	Create(poll *model.Poll) error
+	// CreateWithTx is Create on the caller's transaction, so that a note and
+	// its poll are stored together or not at all.
+	CreateWithTx(poll *model.Poll, tx *gorm.DB) error
 	FindByNoteID(noteID string) (*model.Poll, error)
 	IncrementVote(noteID string, choice int, delta int) error
 	// UpdateVotes overwrites the whole votes array for a poll. inbound
@@ -45,6 +48,13 @@ func NewPollRepository(db *gorm.DB) PollRepository {
 
 func (r *pollRepository) Create(poll *model.Poll) error {
 	return r.db.Create(poll).Error
+}
+
+func (r *pollRepository) CreateWithTx(poll *model.Poll, tx *gorm.DB) error {
+	if tx == nil {
+		return gorm.ErrInvalidTransaction
+	}
+	return tx.Create(poll).Error
 }
 
 // FindByNoteID returns the poll attached to noteID.

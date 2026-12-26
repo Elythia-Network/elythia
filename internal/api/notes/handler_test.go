@@ -839,6 +839,9 @@ type failingNoteRepo struct{}
 
 func (f *failingNoteRepo) Create(_ *model.Note) error                   { return testutil.ErrNotFound }
 func (f *failingNoteRepo) CreateWithTx(_ *model.Note, _ *gorm.DB) error { return testutil.ErrNotFound }
+func (f *failingNoteRepo) CreateThen(*model.Note, func(*gorm.DB) error) error {
+	return testutil.ErrNotFound
+}
 func (f *failingNoteRepo) ListRenoteOrReplyRemoteUserIDs(_ string) ([]string, error) {
 	return nil, testutil.ErrNotFound
 }

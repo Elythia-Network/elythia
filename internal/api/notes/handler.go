@@ -221,8 +221,8 @@ func (h *Handler) SetNoteDeliveryRules(r *notedelivery.Registry) {
 // forgetUnfederatedNote tells the NoteDelivery plugins to drop the conditions
 // they stored for noteID when the note was not stored (#4202).
 //
-// **保存に失敗したかは、エラーではなくDBの primary で確かめる。** 作成はノートの行を書いた
-// 後 (投票の保存など) でも失敗を返しうる。その行はAPで照会されうるので、条件を
+// **保存に失敗したかは、エラーではなくDBの primary で確かめる。** COMMIT が
+// 通った後に接続が切れると、行があるのに失敗が返りうる。その行はAPで照会されうるので、条件を
 // 消すと、絞ったつもりのノートが誰にでも見えるようになる。行があるか確かめられ
 // ないとき (DBの障害) も消さない。
 //

@@ -18,6 +18,7 @@ import (
 	"github.com/elythia-network/elythia/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"gorm.io/gorm"
 )
 
 // errStub is a sentinel error used in tests.
@@ -28,17 +29,11 @@ type failingNoteRepoCreate struct{ *testutil.MockNoteRepository }
 
 func (f *failingNoteRepoCreate) Create(_ *model.Note) error { return errStub }
 
-// failingNoteRepoUpdate fails on Update only.
-type failingNoteRepoUpdate struct{ *testutil.MockNoteRepository }
-
-func (f *failingNoteRepoUpdate) Update(_ *model.Note, _ string, _ any) error {
-	return errStub
-}
-
 // failingPollRepo fails on Create.
 type failingPollRepo struct{}
 
 func (f *failingPollRepo) Create(_ *model.Poll) error                 { return errStub }
+func (f *failingPollRepo) CreateWithTx(*model.Poll, *gorm.DB) error   { return errStub }
 func (f *failingPollRepo) FindByNoteID(_ string) (*model.Poll, error) { return nil, errStub }
 func (f *failingPollRepo) IncrementVote(_ string, _ int, _ int) error { return nil }
 func (f *failingPollRepo) UpdateVotes(_ string, _ []int64) error      { return nil }
@@ -517,23 +512,8 @@ func TestCreateService_PollRepoCreateError(t *testing.T) {
 		Text: &text,
 		Poll: &note.PollInput{Choices: []string{"A", "B"}},
 	})
-	require.Error(t, err)
-}
-
-func TestCreateService_NoteRepoUpdateError(t *testing.T) {
-	idGen, _ := id.NewGenerator("aidx")
-	noteRepo := &failingNoteRepoUpdate{MockNoteRepository: testutil.NewMockNoteRepository()}
-	pollRepo := testutil.NewMockPollRepository()
-	svc := note.NewCreateService(noteRepo, pollRepo, idGen, nil, nil, nil, nil, nil, nil, nil)
-
-	user := &model.User{ID: "u1"}
-	text := "x"
-	_, err := svc.Create(note.CreateInput{
-		User: user,
-		Text: &text,
-		Poll: &note.PollInput{Choices: []string{"A", "B"}},
-	})
-	require.Error(t, err)
+	require.ErrorIs(t, err, errStub)
+	assert.Empty(t, noteRepo.Notes, "投票の無いノートを残さない")
 }
 
 func TestCreateService_FindByIDWithRelationsFails(t *testing.T) {
