@@ -30,6 +30,8 @@ type stubContext struct {
 	ugcPolicy     string
 	// permissions mirrors stream.Connection: nil means every permission.
 	permissions []string
+	// sentEncoded counts the bodies sent as stream.EncodedJSON.
+	sentEncoded int
 }
 
 // followingUpdate records a call to UpdateFollowingSnapshot for assertions.
@@ -46,6 +48,11 @@ func (s *stubContext) User() any { return s.user }
 func (s *stubContext) Send(msgType string, body any) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	// 各テストは本文を json.RawMessage として読む。
+	if encoded, ok := body.(stream.EncodedJSON); ok {
+		s.sentEncoded++
+		body = json.RawMessage(encoded)
+	}
 	s.sentType = append(s.sentType, msgType)
 	s.sentBody = append(s.sentBody, body)
 	return s.sendError

@@ -113,7 +113,7 @@ func (c *AntennaChannel) OnRedisEvent(payload []byte) {
 	// 埋め込みを隠し、pure renote の renote.myReaction を viewer 毎に inject する
 	// (#1536 / #2058)。書き換えが要らなければ元の bytes を送る。
 	out := note.forViewer(c.ctx, viewerIDFromCtx(c.ctx))
-	_ = c.ctx.Send("note", json.RawMessage(c.withMyPollVotes(note, out, viewerIDFromCtx(c.ctx))))
+	_ = c.ctx.Send("note", note.message(c.withMyPollVotes(note, out, viewerIDFromCtx(c.ctx))))
 }
 
 // withMyPollVotes marks poll.choices[i].isVoted for the viewer's votes on the

@@ -102,7 +102,7 @@ func (c *RoleTimelineChannel) OnRedisEvent(payload []byte) {
 	}
 	// 埋め込みを隠し、pure renote の renote.myReaction を viewer 毎に inject する
 	// (#1536 / #2058)。書き換えが要らなければ元の bytes を送る。
-	_ = c.ctx.Send("note", json.RawMessage(note.forViewer(c.ctx, viewerIDFromCtx(c.ctx))))
+	_ = c.ctx.Send("note", note.message(note.forViewer(c.ctx, viewerIDFromCtx(c.ctx))))
 }
 
 func (c *RoleTimelineChannel) OnClientMessage(string, json.RawMessage) {}

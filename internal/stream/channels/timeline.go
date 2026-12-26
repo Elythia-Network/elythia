@@ -80,7 +80,7 @@ func (c *LocalTimelineChannel) OnRedisEvent(payload []byte) {
 	}
 	// 埋め込みを隠し、pure renote の renote.myReaction を viewer 毎に in-memory
 	// 算出して inject する (#1536 / #2058)。書き換えが要らなければ元の bytes を送る。
-	_ = c.ctx.Send("note", json.RawMessage(note.forViewer(c.ctx, viewerID)))
+	_ = c.ctx.Send("note", note.message(note.forViewer(c.ctx, viewerID)))
 }
 
 // OnClientMessage is unused for the local timeline channel.
@@ -143,7 +143,7 @@ func (c *GlobalTimelineChannel) OnRedisEvent(payload []byte) {
 	}
 	// 埋め込みを隠し、pure renote の renote.myReaction を viewer 毎に in-memory
 	// 算出して inject する (#1536 / #2058)。書き換えが要らなければ元の bytes を送る。
-	_ = c.ctx.Send("note", json.RawMessage(note.forViewer(c.ctx, viewerID)))
+	_ = c.ctx.Send("note", note.message(note.forViewer(c.ctx, viewerID)))
 }
 func (c *GlobalTimelineChannel) OnClientMessage(string, json.RawMessage) {}
 func (c *GlobalTimelineChannel) Dispose() {
@@ -205,7 +205,7 @@ func (c *HomeTimelineChannel) OnRedisEvent(payload []byte) {
 	}
 	// 埋め込みを隠し、pure renote の renote.myReaction を viewer 毎に in-memory
 	// 算出して inject する (#1536 / #2058)。書き換えが要らなければ元の bytes を送る。
-	_ = c.ctx.Send("note", json.RawMessage(note.forViewer(c.ctx, viewerID)))
+	_ = c.ctx.Send("note", note.message(note.forViewer(c.ctx, viewerID)))
 }
 
 func (c *HomeTimelineChannel) OnClientMessage(string, json.RawMessage) {}
@@ -293,7 +293,7 @@ func (c *HybridTimelineChannel) OnRedisEvent(payload []byte) {
 	}
 	// 埋め込みを隠し、pure renote の renote.myReaction を viewer 毎に in-memory
 	// 算出して inject する (#1536 / #2058)。書き換えが要らなければ元の bytes を送る。
-	_ = c.ctx.Send("note", json.RawMessage(note.forViewer(c.ctx, viewerID)))
+	_ = c.ctx.Send("note", note.message(note.forViewer(c.ctx, viewerID)))
 }
 
 func (c *HybridTimelineChannel) OnClientMessage(string, json.RawMessage) {}

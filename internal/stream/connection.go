@@ -421,6 +421,11 @@ func (c *Connection) Send(payload any) error {
 	if err != nil {
 		return err
 	}
+	return c.enqueue(body)
+}
+
+// enqueue queues an encoded message for the writer. See Send.
+func (c *Connection) enqueue(body []byte) error {
 	c.closedMu.Lock()
 	if c.closed {
 		c.closedMu.Unlock()

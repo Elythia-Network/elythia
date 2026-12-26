@@ -79,6 +79,8 @@ func benchmarkDeliver(b *testing.B, newCh func(stream.ChannelContext) stream.Cha
 	b.ReportAllocs()
 	b.ResetTimer()
 	for range b.N {
+		// 1 接続だけの配信を測るので、前の回の解析結果を使わせない。
+		forgetSharedNotes()
 		ch.OnRedisEvent(payload)
 		// 送った分を捨てて、スライスの伸びを測らないようにする。
 		ctx.sentType = ctx.sentType[:0]
@@ -115,5 +117,31 @@ func BenchmarkTimelineDeliver(b *testing.B) {
 		b.Run(tc.name, func(b *testing.B) {
 			benchmarkDeliver(b, tc.newCh, tc.params, tc.rules, tc.payload)
 		})
+	}
+}
+
+// BenchmarkTimelineFanout measures one note delivered to 300 connections of
+// the same topic (#4590).
+func BenchmarkTimelineFanout(b *testing.B) {
+	payload := benchNotePayload(b, nil)
+	const connections = 300
+	ctxs := make([]*stubContext, connections)
+	chs := make([]stream.Channel, connections)
+	for i := range chs {
+		ctxs[i] = benchViewerCtx(nil)
+		chs[i] = NewLocalTimeline(ctxs[i])
+		if err := chs[i].Init(json.RawMessage(`{"withReplies":false}`)); err != nil {
+			b.Fatal(err)
+		}
+	}
+	b.ReportAllocs()
+	b.ResetTimer()
+	for range b.N {
+		forgetSharedNotes()
+		for i, ch := range chs {
+			ch.OnRedisEvent(payload)
+			ctxs[i].sentType = ctxs[i].sentType[:0]
+			ctxs[i].sentBody = ctxs[i].sentBody[:0]
+		}
 	}
 }
