@@ -925,20 +925,41 @@ function buildHost(name: string, sensitive: SensitiveMediaJudge): PluginHost {
 	};
 }
 
+/** How long the boot waits for the `setup` of all plugins together, in milliseconds. */
+export const PLUGIN_SETUP_TIMEOUT = 5000;
+
+/** Waits for one `setup` until the deadline (in the time of `Date.now()`). */
+async function waitForSetup(name: string, setup: void | Promise<void>, deadline: number): Promise<void> {
+	let timer: number | undefined;
+	const timeout = new Promise<'timeout'>(resolve => {
+		timer = window.setTimeout(() => resolve('timeout'), Math.max(0, deadline - Date.now()));
+	});
+	try {
+		if (await Promise.race([setup, timeout]) === 'timeout') {
+			console.error(`[plugin:${name}] setup did not finish in time; booting without waiting for it`);
+			// 後で失敗しても、理由を残す
+			Promise.resolve(setup).catch(err => console.error(`[plugin:${name}] setup failed`, err));
+		}
+	} finally {
+		window.clearTimeout(timer);
+	}
+}
+
 /**
  * Launches every server plugin bundled into this build.
  *
- * **1 つが失敗しても他を止めない。** プラグインの不具合でクライアント全体が
- * 起動しなくなる方が損害が大きい。
+ * **1 つが失敗しても、返らなくても、他を止めない。** プラグインの不具合で
+ * クライアント全体が起動しなくなる方が損害が大きい。
  */
 export async function launchServerPlugins(plugins: PluginDefinition[]): Promise<void> {
 	if (plugins.length === 0) return;
 	// 判定は設定とダイアログ (`@/os.js`) を読むので、モジュールの読み込みでは import しない。
 	// 同期で呼べるよう、setup より前に 1 回だけ読む。読めなくても、プラグインの起動は止めない。
 	const sensitive = await loadSensitiveMediaJudge();
+	const deadline = Date.now() + PLUGIN_SETUP_TIMEOUT;
 	for (const p of plugins) {
 		try {
-			await p.setup(buildHost(p.name, sensitive));
+			await waitForSetup(p.name, p.setup(buildHost(p.name, sensitive)), deadline);
 		} catch (err) {
 			console.error(`[plugin:${p.name}] setup failed`, err);
 		}
