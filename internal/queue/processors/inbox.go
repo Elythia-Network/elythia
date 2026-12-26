@@ -816,7 +816,8 @@ func (p *InboxProcessor) authorizeActor(body []byte, signer *model.User) (federa
 	// VerifyAndCompact) には生の body を渡す。** raw.Source() は body と同じ
 	// バイト列だが、正規化した結果 (act.raw) を渡してはいけない。正規化は
 	// @context を落とし、キーを書き換える。CheckForbiddenDirectivesInSource は
-	// raw を受け取るが、見るのは正規化の前に decode した生の本文 (#3988)。
+	// raw を受け取るが、見るのは正規化の前に decode した生の本文 (#3988。1 要素の
+	// 配列で包んであれば、剥がした中身)。
 	raw := federation.NormalizeActivity(body)
 	fields := raw.Fields()
 	bodyActor := fields.Actor

@@ -298,7 +298,9 @@ func (v *LDSignatureVerifier) CheckForbiddenDirectivesIfPresent(rawBody []byte) 
 
 // CheckForbiddenDirectivesInSource is CheckForbiddenDirectivesIfPresent on
 // activity.Source(). It reuses the raw body NormalizeActivity already decoded
-// instead of decoding Source() again; the result is the same.
+// instead of decoding Source() again; the result is the same. For an activity
+// wrapped in a one-element array it checks the element, the document that is
+// processed.
 func (v *LDSignatureVerifier) CheckForbiddenDirectivesInSource(activity NormalizedActivity) error {
 	if v == nil {
 		return nil
@@ -306,7 +308,8 @@ func (v *LDSignatureVerifier) CheckForbiddenDirectivesInSource(activity Normaliz
 	// 検査するのは正規化の前の生の本文。正規化は @context を落とし、キーを
 	// 書き換えるので、act.raw を見ると検査が変わる。sourceDoc は source を
 	// json.Unmarshal した値そのもので、CheckForbiddenDirectivesIfPresent が
-	// decode する値と同じになる (#3988)。
+	// decode する値と同じになる (#3988)。1 要素の配列では剥がした中身の値で、
+	// 配列のまま decode すると必ず失敗し、正しい activity まで捨てる。
 	if activity.sourceDoc == nil {
 		return v.CheckForbiddenDirectivesIfPresent(activity.source)
 	}

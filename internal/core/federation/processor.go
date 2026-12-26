@@ -560,9 +560,9 @@ type NormalizedActivity struct {
 	source []byte
 	// sourceDoc は source を encoding/json で map[string]any へ decode した値
 	// (正規化の前)。正規化のために decode した値を、LD-Signature の禁止された
-	// directive の検査に使い回す (#3988)。source が JSON のオブジェクトで、
-	// 1 要素の配列を剥がしていないときだけ埋まる。それ以外 (剥がした・正規化に
-	// 失敗した) では nil で、検査は source を decode し直す。
+	// directive の検査に使い回す (#3988)。1 要素の配列を剥がしたときは、剥がした
+	// 中身の値 (処理するのと同じ文書)。中身が JSON のオブジェクトでないときと、
+	// 正規化に失敗したときは nil で、検査は source を decode し直す。
 	sourceDoc map[string]any
 	act       genericActivity
 	err       error
@@ -585,8 +585,7 @@ func NormalizeActivity(body []byte) NormalizedActivity {
 	// Normalize の前で剥がす: Normalize は内部で json.Unmarshal → 再
 	// encode するが top-level の array → object 変換はしないので、
 	// object 化はここで済ませる必要がある。
-	unwrapped, isUnwrapped := tryUnwrapSingletonArray(body)
-	if isUnwrapped {
+	if unwrapped, ok := tryUnwrapSingletonArray(body); ok {
 		n.unwrappedFrom, n.unwrappedSize = len(body), len(unwrapped)
 		body = unwrapped
 	}
@@ -595,8 +594,9 @@ func NormalizeActivity(body []byte) NormalizedActivity {
 		n.err = err
 		return n
 	}
-	// 剥がした後の値は source (配列) の decode ではないので持たない。
-	if doc, ok := decoded.(map[string]any); ok && !isUnwrapped {
+	// act と同じ decode から取る。剥がしたときも、検査する文書と処理する文書が
+	// 食い違わない。
+	if doc, ok := decoded.(map[string]any); ok {
 		n.sourceDoc = doc
 	}
 	// Normalize は内部で json.Marshal して再エンコードするため、ここでの
