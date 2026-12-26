@@ -295,3 +295,29 @@ func TestAsyncHookRunnerContinuesAfterAPanic(t *testing.T) {
 	require.Eventually(t, func() bool { return len(inner.startedCalls()) == 1 }, 5*time.Second, 10*time.Millisecond)
 	assert.Equal(t, []string{"added:n1"}, inner.startedCalls())
 }
+
+func (h *gatedDeliveryHook) OnVote(_ *model.User, n *model.Note, _ int, _ string) {
+	h.call("voted:" + n.ID)
+}
+
+func (h *gatedDeliveryHook) OnLocalPollUpdated(n *model.Note) { h.call("poll:" + n.ID) }
+
+// 投票の応答は、票数の更新をフォロワーのinboxへ積み終わるのを待たない (#4585)。
+// 1票ごとに配り、同じノートの分は順に走らせる。
+func TestAsyncPollHookReturnsBeforeTheInnerHook(t *testing.T) {
+	inner := newGatedDeliveryHook("poll:n1")
+	hook := asyncPollFederationHook{FederationDeliveryHook: inner, runner: newAsyncHookRunner(bgwork.New(), 0)}
+
+	returnsWithin(t, func() {
+		hook.OnLocalPollUpdated(&model.Note{ID: "n1"})
+		hook.OnLocalPollUpdated(&model.Note{ID: "n1"})
+		hook.OnLocalPollUpdated(&model.Note{ID: "n2", LocalOnly: true})
+		hook.OnLocalPollUpdated(nil)
+	})
+	require.Eventually(t, func() bool { return len(inner.startedCalls()) == 1 }, 5*time.Second, 10*time.Millisecond)
+	hook.OnVote(localUser("u"), &model.Note{ID: "n3"}, 0, "a")
+	assert.Equal(t, []string{"poll:n1", "voted:n3"}, inner.startedCalls())
+	close(inner.gates["poll:n1"])
+	require.Eventually(t, func() bool { return len(inner.startedCalls()) == 3 }, 5*time.Second, 10*time.Millisecond)
+	assert.Equal(t, []string{"poll:n1", "voted:n3", "poll:n1"}, inner.startedCalls())
+}

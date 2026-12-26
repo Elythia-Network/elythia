@@ -30,13 +30,15 @@ type PollDeliveryHook struct {
 	// rules はプラグインが絞った配送先 (#4199)。nil なら絞らない。
 	// Update(Question) はノートの本文を丸ごと持つので、Create と同じ相手にだけ配る。
 	rules *notedelivery.Registry
-	// notes は、条件を読んだ後にノートがまだあるかを確かめる (#4202)。
-	notes existingNoteChecker
+	// notes は、配る直前のノートを読み、条件を読んだ後にまだあるかを確かめる
+	// (#4585、#4202)。
+	notes repository.NoteRepository
 }
 
 // NewPollDeliveryHook constructs a PollDeliveryHook. rules is the plugins that
-// narrow where local notes federate (#4199); nil means none. notes tells
-// whether a note still exists once its rule is read (#4202). 渡し忘れを
+// narrow where local notes federate (#4199); nil means none. notes reads
+// the note again before its counts are sent (#4585), and tells whether it still
+// exists once its rule is read (#4202). 渡し忘れを
 // ビルドで止めるため、構築子の引数で受ける (NewNoteDeliveryHook と同じ)。
 func NewPollDeliveryHook(renderer *activitypub.Renderer, deliver *DeliverService, userRepo repository.UserRepository, urls *activitypub.URLBuilder, idGen id.Generator, rules *notedelivery.Registry, notes repository.NoteRepository) *PollDeliveryHook {
 	return &PollDeliveryHook{
@@ -107,6 +109,20 @@ func (h *PollDeliveryHook) OnLocalPollUpdated(target *model.Note) {
 	if target.LocalOnly {
 		return
 	}
+
+	// **配る直前に、主 DB から読み直す (#4585)。** 前の更新を配り終わるのを待つ間に
+	// ノートが編集されると、投票のときに読んだ行のままでは、編集の Update の後に
+	// 古い本文を配ってしまう。消されていたら配らない。
+	current, err := currentNote(h.notes, target.ID)
+	if repository.IsNotFound(err) {
+		return
+	}
+	if err != nil {
+		// 古いかもしれない本文は配らない。票数は次の投票で送り直される。
+		slog.Warn("poll delivery: reading the note failed", "noteId", target.ID, "err", err)
+		return
+	}
+	target = current
 
 	rule := liveNoteRule(h.rules, h.notes, target.ID)
 

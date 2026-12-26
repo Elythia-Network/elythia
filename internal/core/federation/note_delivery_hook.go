@@ -74,7 +74,7 @@ func renderForDelivery[T any](h *NoteDeliveryHook, note *model.Note, render func
 		// **待つ間に消されたか編集されたかを、主DBで見直す。** 消されていたら配らない。
 		// Deleteを先に受け取った相手に、消したノートが後から届いて残ってしまう。編集されて
 		// いたら新しい行で描画する。手元の行のままだと、編集のUpdateの後に古い本文が出る。
-		current, ferr := h.currentNote(note.ID)
+		current, ferr := currentNote(h.noteRepo, note.ID)
 		if repository.IsNotFound(ferr) {
 			return zero, nil, false
 		}
@@ -95,11 +95,11 @@ func renderForDelivery[T any](h *NoteDeliveryHook, note *model.Note, render func
 
 // currentNote reads a note with its relations, on the primary when the
 // repository can.
-func (h *NoteDeliveryHook) currentNote(noteID string) (*model.Note, error) {
-	if primary, ok := h.noteRepo.(repository.NotePrimaryReader); ok {
+func currentNote(notes repository.NoteRepository, noteID string) (*model.Note, error) {
+	if primary, ok := notes.(repository.NotePrimaryReader); ok {
 		return primary.FindByIDWithRelationsOnPrimary(noteID)
 	}
-	return h.noteRepo.FindByIDWithRelations(noteID)
+	return notes.FindByIDWithRelations(noteID)
 }
 
 // sameTime reports whether a and b are both nil or the same instant.
