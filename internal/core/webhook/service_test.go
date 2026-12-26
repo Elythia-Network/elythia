@@ -290,3 +290,31 @@ func TestDispatchSystemExcluding_NilExcludesDeliversAll(t *testing.T) {
 	svc.DispatchSystemExcluding(webhook.SystemEventAbuseReportResolved, nil, nil)
 	assert.Len(t, enq.systemCalls, 2)
 }
+
+// 購読している webhook があるときだけ、本文を 1 回だけ作る (#4588)。
+func TestDispatchSystemLazy_BuildsOnceAndOnlyForSubscribers(t *testing.T) {
+	enq := &fakeEnqueuer{}
+	repo := &fakeSystemWebhookRepo{hooks: map[string]*model.SystemWebhook{
+		"other": {ID: "other", IsActive: true, On: model.StringArray{"userCreated"}},
+	}}
+	svc := webhook.NewService(enq, nil, repo, "https://example.com")
+	built := 0
+	build := func() (any, []string) {
+		built++
+		return map[string]any{"id": "r1"}, []string{"h2"}
+	}
+	svc.DispatchSystemLazy(webhook.SystemEventAbuseReport, build)
+	assert.Zero(t, built)
+	assert.Empty(t, enq.systemCalls)
+
+	for _, id := range []string{"h1", "h2", "h3"} {
+		repo.hooks[id] = &model.SystemWebhook{ID: id, IsActive: true, On: model.StringArray{"abuseReport"}}
+	}
+	svc.DispatchSystemLazy(webhook.SystemEventAbuseReport, build)
+	assert.Equal(t, 1, built)
+	require.Len(t, enq.systemCalls, 2)
+	for _, c := range enq.systemCalls {
+		assert.NotEqual(t, "h2", c.WebhookID)
+		assert.Contains(t, string(c.Body), `"id":"r1"`)
+	}
+}

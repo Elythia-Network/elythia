@@ -343,7 +343,7 @@ func (s *Server) buildCore(w *wiring, idGen id.Generator, roleService *corerole.
 	// 最後の引数は buildRepos の abuseReportRepo と同じ種類だが、ゲート
 	// (TestAbuseReportNotifierIsWired) が構築の式そのものを照合するので、ここで作る
 	// (#3684)。db しか持たないので、2 つあっても動きは同じ。
-	abuseInAppNotifier := coreabuse.NewInAppNotifier(roleService, notificationService, repository.NewAbuseReportRepository(s.db))
+	abuseInAppNotifier := coreabuse.NewInAppNotifier(notificationService, repository.NewAbuseReportRepository(s.db))
 
 	return core{
 		featured:             featuredService,

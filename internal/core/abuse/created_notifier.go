@@ -12,9 +12,9 @@ import (
 )
 
 // ReportInAppNotifier leaves a new report in the moderators' notification
-// list. 実装は InAppNotifier。
+// list. mods are the moderators to notify. 実装は InAppNotifier。
 type ReportInAppNotifier interface {
-	NotifyNewReport(ctx context.Context, report *model.AbuseUserReport)
+	NotifyNewReport(ctx context.Context, report *model.AbuseUserReport, mods []*model.User)
 }
 
 // AdminEventPublisher publishes an event to one user's admin stream.
@@ -23,10 +23,11 @@ type AdminEventPublisher interface {
 	PublishAdminEvent(userID, eventType string, body any)
 }
 
-// SystemWebhookDispatcher dispatches a system webhook event, skipping the
-// webhooks listed in excludes. 実装は core/webhook.Service。
+// SystemWebhookDispatcher dispatches a system webhook event. build returns the
+// body and the ids of the webhooks to skip, and runs only when a webhook is
+// subscribed to the event. 実装は core/webhook.Service。
 type SystemWebhookDispatcher interface {
-	DispatchSystemExcluding(eventType string, body any, excludes []string)
+	DispatchSystemLazy(eventType string, build func() (body any, excludes []string))
 }
 
 // RecipientLister lists the abuse report notification recipients.
@@ -144,10 +145,13 @@ func (n *CreatedNotifier) NotifyCreated(ctx context.Context, report *model.Abuse
 	if n == nil || report == nil {
 		return
 	}
+	// モデレーターの一覧は、どの経路も同じものを使う。経路ごとに引くと、通報 1 件で同じ
+	// 一覧を 3 回読む (#4588)。
+	mods := n.moderators()
 	if n.inApp != nil {
-		n.inApp.NotifyNewReport(ctx, report)
+		n.inApp.NotifyNewReport(ctx, report, mods)
 	}
-	n.publishAdminStream(report)
+	n.publishAdminStream(report, mods)
 	n.dispatchWebhook(report, reporter, target)
 	if n.plugins != nil {
 		// 積む処理は期限付きで、失敗も panic も呼び出し元へ返さない
@@ -156,16 +160,30 @@ func (n *CreatedNotifier) NotifyCreated(ctx context.Context, report *model.Abuse
 	}
 	if n.mail != nil {
 		// SMTP は数秒かかりうるので、通報の API や inbox の処理を待たせない。
-		n.background.Go(func(context.Context) { n.sendMail(report) })
+		n.background.Go(func(context.Context) { n.sendMail(report, mods) })
 	}
+}
+
+// moderators returns the moderators to tell about a report. 読めなければ、モデレーター宛ての
+// 経路だけを見送る (system webhook と meta.email には出す)。
+func (n *CreatedNotifier) moderators() []*model.User {
+	if n.mods == nil || (n.inApp == nil && n.admin == nil && n.mail == nil) {
+		return nil
+	}
+	mods, err := n.mods.GetModerators()
+	if err != nil {
+		slog.Warn("abuse: list moderators failed", "err", err)
+		return nil
+	}
+	return mods
 }
 
 // abuseReportMailSubject is upstream notifyMail の件名 (英語の固定)。
 const abuseReportMailSubject = "New Abuse Report"
 
 // sendMail emails report to every mail recipient (upstream notifyMail)。
-func (n *CreatedNotifier) sendMail(report *model.AbuseUserReport) {
-	for _, to := range n.mailAddresses() {
+func (n *CreatedNotifier) sendMail(report *model.AbuseUserReport, mods []*model.User) {
+	for _, to := range n.mailAddresses(mods) {
 		// 本家は件名を英語の固定、本文を通報のコメントにする (HTML 版と text 版の
 		// 両方に sanitize-html を通したコメント)。mk-go は text だけで送るので、
 		// コメントをそのまま入れる (HTML として解釈されないので無害化は要らない)。
@@ -180,10 +198,10 @@ func (n *CreatedNotifier) sendMail(report *model.AbuseUserReport) {
 //     消すが、ここでは送らないだけにする (通報のたびに管理設定を書き換えない)
 //   - その利用者のメールアドレスが確認済みのもの
 //   - meta.email (設定されていれば)
-func (n *CreatedNotifier) mailAddresses() []string {
+func (n *CreatedNotifier) mailAddresses(mods []*model.User) []string {
 	var out []string
-	if n.mailRecipients != nil && n.profiles != nil && n.mods != nil {
-		out = append(out, n.recipientAddresses()...)
+	if n.mailRecipients != nil && n.profiles != nil && len(mods) > 0 {
+		out = append(out, n.recipientAddresses(mods)...)
 	}
 	if n.meta != nil {
 		if m, err := n.meta.Fetch(); err != nil {
@@ -195,7 +213,7 @@ func (n *CreatedNotifier) mailAddresses() []string {
 	return out
 }
 
-func (n *CreatedNotifier) recipientAddresses() []string {
+func (n *CreatedNotifier) recipientAddresses(mods []*model.User) []string {
 	recipients, err := n.mailRecipients.List()
 	if err != nil {
 		slog.Warn("abuse: list report mail recipients failed", "err", err)
@@ -208,11 +226,6 @@ func (n *CreatedNotifier) recipientAddresses() []string {
 		}
 	}
 	if len(userIDs) == 0 {
-		return nil
-	}
-	mods, err := n.mods.GetModerators()
-	if err != nil {
-		slog.Warn("abuse: list moderators for report mail failed", "err", err)
 		return nil
 	}
 	isMod := make(map[string]bool, len(mods))
@@ -242,13 +255,8 @@ func (n *CreatedNotifier) recipientAddresses() []string {
 // publishAdminStream sends newAbuseUserReport to every moderator's admin
 // stream (#1549)。本家 notifyAdminStream と同じく {id, targetUserId,
 // reporterId, comment} だけを送る (misskey-js の newAbuseUserReport 型も同じ 4 つ)。
-func (n *CreatedNotifier) publishAdminStream(report *model.AbuseUserReport) {
-	if n.mods == nil || n.admin == nil {
-		return
-	}
-	mods, err := n.mods.GetModerators()
-	if err != nil {
-		slog.Warn("abuse: list moderators failed", "err", err)
+func (n *CreatedNotifier) publishAdminStream(report *model.AbuseUserReport, mods []*model.User) {
+	if n.admin == nil {
 		return
 	}
 	body := map[string]any{
@@ -268,8 +276,9 @@ func (n *CreatedNotifier) dispatchWebhook(report *model.AbuseUserReport, reporte
 	if n.webhook == nil {
 		return
 	}
-	body := WebhookPayload(n.entityPacker, report, reporter, target, nil, n.lookups, n.idGen)
-	n.webhook.DispatchSystemExcluding(corewebhook.SystemEventAbuseReport, body, n.inactiveWebhookIDs())
+	n.webhook.DispatchSystemLazy(corewebhook.SystemEventAbuseReport, func() (any, []string) {
+		return WebhookPayload(n.entityPacker, report, reporter, target, nil, n.lookups, n.idGen), n.inactiveWebhookIDs()
+	})
 }
 
 // inactiveWebhookIDs returns the systemWebhookId of inactive recipients

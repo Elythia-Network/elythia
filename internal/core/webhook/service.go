@@ -215,6 +215,13 @@ func (s *Service) DispatchSystem(eventType string, body any) {
 // recipient が指す systemWebhookId を excludes に渡して配送対象から外す
 // (#1723、AbuseReportNotificationService.notifySystemWebhook)。
 func (s *Service) DispatchSystemExcluding(eventType string, body any, excludes []string) {
+	s.DispatchSystemLazy(eventType, func() (any, []string) { return body, excludes })
+}
+
+// DispatchSystemLazy is DispatchSystemExcluding with the body and the ids of
+// the webhooks to skip built on demand. build runs at most once, and only when
+// an active system webhook is subscribed to eventType (#4588).
+func (s *Service) DispatchSystemLazy(eventType string, build func() (body any, excludes []string)) {
 	if s == nil || s.enqueuer == nil || s.systemRepo == nil {
 		return
 	}
@@ -225,9 +232,18 @@ func (s *Service) DispatchSystemExcluding(eventType string, body any, excludes [
 		return
 	}
 	now := time.Now().UnixMilli()
+	var (
+		body     any
+		excludes []string
+		built    bool
+	)
 	for _, h := range hooks {
 		if !slices.Contains([]string(h.On), eventType) {
 			continue
+		}
+		if !built {
+			body, excludes = build()
+			built = true
 		}
 		if slices.Contains(excludes, h.ID) {
 			continue

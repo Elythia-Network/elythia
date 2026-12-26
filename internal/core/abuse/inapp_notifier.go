@@ -47,18 +47,17 @@ type ReportLookup interface {
 // 絞っているのは通知だけで、通報そのものは呼び出し側で保存済み。管理画面の
 // 一覧・admin stream・system webhook には従来どおり 1 件ずつ出る。
 type InAppNotifier struct {
-	mods     ModeratorLister
 	notifier CoalescingNotifier
 	reports  ReportLookup
 }
 
 // NewInAppNotifier builds an InAppNotifier. Any nil dependency turns
 // NotifyNewReport into a no-op.
-func NewInAppNotifier(mods ModeratorLister, notifier CoalescingNotifier, reports ReportLookup) *InAppNotifier {
-	return &InAppNotifier{mods: mods, notifier: notifier, reports: reports}
+func NewInAppNotifier(notifier CoalescingNotifier, reports ReportLookup) *InAppNotifier {
+	return &InAppNotifier{notifier: notifier, reports: reports}
 }
 
-// NotifyNewReport notifies every moderator of a report that has already been
+// NotifyNewReport notifies each of mods of a report that has already been
 // persisted. best-effort: failures are logged, never returned.
 //
 // 通知欄に残す通報の通知はモデレーターごとに 1 件で、新しい通報で作り直す
@@ -71,19 +70,15 @@ func NewInAppNotifier(mods ModeratorLister, notifier CoalescingNotifier, reports
 // (unresolvedCount) が載るので、作り直さなかった通報もそこから見える。
 // 逆に既存が無い (押し出された / 参照先が消えた) ときに見送ると、見える
 // 場所がどこにも無くなる。
-func (n *InAppNotifier) NotifyNewReport(ctx context.Context, report *model.AbuseUserReport) {
-	if n == nil || n.mods == nil || n.notifier == nil || n.reports == nil || report == nil {
+func (n *InAppNotifier) NotifyNewReport(ctx context.Context, report *model.AbuseUserReport, mods []*model.User) {
+	if n == nil || n.notifier == nil || n.reports == nil || report == nil || len(mods) == 0 {
 		return
 	}
 	repeat := n.isRepeat(report)
 	// **リクエストの cancel を引き継がない。** 通報は永続化済みで、通知はそれに
 	// 付随する副作用。クライアント切断で欠けるべきではない。
 	ctx = context.WithoutCancel(ctx)
-	mods, err := n.mods.GetModerators()
-	if err != nil {
-		slog.Warn("abuse report: list moderators failed", "err", err)
-		return
-	}
+	alive := n.aliveOnce()
 	for _, m := range mods {
 		// 通報者自身がモデレーターなら notifier == notifiee になり
 		// ErrSelfNotification で弾かれる。自分の通報が自分の通知欄に出ないのは
@@ -99,7 +94,7 @@ func (n *InAppNotifier) NotifyNewReport(ctx context.Context, report *model.Abuse
 				"reportId":     report.ID,
 				"targetUserId": report.TargetUserID,
 			},
-		}, notification.Coalesce{Window: notificationWindow, Quiet: repeat, Alive: n.reportAlive})
+		}, notification.Coalesce{Window: notificationWindow, Quiet: repeat, Alive: alive})
 		if nerr != nil && !errors.Is(nerr, notification.ErrSelfNotification) && !errors.Is(nerr, notification.ErrCoalesced) {
 			slog.Warn("abuse report: in-app notification failed", "moderator", m.ID, "err", nerr)
 		}
@@ -129,6 +124,22 @@ func (n *InAppNotifier) isRepeat(report *model.AbuseUserReport) bool {
 		return false
 	}
 	return fromHost
+}
+
+// aliveOnce returns reportAlive remembering which reports it has found, for
+// the length of one NotifyNewReport.
+//
+// モデレーターの通知はたいてい同じ通報を指しているので、覚えないと人数だけ同じ行を引く
+// (#4588)。呼び出しをまたいでは覚えない (消えた通報を生きていると答え続けてしまう)。
+func (n *InAppNotifier) aliveOnce() func(*notification.Notification) bool {
+	found := map[string]bool{}
+	return func(existing *notification.Notification) bool {
+		reportID, _ := existing.Extra["reportId"].(string)
+		if !found[reportID] {
+			found[reportID] = n.reportAlive(existing)
+		}
+		return found[reportID]
+	}
 }
 
 // reportAlive reports whether an unread notification still points at an
