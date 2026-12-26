@@ -60,6 +60,21 @@ func TestRequireRolePolicy_Unauthenticated(t *testing.T) {
 	assert.False(t, called, "next は呼ばれない")
 }
 
+// 凍結したアカウントのtokenには、RequireAuthと同じ403を返す。401
+// CREDENTIAL_REQUIREDだと、ログインが切れたように見える。
+func TestRequireRolePolicy_SuspendedAccount(t *testing.T) {
+	c, rec := newRolePolicyReq(t, nil)
+	c.Set(string(suspendedContextKey), true)
+	handler := RequireRolePolicy(newStubPolicyChecker(), "canManageCustomEmojis")(func(c *echo.Context) error {
+		t.Fatal("suspended user must not pass the gate")
+		return nil
+	})
+
+	require.NoError(t, handler(c))
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+	assert.Contains(t, rec.Body.String(), "YOUR_ACCOUNT_SUSPENDED")
+}
+
 func TestRequireRolePolicy_PolicyAllowed(t *testing.T) {
 	checker := newStubPolicyChecker()
 	checker.set("alice", "canSearchNotes", true)

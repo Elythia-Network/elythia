@@ -282,7 +282,7 @@ Elythiaは、`canPurgeAccount`がfalseのロールの利用者が退会すると
 
 ## 削除したアカウントのトークンで、認証が要るエンドポイントを呼んだとき (#4208)
 
-認証が要るエンドポイント(`RequireAuth` / `RequireSecure` / `RequireAdmin` / `RequireModerator`)に、削除したアカウントのトークンを付けて来たら、401の`AUTHENTICATION_FAILED`を返す。トークンが無効なときと同じ応答。それまでは401の`CREDENTIAL_REQUIRED`を返していた。認証が要らないエンドポイントでは、これまでどおり匿名として扱う。これらのgateを通らずに認証を確かめるエンドポイント(`i/revoke-token`、`RequireRolePolicy`だけで守る`admin/emoji/*`など)は変えておらず、`CREDENTIAL_REQUIRED`のまま。
+認証が要るエンドポイント(`RequireAuth` / `RequireSecure` / `RequireAdmin` / `RequireModerator` / `RequireRolePolicy`)に、削除したアカウントのトークンを付けて来たら、401の`AUTHENTICATION_FAILED`を返す。トークンが無効なときと同じ応答。それまでは401の`CREDENTIAL_REQUIRED`を返していた。認証が要らないエンドポイントでは、これまでどおり匿名として扱う。これらのgateを通らずに認証を確かめるエンドポイント(`i/revoke-token`など)は変えておらず、`CREDENTIAL_REQUIRED`のまま。
 
 削除したアカウントのトークンは、削除のジョブが消すまで残る。行を残す退会(#3207)ではジョブの最初に消すが、管理者の削除などではノートなどを全部消し終えて行を消すまで残り、ジョブが失敗するとそのまま残る。ジョブがトークンを消した後は、もともと`AUTHENTICATION_FAILED`になるので、それより前の間も同じ応答にした。`CREDENTIAL_REQUIRED`のままだと、frontendはトークンが無効と確かめられなかった失敗として扱い、端末からこのアカウントを外せない(frontendの側は[frontend.md](frontend.md)の#4208の行)。
 

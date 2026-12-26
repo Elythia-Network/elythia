@@ -1265,6 +1265,8 @@ func TestDeletedUser_AuthenticationFailedOnAllCredentialGates(t *testing.T) {
 		"RequireSecure":    RequireSecure(),
 		"RequireAdmin":     RequireAdmin(&stubRoleChecker{admin: true}),
 		"RequireModerator": RequireModerator(&stubRoleChecker{moderator: true}),
+		// admin/emoji/* などは、このgateだけで守っている。
+		"RequireRolePolicy": RequireRolePolicy(newStubPolicyChecker(), "canManageCustomEmojis"),
 	}
 	for name, gate := range gates {
 		for _, suspended := range []bool{false, true} {
