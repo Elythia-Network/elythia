@@ -206,6 +206,11 @@ func (s *Service) block(blockerID, blockeeID string, silent bool) (*model.Blocki
 		BlockeeID: blockeeID,
 	}
 	if err := s.blockingRepo.Create(b); err != nil {
+		// 同じ操作が同時に2つ来ると、どちらも上のExistsを通り、後の方が一意制約に
+		// 当たる。フォローの解除や配送は先に作れた方が行うので、ここで返してよい。
+		if repository.IsUniqueViolation(err) {
+			return nil, ErrAlreadyBlocking
+		}
 		return nil, err
 	}
 

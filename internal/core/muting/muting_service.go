@@ -93,9 +93,19 @@ func (s *Service) Mute(muterID, muteeID string, expiresAt *time.Time) (*model.Mu
 		return nil, ErrMuteeNotFound
 	}
 
-	if exists, err := s.mutingRepo.Exists(muterID, muteeID); err != nil {
-		return nil, err
-	} else if exists {
+	// **期限切れの行も見る。** 期限を過ぎた行はcheckExpiredMutingsが消すまで残り、
+	// (muterId, muteeId)の一意制約に当たる。有効な行だけを見るExistsで「無い」と
+	// 判断して作ると、制約違反になる。
+	now := time.Now()
+	existing, err := s.mutingRepo.FindByPair(muterID, muteeID)
+	if err != nil {
+		// **DB 障害を not-found に丸めない** (#2799)。
+		if !repository.IsNotFound(err) {
+			return nil, err
+		}
+		existing = nil
+	}
+	if existing != nil && (existing.ExpiresAt == nil || existing.ExpiresAt.After(now)) {
 		return nil, ErrAlreadyMuting
 	}
 
@@ -103,22 +113,46 @@ func (s *Service) Mute(muterID, muteeID string, expiresAt *time.Time) (*model.Mu
 	// (upstream mute/create.ts の `if (ps.expiresAt && ps.expiresAt <= Date.now())
 	// return;`、#1557)。Muting row を作らないことで対象を re-muteable のまま残す。
 	// self / not-found / already-muting の検証より後 (= upstream の順序) に置く。
-	if expiresAt != nil && !expiresAt.After(time.Now()) {
+	if expiresAt != nil && !expiresAt.After(now) {
 		return nil, nil
 	}
 
+	if existing != nil {
+		// 期限切れの行を消して作り直す。本家は掃除されるまでALREADY_MUTINGを返すが、
+		// 画面ではミュートが解けて見えているので、ミュートし直せるようにする。
+		if err := s.mutingRepo.Delete(existing); err != nil {
+			return nil, err
+		}
+	}
+
 	rec := &model.Muting{
-		ID:        s.idGen.Generate(time.Now()),
+		ID:        s.idGen.Generate(now),
 		MuterID:   muterID,
 		MuteeID:   muteeID,
 		ExpiresAt: expiresAt,
 	}
 	if err := s.mutingRepo.Create(rec); err != nil {
-		return nil, err
+		if existing != nil {
+			// 消した期限切れの行はcronの通知の対象から外れるので、ここで知らせる。
+			s.publishReload(muterID)
+		}
+		return nil, alreadyMutingIfDuplicate(err)
 	}
 	// mute した本人 (muter) の snapshot が変わる。mutee 側は変わらない。
 	s.publishReload(muterID)
 	return rec, nil
+}
+
+// alreadyMutingIfDuplicate maps a unique violation of (muterId, muteeId) to
+// ErrAlreadyMuting and returns any other error unchanged.
+//
+// 同じ操作が同時に2つ来ると、どちらも「まだ無い」と判断してから作るので、後の方が
+// 一意制約に当たる。利用者から見れば既にミュート済みなだけなので、500にしない。
+func alreadyMutingIfDuplicate(err error) error {
+	if repository.IsUniqueViolation(err) {
+		return ErrAlreadyMuting
+	}
+	return err
 }
 
 // notMutingOrNoSuchUser tells why a pair to unmute was not found: the mutee
@@ -228,7 +262,7 @@ func (s *RenoteService) Mute(muterID, muteeID string) (*model.RenoteMuting, erro
 		MuteeID: muteeID,
 	}
 	if err := s.renoteMutingRepo.Create(rec); err != nil {
-		return nil, err
+		return nil, alreadyMutingIfDuplicate(err)
 	}
 	s.publishReload(muterID)
 	return rec, nil
