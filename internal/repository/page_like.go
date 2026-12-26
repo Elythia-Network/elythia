@@ -7,10 +7,13 @@ import (
 
 // PageLikeRepository provides data access for the `page_like` table.
 type PageLikeRepository interface {
+	// Create inserts l and adds 1 to the page's likedCount in one transaction.
+	// It returns ErrNotFound when the page is gone, and the unique violation as
+	// is when the user already likes it, with nothing written.
 	Create(l *model.PageLike) error
-	// Delete removes l and returns how many rows were actually deleted (0 when
-	// someone else deleted it first), so that only the caller that removed the
-	// row adjusts likedCount.
+	// Delete removes l and subtracts 1 from the page's likedCount in one
+	// transaction. It returns how many rows were actually deleted; when someone
+	// else deleted l first that is 0 and likedCount is left alone.
 	Delete(l *model.PageLike) (int64, error)
 	FindByPair(userID, pageID string) (*model.PageLike, error)
 	Exists(userID, pageID string) (bool, error)
@@ -35,12 +38,11 @@ func NewPageLikeRepository(db *gorm.DB) PageLikeRepository {
 }
 
 func (r *pageLikeRepository) Create(l *model.PageLike) error {
-	return r.db.Create(l).Error
+	return createLike(r.db, likedParent{table: "page", id: l.PageID}, l)
 }
 
 func (r *pageLikeRepository) Delete(l *model.PageLike) (int64, error) {
-	res := r.db.Delete(l)
-	return res.RowsAffected, res.Error
+	return deleteLike(r.db, likedParent{table: "page", id: l.PageID}, l)
 }
 
 func (r *pageLikeRepository) FindByPair(userID, pageID string) (*model.PageLike, error) {

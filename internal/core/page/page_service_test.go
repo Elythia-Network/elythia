@@ -9,6 +9,7 @@ import (
 	"github.com/elythia-network/elythia/internal/core/page"
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/model"
+	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/elythia-network/elythia/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -18,6 +19,7 @@ func newSvc(t *testing.T) (*page.Service, *testutil.MockPageRepository, *testuti
 	t.Helper()
 	repo := testutil.NewMockPageRepository()
 	likeRepo := testutil.NewMockPageLikeRepository()
+	likeRepo.Pages = repo
 	idGen, _ := id.NewGenerator("aidx")
 	return page.NewService(repo, likeRepo, idGen), repo, likeRepo
 }
@@ -481,6 +483,21 @@ type failingCreateLikeRepo struct {
 }
 
 func (r *failingCreateLikeRepo) Create(_ *model.PageLike) error { return errors.New("boom") }
+
+// parentGoneLikeRepo reports that the page was deleted after it was looked up.
+type parentGoneLikeRepo struct {
+	*testutil.MockPageLikeRepository
+}
+
+func (r *parentGoneLikeRepo) Create(_ *model.PageLike) error { return repository.ErrNotFound }
+
+func TestLike_DeletedMeanwhile(t *testing.T) {
+	repo := testutil.NewMockPageRepository()
+	repo.Pages["x1"] = &model.Page{ID: "x1", UserID: "u1", Visibility: model.PageVisibilityPublic}
+	idGen, _ := id.NewGenerator("aidx")
+	svc := page.NewService(repo, &parentGoneLikeRepo{testutil.NewMockPageLikeRepository()}, idGen)
+	assert.ErrorIs(t, svc.Like("u2", "x1"), page.ErrPageNotFound)
+}
 
 func TestLike_CreateError(t *testing.T) {
 	repo := testutil.NewMockPageRepository()

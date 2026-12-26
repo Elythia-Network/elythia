@@ -141,30 +141,6 @@ func TestPageRepository_Delete(t *testing.T) {
 	assert.Error(t, err)
 }
 
-func TestPageRepository_IncrementCount(t *testing.T) {
-	repo := NewPageRepository(testDB)
-	user := insertTestUser(t, "u_pr_5", "pageuser5")
-	defer cleanupUser(t, user.ID)
-
-	p := newTestPage("pg_cr_5", user.ID, "epsilon")
-	require.NoError(t, repo.Create(p))
-	defer cleanupPage(t, p.ID)
-
-	require.NoError(t, repo.IncrementCount(p.ID, "likedCount", 2))
-	got, err := repo.FindByID(p.ID)
-	require.NoError(t, err)
-	assert.Equal(t, 2, got.LikedCount)
-
-	require.NoError(t, repo.IncrementCount(p.ID, "likedCount", -1))
-	got, err = repo.FindByID(p.ID)
-	require.NoError(t, err)
-	assert.Equal(t, 1, got.LikedCount)
-	require.NoError(t, repo.IncrementCount(p.ID, "likedCount", -5))
-	got, err = repo.FindByID(p.ID)
-	require.NoError(t, err)
-	assert.Zero(t, got.LikedCount, "the count never goes below 0")
-}
-
 func TestPageRepository_ListByUser(t *testing.T) {
 	repo := NewPageRepository(testDB)
 	user := insertTestUser(t, "u_pr_6", "pageuser6")

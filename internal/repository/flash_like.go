@@ -9,10 +9,13 @@ import (
 
 // FlashLikeRepository provides data access for the `flash_like` table.
 type FlashLikeRepository interface {
+	// Create inserts l and adds 1 to the flash's likedCount in one transaction.
+	// It returns ErrNotFound when the flash is gone, and the unique violation as
+	// is when the user already likes it, with nothing written.
 	Create(l *model.FlashLike) error
-	// Delete removes l and returns how many rows were actually deleted (0 when
-	// someone else deleted it first), so that only the caller that removed the
-	// row adjusts likedCount.
+	// Delete removes l and subtracts 1 from the flash's likedCount in one
+	// transaction. It returns how many rows were actually deleted; when someone
+	// else deleted l first that is 0 and likedCount is left alone.
 	Delete(l *model.FlashLike) (int64, error)
 	FindByPair(userID, flashID string) (*model.FlashLike, error)
 	Exists(userID, flashID string) (bool, error)
@@ -40,12 +43,11 @@ func NewFlashLikeRepository(db *gorm.DB) FlashLikeRepository {
 }
 
 func (r *flashLikeRepository) Create(l *model.FlashLike) error {
-	return r.db.Create(l).Error
+	return createLike(r.db, likedParent{table: "flash", id: l.FlashID}, l)
 }
 
 func (r *flashLikeRepository) Delete(l *model.FlashLike) (int64, error) {
-	res := r.db.Delete(l)
-	return res.RowsAffected, res.Error
+	return deleteLike(r.db, likedParent{table: "flash", id: l.FlashID}, l)
 }
 
 func (r *flashLikeRepository) FindByPair(userID, flashID string) (*model.FlashLike, error) {

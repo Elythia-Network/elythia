@@ -386,9 +386,12 @@ func (s *Service) Like(userID, pageID string) error {
 		PageID: pageID,
 	}
 	if err := s.likeRepo.Create(pl); err != nil {
+		// 確かめた後に消されていた。
+		if repository.IsNotFound(err) {
+			return ErrPageNotFound
+		}
 		return err
 	}
-	_ = s.repo.IncrementCount(pageID, "likedCount", 1)
 	return nil
 }
 
@@ -419,12 +422,10 @@ func (s *Service) Unlike(userID, pageID string) error {
 	if err != nil {
 		return err
 	}
-	// 同時に来たもう1つの要求が先に消していたら、数を減らすのはそちらだけにする。
-	// 両方が減らすと、likedCountが実際の件数より小さくなる。
+	// 同時に来たもう1つの要求が先に消していた。
 	if deleted == 0 {
 		return notLiked(p, userID)
 	}
-	_ = s.repo.IncrementCount(pageID, "likedCount", -1)
 	return nil
 }
 

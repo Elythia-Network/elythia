@@ -2853,7 +2853,6 @@ func (s *stubPageRepo) ListPublicByUser(string, string, string, int, int) ([]*mo
 	return nil, nil
 }
 func (s *stubPageRepo) ListFeatured(string, string, int, int) ([]*model.Page, error) { return nil, nil }
-func (s *stubPageRepo) IncrementCount(string, string, int) error                     { return nil }
 
 func TestMe_PinnedPage_Populated(t *testing.T) {
 	h, userRepo, _, _ := newTestHandler(t)

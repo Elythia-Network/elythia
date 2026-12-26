@@ -2,6 +2,9 @@ package repository
 
 import (
 	"context"
+	"fmt"
+	"math"
+	"sync"
 	"testing"
 
 	"github.com/elythia-network/elythia/internal/model"
@@ -206,4 +209,97 @@ func TestFlashLikeRepository_ListByUser_ExcludesPrivateFlashOfOthers(t *testing.
 	rows, err = repo.ListByUser(owner.ID, "", "", 10, 0)
 	require.NoError(t, err)
 	assert.Equal(t, []string{priv.ID}, flashIDs(rows))
+}
+
+// 行と数は1つのトランザクションで変わる。片方だけが残ることは無い。
+func TestFlashLikeRepository_KeepsLikedCount(t *testing.T) {
+	flashRepo := NewFlashRepository(testDB)
+	repo := NewFlashLikeRepository(testDB)
+	user := insertTestUser(t, "u_flc_1", "flcuser1")
+	defer cleanupUser(t, user.ID)
+	f := newTestFlash("fl_cnt_1", user.ID, "count")
+	require.NoError(t, flashRepo.Create(f))
+	defer cleanupFlash(t, f.ID)
+
+	likes := func() (rows int64, count int) {
+		require.NoError(t, testDB.Model(&model.FlashLike{}).Where(`"flashId" = ?`, f.ID).Count(&rows).Error)
+		got, err := flashRepo.FindByID(f.ID)
+		require.NoError(t, err)
+		return rows, got.LikedCount
+	}
+	setCount := func(n int) {
+		require.NoError(t, testDB.Model(&model.Flash{}).Where("id = ?", f.ID).UpdateColumn("likedCount", n).Error)
+	}
+	like := func(id string) *model.FlashLike {
+		return &model.FlashLike{ID: id, UserID: user.ID, FlashID: f.ID}
+	}
+
+	require.NoError(t, repo.Create(like("flc_l1")))
+	rows, count := likes()
+	assert.EqualValues(t, 1, rows)
+	assert.Equal(t, 1, count)
+
+	// 既にいいね済みなら、数も増やさない。
+	assert.True(t, IsUniqueViolation(repo.Create(like("flc_l2"))))
+	_, count = likes()
+	assert.Equal(t, 1, count)
+
+	// 数がずれて0になっていた行でも、負にはしない。
+	setCount(0)
+	n, err := repo.Delete(like("flc_l1"))
+	require.NoError(t, err)
+	assert.EqualValues(t, 1, n)
+	rows, count = likes()
+	assert.Zero(t, rows)
+	assert.Zero(t, count)
+
+	// 行が無ければ数を減らさない。
+	setCount(2)
+	n, err = repo.Delete(like("flc_l1"))
+	require.NoError(t, err)
+	assert.Zero(t, n)
+	_, count = likes()
+	assert.Equal(t, 2, count)
+
+	// 数を書けなければ (integerの上限)、いいねの行も残さない。
+	setCount(math.MaxInt32)
+	require.Error(t, repo.Create(like("flc_l3")))
+	rows, _ = likes()
+	assert.Zero(t, rows)
+
+	missing := like("flc_l4")
+	missing.FlashID = "gone"
+	assert.ErrorIs(t, repo.Create(missing), ErrNotFound)
+}
+
+// いいねと取り消しが重なっても、数は残った行の数と一致する。
+func TestFlashLikeRepository_ConcurrentLikeAndUnlike(t *testing.T) {
+	flashRepo := NewFlashRepository(testDB)
+	repo := NewFlashLikeRepository(testDB)
+	user := insertTestUser(t, "u_flc_2", "flcuser2")
+	defer cleanupUser(t, user.ID)
+	f := newTestFlash("fl_cnt_2", user.ID, "race")
+	require.NoError(t, flashRepo.Create(f))
+	defer cleanupFlash(t, f.ID)
+
+	var wg sync.WaitGroup
+	for w := range 4 {
+		wg.Go(func() {
+			for i := range 25 {
+				if err := repo.Create(&model.FlashLike{ID: fmt.Sprintf("flr_%d_%d", w, i), UserID: user.ID, FlashID: f.ID}); err != nil {
+					assert.True(t, IsUniqueViolation(err), "%v", err)
+				}
+				if l, err := repo.FindByPair(user.ID, f.ID); err == nil {
+					_, err := repo.Delete(l)
+					assert.NoError(t, err)
+				}
+			}
+		})
+	}
+	wg.Wait()
+	var rows int64
+	require.NoError(t, testDB.Model(&model.FlashLike{}).Where(`"flashId" = ?`, f.ID).Count(&rows).Error)
+	got, err := flashRepo.FindByID(f.ID)
+	require.NoError(t, err)
+	assert.EqualValues(t, rows, got.LikedCount)
 }

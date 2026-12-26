@@ -148,17 +148,6 @@ func (m *MockPageRepository) ListFeatured(sinceID, untilID string, limit, offset
 	return paginatePages(rows, "", "", limit, offset), nil
 }
 
-func (m *MockPageRepository) IncrementCount(pageID, column string, delta int) error {
-	p, ok := m.Pages[pageID]
-	if !ok {
-		return ErrNotFound
-	}
-	if column == "likedCount" {
-		p.LikedCount = max(p.LikedCount+delta, 0)
-	}
-	return nil
-}
-
 func paginatePages(rows []*model.Page, sinceID, untilID string, limit, offset int) []*model.Page {
 	asc := sinceID != "" && untilID == ""
 	for i := 0; i < len(rows); i++ {
@@ -375,17 +364,6 @@ func (m *MockFlashRepository) Search(query, sinceID, untilID string, limit, offs
 	return paginateFlashes(rows, "", "", limit, offset), nil
 }
 
-func (m *MockFlashRepository) IncrementCount(flashID, column string, delta int) error {
-	f, ok := m.Flashes[flashID]
-	if !ok {
-		return ErrNotFound
-	}
-	if column == "likedCount" {
-		f.LikedCount = max(f.LikedCount+delta, 0)
-	}
-	return nil
-}
-
 func sortFlashesByUpdatedDesc(rows []*model.Flash) {
 	for i := range rows {
 		for j := i + 1; j < len(rows); j++ {
@@ -461,6 +439,9 @@ func applyFlashFields(f *model.Flash, fields map[string]any) {
 // MockFlashLikeRepository is a test double for repository.FlashLikeRepository.
 type MockFlashLikeRepository struct {
 	Likes map[string]*model.FlashLike
+	// Flashes is the flash mock whose likedCount follows Create and Delete, as in
+	// the real repository. nil leaves the counts alone.
+	Flashes *MockFlashRepository
 }
 
 // NewMockFlashLikeRepository creates an empty MockFlashLikeRepository.
@@ -470,7 +451,17 @@ func NewMockFlashLikeRepository() *MockFlashLikeRepository {
 
 func (m *MockFlashLikeRepository) Create(l *model.FlashLike) error {
 	m.Likes[l.ID] = l
+	m.addLikedCount(l.FlashID, 1)
 	return nil
+}
+
+func (m *MockFlashLikeRepository) addLikedCount(flashID string, delta int) {
+	if m.Flashes == nil {
+		return
+	}
+	if p, ok := m.Flashes.Flashes[flashID]; ok {
+		p.LikedCount = max(p.LikedCount+delta, 0)
+	}
 }
 
 func (m *MockFlashLikeRepository) Delete(l *model.FlashLike) (int64, error) {
@@ -478,6 +469,7 @@ func (m *MockFlashLikeRepository) Delete(l *model.FlashLike) (int64, error) {
 		return 0, nil
 	}
 	delete(m.Likes, l.ID)
+	m.addLikedCount(l.FlashID, -1)
 	return 1, nil
 }
 
@@ -562,6 +554,9 @@ func (m *MockFlashLikeRepository) ListLikedFlashIDs(userID string, flashIDs []st
 // MockPageLikeRepository is a test double for repository.PageLikeRepository.
 type MockPageLikeRepository struct {
 	Likes map[string]*model.PageLike
+	// Pages is the page mock whose likedCount follows Create and Delete, as in
+	// the real repository. nil leaves the counts alone.
+	Pages *MockPageRepository
 }
 
 // NewMockPageLikeRepository creates an empty MockPageLikeRepository.
@@ -571,7 +566,17 @@ func NewMockPageLikeRepository() *MockPageLikeRepository {
 
 func (m *MockPageLikeRepository) Create(l *model.PageLike) error {
 	m.Likes[l.ID] = l
+	m.addLikedCount(l.PageID, 1)
 	return nil
+}
+
+func (m *MockPageLikeRepository) addLikedCount(pageID string, delta int) {
+	if m.Pages == nil {
+		return
+	}
+	if p, ok := m.Pages.Pages[pageID]; ok {
+		p.LikedCount = max(p.LikedCount+delta, 0)
+	}
 }
 
 func (m *MockPageLikeRepository) Delete(l *model.PageLike) (int64, error) {
@@ -579,6 +584,7 @@ func (m *MockPageLikeRepository) Delete(l *model.PageLike) (int64, error) {
 		return 0, nil
 	}
 	delete(m.Likes, l.ID)
+	m.addLikedCount(l.PageID, -1)
 	return 1, nil
 }
 

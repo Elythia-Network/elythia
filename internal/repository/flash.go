@@ -24,7 +24,6 @@ type FlashRepository interface {
 	// Search performs a substring search across title and summary, with
 	// cursor or offset pagination.
 	Search(query, sinceID, untilID string, limit, offset int) ([]*model.Flash, error)
-	IncrementCount(flashID, column string, delta int) error
 }
 
 type flashRepository struct {
@@ -204,15 +203,4 @@ func (r *flashRepository) Search(query, sinceID, untilID string, limit, offset i
 		return nil, err
 	}
 	return rows, nil
-}
-
-// IncrementCount adjusts a counter column on the flash row by delta. The result
-// never goes below 0.
-//
-// 数がずれていた行 (行と数を別々に書くので、途中で失敗するとずれる) を減らしても、
-// 負の値を応答に出さない。
-func (r *flashRepository) IncrementCount(flashID, column string, delta int) error {
-	return r.db.Model(&model.Flash{}).
-		Where("id = ?", flashID).
-		UpdateColumn(column, gorm.Expr("GREATEST(\""+column+"\" + ?, 0)", delta)).Error
 }

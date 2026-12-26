@@ -2194,7 +2194,6 @@ func (s *stubPageRepoForPin) ListPublicByUser(string, string, string, int, int) 
 func (s *stubPageRepoForPin) ListFeatured(string, string, int, int) ([]*model.Page, error) {
 	return nil, nil
 }
-func (s *stubPageRepoForPin) IncrementCount(string, string, int) error { return nil }
 
 func TestShow_PinnedNotes_Populated(t *testing.T) {
 	h, userRepo := newTestHandler(t)
