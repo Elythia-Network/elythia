@@ -27,6 +27,8 @@ var MkGoVersion = "2.4.0"
 var MisskeyVersion = "2026.12.0"
 
 // MkGoCommit is the source revision this binary was built from (short hash).
+// The number of digits varies with where it was built, so compare two of them
+// by prefix.
 //
 // **空になることがある。** 埋めるのはビルド側 (`make build` / Dockerfile の
 // build-arg) で、`go build ./...` や `go run` では入らない。読む側は空を

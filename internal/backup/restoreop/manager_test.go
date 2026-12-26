@@ -333,6 +333,12 @@ func TestRestore_PrepareRefusals(t *testing.T) {
 		_, _, err := e.m.Prepare(ctx, req)
 		assert.ErrorIs(t, err, ErrVersionMismatch)
 	})
+	t.Run("same commit in another length", func(t *testing.T) {
+		e := newEnv(t, func(o *Options) { o.Commit = "7024da7d15" })
+		require.NoError(t, e.maint.Report(ctx, maintmode.ProcReport{ID: "p", Version: "1.0", Commit: "7024da7d15e0b1c2d3e4f5061728394a5b6c7d8e", State: maintmode.ProcRunning}))
+		_, _, err := e.m.Prepare(ctx, req)
+		assert.NoError(t, err)
+	})
 	t.Run("maintenance active", func(t *testing.T) {
 		e := newEnv(t)
 		require.NoError(t, e.maint.Enter(ctx, maintmode.State{OpID: "manual-1", Kind: maintmode.KindManual}))
@@ -491,4 +497,26 @@ func TestRestore_ConfirmRefusesTamperedRecord(t *testing.T) {
 	assert.Equal(t, 0, e.db.switches, "書き換えられた記録で名前を入れ替えた")
 	assert.Equal(t, "someone else's", e.db.content("victim"))
 	assert.Equal(t, "current", e.db.content(testDB))
+}
+
+func TestSameCommit(t *testing.T) {
+	const full = "7024da7d15e0b1c2d3e4f5061728394a5b6c7d8e"
+	for _, c := range []struct {
+		name, a, b string
+		want       bool
+	}{
+		{"both unknown", "", "", true},
+		{"one unknown", "", full, true},
+		{"equal", full, full, true},
+		{"short and full", full[:10], full, true},
+		{"seven and ten digits", full[:7], full[:10], true},
+		{"other commit", "7024da7d16", full, false},
+		{"other commit of the same length", "533878b218", full[:10], false},
+		{"too short to tell", full[:6], full, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			assert.Equal(t, c.want, sameCommit(c.a, c.b))
+			assert.Equal(t, c.want, sameCommit(c.b, c.a), "swapped")
+		})
+	}
 }

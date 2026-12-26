@@ -30,6 +30,7 @@ var ldflagsXRequired = []string{
 	"Makefile: MisskeyVersion",
 	"Makefile: MkGoCommit",
 	"Dockerfile: MkGoCommit",
+	"Dockerfile.bundled: MkGoCommit",
 	"deploy/uds/Dockerfile.mkgo: MkGoCommit",
 }
 

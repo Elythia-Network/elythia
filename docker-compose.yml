@@ -19,7 +19,14 @@ x-logging: &default-logging
 services:
   app:
     logging: *default-logging
-    build: .
+    build:
+      context: .
+      # ビルドした revision。Dockerfile の中では git を呼べないので build-arg で渡す。
+      # `make docker-rebuild` が git から埋める。手で `docker compose build` を
+      # 叩くときは MKGO_COMMIT を渡す (渡さないと空になり、
+      # 管理画面からのリストアの前の版の照合が commit を見ない)。
+      args:
+        MKGO_COMMIT: ${MKGO_COMMIT:-}
     ports:
       - "3000:3000"
     depends_on:
@@ -70,7 +77,11 @@ services:
   # swap した既存 DB に対しても追加テーブルのみを冪等に適用する (data loss なし)。
   migrate:
     logging: *default-logging
-    build: .
+    build:
+      context: .
+      # app と同じ値を渡す (違うと Go のビルドが 2 回走る)。
+      args:
+        MKGO_COMMIT: ${MKGO_COMMIT:-}
     depends_on:
       db:
         condition: service_healthy
