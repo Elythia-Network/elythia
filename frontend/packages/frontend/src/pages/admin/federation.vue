@@ -143,6 +143,8 @@ function getStatus(instance: Misskey.entities.FederationInstance) {
 			return 'Automatically Suspended (Gone)';
 		case 'autoSuspendedForNotResponding':
 			return 'Automatically Suspended (Not Responding)';
+		case 'softwareSuspended':
+			return 'Suspended (Software)';
 		case 'none':
 			break;
 	}
