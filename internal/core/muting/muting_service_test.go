@@ -86,18 +86,18 @@ func TestMute_PastExpiryIsNoOp(t *testing.T) {
 	require.NotNil(t, rec2)
 }
 
-// failingMutingRepo lets us trigger Exists/Create errors.
+// failingMutingRepo lets us trigger FindByPair/Create errors.
 type failingMutingRepo struct {
 	*testutil.MockMutingRepository
-	failExists bool
+	failFind   bool
 	failCreate bool
 }
 
-func (f *failingMutingRepo) Exists(muterID, muteeID string) (bool, error) {
-	if f.failExists {
-		return false, errStub
+func (f *failingMutingRepo) FindByPair(muterID, muteeID string) (*model.Muting, error) {
+	if f.failFind {
+		return nil, errStub
 	}
-	return f.MockMutingRepository.Exists(muterID, muteeID)
+	return f.MockMutingRepository.FindByPair(muterID, muteeID)
 }
 
 func (f *failingMutingRepo) Create(rec *model.Muting) error {
@@ -107,12 +107,12 @@ func (f *failingMutingRepo) Create(rec *model.Muting) error {
 	return f.MockMutingRepository.Create(rec)
 }
 
-func TestMute_ExistsError(t *testing.T) {
+func TestMute_LookupError(t *testing.T) {
 	userRepo := testutil.NewMockUserRepository()
 	addUser(userRepo, "a")
 	addUser(userRepo, "b")
 	idGen, _ := id.NewGenerator("aidx")
-	svc := muting.NewService(userRepo, &failingMutingRepo{MockMutingRepository: testutil.NewMockMutingRepository(), failExists: true}, idGen)
+	svc := muting.NewService(userRepo, &failingMutingRepo{MockMutingRepository: testutil.NewMockMutingRepository(), failFind: true}, idGen)
 	_, err := svc.Mute("a", "b", nil)
 	assert.ErrorIs(t, err, errStub)
 }

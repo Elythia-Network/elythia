@@ -155,6 +155,12 @@ nodeinfoの`usage.users.total`、`/api/stats`の`usersCount`・`originalUsersCou
 - サーバーで当てない規則 (`v` や frontend が受け付けない flags の付いたもの、上の表の構文を含むもの) にも、`i/update` は `hardMutedWords` の命令数の上限を掛ける。本家が受け付ける大きな規則を、Elythia だけが `INVALID_REGEXP` にしうる
 - #3369 より前は、語を大文字と小文字を区別せずに比べ、`/.../` の形でない文字列も部分一致の語として扱い、判定はノート自身の本文と CW だけで、詳細画面の一覧 (`children` / `replies` / `renotes` / `conversation`) と `show-partial-bulk` にも掛けていた
 
+## 期限が切れたミュートの行が残っているとき (#4580)
+
+期限付きのミュートは、期限を過ぎても、定期の掃除 (`checkExpiredMutings`) が消すまで行が残る。その間に同じ相手をミュートし直したとき、本家の`mute/create`は行の有無だけを見るので400 (`ALREADY_MUTING`) を返す。Elythiaは期限切れの行を消して、新しくミュートする。
+
+タイムラインなどの絞り込みは、本家もElythiaも期限切れの行を見ないので、利用者からはミュートが解けて見える。その状態でのミュートを断らないため。期限内のミュートがある相手には、本家と同じく`ALREADY_MUTING`を返す。
+
 ## `/api.json`と`/api-doc` (#3810)
 
 `/api.json`は、本家の`gen-spec.ts`と同じ形で組み立てる(`internal/api/openapi`)。本家互換のエンドポイントのpathと、`components`(`Error`と、本家の`refs`にある応答の型の全部)は、本家の公式imageの`genOpenapiSpec`が出す`/api.json`と項目の順まで同じになる(`make openapi-upstream-check`で確かめる)。材料は`internal/api/paramschema/upstream_paramdefs.json`(`make paramdef-gen`が本家の`.ts`から抜き出す)で、本家のコードは実行しない。
