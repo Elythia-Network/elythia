@@ -319,7 +319,7 @@ func (h *Handler) Show(c *echo.Context) error {
 	}
 	ch, err := h.svc.Show(req.ChannelID)
 	if err != nil {
-		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_CHANNEL", "No such channel.", "6f6c314b-7486-4897-8966-c04a66a02923"))
+		return channelLookupError(c, err, "6f6c314b-7486-4897-8966-c04a66a02923")
 	}
 	viewer := middleware.GetUser(c)
 	out := h.channelToMapForViewer(ch, viewer)
@@ -327,6 +327,17 @@ func (h *Handler) Show(c *echo.Context) error {
 	// pinnedNotes (展開済 Note[]、pinnedNoteIds 順) を返す (#1540)。
 	out["pinnedNotes"] = h.packPinnedNotes(c.Request().Context(), ch, viewer)
 	return c.JSON(http.StatusOK, out)
+}
+
+// channelLookupError answers a failed Service.Show: 400 NO_SUCH_CHANNEL with the
+// endpoint's error id when the channel does not exist, 500 for anything else.
+//
+// **DBの障害をnot-foundに丸めない** (#4577)。
+func channelLookupError(c *echo.Context, err error, notFoundID string) error {
+	if !errors.Is(err, corechannel.ErrChannelNotFound) {
+		return apierr.JSONInternalError(c)
+	}
+	return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_CHANNEL", "No such channel.", notFoundID))
 }
 
 // packPinnedNotes expands ch.PinnedNoteIDs into packed Note entities in

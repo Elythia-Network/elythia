@@ -266,6 +266,10 @@ func (h *Handler) Show(c *echo.Context) error {
 	// upstream show.ts と同じ enumeration oracle 封じ)。
 	cl, err := h.svc.Show(requesterID, req.ClipID)
 	if err != nil {
+		if !errors.Is(err, coreclip.ErrClipNotFound) {
+			// **DBの障害をnot-foundに丸めない** (#4577)。
+			return apierr.JSONInternalError(c)
+		}
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_CLIP", "No such clip.", "c3c5fe33-d62c-44d2-9ea5-d997703f5c20"))
 	}
 	return c.JSON(http.StatusOK, h.clipToMap(cl, user))
