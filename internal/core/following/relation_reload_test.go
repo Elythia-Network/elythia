@@ -1,9 +1,12 @@
 package following_test
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/elythia-network/elythia/internal/core/following"
+	"github.com/elythia-network/elythia/internal/misc/id"
+	"github.com/elythia-network/elythia/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -60,6 +63,56 @@ func TestAcceptRequest_PublishesReloadForFollower(t *testing.T) {
 	assert.Equal(t, []string{"alice"}, pub.users,
 		"承認で following が成立するのは follower 側")
 }
+
+// withReplies は接続が持つフォローの一覧に入るので、変えたら取り直させる。notify は
+// 入らないので、notify だけの更新では知らせない。
+func TestUpdateRelation_PublishesReloadOnlyForWithReplies(t *testing.T) {
+	updateErr := errors.New("update failed")
+	cases := []struct {
+		name   string
+		fields map[string]any
+		err    error
+		want   []string
+	}{
+		{name: "withReplies", fields: map[string]any{"withReplies": true}, want: []string{"alice"}},
+		{name: "withReplies false with notify", fields: map[string]any{"withReplies": false, "notify": "normal"}, want: []string{"alice"}},
+		{name: "notify only", fields: map[string]any{"notify": "normal"}},
+		{name: "nothing to update", fields: map[string]any{}},
+		{name: "write failed", fields: map[string]any{"withReplies": true}, err: updateErr},
+	}
+	calls := map[string]func(*following.Service, map[string]any) error{
+		"UpdateRelation": func(s *following.Service, f map[string]any) error {
+			return s.UpdateRelation("alice", "bob", f)
+		},
+		"UpdateAllByFollower": func(s *following.Service, f map[string]any) error {
+			return s.UpdateAllByFollower("alice", f)
+		},
+	}
+	for method, call := range calls {
+		for _, tc := range cases {
+			t.Run(method+"/"+tc.name, func(t *testing.T) {
+				repo := &updateStubRepo{MockFollowingRepository: testutil.NewMockFollowingRepository(), err: tc.err}
+				idGen, err := id.NewGenerator("aidx")
+				require.NoError(t, err)
+				svc := following.NewService(testutil.NewMockUserRepository(), repo, testutil.NewMockFollowRequestRepository(), idGen, nil, nil, nil, nil)
+				pub := &recordingReloadPublisher{}
+				svc.SetRelationReloadPublisher(pub)
+				assert.ErrorIs(t, call(svc, tc.fields), tc.err)
+				assert.Equal(t, tc.want, pub.users)
+			})
+		}
+	}
+}
+
+// updateStubRepo returns err from both update methods.
+type updateStubRepo struct {
+	*testutil.MockFollowingRepository
+	err error
+}
+
+func (r *updateStubRepo) UpdateRelation(string, string, map[string]any) error { return r.err }
+
+func (r *updateStubRepo) UpdateAllByFollower(string, map[string]any) error { return r.err }
 
 // publisher 未配線でも動く。
 func TestFollow_WithoutPublisher(t *testing.T) {
