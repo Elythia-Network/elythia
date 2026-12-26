@@ -20,6 +20,9 @@ type GalleryRepository interface {
 	// ExistsLike reports whether userID has liked postID. GalleryPost.isLiked
 	// 用 (upstream galleryLikesRepository.exists({postId, userId}))。
 	ExistsLike(userID, postID string) (bool, error)
+	// ListLikedPostIDs returns the ids among postIDs that userID has liked, in
+	// no particular order. 一覧の isLiked をまとめて引く。
+	ListLikedPostIDs(userID string, postIDs []string) ([]string, error)
 }
 
 type galleryRepository struct {
@@ -78,6 +81,20 @@ func (r *galleryRepository) ExistsLike(userID, postID string) (bool, error) {
 		return false, err
 	}
 	return count > 0, nil
+}
+
+func (r *galleryRepository) ListLikedPostIDs(userID string, postIDs []string) ([]string, error) {
+	postIDs = storableIDs(postIDs)
+	if len(postIDs) == 0 || !storable(userID) {
+		return nil, nil
+	}
+	var ids []string
+	if err := r.db.Model(&model.GalleryLike{}).
+		Where(`"userId" = ? AND "postId" IN ?`, userID, postIDs).
+		Pluck("postId", &ids).Error; err != nil {
+		return nil, err
+	}
+	return ids, nil
 }
 
 func (r *galleryRepository) FindPostsByIDs(ids []string) ([]*model.GalleryPost, error) {

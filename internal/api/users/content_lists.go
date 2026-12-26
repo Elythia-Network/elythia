@@ -208,7 +208,12 @@ func (h *Handler) GalleryPosts(c *echo.Context) error {
 	// galleryRepo.ListByUser が Preload("User") を行うので g.User を読んで
 	// user (UserLite) を embed できる。i/gallery/posts と同 shape。
 	const tsFormat = "2006-01-02T15:04:05.000Z"
+	filesOf := h.galleryFileResolver(rows)
 	// 認証 viewer がいれば isLiked を解決する (upstream は me==null で undefined)。
+	var liked map[string]bool
+	if viewer != nil {
+		liked = h.likedGalleryPosts(viewer.ID, rows)
+	}
 	out := make([]map[string]any, 0, len(rows))
 	for _, g := range rows {
 		createdAt := ""
@@ -226,7 +231,7 @@ func (h *Handler) GalleryPosts(c *echo.Context) error {
 			"isSensitive": g.IsSensitive,
 			"likedCount":  g.LikedCount,
 			// fileIds から DriveFile を解決する (#1555、i/gallery/posts と同じ)。
-			"files": h.resolveGalleryFiles(g.FileIDs),
+			"files": filesOf(g.FileIDs),
 		}
 		// upstream GalleryPostEntityService.ts:56 は tags を length>0 のときのみ
 		// 出力する (空なら undefined で省略)。空配列を "tags":[] として出さない
@@ -235,11 +240,7 @@ func (h *Handler) GalleryPosts(c *echo.Context) error {
 			entry["tags"] = []string(g.Tags)
 		}
 		if viewer != nil {
-			liked := false
-			if ok, err := h.galleryRepo.ExistsLike(viewer.ID, g.ID); err == nil {
-				liked = ok
-			}
-			entry["isLiked"] = liked
+			entry["isLiked"] = liked[g.ID]
 		}
 		if g.User != nil {
 			entry["user"] = h.entityPacker.PackUserLite(g.User)
@@ -249,28 +250,61 @@ func (h *Handler) GalleryPosts(c *echo.Context) error {
 	return c.JSON(http.StatusOK, out)
 }
 
-// resolveGalleryFiles resolves gallery fileIds into packed DriveFile entities
-// in fileIds order (upstream driveFileEntityService.packManyByIds)。
-// driveFileRepo 未配線 / 空 / miss は空配列で degrade。
-func (h *Handler) resolveGalleryFiles(fileIDs []string) []any {
-	files := []any{}
-	if h.driveFileRepo == nil || len(fileIDs) == 0 {
-		return files
-	}
-	found, err := h.driveFileRepo.FindByIDs(fileIDs)
-	if err != nil {
-		return files
-	}
-	byID := make(map[string]*model.DriveFile, len(found))
-	for _, f := range found {
-		byID[f.ID] = f
-	}
-	for _, fid := range fileIDs {
-		if f, ok := byID[fid]; ok {
-			files = append(files, h.entityPacker.PackDriveFile(f, h.idGen))
+// galleryFileResolver reads the files of posts with one query and returns a
+// function that packs fileIds into DriveFile entities in fileIds order
+// (upstream driveFileEntityService.packManyByIds)。
+// driveFileRepo 未配線 / fileIds 空 / lookup miss は空配列で degrade する。
+// gallery post / file は公開前提なので owner-scope filter はしない (upstream 同様)。
+func (h *Handler) galleryFileResolver(posts []*model.GalleryPost) func(fileIDs []string) []any {
+	byID := map[string]*model.DriveFile{}
+	var ids []string
+	seen := map[string]bool{}
+	for _, p := range posts {
+		for _, fid := range p.FileIDs {
+			if !seen[fid] {
+				seen[fid] = true
+				ids = append(ids, fid)
+			}
 		}
 	}
-	return files
+	if h.driveFileRepo != nil && len(ids) > 0 {
+		// 引けなかったときは、投稿は返して files だけを空にする。
+		if found, err := h.driveFileRepo.FindByIDs(ids); err == nil {
+			for _, f := range found {
+				byID[f.ID] = f
+			}
+		}
+	}
+	return func(fileIDs []string) []any {
+		files := []any{}
+		for _, fid := range fileIDs {
+			if f, ok := byID[fid]; ok {
+				files = append(files, h.entityPacker.PackDriveFile(f, h.idGen))
+			}
+		}
+		return files
+	}
+}
+
+// likedGalleryPosts returns the ids among posts that userID has liked, read
+// with one query. 引けなかったときは、どれも未いいねとして返す (一覧は返す)。
+func (h *Handler) likedGalleryPosts(userID string, posts []*model.GalleryPost) map[string]bool {
+	ids := make([]string, 0, len(posts))
+	for _, p := range posts {
+		ids = append(ids, p.ID)
+	}
+	liked := make(map[string]bool, len(ids))
+	if len(ids) == 0 {
+		return liked
+	}
+	found, err := h.galleryRepo.ListLikedPostIDs(userID, ids)
+	if err != nil {
+		return liked
+	}
+	for _, id := range found {
+		liked[id] = true
+	}
+	return liked
 }
 
 // Pages handles POST /api/users/pages.

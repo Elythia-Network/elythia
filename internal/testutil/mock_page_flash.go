@@ -719,3 +719,18 @@ func (m *MockGalleryRepository) ExistsLike(userID, postID string) (bool, error) 
 	}
 	return m.LikedBy[userID+":"+postID], nil
 }
+
+// ListLikedPostIDs returns the ids among postIDs that userID has liked.
+func (m *MockGalleryRepository) ListLikedPostIDs(userID string, postIDs []string) ([]string, error) {
+	var out []string
+	for _, id := range postIDs {
+		ok, err := m.ExistsLike(userID, id)
+		if err != nil {
+			return nil, err
+		}
+		if ok {
+			out = append(out, id)
+		}
+	}
+	return out, nil
+}

@@ -31,6 +31,9 @@ func (s *stubGalleryRepo) ListLikesByUser(_, _, _ string, _, _ int) ([]*model.Ga
 func (s *stubGalleryRepo) FindPostsByIDs(_ []string) ([]*model.GalleryPost, error) {
 	return nil, nil
 }
+func (s *stubGalleryRepo) ListLikedPostIDs(_ string, _ []string) ([]string, error) {
+	return nil, nil
+}
 func (s *stubGalleryRepo) ExistsLike(_, _ string) (bool, error) {
 	return false, nil
 }
