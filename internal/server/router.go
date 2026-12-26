@@ -1214,7 +1214,11 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// (with name + inReplyTo) を author の inbox に配信する (#690)。
 	// Update(Question) はノートを丸ごと持つので、Create と同じ相手にだけ配る (#4199)。
 	pollDeliveryHook := corefederation.NewPollDeliveryHook(apRenderer, deliverService, userRepo, apURLs, idGen, s.noteDelivery, noteRepo)
-	pollService.SetFederationHook(pollDeliveryHook)
+	// 票数の更新の配送は、投票の要求の外で積む (#4585)。
+	pollService.SetFederationHook(asyncPollFederationHook{
+		FederationDeliveryHook: pollDeliveryHook,
+		runner:                 newAsyncHookRunner(s.background, s.config.NoteHookConcurrency),
+	})
 
 	// Relay 連携 (#161): relay actor system account + relay.Service。
 	// relay.Service は buildFederation で作る (#3688)。admin/relays ハンドラへ注入し、

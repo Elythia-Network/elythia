@@ -81,6 +81,12 @@ func newHookSetupWithRules(t *testing.T, rules *notedelivery.Registry, notes *te
 	return hook, enq, userRepo, keypairRepo, followingRepo, idGen
 }
 
+// updatePoll stores note and reports new counts of its poll.
+func updatePoll(hook *PollDeliveryHook, note *model.Note) {
+	hook.notes.(*testutil.MockNoteRepository).Notes[note.ID] = note
+	hook.OnLocalPollUpdated(note)
+}
+
 func seedSigner(t *testing.T, userRepo *testutil.MockUserRepository, keypairRepo *testutil.MockUserKeypairRepository, userID string) {
 	t.Helper()
 	userRepo.Users[userID] = &model.User{ID: userID, Username: userID}
@@ -170,7 +176,7 @@ func TestPollDeliveryHook_OnLocalPollUpdated_NoFollowersNoDeliver(t *testing.T) 
 	hook, enq, userRepo, keypairRepo, _ := newHookSetup(t)
 	seedSigner(t, userRepo, keypairRepo, "author")
 	// followingRepo is empty -> ListRemoteFollowerInboxes returns []
-	hook.OnLocalPollUpdated(&model.Note{ID: "n1", UserID: "author", HasPoll: true, Visibility: model.NoteVisibilityPublic})
+	updatePoll(hook, &model.Note{ID: "n1", UserID: "author", HasPoll: true, Visibility: model.NoteVisibilityPublic})
 	assert.Empty(t, enq.delivers, "no followers -> no deliver enqueued")
 }
 
@@ -205,7 +211,7 @@ func TestPollDeliveryHook_OnLocalPollUpdated_DeliverErrorLogged(t *testing.T) {
 	hook, _, userRepo, _, _ := newHookSetup(t)
 	// author exists but no keypair — signer fetch fails when followers are present.
 	userRepo.Users["author"] = &model.User{ID: "author"}
-	hook.OnLocalPollUpdated(&model.Note{
+	updatePoll(hook, &model.Note{
 		ID: "n1", UserID: "author", HasPoll: true, Visibility: model.NoteVisibilityPublic,
 	})
 }
@@ -234,7 +240,7 @@ func TestPollDeliveryHook_OnLocalPollUpdated_SpecifiedGoesToRecipientsOnly(t *te
 	seedRemoteUser(userRepo, "dmpeer", "dmpeer.example", dmInbox)
 
 	secret := "secret DM body"
-	hook.OnLocalPollUpdated(&model.Note{
+	updatePoll(hook, &model.Note{
 		ID: "n1", UserID: "author", HasPoll: true, Text: &secret,
 		Visibility:     model.NoteVisibilitySpecified,
 		VisibleUserIDs: model.StringArray{"dmpeer"},
@@ -258,7 +264,7 @@ func TestPollDeliveryHook_OnLocalPollUpdated_SpecifiedLocalOnlyRecipients(t *tes
 	localInbox := "https://local.example/users/localpeer/inbox"
 	userRepo.Users["localpeer"] = &model.User{ID: "localpeer", Username: "localpeer", Inbox: &localInbox}
 
-	hook.OnLocalPollUpdated(&model.Note{
+	updatePoll(hook, &model.Note{
 		ID: "n1", UserID: "author", HasPoll: true,
 		Visibility:     model.NoteVisibilitySpecified,
 		VisibleUserIDs: model.StringArray{"localpeer"},
@@ -279,7 +285,7 @@ func TestPollDeliveryHook_OnLocalPollUpdated_NonSpecifiedFansOutToFollowers(t *t
 			followerInbox := "https://follower.example/inbox"
 			followingRepo.RemoteInboxes["author"] = []string{followerInbox}
 
-			hook.OnLocalPollUpdated(&model.Note{
+			updatePoll(hook, &model.Note{
 				ID: "n1", UserID: "author", HasPoll: true, Visibility: vis,
 			})
 			require.Len(t, enq.delivers, 1)
@@ -304,7 +310,7 @@ func TestPollDeliveryHook_OnLocalPollUpdated_SpecifiedReachesMentioned(t *testin
 	seedRemoteUser(userRepo, "mentioned", "mentioned.example", mentionedInbox)
 
 	secret := "secret DM body @carol@mentioned.example"
-	hook.OnLocalPollUpdated(&model.Note{
+	updatePoll(hook, &model.Note{
 		ID: "n1", UserID: "author", HasPoll: true, Text: &secret,
 		Visibility:     model.NoteVisibilitySpecified,
 		VisibleUserIDs: model.StringArray{"dmpeer"},
@@ -328,8 +334,30 @@ func TestPollDeliveryHook_OnLocalPollUpdated_SkipsWhenQuoteApprovalFails(t *test
 	followingRepo.RemoteInboxes["author"] = []string{"https://follower.example/inbox"}
 	hook.renderer.SetQuoteApprovalResolver(func(*model.Note) (string, error) { return "", assert.AnError })
 	text, target := "poll quote", "quoted"
-	hook.OnLocalPollUpdated(&model.Note{
+	updatePoll(hook, &model.Note{
 		ID: "n1", UserID: "author", HasPoll: true, Visibility: model.NoteVisibilityPublic, Text: &text, RenoteID: &target,
 	})
 	assert.Empty(t, enq.delivers)
+}
+
+// 前の更新を待つ間に編集・削除されたノートを、投票のときの本文で配らない (#4585)。
+func TestPollDeliveryHook_OnLocalPollUpdated_ReadsTheNoteAgain(t *testing.T) {
+	notes := testutil.NewMockNoteRepository()
+	hook, enq, userRepo, keypairRepo, followingRepo, _ := newHookSetupWithRules(t, nil, notes)
+	seedSigner(t, userRepo, keypairRepo, "author")
+	followingRepo.RemoteInboxes["author"] = []string{"https://follower.example/inbox"}
+	text := func(v string) *model.Note {
+		return &model.Note{ID: "n1", UserID: "author", Text: &v, HasPoll: true, Visibility: model.NoteVisibilityPublic}
+	}
+	voted := text("before the edit")
+
+	notes.Notes["n1"] = text("after the edit")
+	hook.OnLocalPollUpdated(voted)
+	require.Len(t, enq.delivers, 1)
+	assert.Contains(t, string(enq.delivers[0].Body), "after the edit")
+	assert.NotContains(t, string(enq.delivers[0].Body), "before the edit")
+
+	delete(notes.Notes, "n1")
+	hook.OnLocalPollUpdated(voted)
+	assert.Len(t, enq.delivers, 1, "a deleted note is not sent")
 }

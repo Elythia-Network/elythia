@@ -42,7 +42,7 @@ func TestPollDeliveryHook_OnLocalPollUpdated_RulesFilterFollowers(t *testing.T) 
 	seedSigner(t, userRepo, keypairRepo, "author")
 	followingRepo.RemoteInboxes["author"] = []string{"https://a.example/inbox", "https://b.example/inbox"}
 
-	hook.OnLocalPollUpdated(&model.Note{ID: "n1", UserID: "author", HasPoll: true, Visibility: model.NoteVisibilityPublic})
+	updatePoll(hook, &model.Note{ID: "n1", UserID: "author", HasPoll: true, Visibility: model.NoteVisibilityPublic})
 	require.Len(t, enq.delivers, 1)
 	assert.Equal(t, "https://a.example/inbox", enq.delivers[0].Inbox)
 }
@@ -53,7 +53,7 @@ func TestPollDeliveryHook_OnLocalPollUpdated_RulesFilterSpecified(t *testing.T) 
 	seedRemoteUser(userRepo, "allowed", "a.example", "https://a.example/users/allowed/inbox")
 	seedRemoteUser(userRepo, "denied", "b.example", "https://b.example/users/denied/inbox")
 
-	hook.OnLocalPollUpdated(&model.Note{
+	updatePoll(hook, &model.Note{
 		ID: "n1", UserID: "author", HasPoll: true,
 		Visibility:     model.NoteVisibilitySpecified,
 		VisibleUserIDs: model.StringArray{"allowed", "denied"},

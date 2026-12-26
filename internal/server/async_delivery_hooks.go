@@ -8,6 +8,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/bgwork"
 	corenote "github.com/elythia-network/elythia/internal/core/note"
+	corepoll "github.com/elythia-network/elythia/internal/core/poll"
 	corereaction "github.com/elythia-network/elythia/internal/core/reaction"
 	"github.com/elythia-network/elythia/internal/model"
 )
@@ -169,6 +170,25 @@ func (h asyncNoteIndexHook) OnNoteDeleted(note *model.Note) {
 		return
 	}
 	h.runner.run("note unindex", note.ID, func() { h.IndexHook.OnNoteDeleted(note) })
+}
+
+// asyncPollFederationHook runs the delivery of the new counts of a local poll
+// outside the request of the vote (#4585).
+//
+// 本家は 1 票ごとの Update を間引かないので、ここでも間引かない。同じノートの
+// 更新は順に 1 本ずつ走り、ノートと票数は走るときに読むので、最後に配るものが最新に
+// なる。
+// OnVote は投票先の 1 件に積むだけなので、そのまま呼ぶ。
+type asyncPollFederationHook struct {
+	corepoll.FederationDeliveryHook
+	runner *asyncHookRunner
+}
+
+func (h asyncPollFederationHook) OnLocalPollUpdated(target *model.Note) {
+	if target == nil || target.LocalOnly {
+		return
+	}
+	h.runner.run("poll update delivery", target.ID, func() { h.FederationDeliveryHook.OnLocalPollUpdated(target) })
 }
 
 func (h asyncNoteDeleteFederationHook) OnNoteDeleted(author *model.User, note *model.Note) {
