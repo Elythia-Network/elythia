@@ -162,8 +162,9 @@ func (s *Service) SetPrimaryNoteExistence(p PrimaryNoteExistence) {
 
 // SensitiveChannelLookup reports whether a channel is flagged sensitive.
 // note は channel を埋めて持たないので、判定のたびに channelId から引く。
+// An unknown channel is (false, nil); an error means the answer is not known.
 type SensitiveChannelLookup interface {
-	IsSensitiveChannel(channelID string) bool
+	IsSensitiveChannel(channelID string) (bool, error)
 }
 
 // SetSensitiveChannelLookup wires the lookup used by
@@ -963,7 +964,7 @@ func (s *Service) matchNote(a *model.Antenna, n *model.Note, author *model.User,
 	// upstream AntennaService:117 と同じ gate。channel が sensitive なら
 	// excludeNotesInSensitiveChannel のアンテナからは落とす。
 	if a.ExcludeNotesInSensitiveChannel && n.ChannelID != nil && *n.ChannelID != "" &&
-		s.sensitiveChannels != nil && s.sensitiveChannels.IsSensitiveChannel(*n.ChannelID) {
+		memo.isSensitiveChannel(s, *n.ChannelID) {
 		return false
 	}
 	if a.WithFile && len(n.FileIDs) == 0 {
@@ -979,13 +980,42 @@ func (s *Service) matchNote(a *model.Antenna, n *model.Note, author *model.User,
 type matchMemo struct {
 	follows map[string]bool
 	lists   map[string]map[string]struct{}
+	// sensitiveChannels はチャンネルがセンシティブかどうか。ノートのチャンネルは1つ
+	// だが、ほかの判定と同じくIDで引く。
+	sensitiveChannels map[string]bool
 	// text / lowerText はノートの照合用の本文 (そのままと小文字)。nil は未計算。
 	text      *string
 	lowerText *string
 }
 
 func newMatchMemo() *matchMemo {
-	return &matchMemo{follows: map[string]bool{}, lists: map[string]map[string]struct{}{}}
+	return &matchMemo{follows: map[string]bool{}, lists: map[string]map[string]struct{}{}, sensitiveChannels: map[string]bool{}}
+}
+
+// isSensitiveChannel reports whether channelID is flagged sensitive, caching
+// the answer for the lifetime of one note fan-out. Without a lookup no channel
+// is sensitive.
+//
+// 引けなかったときはセンシティブでないものとして扱うが、覚えない。覚えると、一時的な
+// 失敗が同じノートを見る残りのアンテナ全部に広がる。
+func (m *matchMemo) isSensitiveChannel(s *Service, channelID string) bool {
+	if s.sensitiveChannels == nil {
+		return false
+	}
+	if m != nil {
+		if v, hit := m.sensitiveChannels[channelID]; hit {
+			return v
+		}
+	}
+	v, err := s.sensitiveChannels.IsSensitiveChannel(channelID)
+	if err != nil {
+		slog.Warn("antenna: sensitive channel lookup failed", "channelId", channelID, "err", err)
+		return false
+	}
+	if m != nil {
+		m.sensitiveChannels[channelID] = v
+	}
+	return v
 }
 
 // keywordText returns the note's text for keyword matching, lower-cased unless
