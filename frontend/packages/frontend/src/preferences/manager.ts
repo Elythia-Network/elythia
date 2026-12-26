@@ -351,6 +351,7 @@ export class PreferencesManager extends EventEmitter<PreferencesManagerEvents> {
 
 	private async fetchCloudValues() {
 		const needs = [] as { key: keyof PREF; scope: Scope; }[];
+		const before = new Map<keyof PREF, ValueOf<keyof PREF>>();
 		for (const _key in PREF_DEF) {
 			const key = _key as keyof PREF;
 			const record = this.getMatchedRecordOf(key);
@@ -359,30 +360,37 @@ export class PreferencesManager extends EventEmitter<PreferencesManagerEvents> {
 					key,
 					scope: record[0],
 				});
+				before.set(key, record[1]);
 			}
 		}
 
 		const cloudValues = await this.io.cloudGetBulk({ needs });
+		let changed = false;
 
 		for (const _key in PREF_DEF) {
 			const key = _key as keyof PREF;
 			const record = this.getMatchedRecordOf(key);
 			if (record[2].sync && Object.hasOwn(cloudValues, key) && cloudValues[key] !== undefined) {
 				const cloudValue = cloudValues[key];
+				// 応答を待つ間に、このタブかほかのタブで変えた値は、古いクラウドの値で戻さない
+				if (!deepEqual(before.get(key), record[1])) continue;
 				if (!deepEqual(cloudValue, record[1])) {
 					this.rewriteRawState(key, cloudValue);
 					record[1] = cloudValue;
+					changed = true;
 					if (_DEV_) console.log('cloud fetched', key, cloudValue);
 				}
 			}
 		}
 
-		this.save();
+		// 変わっていないのに保存すると、更新日時だけが進んで、バックアップを送り直す
+		if (changed) this.save();
 		if (_DEV_) console.log('cloud fetch completed');
 	}
 
 	public save() {
-		this.profile.modifiedAt = Date.now();
+		// 端末の時計が戻っても、前の版より必ず新しくする。バックアップを送るかを新しさで決めるため
+		this.profile.modifiedAt = Math.max(Date.now(), this.profile.modifiedAt + 1);
 		this.profile.version = version;
 		this.io.save({ profile: this.profile });
 	}
@@ -567,7 +575,9 @@ export class PreferencesManager extends EventEmitter<PreferencesManagerEvents> {
 			this.rewriteRawState(key, states[key]);
 		}
 
-		this.fetchCloudValues();
+		// Elythia (#4586): ここではクラウドの値を引き直さない。ほかのタブが書いた新しい値は
+		// 端末に保存済みで、クラウドへも書いたタブが送る。引き直すと、送り終わる前の古い値で
+		// 上書きすることもある。
 	}
 
 	public getPerPrefMenu<K extends keyof PREF>(key: K): MenuItem[] {

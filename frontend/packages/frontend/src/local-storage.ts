@@ -37,6 +37,8 @@ export type Keys = (
 	'preferences' |
 	'latestPreferencesUpdate' |
 	'hidePreferencesRestoreSuggestion' |
+	// Elythia (#4586): 最後にクラウドへ送った設定のプロファイル
+	'elythia:latestPreferencesBackup' |
 	'isSafeMode' |
 	`miux:${string}` |
 	`ui:folder:${string}` |
