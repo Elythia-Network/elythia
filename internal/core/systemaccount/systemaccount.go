@@ -73,11 +73,7 @@ func (s *Service) Fetch(kind string) (*model.User, error) {
 		if err != nil {
 			return nil, err
 		}
-		user, err = s.ensureFederationState(user)
-		if err != nil {
-			return nil, err
-		}
-		return user, nil
+		return s.ensureState(kind, user)
 	}
 	if !errors.Is(err, gorm.ErrRecordNotFound) {
 		return nil, err
@@ -86,7 +82,7 @@ func (s *Service) Fetch(kind string) (*model.User, error) {
 	// ("relay.actor" 等の usernameLower は unique WHERE host IS NULL 制約)。
 	// 素朴に再 create すると unique violation で永続的に復旧不能になるため、
 	// 既存 user を検出できたら再利用して欠けた行だけ埋めに行く。
-	username := kind + ".actor"
+	username := usernameFor(kind)
 	if orphan, oerr := s.userRepo.FindByUsernameLower(username, nil); oerr == nil && orphan != nil {
 		return s.completeFromOrphan(kind, orphan)
 	}
@@ -98,7 +94,7 @@ func (s *Service) Fetch(kind string) (*model.User, error) {
 // SystemAccountService.createCorrespondingUser と同じ形式を採用する。
 func (s *Service) create(kind string) (*model.User, error) {
 	now := s.clock()
-	username := kind + ".actor"
+	username := usernameFor(kind)
 	user := &model.User{
 		ID:                           s.idGen.Generate(now),
 		Username:                     username,
@@ -126,7 +122,7 @@ func (s *Service) create(kind string) (*model.User, error) {
 // crash completes on the second try.
 func (s *Service) completeFromOrphan(kind string, user *model.User) (*model.User, error) {
 	var err error
-	user, err = s.ensureFederationState(user)
+	user, err = s.ensureState(kind, user)
 	if err != nil {
 		return nil, err
 	}
@@ -176,7 +172,9 @@ func (s *Service) completeFromOrphan(kind string, user *model.User) (*model.User
 	return user, nil
 }
 
-func (s *Service) ensureFederationState(user *model.User) (*model.User, error) {
+// ensureState repairs the columns a system account must hold: the federation
+// state, and isExplorable = false on the accounts this package created.
+func (s *Service) ensureState(kind string, user *model.User) (*model.User, error) {
 	if user == nil || !user.IsLocal() {
 		return user, nil
 	}
@@ -204,12 +202,23 @@ func (s *Service) ensureFederationState(user *model.User) (*model.User, error) {
 		repaired.FirstExternalReferenceReason = &reason
 		updates["firstExternalReferenceReason"] = reason
 	}
+	// GORM は、列に既定値 (true) があるゼロ値を INSERT から外すので、create が
+	// IsExplorable: false で作っても行は true になる。本家と同じく false にしないと、
+	// /api/users の一覧に出る。TS 版が proxy として引き継いだ普通のアカウントは、
+	// 本人の設定なので触らない。
+	if repaired.IsExplorable && repaired.UsernameLower == usernameFor(kind) {
+		repaired.IsExplorable = false
+		updates["isExplorable"] = false
+	}
 	if len(updates) != 0 {
 		if err := s.userRepo.UpdateUser(repaired.ID, updates); err != nil {
-			return nil, fmt.Errorf("systemaccount: set federation state: %w", err)
+			return nil, fmt.Errorf("systemaccount: repair account state: %w", err)
 		}
 	}
 	return &repaired, nil
 }
+
+// usernameFor returns the username of the account created for kind.
+func usernameFor(kind string) string { return kind + ".actor" }
 
 func stringPtr(value string) *string { return &value }
