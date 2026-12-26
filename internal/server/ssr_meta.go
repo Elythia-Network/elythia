@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	stdhtml "html"
+	"log/slog"
 	"strconv"
 	"strings"
 	"time"
@@ -289,13 +290,21 @@ func robotsTagsFor(p *model.UserProfile) []string {
 // profileOf loads the profile row that carries the crawler preferences.
 // 見つからなければ nil (upstream は profile 必須だが、mk-go では
 // user だけ存在する経路があり得るので落とさない)。
+//
+// 読めなかったときは、noindex と学習利用の拒否を付けたプロフィールを返す。設定が
+// 分からないまま nil にすると、拒否している人のページから印が消え、クローラは次に
+// 来るまでそれを覚える (#4581)。説明や url などは空なので、ページには出ない。
 func (h *ssrMetaHandler) profileOf(userID string) *model.UserProfile {
 	if h.userRepo == nil || userID == "" {
 		return nil
 	}
 	p, err := h.userRepo.FindProfileByUserID(userID)
-	if err != nil {
+	if repository.IsNotFound(err) {
 		return nil
+	}
+	if err != nil {
+		slog.Error("ssr: profile lookup failed", "userId", userID, "err", err)
+		return &model.UserProfile{UserID: userID, NoCrawle: true, PreventAiLearning: true}
 	}
 	return p
 }
@@ -305,21 +314,17 @@ func (h *ssrMetaHandler) profileOf(userID string) *model.UserProfile {
 //
 // forceNoindex はページ側の追加条件 (note.tsx の isRenote) を渡す。
 func userHead(u *model.User, p *model.UserProfile, forceNoindex bool) string {
-	if u == nil {
-		// user が埋まっていなくても、呼び出し側が noindex を要求しているなら
-		// それだけは出す (#3030)。`note.User` は Preload 依存なので、nil の
-		// ときだけ remote の noindex が落ちる、という経路差を作らない。
-		if forceNoindex {
-			return metaTag("robots", "noindex")
-		}
-		return ""
-	}
 	var sb strings.Builder
-	sb.WriteString(metaTag("misskey:user-username", u.Username))
-	sb.WriteString(metaTag("misskey:user-id", u.ID))
+	// user が埋まっていなくても、robots の指示は出す (#3030、#4581)。`note.User` は
+	// Preload 依存で、clip などの作者は読めないと nil になるので、nil のときだけ
+	// noindex や noai が落ちる、という経路差を作らない。
+	if u != nil {
+		sb.WriteString(metaTag("misskey:user-username", u.Username))
+		sb.WriteString(metaTag("misskey:user-id", u.ID))
+	}
 	// remote user は自インスタンスの URL を正規とみなされないよう noindex。
 	// upstream user.tsx の `props.user.host != null` 分岐と同じ。
-	if forceNoindex || remoteHost(u.Host) || (p != nil && p.NoCrawle) {
+	if forceNoindex || (u != nil && remoteHost(u.Host)) || (p != nil && p.NoCrawle) {
 		sb.WriteString(metaTag("robots", "noindex"))
 	}
 	// 学習利用の拒否。upstream と同じく noimageai と noai を並べる。

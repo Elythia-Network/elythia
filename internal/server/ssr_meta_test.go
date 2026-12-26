@@ -1384,3 +1384,59 @@ func TestSSRGalleryPage_DeletedLocalAuthorHasNoMeta(t *testing.T) {
 	assert.NotContains(t, body, desc)
 	assert.NotContains(t, body, "misskey:gallery-post-id")
 }
+
+// While the profile cannot be read, a page keeps the robots directives its
+// owner may have asked for (#4581).
+func TestSSRPages_ProfileFailureKeepsRobotsDirectives(t *testing.T) {
+	const (
+		noindex   = `<meta name="robots" content="noindex">`
+		noimageai = `<meta name="robots" content="noimageai">`
+		noai      = `<meta name="robots" content="noai">`
+	)
+	userPage := func(h *ssrMetaHandler) *httptest.ResponseRecorder {
+		return ssrGet(t, h.UserPage, "/@alice", map[string]string{"acct": "alice"})
+	}
+	clipPage := func(h *ssrMetaHandler) *httptest.ResponseRecorder {
+		return ssrGet(t, h.ClipPage, "/clips/c1", map[string]string{"clip": "c1"})
+	}
+	newHandler := func() (*ssrMetaHandler, *testutil.MockUserRepository) {
+		h, userRepo, _ := newSSRTestHandler(t)
+		userRepo.Users["u1"] = ssrTestUser("u1", "alice")
+		clipRepo := testutil.NewMockClipRepository()
+		clipRepo.Clips["c1"] = &model.Clip{ID: "c1", UserID: "u1", Name: "clip", IsPublic: true}
+		h.clipRepo = clipRepo
+		return h, userRepo
+	}
+	assertDirectives := func(t *testing.T, rec *httptest.ResponseRecorder) {
+		t.Helper()
+		body := rec.Body.String()
+		assert.Equal(t, 1, strings.Count(body, noindex))
+		assert.Contains(t, body, noimageai)
+		assert.Contains(t, body, noai)
+		assert.Equal(t, []string{"noimageai", "noai"}, rec.Header().Values("X-Robots-Tag"))
+	}
+
+	t.Run("profile read fails", func(t *testing.T) {
+		h, userRepo := newHandler()
+		userRepo.FindProfileErr = errors.New("db down")
+		rec := userPage(h)
+		assertDirectives(t, rec)
+		// 読めなかったものを、空の紹介文として出さない。
+		assert.NotContains(t, rec.Body.String(), `property="og:description"`)
+		assertDirectives(t, clipPage(h))
+	})
+	t.Run("author read fails too", func(t *testing.T) {
+		h, userRepo := newHandler()
+		userRepo.FindProfileErr = errors.New("db down")
+		userRepo.FindErr = errors.New("db down")
+		rec := clipPage(h)
+		assertDirectives(t, rec)
+		assert.NotContains(t, rec.Body.String(), "misskey:user-id")
+	})
+	t.Run("a missing profile adds nothing", func(t *testing.T) {
+		h, _ := newHandler()
+		rec := userPage(h)
+		assert.NotContains(t, rec.Body.String(), `name="robots"`)
+		assert.Empty(t, rec.Header().Values("X-Robots-Tag"))
+	})
+}
