@@ -21,8 +21,23 @@ func TestCollect(t *testing.T) {
 }
 
 func TestCpuModel(t *testing.T) {
-	m := cpuModel()
+	m, err := cpuModel()
+	assert.NoError(t, err)
 	assert.NotEqual(t, "", m)
+}
+
+// The public endpoint reads only the disk usage per request: the fixed values
+// come from the first read, and the network interfaces are not listed.
+func TestCollectPublic_ReadsFixedValuesOnce(t *testing.T) {
+	first := CollectPublic()
+	// /proc/cpuinfo の読み取り・解析も net.Interfaces も、1 回で何十回も割り当てる。
+	allocs := testing.AllocsPerRun(20, func() { CollectPublic() })
+	assert.LessOrEqual(t, allocs, 2.0, "the fixed values are read again")
+
+	again := CollectPublic()
+	assert.Equal(t, first.Machine, again.Machine)
+	assert.Equal(t, first.CPU, again.CPU)
+	assert.Equal(t, first.Mem, again.Mem)
 }
 
 func TestTotalMemory(t *testing.T) {
