@@ -8,6 +8,7 @@ import (
 
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
+	"gorm.io/plugin/dbresolver"
 )
 
 // MediaProxySecretKey is the instance_secret key holding the media proxy HMAC
@@ -78,9 +79,13 @@ func (r *instanceSecretRepository) GetOrCreate(key string) ([]byte, error) {
 	return value, nil
 }
 
+// find reads the secret from the primary.
+//
+// レプリカを読むと、GetOrCreate の書いた直後の読み直しが、まだ届いていない行を
+// 「無い」と読んで失敗する。初回の起動がそこで止まる。
 func (r *instanceSecretRepository) find(key string) ([]byte, error) {
 	var row instanceSecretRow
-	if err := r.db.Where("key = ?", key).First(&row).Error; err != nil {
+	if err := r.db.Clauses(dbresolver.Write).Where("key = ?", key).First(&row).Error; err != nil {
 		return nil, err
 	}
 	decoded, err := hex.DecodeString(row.Value)
