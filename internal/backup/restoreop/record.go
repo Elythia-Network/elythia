@@ -114,6 +114,9 @@ type Record struct {
 
 	ticketHash string
 	tokenHash  string
+	// notCreated is whether the restore failed before it created Target, so
+	// that a database of that name is not its own. It is not stored.
+	notCreated bool
 	// integrity is integrityBad when the Store has an integrity key and the
 	// record's signature does not match (checkRecordNames refuses it).
 	integrity int

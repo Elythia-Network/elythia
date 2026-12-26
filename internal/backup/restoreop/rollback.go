@@ -73,7 +73,7 @@ func (m *Manager) PrepareRollback(ctx context.Context, req RollbackRequest) (*Re
 	go func() {
 		defer m.wg.Done()
 		defer cancel()
-		m.prepare(pctx, rec, func(ctx context.Context) error { return m.migrateKept(ctx, rec, migrations) }, live)
+		m.prepare(pctx, rec, func(ctx context.Context) error { return m.migrateKept(ctx, rec, migrations) })
 	}()
 	return rec, ticket, nil
 }

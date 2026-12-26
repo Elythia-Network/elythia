@@ -3,12 +3,17 @@ package restoreop
 import (
 	"context"
 	"errors"
+	"fmt"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/elythia-network/elythia/internal/backup"
 )
 
 // failCmd makes every command named name fail until the returned function is
@@ -23,11 +28,11 @@ func (e *env) failCmd(name string) (stop func()) {
 	return func() { e.interceptCmd(nil) }
 }
 
-// endedUnchanged waits for opID to end as aborted, with the current database
+// endedUnchanged waits for opID to end at step, with the current database
 // in place, the new one dropped and the job slot given back.
-func (e *env) endedUnchanged(opID string) {
+func (e *env) endedUnchanged(opID, step string) {
 	e.t.Helper()
-	e.waitStep(opID, StepAborted)
+	e.waitStep(opID, step)
 	assert.Equal(e.t, map[string]string{testDB: "current", "postgres": "maint"}, e.db.names())
 	e.waitMaintenanceGone(5 * time.Second)
 	require.Eventually(e.t, func() bool { return !e.slot.isHeld() }, 5*time.Second, 5*time.Millisecond, "the slot is given back")
@@ -64,7 +69,7 @@ func TestConfirm_RecordUnreadableAfterTheStep(t *testing.T) {
 	require.Error(t, e.m.Confirm(context.Background(), rec.OpID))
 	assert.True(t, e.slot.isHeld(), "the slot is kept until the operation has ended")
 	stop()
-	e.endedUnchanged(rec.OpID)
+	e.endedUnchanged(rec.OpID, StepAborted)
 }
 
 // 応答が失われて送り直した確定は、行が読めれば書けたと分かるので、そのまま進む。
@@ -89,7 +94,7 @@ func TestConfirm_OutcomeUnknown(t *testing.T) {
 	require.Error(t, e.m.Confirm(context.Background(), rec.OpID))
 	require.True(t, e.replayed())
 	stop()
-	e.endedUnchanged(rec.OpID)
+	e.endedUnchanged(rec.OpID, StepAborted)
 }
 
 // 二重の確定は、後の方の結果を確かめられなくても、先の確定が進めている操作を
@@ -150,7 +155,7 @@ func TestAbort_FinalStepNotWritten(t *testing.T) {
 		return nil
 	}
 	require.Error(t, e.m.Abort(context.Background(), rec.OpID))
-	e.endedUnchanged(rec.OpID)
+	e.endedUnchanged(rec.OpID, StepAborted)
 	got, err := e.store.Get(context.Background(), rec.OpID)
 	require.NoError(t, err)
 	assert.Equal(t, "aborted by the administrator", got.Error)
@@ -165,7 +170,7 @@ func TestAbort_OutcomeUnknown(t *testing.T) {
 	require.Error(t, e.m.Abort(context.Background(), rec.OpID))
 	require.True(t, e.replayed())
 	stop()
-	e.endedUnchanged(rec.OpID)
+	e.endedUnchanged(rec.OpID, StepAborted)
 }
 
 // 応答が失われて送り直した中止は、行が読めれば書けたと分かるので、その場で終わる。
@@ -175,5 +180,180 @@ func TestAbort_ReplayedStep(t *testing.T) {
 	e.replayStepTo(StepAborting)
 	require.NoError(t, e.m.Abort(context.Background(), rec.OpID))
 	require.True(t, e.replayed())
-	e.endedUnchanged(rec.OpID)
+	e.endedUnchanged(rec.OpID, StepAborted)
+}
+
+// startPreparing prepares an operation without waiting for it to be ready.
+func (e *env) startPreparing() *Record {
+	e.t.Helper()
+	rec, _, err := e.m.Prepare(context.Background(), PrepareRequest{GenerationID: "20261010T120000Z", UserID: "u1", Token: "t"})
+	require.NoError(e.t, err)
+	return rec
+}
+
+// 入れ替える前の中止で結末の段を書けなくても、書けるまで続ける (#4575)。
+func TestAbortBeforeSwitch_FinalStepNotWritten(t *testing.T) {
+	e := newEnv(t)
+	e.process("p1")
+	e.db.switchErr = func(int) error { return errors.New("being accessed by other users") }
+	rec, _ := e.prepare()
+	e.m.failStep = newFailOnce(StepAborted).hook
+	require.NoError(t, e.m.Confirm(context.Background(), rec.OpID))
+	e.endedUnchanged(rec.OpID, StepAborted)
+	got, err := e.store.Get(context.Background(), rec.OpID)
+	require.NoError(t, err)
+	assert.Equal(t, "being accessed by other users", got.Error)
+}
+
+// 期限切れの段が書けていなければ書けるまで続け、応答だけ失われたのなら書けたとして
+// 進む (#4575)。
+func TestExpire_StepNotWritten(t *testing.T) {
+	short := func(o *Options) { o.ReadyTimeout = 30 * time.Millisecond }
+	t.Run("not sent", func(t *testing.T) {
+		e := newEnv(t, short)
+		e.m.failStep = newFailOnce(StepAborting).hook
+		e.endedUnchanged(e.startPreparing().OpID, StepExpired)
+	})
+	t.Run("not run", func(t *testing.T) {
+		e := newEnv(t, short)
+		var dropped atomic.Int32
+		e.interceptCmd(func(cmd redis.Cmder) error {
+			if stepScriptTo(cmd, StepAborting) && dropped.Add(1) <= 2 {
+				return errors.New("i/o timeout")
+			}
+			return nil
+		})
+		e.endedUnchanged(e.startPreparing().OpID, StepExpired)
+		assert.EqualValues(t, 3, dropped.Load())
+	})
+	t.Run("reply lost", func(t *testing.T) {
+		e := newEnv(t, short)
+		e.replayStepTo(StepAborting)
+		e.endedUnchanged(e.startPreparing().OpID, StepExpired)
+		require.True(t, e.replayed())
+	})
+	t.Run("reply lost and the journal unreadable for a while", func(t *testing.T) {
+		e := newEnv(t, short)
+		e.replayStepTo(StepAborting)
+		var reads atomic.Int32
+		e.interceptCmd(func(cmd redis.Cmder) error {
+			if cmd.Name() == "lrange" && e.replayed() && reads.Add(1) <= 2 {
+				return errors.New("ERR not available")
+			}
+			return nil
+		})
+		e.endedUnchanged(e.startPreparing().OpID, StepExpired)
+		require.Greater(t, reads.Load(), int32(2))
+	})
+}
+
+// 記録が消えていれば、知らせて枠を返す。
+func TestExpire_RecordGone(t *testing.T) {
+	e := newEnv(t, func(o *Options) { o.ReadyTimeout = 200 * time.Millisecond })
+	rec, _ := e.prepare()
+	require.NoError(t, e.rdb.Del(context.Background(), "p:elythia:maintenance:restore:"+rec.OpID).Err())
+	require.Eventually(t, func() bool { return !e.slot.isHeld() }, 5*time.Second, 5*time.Millisecond)
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	require.Len(t, e.notes, 1)
+	assert.Contains(t, e.notes[0], "its record is gone")
+}
+
+// 作る前に落ちた準備の結末を書き直すときも、同じ名前の別の DB を消さない。
+func TestPrepare_FinalStepNotWrittenKeepsADatabaseItDidNotCreate(t *testing.T) {
+	e := newEnv(t)
+	// fakeDB が作る DB を、別の作業が先に作ったものに見立てる。
+	e.db.fail["restoreInto"] = fmt.Errorf("%w: it already exists", backup.ErrRestoreNotCreated)
+	e.m.failStep = newFailOnce(StepFailed).hook
+	rec := e.startPreparing()
+	got := e.waitStep(rec.OpID, StepFailed)
+	assert.Contains(t, got.Error, "already exists")
+	assert.Contains(t, e.db.names(), rec.Target)
+	require.Eventually(t, func() bool { return !e.slot.isHeld() }, 5*time.Second, 5*time.Millisecond)
+	j := e.finalJournal(rec.OpID)
+	assert.Contains(t, j[len(j)-1].Message, "was not created")
+}
+
+// 書けないまま止めても、片付けの待ちは残らない。書けない間も Poll ごとにしか試さない。
+func TestSettle_StopsWithTheService(t *testing.T) {
+	const poll = 20 * time.Millisecond
+	e := newEnv(t, func(o *Options) { o.Poll = poll })
+	rec, _ := e.prepare()
+	var tries atomic.Int32
+	e.m.failStep = func(to string) error {
+		if to == StepAborted {
+			tries.Add(1)
+			return errors.New("redis: write failed")
+		}
+		return nil
+	}
+	began := time.Now()
+	require.Error(t, e.m.Abort(context.Background(), rec.OpID))
+	require.Eventually(t, func() bool { return tries.Load() >= 4 }, 5*time.Second, time.Millisecond)
+	assert.LessOrEqual(t, int64(tries.Load()), int64(time.Since(began)/poll)+2, "it waits between the tries")
+	assert.True(t, e.slot.isHeld())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		e.stop()
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the service does not stop")
+	}
+}
+
+// 準備中の中止が書けたか分からなければ誤りを返し、書けていたと分かれば準備を止める
+// (#4575)。
+func TestAbort_PreparingOutcomeUnknown(t *testing.T) {
+	e := newEnv(t)
+	e.db.block = make(chan struct{})
+	rec := e.startPreparing()
+	e.replayStepTo(StepAborting)
+	stop := e.failCmd("lrange")
+	require.Error(t, e.m.Abort(context.Background(), rec.OpID))
+	require.True(t, e.replayed())
+	stop()
+	// block を閉じないので、準備は止められたときだけ終わる。
+	e.endedUnchanged(rec.OpID, StepAborted)
+}
+
+// 準備が先に ready にしていたなら、書けたか分からない中止で期限の待ちを止めない。
+func TestAbort_PreparingOutcomeUnknownLosesToReady(t *testing.T) {
+	e := newEnv(t, func(o *Options) { o.ReadyTimeout = 200 * time.Millisecond })
+	e.db.block = make(chan struct{})
+	rec := e.startPreparing()
+	var once sync.Once
+	var unreadable atomic.Bool
+	e.interceptCmd(func(cmd redis.Cmder) error {
+		if stepScriptTo(cmd, StepAborting) {
+			once.Do(func() {
+				close(e.db.block)
+				for i := 0; i < 5000 && e.mr.HGet("p:elythia:maintenance:restore:"+rec.OpID, "step") != StepReady; i++ {
+					time.Sleep(time.Millisecond)
+				}
+				unreadable.Store(true)
+			})
+		}
+		if cmd.Name() == "lrange" && unreadable.Load() {
+			return errors.New("ERR not available")
+		}
+		return nil
+	})
+	require.ErrorIs(t, e.m.Abort(context.Background(), rec.OpID), ErrStep)
+	unreadable.Store(false)
+	e.endedUnchanged(rec.OpID, StepExpired)
+}
+
+// 止めずに回復したときは、起動し直したとは書かない。
+func TestSettle_ReasonIsNotARestart(t *testing.T) {
+	e := newEnv(t)
+	e.process("p1")
+	rec, _ := e.prepare()
+	stop := e.failCmd("hgetall")
+	require.Error(t, e.m.Confirm(context.Background(), rec.OpID))
+	stop()
+	got := e.waitStep(rec.OpID, StepAborted)
+	assert.Equal(t, "the record could not be read or written before the switch", got.Error)
 }
