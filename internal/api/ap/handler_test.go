@@ -805,13 +805,15 @@ func TestAPIShow_InvalidParam(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
+// This server's URL of a stored remote note names that note, as in upstream
+// getNoteFromApId.
 func TestAPIShow_RemoteNote(t *testing.T) {
 	h, _, noteRepo, _ := newHandler(t)
 	host := "remote.example"
 	noteRepo.Notes["n1"] = &model.Note{ID: "n1", UserID: "u1", Visibility: model.NoteVisibilityPublic, UserHost: &host}
 	rec := postJSON(h.APIShow, `{"uri":"https://example.com/notes/n1"}`)
-	// リモートノートはスキップされるので NotFound になる
-	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Contains(t, rec.Body.String(), `"id":"n1"`)
 }
 
 func TestAPIShow_RemoteUser(t *testing.T) {

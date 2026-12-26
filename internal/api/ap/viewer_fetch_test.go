@@ -260,3 +260,52 @@ func TestAPIShow_KnownRemoteNoteIsNotFetched(t *testing.T) {
 		})
 	}
 }
+
+// A note of this server is returned to everyone; its contents are hidden from
+// viewers who cannot see it, as upstream does. A missing note is not fetched
+// from this server's own URL.
+func TestAPIShow_LocalNoteVisibility(t *testing.T) {
+	for _, tt := range []struct {
+		name       string
+		visibility string
+		viewer     string
+		follows    bool
+		wantText   bool
+	}{
+		{"followers note to its author", "followers", "author", false, true},
+		{"followers note to a follower", "followers", "viewer", true, true},
+		{"followers note to a stranger", "followers", "viewer", false, false},
+		{"specified note to a recipient", "specified", "recipient", false, true},
+		{"specified note to a follower who is not a recipient", "specified", "viewer", true, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			f := newViewerFetchFixture(t)
+			if tt.follows {
+				require.NoError(t, f.following.Create(&model.Following{ID: "f1", FollowerID: tt.viewer, FolloweeID: "author"}))
+			}
+			f.notes.Notes["n1"] = &model.Note{
+				ID: "n1", UserID: "author", User: &model.User{ID: "author", Username: "author"}, Text: ptr("secret"),
+				Visibility: model.NoteVisibility(tt.visibility), VisibleUserIDs: model.StringArray{"recipient"},
+			}
+			rec := postJSONAs(f.h.APIShow, &model.User{ID: tt.viewer}, `{"uri":"https://local.example/notes/n1"}`)
+			require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			var body struct {
+				Object map[string]any `json:"object"`
+			}
+			require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
+			if tt.wantText {
+				assert.Equal(t, "secret", body.Object["text"])
+				return
+			}
+			assert.NotContains(t, rec.Body.String(), "secret")
+			assert.Equal(t, true, body.Object["isHidden"])
+		})
+	}
+	t.Run("missing note is not fetched", func(t *testing.T) {
+		f := newViewerFetchFixture(t)
+		rec := postJSONAs(f.h.APIShow, &model.User{ID: "viewer"}, `{"uri":"https://local.example/notes/missing"}`)
+		assert.Equal(t, http.StatusBadRequest, rec.Code)
+		assert.Contains(t, rec.Body.String(), "NO_SUCH_OBJECT")
+		assert.Zero(t, f.fetcher.instanceCalls)
+	})
+}

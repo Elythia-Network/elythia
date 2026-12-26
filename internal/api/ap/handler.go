@@ -895,27 +895,30 @@ func (h *Handler) APIShow(c *echo.Context) error {
 		return c.JSON(http.StatusBadRequest, apierr.Error("FEDERATION_NOT_ALLOWED", "Federation for this host is not allowed.", "974b799e-1a29-4889-b706-18d4dd93e266"))
 	}
 
-	// 自ホストの /notes/<id> ならローカルのノートを返す
+	// 自ホストの /notes/<id> なら、DB にあるノートを返す。
+	//
+	// **見られるかでは落とさない。** 本家と同じく、見られない人には packNoteForAPI が
+	// 中身を隠した形で返す。以前は未ログインの人として引いていたので、フォロワー限定・
+	// 指名のノートは、投稿した本人にも「無い」と答えていた。
 	if noteID := h.localObjectID(uri, "notes"); noteID != "" {
-		n, err := h.queryService.Show(nil, noteID)
+		n, err := h.queryService.ShowUnfiltered(noteID)
 		// **DB 障害で外への解決に進まない** (#4517)。自分の URL を取りに行き、
 		// 「無い」と答えることになる。本家も DB の例外は 500 で返す。
 		if err != nil && !lookupMiss(err) {
 			slog.Error("ap/show: find local note", "noteId", noteID, "err", err)
 			return apierr.JSONInternalError(c)
 		}
-		if err == nil && n.UserHost == nil {
-			// 退会したローカルの利用者のノートは、users/show と同じくモデレーター
-			// 以外には見つからない扱いにする (#3207 で行もノートも残る)。
-			viewer := middleware.GetUser(c)
-			if notesfilter.IsDeletedLocalAuthor(n.User) && !h.viewerIsModerator(viewer) {
-				return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_OBJECT", "No such object.", "dc94d745-1262-4e63-a17d-fecaa57efc82"))
-			}
-			return c.JSON(http.StatusOK, map[string]any{
-				"type":   "Note",
-				"object": h.packNoteForAPI(middleware.GetUser(c), n),
-			})
+		// 行が無ければここで終える。先へ進んでも、自分の URL を取りに行くだけになる。
+		// 退会したローカルの利用者のノートは、users/show と同じくモデレーター
+		// 以外には見つからない扱いにする (#3207 で行もノートも残る)。
+		viewer := middleware.GetUser(c)
+		if err != nil || (notesfilter.IsDeletedLocalAuthor(n.User) && !h.viewerIsModerator(viewer)) {
+			return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_OBJECT", "No such object.", "dc94d745-1262-4e63-a17d-fecaa57efc82"))
 		}
+		return c.JSON(http.StatusOK, map[string]any{
+			"type":   "Note",
+			"object": h.packNoteForAPI(viewer, n),
+		})
 	}
 
 	// 自ホストの /users/<id> ならローカルの利用者を返す

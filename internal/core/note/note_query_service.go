@@ -94,15 +94,28 @@ func (s *QueryService) SetThreadMutingRepo(r repository.NoteThreadMutingReposito
 // visibility 違反でも note を返す upstream 仕様 (#799) なので、そちらは
 // ShowForAPI を使うこと。
 func (s *QueryService) Show(viewer *model.User, noteID string) (*model.Note, error) {
+	n, err := s.ShowUnfiltered(noteID)
+	if err != nil {
+		return nil, err
+	}
+	if !CanSeeNote(viewer, n, s.followingRepo) {
+		return nil, ErrNoteNotFound
+	}
+	return n, nil
+}
+
+// ShowUnfiltered returns the requested note whether or not a viewer can see it.
+// The caller must hide the contents from viewers who cannot (ap/show does, as
+// upstream does by packing the note for the viewer).
+//
+// ShowForAPI と違い、DB の障害を not-found と分けて返し、ephemeral は見ない。
+func (s *QueryService) ShowUnfiltered(noteID string) (*model.Note, error) {
 	n, err := s.noteRepo.FindByIDWithRelations(noteID)
 	if err != nil {
 		// **DB 障害を not-found に丸めない** (#2799)。
 		if !repository.IsNotFound(err) {
 			return nil, err
 		}
-		return nil, ErrNoteNotFound
-	}
-	if !CanSeeNote(viewer, n, s.followingRepo) {
 		return nil, ErrNoteNotFound
 	}
 	return n, nil
