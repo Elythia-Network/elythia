@@ -30,18 +30,19 @@ SPDX-License-Identifier: AGPL-3.0-only
 </template>
 
 <script lang="ts" setup>
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, ref } from 'vue';
 import type * as Elythia from 'elythia-js';
 import MkMiniChart from '@/components/MkMiniChart.vue';
 import { i18n } from '@/i18n.js';
 import number from '@/filters/number.js';
 import bytes from '@/filters/bytes.js';
 import { misskeyApi } from '@/utility/misskey-api.js';
+import { useInterval } from '@@/js/use-interval.js';
 
 // mk-go 独自の admin/server-metrics (#2395)。純正 backend には無い。
 type ServerMetrics = Elythia.ServerMetrics;
 
-// 推移はサーバーに残さずクライアント側のリングバッファで持つ。30 点 = 5 分。
+// 推移はサーバーに残さずクライアント側のリングバッファで持つ。30 点 = 表示していた 5 分ぶん。
 const HISTORY_LEN = 30;
 // ReadMemStats は stop-the-world を伴うので、短い間隔で叩くと観測が観測対象を
 // 汚す。10s なら実用上の鮮度と両立する。
@@ -50,12 +51,6 @@ const POLL_INTERVAL_MS = 10_000;
 const metrics = ref<ServerMetrics | null>(null);
 const goroutineHistory = ref<number[]>([]);
 const heapHistory = ref<number[]>([]);
-
-let timer: number | null = null;
-// onMounted の初回 fetch を await している最中に画面を離れると、onUnmounted が
-// 先に走って timer が null のまま interval が張られ、以後止められなくなる。
-// 破棄済みかどうかを明示的に持って防ぐ。
-let disposed = false;
 
 const uptimeLabel = computed(() => {
 	if (metrics.value == null) return '';
@@ -85,23 +80,16 @@ async function fetchMetrics() {
 	heapHistory.value = push(heapHistory.value, res.go.heapAllocBytes);
 }
 
-onMounted(async () => {
-	try {
-		await fetchMetrics();
-	} catch {
-		return; // endpoint 不在 / 権限なし。以降ポーリングもしない。
-	}
-	if (disposed) return;
-	timer = window.setInterval(() => {
-		fetchMetrics().catch(() => {});
-	}, POLL_INTERVAL_MS);
-});
-
-onUnmounted(() => {
-	// ダッシュボードを離れてもポーリングが残ると、閉じ忘れたタブが 10s ごとに
-	// ReadMemStats を叩き続ける。
-	disposed = true;
-	if (timer != null) window.clearInterval(timer);
+// 管理画面は KeepAlive で残るので、別の画面へ移っている間も止める。止めないと、
+// 閉じ忘れたタブが 10s ごとに ReadMemStats を叩き続ける。
+const stopPolling = useInterval(() => {
+	fetchMetrics().catch(() => {
+		// 1 回も取れていなければ endpoint 不在 / 権限なし。以降ポーリングもしない。
+		if (metrics.value == null) stopPolling?.();
+	});
+}, POLL_INTERVAL_MS, {
+	immediate: true,
+	afterMounted: true,
 });
 </script>
 
