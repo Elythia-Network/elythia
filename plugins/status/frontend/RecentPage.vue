@@ -5,7 +5,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <template>
 <div style="padding: 16px; max-width: 700px; margin: 0 auto;">
-	<div v-if="items == null"><MkLoading/></div>
+	<div v-if="failed" style="opacity: 0.7;">一覧を取得できませんでした。</div>
+	<div v-else-if="items == null"><MkLoading/></div>
 	<div v-else-if="items.length === 0" style="opacity: 0.7;">
 		まだ誰もステータスを設定していません。
 	</div>
@@ -26,6 +27,7 @@ import { api } from './api.js';
 type Item = { userId: string; text: string; username: string; updatedAt: string };
 
 const items = ref<Item[] | null>(null);
+const failed = ref(false);
 
 onMounted(async () => {
 	try {
@@ -33,7 +35,7 @@ onMounted(async () => {
 		items.value = res.items;
 	} catch (err) {
 		console.error('[plugin:status] 一覧の取得に失敗しました', err);
-		items.value = [];
+		failed.value = true;
 	}
 });
 </script>
