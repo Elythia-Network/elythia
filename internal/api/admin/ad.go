@@ -36,9 +36,9 @@ func (h *Handler) AdCreate(c *echo.Context) error {
 	if err := c.Bind(&req); err != nil || req.URL == "" || req.ImageURL == "" {
 		return c.JSON(http.StatusBadRequest, apierr.InvalidParam("Invalid parameters."))
 	}
-	// JavaScript の Date で表せない日時は 400 にする (#3369)。本家は Invalid Date の
-	// まま書き込んで 500 になる。以前は桁あふれした日時をそのまま保存していた。
-	if !jsdate.ValidMillis(int64(req.StartsAt)) || !jsdate.ValidMillis(int64(req.ExpiresAt)) {
+	// 保存できる範囲を外れた日時は 400 にする (#3369)。5 桁以上の年は JSON にできず、
+	// 保存するとモデレーションログが黙って欠けるので、本家より狭い (#4575)。
+	if !jsdate.StorableMillis(int64(req.StartsAt)) || !jsdate.StorableMillis(int64(req.ExpiresAt)) {
 		return c.JSON(http.StatusBadRequest, apierr.InvalidParam("Invalid parameters."))
 	}
 	if !fitsInt4(req.Ratio) || !fitsInt4(req.DayOfWeek) {
@@ -209,8 +209,8 @@ func (h *Handler) AdUpdate(c *echo.Context) error {
 	if err := c.Bind(&req); err != nil || req.ID == "" {
 		return c.JSON(http.StatusBadRequest, apierr.InvalidParam("Invalid parameters."))
 	}
-	// JavaScript の Date で表せない日時は 400 にする (#3369、AdCreate と同じ)。
-	if (req.StartsAt != nil && !jsdate.ValidMillis(int64(*req.StartsAt))) || (req.ExpiresAt != nil && !jsdate.ValidMillis(int64(*req.ExpiresAt))) {
+	// 保存できる範囲を外れた日時は 400 にする (AdCreate と同じ)。
+	if (req.StartsAt != nil && !jsdate.StorableMillis(int64(*req.StartsAt))) || (req.ExpiresAt != nil && !jsdate.StorableMillis(int64(*req.ExpiresAt))) {
 		return c.JSON(http.StatusBadRequest, apierr.InvalidParam("Invalid parameters."))
 	}
 	before, err := h.adRepo.FindByID(req.ID)

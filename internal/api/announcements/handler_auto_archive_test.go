@@ -77,6 +77,8 @@ func TestAdminCreate_AutoArchiveAtRejectsPastNowAndNaN(t *testing.T) {
 		"past":    now.Add(-time.Second).UnixMilli(),
 		"now":     now.UnixMilli(),
 		"invalid": 8_640_000_000_000_001,
+		// Date には収まるが、保存できる範囲を外れる (#4575)。
+		"year 10000": 253_402_300_800_000,
 	} {
 		t.Run(name, func(t *testing.T) {
 			h, repo := newTestHandler(t)
@@ -94,11 +96,11 @@ func TestAdminCreate_AutoArchiveAtRejectsPastNowAndNaN(t *testing.T) {
 
 func TestAdminCreate_AutoArchiveAtAcceptsLargestDate(t *testing.T) {
 	h, repo := newTestHandler(t)
-	rec := doPost(h.AdminCreate, `{"title":"t","text":"x","imageUrl":null,"autoArchiveAt":8640000000000000}`, nil)
+	rec := doPost(h.AdminCreate, `{"title":"t","text":"x","imageUrl":null,"autoArchiveAt":253402214399999}`, nil)
 	require.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
 	a := onlyItem(t, repo.Items)
 	require.NotNil(t, a.AutoArchiveAt)
-	assert.Equal(t, int64(8_640_000_000_000_000), a.AutoArchiveAt.UnixMilli())
+	assert.Equal(t, int64(253_402_214_399_999), a.AutoArchiveAt.UnixMilli())
 }
 
 func TestAdminCreate_AutoArchiveAtRejectsNonInteger(t *testing.T) {
@@ -179,6 +181,8 @@ func TestAdminUpdate_AutoArchiveAt(t *testing.T) {
 	for name, body := range map[string]string{
 		"negative": `{"id":"a1","autoArchiveAt":-1}`,
 		"invalid":  `{"id":"a1","autoArchiveAt":8640000000000001}`,
+		// Date には収まるが、保存できる範囲を外れる (#4575)。
+		"year 10000": `{"id":"a1","autoArchiveAt":253402300800000}`,
 		// 本家はお知らせを引く前に検査するので、無い id でもこちらのエラーになる。
 		"before lookup": `{"id":"missing","autoArchiveAt":-1}`,
 	} {

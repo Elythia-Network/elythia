@@ -3,10 +3,12 @@ package channels
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"testing"
 	"time"
 
+	"github.com/elythia-network/elythia/internal/misc/jsdate"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -177,4 +179,25 @@ func TestMuteCreate_ExpiresAtAcceptsIntegerValuedFraction(t *testing.T) {
 	require.NotNil(t, mut)
 	require.NotNil(t, mut.ExpiresAt)
 	assert.Equal(t, int64(1e13), mut.ExpiresAt.UnixMilli())
+}
+
+// 保存できる範囲を超えた期限は 400 にし、ミュートを作らない (#4575)。
+func TestMuteCreate_ExpiresAtOutOfRange(t *testing.T) {
+	for _, c := range []struct {
+		ms   int64
+		want int
+	}{
+		{jsdate.MaxStorableMillis, http.StatusNoContent},
+		{jsdate.MaxStorableMillis + 1, http.StatusBadRequest},
+		{math.MaxInt64, http.StatusBadRequest},
+	} {
+		h, chRepo, _, mutRepo := newStubHandler(t)
+		chRepo.Channels["ch1"] = &model.Channel{ID: "ch1", Name: "test"}
+		rec := postStubWithBody(t, h.MuteCreate, fmt.Sprintf(`{"channelId":"ch1","expiresAt":%d}`, c.ms), "u1")
+		assert.Equal(t, c.want, rec.Code, "%d", c.ms)
+		if c.want == http.StatusBadRequest {
+			assert.Contains(t, rec.Body.String(), `"code":"INVALID_PARAM"`)
+			assert.Empty(t, mutRepo.Mutings)
+		}
+	}
 }

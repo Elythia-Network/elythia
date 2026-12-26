@@ -326,10 +326,11 @@ func (h *Handler) AdminCreate(c *echo.Context) error {
 		return c.JSON(http.StatusBadRequest, apierr.Error("INVALID_PARAM", "display must be 'normal', 'banner', or 'dialog'.", "3d81ceae-475f-4600-b2a8-2bc116157532"))
 	}
 	// 本家 create.ts: 現在以前の日時と、Date にできない値 (NaN) を断る (#3809)。
+	// Elythia は 5 桁以上の年も同じエラーで断る (#4575、jsdate.MaxStorableMillis)。
 	var autoArchiveAt *time.Time
 	if req.AutoArchiveAt != nil {
 		ms := int64(*req.AutoArchiveAt)
-		if ms <= h.clock().UnixMilli() || !jsdate.ValidMillis(ms) {
+		if ms <= h.clock().UnixMilli() || !jsdate.StorableMillis(ms) {
 			return c.JSON(http.StatusBadRequest, apierr.Error("INVALID_AUTO_ARCHIVE_AT", "Invalid auto archive date.", "2a892bd5-487d-46a2-a5fe-3d85ad51defe"))
 		}
 		t := time.UnixMilli(ms).UTC()
@@ -468,7 +469,7 @@ func (h *Handler) AdminUpdate(c *echo.Context) error {
 		if err := json.Unmarshal(req.AutoArchiveAt, &ms); err != nil {
 			return apierr.JSONInvalidParam(c)
 		}
-		if ms < 0 || !jsdate.ValidMillis(int64(ms)) {
+		if ms < 0 || !jsdate.StorableMillis(int64(ms)) {
 			return c.JSON(http.StatusBadRequest, apierr.Error("INVALID_AUTO_ARCHIVE_AT", "Invalid auto archive date.", "01b83d7b-2fd5-4d7c-86c4-d03144d16355"))
 		}
 		autoArchiveAt = time.UnixMilli(int64(ms)).UTC()

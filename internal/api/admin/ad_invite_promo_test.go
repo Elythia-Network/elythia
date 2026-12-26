@@ -9,6 +9,7 @@ import (
 
 	apiadmin "github.com/elythia-network/elythia/internal/api/admin"
 	"github.com/elythia-network/elythia/internal/entitycompat/shapetest"
+	"github.com/elythia-network/elythia/internal/misc/jsdate"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/elythia-network/elythia/internal/testutil"
@@ -676,6 +677,19 @@ func TestInviteCreate_InvalidExpiresAt(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
+// 5 桁以上の年は、JavaScript の Date が持てても断る。受けると createInvitation の
+// モデレーションログが欠ける (#4575)。
+func TestInviteCreate_ExpiresAtOutsideStorableRange(t *testing.T) {
+	h, _ := setupInviteHandler(t)
+	rec := doPost(h.InviteCreate, `{"expiresAt":"9999-12-30T23:59:59.999Z"}`, adminUser)
+	assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+	for _, at := range []string{"9999-12-31T00:00:00.000Z", "+010000-01-01T00:00:00.000Z", "+200000-01-01"} {
+		rec := doPost(h.InviteCreate, fmt.Sprintf(`{"expiresAt":%q}`, at), adminUser)
+		assert.Equal(t, http.StatusBadRequest, rec.Code, at)
+		assert.Contains(t, rec.Body.String(), "INVALID_DATE_TIME", at)
+	}
+}
+
 func TestInviteList_FilterUnused(t *testing.T) {
 	usedBy := "u1"
 	usedAt := time.Now()
@@ -825,10 +839,10 @@ func TestPromoCreate_Success(t *testing.T) {
 	assert.Equal(t, "authorU", promo.created.UserID)
 }
 
-// JavaScript の Date で表せない日時 (絶対値が 8.64e15 を超える) は 400 にし、
-// 保存しない。境界の値は通す (#3369)。
-func TestAdAndPromo_RejectDatesOutsideJSDateRange(t *testing.T) {
-	const maxMs = int64(8_640_000_000_000_000)
+// 保存できる範囲 (1 年から 9999 年) を外れた日時は 400 にし、保存しない。境界の値は
+// 通す (#3369、#4575)。
+func TestAdAndPromo_RejectDatesOutsideStorableRange(t *testing.T) {
+	const minMs, maxMs = jsdate.MinStorableMillis, jsdate.MaxStorableMillis
 	for _, tc := range []struct {
 		field string
 		ms    int64
@@ -836,8 +850,10 @@ func TestAdAndPromo_RejectDatesOutsideJSDateRange(t *testing.T) {
 	}{
 		{"expiresAt", maxMs, true},
 		{"expiresAt", maxMs + 1, false},
-		{"startsAt", -maxMs, true},
-		{"startsAt", -maxMs - 1, false},
+		{"expiresAt", jsdate.MaxMillis, false},
+		{"startsAt", minMs, true},
+		{"startsAt", minMs - 1, false},
+		{"startsAt", maxMs + 1, false},
 	} {
 		name := fmt.Sprintf("%s=%d", tc.field, tc.ms)
 		h, repo := setupAdHandler(t, &model.Ad{ID: "a1", URL: "u", ImageURL: "i"})
@@ -858,7 +874,7 @@ func TestAdAndPromo_RejectDatesOutsideJSDateRange(t *testing.T) {
 	for _, tc := range []struct {
 		ms int64
 		ok bool
-	}{{maxMs, true}, {maxMs + 1, false}, {-maxMs - 1, false}} {
+	}{{maxMs, true}, {maxMs + 1, false}, {minMs - 1, false}} {
 		h, _, _, _ := newTestHandler(t)
 		promo := &stubPromoRepo{}
 		h.SetPromoNoteRepo(promo)
@@ -1028,6 +1044,18 @@ func TestAdCreate_WritesModerationLog(t *testing.T) {
 	require.Equal(t, http.StatusOK, rec.Code)
 	require.Eventually(t, func() bool { return len(repo.Snapshot()) == 1 }, 500*time.Millisecond, 5*time.Millisecond)
 	assert.Equal(t, "createAd", repo.Snapshot()[0].Type)
+}
+
+// 受け付けた日時なら、どれでもモデレーションログに残る。5 桁の年を受けていたときは、
+// 広告を保存した後のログの JSON 化が失敗し、ログだけが黙って欠けた (#4575)。
+func TestAdCreate_LargestDateIsLogged(t *testing.T) {
+	h, _ := setupAdHandler(t)
+	repo := attachModLog(t, h)
+
+	body := fmt.Sprintf(`{"url":"https://x","imageUrl":"https://y","expiresAt":%d}`, jsdate.MaxStorableMillis)
+	require.Equal(t, http.StatusOK, doPost(h.AdCreate, body, adminUser).Code)
+	require.Eventually(t, func() bool { return len(repo.Snapshot()) == 1 }, 5*time.Second, 5*time.Millisecond)
+	assert.Contains(t, string(repo.Snapshot()[0].Info), `"expiresAt":"9999-12-3`)
 }
 
 func TestAdUpdate_WritesModerationLog(t *testing.T) {

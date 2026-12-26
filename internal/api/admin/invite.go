@@ -44,7 +44,9 @@ func (h *Handler) InviteCreate(c *echo.Context) error {
 	var expiresAt *time.Time
 	if req.ExpiresAt != nil && *req.ExpiresAt != "" {
 		parsed, ok := parseJSDateTimeString(*req.ExpiresAt, time.Local)
-		if !ok {
+		// Date.parse が受ける日時でも、保存できる範囲を外れたものは断る。5 桁以上の年は
+		// JSON にできず、モデレーションログが黙って欠ける (#4575)。
+		if !ok || !jsdate.StorableMillis(parsed.UnixMilli()) {
 			return c.JSON(http.StatusBadRequest, apierr.Error("INVALID_DATE_TIME", "Invalid date-time format", "f1380b15-3760-4c6c-a1db-5c3aaf1cbd49"))
 		}
 		expiresAt = &parsed

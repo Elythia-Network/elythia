@@ -16,6 +16,7 @@ import (
 	"github.com/elythia-network/elythia/internal/effectivepolicy"
 	"github.com/elythia-network/elythia/internal/entity"
 	"github.com/elythia-network/elythia/internal/misc/id"
+	"github.com/elythia-network/elythia/internal/misc/jsdate"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/elythia-network/elythia/internal/server/middleware"
@@ -466,6 +467,10 @@ func (h *Handler) RolesAssign(c *echo.Context) error {
 		// return する (過去日時付与の無効化)。
 		if !t.After(time.Now()) {
 			return c.NoContent(http.StatusNoContent)
+		}
+		// 上限を超えると timestamptz に入らず 500 になるか、JSON にできない年が残る (#4575)。
+		if *ms > jsdate.MaxStorableMillis {
+			return apierr.JSONInvalidParam(c)
 		}
 		expiresAt = &t
 	}

@@ -25,6 +25,7 @@ import (
 	"github.com/labstack/echo/v5"
 
 	"github.com/elythia-network/elythia/internal/core/role"
+	"github.com/elythia-network/elythia/internal/misc/jsdate"
 )
 
 // SetDraftRepo attaches a NoteDraftRepository for draft operations.
@@ -121,6 +122,9 @@ func (h *Handler) DraftsCreate(c *echo.Context) error {
 		return c.JSON(http.StatusBadRequest, apierr.Error("INVALID_PARAM", err.Error(), apierr.UUIDInvalidParam))
 	}
 	if err := validateDraftLengths(req.Text, req.CW, req.Hashtag, req.FileIDs, req.Poll); err != nil {
+		return c.JSON(http.StatusBadRequest, apierr.Error("INVALID_PARAM", err.Error(), apierr.UUIDInvalidParam))
+	}
+	if err := validateDraftTimes(req.ScheduledAt, req.Poll); err != nil {
 		return c.JSON(http.StatusBadRequest, apierr.Error("INVALID_PARAM", err.Error(), apierr.UUIDInvalidParam))
 	}
 	if req.Visibility == "" {
@@ -279,6 +283,9 @@ func (h *Handler) DraftsUpdate(c *echo.Context) error {
 		return c.JSON(http.StatusBadRequest, apierr.Error("INVALID_PARAM", err.Error(), apierr.UUIDInvalidParam))
 	}
 	if err := validateDraftLengths(req.Text, req.CW, req.Hashtag, req.FileIDs, req.Poll); err != nil {
+		return c.JSON(http.StatusBadRequest, apierr.Error("INVALID_PARAM", err.Error(), apierr.UUIDInvalidParam))
+	}
+	if err := validateDraftTimes(req.ScheduledAt, req.Poll); err != nil {
 		return c.JSON(http.StatusBadRequest, apierr.Error("INVALID_PARAM", err.Error(), apierr.UUIDInvalidParam))
 	}
 	draft, err := h.draftRepo.FindByIDAndUser(req.DraftID, user.ID)
@@ -471,6 +478,23 @@ func validateDraftLengths(text, cw, hashtag *string, fileIDs []string, poll *dra
 				return errors.New("each poll choice must be between 1 and 50 characters")
 			}
 		}
+	}
+	return nil
+}
+
+// validateDraftTimes rejects a scheduledAt or poll.expiresAt that cannot be
+// stored (jsdate.StorableMillis).
+//
+// 範囲を外れた日時は timestamptz に入らず 500 になるか、5 桁の年のまま保存されて
+// 下書きの応答が JS の Date で読めない文字列になる (#4575)。poll.expiresAt の過去の側は
+// pollAlreadyExpired が断るので、上限だけを見る。poll.expiredAfter は日時ではなく
+// 長さなので、期限が決まる公開のときに見る (note.PollExpiresAtAfter)。
+func validateDraftTimes(scheduledAt *jsnum.Int, poll *draftPoll) error {
+	if scheduledAt != nil && !jsdate.StorableMillis(int64(*scheduledAt)) {
+		return errors.New("scheduledAt is out of range")
+	}
+	if poll != nil && poll.ExpiresAt != nil && int64(*poll.ExpiresAt) > jsdate.MaxStorableMillis {
+		return errors.New("poll.expiresAt is out of range")
 	}
 	return nil
 }

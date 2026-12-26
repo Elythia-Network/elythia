@@ -1658,3 +1658,43 @@ func TestDrafts_VisibleUserIDsKeepOnlyExistingUsers(t *testing.T) {
 	rec = postDraft(h.DraftsUpdate, `{"draftId":"d1","visibleUserIds":["v1"]}`, me)
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 }
+
+// 保存できる範囲を外れた scheduledAt と poll.expiresAt は、create でも update でも
+// 400 INVALID_PARAM にし、下書きを変えない (#4575)。
+func TestDraftsCreateAndUpdate_TimesOutOfRange(t *testing.T) {
+	for _, c := range []struct {
+		name, fields string
+		ok           bool
+	}{
+		{"scheduledAt at the limit", `"scheduledAt":253402214399999`, true},
+		{"scheduledAt past the limit", `"scheduledAt":253402214400000`, false},
+		{"scheduledAt past the limit, scheduled", `"scheduledAt":253402214400000,"isActuallyScheduled":true`, false},
+		{"scheduledAt before year 1", `"scheduledAt":-62135510400001`, false},
+		{"poll.expiresAt at the limit", `"poll":{"choices":["a","b"],"expiresAt":253402214399999}`, true},
+		{"poll.expiresAt past the limit", `"poll":{"choices":["a","b"],"expiresAt":253402214400000}`, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h, repo := newDraftHandlerWithRepo()
+			rec := postDraft(h.DraftsCreate, `{"text":"t",`+c.fields+`}`, &model.User{ID: "u1"})
+			if c.ok {
+				assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			} else {
+				assert.Equal(t, http.StatusBadRequest, rec.Code)
+				assert.Contains(t, rec.Body.String(), `"code":"INVALID_PARAM"`)
+				assert.Empty(t, repo.drafts)
+			}
+
+			h, repo = newDraftHandlerWithRepo()
+			repo.drafts["d1"] = &model.NoteDraft{ID: "d1", UserID: "u1", Visibility: "public"}
+			rec = postDraft(h.DraftsUpdate, `{"draftId":"d1",`+c.fields+`}`, &model.User{ID: "u1"})
+			if c.ok {
+				assert.Equal(t, http.StatusOK, rec.Code, rec.Body.String())
+			} else {
+				assert.Equal(t, http.StatusBadRequest, rec.Code)
+				assert.Contains(t, rec.Body.String(), `"code":"INVALID_PARAM"`)
+				assert.Nil(t, repo.drafts["d1"].ScheduledAt)
+				assert.False(t, repo.drafts["d1"].HasPoll)
+			}
+		})
+	}
+}
