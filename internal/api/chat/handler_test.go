@@ -377,7 +377,9 @@ func TestRoomsTransferOwnership_SwapsMembershipRows(t *testing.T) {
 	old, err := repo.FindMembership("u1", "r1")
 	require.NoError(t, err)
 	assert.False(t, old.IsMuted)
-	assert.True(t, h.isRoomMember(repo.Rooms["r1"], "u1"), "旧 owner は room に残る")
+	member, err := h.isRoomMember(repo.Rooms["r1"], "u1")
+	require.NoError(t, err)
+	assert.True(t, member, "旧 owner は room に残る")
 
 	// 入れ替えなので行数は動かない (譲渡先はメンバーに限られる)。
 	members, err := repo.ListMembersByRoom("r1")

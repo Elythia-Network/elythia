@@ -5,7 +5,9 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	corechat "github.com/elythia-network/elythia/internal/core/chat"
 	"github.com/elythia-network/elythia/internal/misc/id"
@@ -74,6 +76,36 @@ func TestChat_DBFailureIsNot4xx(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			assert.Equal(t, http.StatusInternalServerError, tt.run(newFailing()),
 				"DB 障害が 4xx に化けている (#2792)")
+		})
+	}
+}
+
+// **メンバーかどうかを引けないときに、「メンバーでない」として答えない** (#2792)。
+// 部屋はあり、本人はメンバーなので、400 は「部屋が消えた」と読めてしまう。
+func TestChat_MembershipLookupFailureIsNot4xx(t *testing.T) {
+	dbErr := errors.New("dial tcp 127.0.0.1:5432: connect: connection refused")
+	me := &model.User{ID: "u1"}
+
+	for _, tt := range []struct {
+		name string
+		body string
+		run  func(*Handler) func(*echo.Context) error
+	}{
+		{"chat/rooms/show", `{"roomId":"r1"}`, func(h *Handler) func(*echo.Context) error { return h.RoomsShow }},
+		{"chat/rooms/members", `{"roomId":"r1"}`, func(h *Handler) func(*echo.Context) error { return h.RoomsMembers }},
+		{"chat/messages", `{"roomId":"r1"}`, func(h *Handler) func(*echo.Context) error { return h.Messages }},
+		{"chat/messages/search", `{"roomId":"r1","query":"x"}`, func(h *Handler) func(*echo.Context) error { return h.MessagesSearch }},
+		{"chat/messages/room-timeline", `{"roomId":"r1"}`, func(h *Handler) func(*echo.Context) error { return h.RoomTimeline }},
+		{"chat/messages/create-to-room", `{"toRoomId":"r1","text":"x"}`, func(h *Handler) func(*echo.Context) error { return h.MessagesCreateToRoom }},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			h, repo := newTestHandlerWithService()
+			repo.Rooms["r1"] = &model.ChatRoom{ID: "r1", OwnerID: "u2", Owner: u2}
+			seedMember(t, repo, "u1", "r1")
+			require.Less(t, post(tt.run(h), tt.body, me).Code, 300, "障害が無ければ通る")
+
+			repo.FindMembershipErr = dbErr
+			assert.Equal(t, http.StatusInternalServerError, post(tt.run(h), tt.body, me).Code)
 		})
 	}
 }
