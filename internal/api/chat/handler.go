@@ -409,12 +409,19 @@ func (h *Handler) packInvitationDetailed(inv *model.ChatRoomInvitation, meID str
 
 // isRoomMember reports whether userID is the owner of, or a member of, the room
 // (upstream ChatService.isRoomMember: room.ownerId===userId || membership exists)。
-func (h *Handler) isRoomMember(room *model.ChatRoom, userID string) bool {
+// A failed lookup is returned as an error (**DB 障害を「メンバーでない」に
+// 丸めない**、#2792)。
+func (h *Handler) isRoomMember(room *model.ChatRoom, userID string) (bool, error) {
 	if room.OwnerID == userID {
-		return true
+		return true, nil
 	}
-	_, err := h.repo.FindMembership(userID, room.ID)
-	return err == nil
+	if _, err := h.repo.FindMembership(userID, room.ID); err != nil {
+		if repository.IsNotFound(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return true, nil
 }
 
 // isModerator reports whether userID has moderator privileges (nil-safe).
@@ -758,7 +765,10 @@ func (h *Handler) RoomsShow(c *echo.Context) error {
 	}
 	if h.svc != nil {
 		ok, err := h.svc.HasPermissionToViewRoomInfo(user.ID, room)
-		if err != nil || !ok {
+		if err != nil {
+			return apierr.JSONInternalError(c)
+		}
+		if !ok {
 			return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_ROOM", "No such room.", "857ae02f-8759-4d20-9adb-6e95fffe4fd7"))
 		}
 	}
@@ -1429,7 +1439,11 @@ func (h *Handler) Messages(c *echo.Context) error {
 		if err != nil {
 			return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_ROOM", "No such room.", "c4d9f88c-9270-4632-b032-6ed8cee36f7f"))
 		}
-		if !h.isRoomMember(room, user.ID) && !h.isModerator(user.ID) {
+		member, err := h.isRoomMember(room, user.ID)
+		if err != nil {
+			return apierr.JSONInternalError(c)
+		}
+		if !member && !h.isModerator(user.ID) {
 			return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_ROOM", "No such room.", "c4d9f88c-9270-4632-b032-6ed8cee36f7f"))
 		}
 		msgs, _ = h.repo.ListMessagesByRoom(req.RoomID, "", "", limit)
@@ -1465,7 +1479,13 @@ func (h *Handler) MessagesSearch(c *echo.Context) error {
 			// **DB 障害を not-found に丸めない** (#2792)。
 			return apierr.JSONInternalError(c)
 		}
-		if err != nil || !h.isRoomMember(room, user.ID) {
+		member := false
+		if err == nil {
+			if member, err = h.isRoomMember(room, user.ID); err != nil {
+				return apierr.JSONInternalError(c)
+			}
+		}
+		if !member {
 			return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_ROOM", "No such room.", "460b3669-81b0-4dc9-a997-44442141bf83"))
 		}
 	}
@@ -1952,7 +1972,11 @@ func (h *Handler) RoomTimeline(c *echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_ROOM", "No such room.", "c4d9f88c-9270-4632-b032-6ed8cee36f7f"))
 	}
-	if !h.isRoomMember(room, user.ID) && !h.isModerator(user.ID) {
+	member, err := h.isRoomMember(room, user.ID)
+	if err != nil {
+		return apierr.JSONInternalError(c)
+	}
+	if !member && !h.isModerator(user.ID) {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_ROOM", "No such room.", "c4d9f88c-9270-4632-b032-6ed8cee36f7f"))
 	}
 	sinceID, untilID, cursorOK := req.cursor()
@@ -2182,7 +2206,11 @@ func (h *Handler) RoomsMembers(c *echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_ROOM", "No such room.", "7b9fe84c-eafc-4d21-bf89-485458ed2c18"))
 	}
-	if !h.isRoomMember(room, user.ID) {
+	member, err := h.isRoomMember(room, user.ID)
+	if err != nil {
+		return apierr.JSONInternalError(c)
+	}
+	if !member {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_ROOM", "No such room.", "7b9fe84c-eafc-4d21-bf89-485458ed2c18"))
 	}
 	sinceID, untilID, cursorOK := req.cursor()

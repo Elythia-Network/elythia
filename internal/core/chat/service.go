@@ -455,11 +455,16 @@ func (s *Service) HasPermissionToViewRoomInfo(meID string, room *model.ChatRoom)
 	if room.OwnerID == meID {
 		return true, nil
 	}
+	// **DB 障害を「メンバーでない」「招待が無い」に丸めない** (#2792)。
 	if _, err := s.repo.FindMembership(meID, room.ID); err == nil {
 		return true, nil
+	} else if !repository.IsNotFound(err) {
+		return false, err
 	}
 	if _, err := s.repo.FindInvitation(meID, room.ID); err == nil {
 		return true, nil
+	} else if !repository.IsNotFound(err) {
+		return false, err
 	}
 	if s.moderatorChecker != nil && s.moderatorChecker.IsModerator(meID) {
 		return true, nil
@@ -1715,14 +1720,22 @@ func (s *Service) CreateRoomMessageViaAP(uri string, sender *model.User, roomURI
 // isRoomMemberWith reports whether userID is a member of the given room,
 // reusing an already-fetched room object to avoid a second FindRoomByID.
 // The owner is treated as an implicit member even without a membership row.
+// A failed lookup is returned as an error.
+//
+// **DB 障害を「メンバーでない」に丸めない** (#2792)。連合で届いたルームの
+// メッセージは、メンバーでない送り手のものを再試行せずに捨てるので、丸めると
+// 一時的な障害の間に届いたものが二度と戻らない。
 func (s *Service) isRoomMemberWith(room *model.ChatRoom, userID, roomID string) (bool, error) {
 	if room != nil && room.OwnerID == userID {
 		return true, nil
 	}
-	if _, err := s.repo.FindMembership(userID, roomID); err == nil {
-		return true, nil
+	if _, err := s.repo.FindMembership(userID, roomID); err != nil {
+		if repository.IsNotFound(err) {
+			return false, nil
+		}
+		return false, err
 	}
-	return false, nil
+	return true, nil
 }
 
 // emitRoomNewChatMessage fans out `newChatMessage` to every room member

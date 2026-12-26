@@ -98,3 +98,59 @@ func TestChatService_DBFailureIsNotNotFound(t *testing.T) {
 		})
 	}
 }
+
+// メンバーかどうかを引けないときは、その error を返す。ErrForbidden にすると、連合で
+// 届いたルームのメッセージが再試行されずに捨てられる。
+func TestChatService_MembershipLookupFailureIsNotForbidden(t *testing.T) {
+	dbErr := errors.New("dial tcp 127.0.0.1:5432: connect: connection refused")
+	ctx := context.Background()
+	roomURI := "https://remote.example/chat/rooms/r1"
+	room := &model.ChatRoom{ID: "r1", OwnerID: "owner", URI: &roomURI}
+
+	newService := func() (*corechat.Service, *testutil.MockChatRepository) {
+		repo := testutil.NewMockChatRepository()
+		repo.Rooms["r1"] = room
+		roomID := "r1"
+		repo.Messages["m1"] = &model.ChatMessage{ID: "m1", FromUserID: "owner", ToRoomID: &roomID}
+		idGen, _ := id.NewGenerator("aidx")
+		return corechat.NewService(repo, idGen, nil, nil, nil), repo
+	}
+
+	for _, tt := range []struct {
+		name string
+		run  func(*corechat.Service) error
+	}{
+		{"CreateRoomMessageViaAP", func(s *corechat.Service) error {
+			return s.CreateRoomMessageViaAP("https://remote.example/m/1", &model.User{ID: "u1"}, roomURI, "hi", "")
+		}},
+		{"CreateMessageToRoom", func(s *corechat.Service) error {
+			_, err := s.CreateMessageToRoom(ctx, "u1", "r1", "hi", "")
+			return err
+		}},
+		{"React", func(s *corechat.Service) error {
+			return s.React(ctx, "m1", &model.User{ID: "u1"}, "👍")
+		}},
+		{"HasPermissionToViewRoomInfo", func(s *corechat.Service) error {
+			_, err := s.HasPermissionToViewRoomInfo("u1", room)
+			return err
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			svc, repo := newService()
+			repo.FindMembershipErr = dbErr
+			assert.ErrorIs(t, tt.run(svc), dbErr)
+		})
+	}
+
+	t.Run("HasPermissionToViewRoomInfo/invitation", func(t *testing.T) {
+		svc, repo := newService()
+		repo.FindInvitationErr = dbErr
+		_, err := svc.HasPermissionToViewRoomInfo("u1", room)
+		assert.ErrorIs(t, err, dbErr)
+	})
+	t.Run("not a member stays forbidden", func(t *testing.T) {
+		svc, _ := newService()
+		err := svc.CreateRoomMessageViaAP("https://remote.example/m/1", &model.User{ID: "u1"}, roomURI, "hi", "")
+		assert.ErrorIs(t, err, corechat.ErrForbidden)
+	})
+}
