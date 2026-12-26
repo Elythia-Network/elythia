@@ -175,7 +175,11 @@ func renderFrontendShell(c *echo.Context, cfg *config.Config, metaRepo repositor
 	// `/static-assets/splash.png` (既定の Elythia のアイコン) にフォールバック。
 	// mascotImageUrl (Ai キャラ) は別 field で splash には使わない (#993)。
 	splashIconURL := "/static-assets/splash.png"
-	metaJSON := "{}"
+	// metaJSON は meta を取れなかったとき空のままにし、misskey_meta の要素を出さない。
+	// 空の object を埋めると、frontend は新しいものとして localStorage の
+	// インスタンス情報に上書きし、1 時間は /api/meta を取り直さない (#4581)。
+	// 要素が無ければ、手元の情報を使うか /api/meta を取りに行く。
+	metaJSON := ""
 	prefetchTags := ""
 	// CSP に足す設定依存の origin (#2425 / #2501 / #2502)。drive のファイルは
 	// object storage から直接配信されるので、`'self'` だけだと enforce 時に
@@ -185,7 +189,9 @@ func renderFrontendShell(c *echo.Context, cfg *config.Config, metaRepo repositor
 	// object storage (meta 依存) と外部 media proxy (cfg のみで決まる) の
 	// 両方から来るので、meta の取得に失敗しても後者は足す必要がある。
 	var cspMeta *model.Meta
-	if m, err := metaRepo.Fetch(); err == nil {
+	if m, err := metaRepo.Fetch(); err != nil {
+		slog.Error("frontend shell: meta fetch failed", "err", err)
+	} else if m != nil {
 		cspMeta = m
 		if m.Name != nil && *m.Name != "" {
 			instanceName = *m.Name
@@ -359,6 +365,11 @@ func renderFrontendShell(c *echo.Context, cfg *config.Config, metaRepo repositor
 		clientCtxTag = fmt.Sprintf(`<script type="application/json" id="misskey_clientCtx" data-generated-at="%d">%s</script>`, generatedAt, ov.ClientCtx) + "\n"
 	}
 
+	metaTagBlock := ""
+	if metaJSON != "" {
+		metaTagBlock = fmt.Sprintf(`<script type="application/json" id="misskey_meta" data-generated-at="%d">%s</script>`, generatedAt, metaJSON) + "\n"
+	}
+
 	html := fmt.Sprintf(`<!DOCTYPE html>
 <html><head>
 <meta charset="UTF-8">
@@ -380,8 +391,7 @@ func renderFrontendShell(c *echo.Context, cfg *config.Config, metaRepo repositor
 %s
 %s
 <script>%s</script>
-<script type="application/json" id="misskey_meta" data-generated-at="%d">%s</script>
-%s%s
+%s%s%s
 </head><body>
 <noscript><p>Please turn on your JavaScript</p></noscript>
 %s
@@ -392,7 +402,7 @@ func renderFrontendShell(c *echo.Context, cfg *config.Config, metaRepo repositor
 		pageTitleEsc, baseURLEsc,
 		prefetchTags, ov.OG+ov.Head, viteClientTag, cssLinkTags,
 		loaderCSSTag, bootGlobals,
-		generatedAt, metaJSON, clientCtxTag, loaderJSTag,
+		metaTagBlock, clientCtxTag, loaderJSTag,
 		fmt.Sprintf(splashMarkup, stdhtml.EscapeString(splashIconURL)))
 
 	// **shell を返す経路でだけ CSP を付ける** (#2425)。ここを通るのは catch-all と
@@ -406,6 +416,10 @@ func renderFrontendShell(c *echo.Context, cfg *config.Config, metaRepo repositor
 	cacheControl := ov.CacheControl
 	if cacheControl == "" {
 		cacheControl = defaultShellCacheControl
+	}
+	if cspMeta == nil {
+		// 名前も CSP の許可も既定のままの HTML を、ブラウザや CDN に持たせない (#4581)。
+		cacheControl = "no-store"
 	}
 	c.Response().Header().Set(echo.HeaderCacheControl, cacheControl)
 	for _, v := range ov.RobotsTag {

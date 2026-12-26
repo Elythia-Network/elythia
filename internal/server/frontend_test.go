@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"html"
 	"net/http"
 	"net/http/httptest"
@@ -1268,4 +1269,42 @@ func TestRenderFrontendShell_ClientPreloads(t *testing.T) {
 		body, _ := render(t, frontendutil.ClientEntryInfo{PreloadStyles: []string{"assets/icons-DDDDDDDD.css"}})
 		assert.NotContains(t, body, `rel="preload"`)
 	})
+}
+
+// A shell built without meta carries no misskey_meta element and is not
+// cached. 空の object を埋めると、frontend が手元のインスタンス情報をそれで上書きする
+// (#4581)。
+func TestShells_MetaFailureEmbedsNoMeta(t *testing.T) {
+	cfg := &config.Config{URL: "https://example.test", Version: "0.0.1-test"}
+	shells := map[string]func(c *echo.Context, repo *testutil.MockMetaRepository) error{
+		"frontend": func(c *echo.Context, repo *testutil.MockMetaRepository) error {
+			// ページ側の Cache-Control の指定よりも優先する。
+			return renderFrontendShell(c, cfg, repo, nil, nil, nil, nil, nil, frontendutil.ClientEntryInfo{}, frontendutil.LoaderAssets{}, shellOverrides{CacheControl: ssrArchiveCacheControl}, pluginBrowserPolicy{})
+		},
+		"embed": func(c *echo.Context, repo *testutil.MockMetaRepository) error {
+			return newEmbedHandlers(cfg, repo, nil, nil, nil, nil, nil, EmbedDeps{}).render(c, nil)
+		},
+	}
+	for name, render := range shells {
+		t.Run(name, func(t *testing.T) {
+			serve := func(repo *testutil.MockMetaRepository) *httptest.ResponseRecorder {
+				rec := httptest.NewRecorder()
+				c := echo.New().NewContext(httptest.NewRequest(http.MethodGet, "/", nil), rec)
+				require.NoError(t, render(c, repo))
+				require.Equal(t, http.StatusOK, rec.Code)
+				return rec
+			}
+			repo := testutil.NewMockMetaRepository()
+			repo.Meta = &model.Meta{ID: "x"}
+			ok := serve(repo)
+			assert.Contains(t, ok.Body.String(), `id="misskey_meta"`)
+			assert.Equal(t, "public, max-age=3600", ok.Header().Get("Cache-Control"))
+
+			repo.FetchErr = errors.New("db down")
+			failed := serve(repo)
+			assert.NotContains(t, failed.Body.String(), "misskey_meta")
+			assert.Equal(t, "no-store", failed.Header().Get("Cache-Control"))
+			assert.Contains(t, failed.Body.String(), "const VERSION")
+		})
+	}
 }
