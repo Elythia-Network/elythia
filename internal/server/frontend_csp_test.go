@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/elythia-network/elythia/internal/config"
+	"github.com/elythia-network/elythia/internal/frontendutil"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/testutil"
 )
@@ -482,6 +483,28 @@ func TestFrontendCSP_HashesCoverRenderedInlineScripts(t *testing.T) {
 		assert.Containsf(t, policy, hash[0],
 			"HTML に出た inline script の hash が CSP に無い。script: %.60s...", m[1])
 	}
+}
+
+// The loader's hash is the one computed when the shell was assembled, and no
+// hash is computed when no CSP is sent.
+func TestShellLoader_ScriptHashes(t *testing.T) {
+	const boot, js = "const A = 1;", "loader();"
+	l := newShellLoader(frontendutil.LoaderAssets{JS: js})
+	want := cspScriptHashes(boot, js)
+	require.Len(t, want, 2)
+
+	for _, mode := range []string{CSPModeReportOnly, CSPModeEnforce} {
+		assert.Equal(t, want, l.scriptHashes(mode, boot), mode)
+	}
+	assert.Nil(t, l.scriptHashes("", boot))
+	assert.Nil(t, l.scriptHashes(CSPModeOff, boot))
+
+	// 計算し直していれば、差し替えた印は出てこない。
+	l.jsHashes = []string{"'sha256-kept'"}
+	assert.Equal(t, []string{want[0], "'sha256-kept'"}, l.scriptHashes(CSPModeEnforce, boot))
+
+	// 外部参照の loader には hash が無い。
+	assert.Equal(t, want[:1], newShellLoader(frontendutil.LoaderAssets{}).scriptHashes(CSPModeEnforce, boot))
 }
 
 // `<script>` に属性が付かないものだけを拾う (`type="application/json"` を除外)。

@@ -411,8 +411,7 @@ func inlineScriptBodies(t *testing.T, body string) []string {
 		rest = rest[j:]
 	}
 	// **件数を固定する。** NotEmpty だと片方が消えても通り、loader の hash 経路が
-	// 無検証に戻る (実際、この形にする前は `inlineScripts` から loader を落とす
-	// 変異が生き残った)。
+	// 無検証に戻る。
 	require.Len(t, out, 2, "inline script は bootGlobals と loader の 2 つ")
 	return out
 }

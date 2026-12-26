@@ -12,6 +12,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/config"
 	coredrive "github.com/elythia-network/elythia/internal/core/drive"
+	"github.com/elythia-network/elythia/internal/frontendutil"
 	"github.com/elythia-network/elythia/internal/misc/idnhost"
 	"github.com/elythia-network/elythia/internal/model"
 )
@@ -228,6 +229,32 @@ func cspScriptHashes(scripts ...string) []string {
 		out = append(out, "'sha256-"+base64.StdEncoding.EncodeToString(sum[:])+"'")
 	}
 	return out
+}
+
+// shellLoader is the bootloader inlined into the HTML shell, with the CSP hash
+// of its script.
+type shellLoader struct {
+	frontendutil.LoaderAssets
+	// jsHashes は JS から作った値。loader は起動の間変わらないので、HTML を返す
+	// たびに計算し直さない (#4590)。JS と別々に作れないよう newShellLoader で作る。
+	jsHashes []string
+}
+
+// newShellLoader computes the hash of a's script once.
+func newShellLoader(a frontendutil.LoaderAssets) shellLoader {
+	return shellLoader{LoaderAssets: a, jsHashes: cspScriptHashes(a.JS)}
+}
+
+// scriptHashes returns the script-src hashes of a shell that inlines
+// bootGlobals and the loader, or nil when mode sends no CSP.
+//
+// loader は inline のときだけ hash が要る (外部参照なら 'self' で通る)。JS が
+// 空のときは jsHashes も空になる。
+func (l shellLoader) scriptHashes(mode, bootGlobals string) []string {
+	if mode != CSPModeReportOnly && mode != CSPModeEnforce {
+		return nil
+	}
+	return append(cspScriptHashes(bootGlobals), l.jsHashes...)
 }
 
 // appendExtras adds the configuration-dependent origins to a directive.

@@ -147,7 +147,7 @@ const splashMarkup = `<div id="splash">
 // clientEntry and loader are read at construction (clientEntryFor /
 // loaderAssetsFor) and passed in, so each generation renders the frontend it
 // was built with.
-func renderFrontendShell(c *echo.Context, cfg *config.Config, metaRepo repository.MetaRepository, proxyAccountResolver meta.ProxyAccountResolver, chunkedUpload meta.ChunkedUploadCapability, setup *meta.SetupDetector, adRepo repository.AdRepository, noteDeliveryPlugins meta.NoteDeliveryPlugins, clientEntry frontendutil.ClientEntryInfo, loader frontendutil.LoaderAssets, ov shellOverrides, browser pluginBrowserPolicy) error {
+func renderFrontendShell(c *echo.Context, cfg *config.Config, metaRepo repository.MetaRepository, proxyAccountResolver meta.ProxyAccountResolver, chunkedUpload meta.ChunkedUploadCapability, setup *meta.SetupDetector, adRepo repository.AdRepository, noteDeliveryPlugins meta.NoteDeliveryPlugins, clientEntry frontendutil.ClientEntryInfo, loader shellLoader, ov shellOverrides, browser pluginBrowserPolicy) error {
 	instanceName := config.DisplayName
 	// og:description の既定値は upstream views/_.ts の defaultDescription。
 	// `<meta name="description">` の方は upstream と同じく meta.description が
@@ -353,8 +353,7 @@ func renderFrontendShell(c *echo.Context, cfg *config.Config, metaRepo repositor
 	bootGlobals := fmt.Sprintf(
 		`const VERSION = %s; const CLIENT_ENTRY = %s; const CLIENT_PRELOADS = %s; const LANGS = ["ja-JP","en-US"];`,
 		jsStringLiteral(cfg.Version), clientEntryJS, clientPreloadsJS(clientEntry))
-	// loader は inline のときだけ hash が要る (外部参照なら 'self' で通る)。
-	cspExtra.Script = append(cspExtra.Script, cspScriptHashes(bootGlobals, loader.JS)...)
+	cspExtra.Script = append(cspExtra.Script, loader.scriptHashes(cfg.FrontendContentSecurityPolicy, bootGlobals)...)
 
 	generatedAt := time.Now().UnixMilli()
 	// ページの中身 (#4271)。本家 base.tsx と同じく misskey_meta の後、loader の前に
