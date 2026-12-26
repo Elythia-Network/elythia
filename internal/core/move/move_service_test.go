@@ -719,11 +719,11 @@ type failingCreateMutingRepo struct {
 	muterID string
 }
 
-func (r *failingCreateMutingRepo) Create(m *model.Muting) error {
+func (r *failingCreateMutingRepo) CreateOrExtend(m *model.Muting, now time.Time) (bool, error) {
 	if m.MuterID == r.muterID {
-		return errors.New("create failed")
+		return false, errors.New("create failed")
 	}
-	return r.MockMutingRepository.Create(m)
+	return r.MockMutingRepository.CreateOrExtend(m, now)
 }
 
 func runMoveWithCarryOver(t *testing.T, setup func(*carryOverFixture)) *carryOverFixture {

@@ -286,6 +286,12 @@ Elythiaは、`canPurgeAccount`がfalseのロールの利用者が退会すると
 
 `i/move`は、リモートの移行先を取り直してから`alsoKnownAs`を照合する(本家と同じ)。取り直しに失敗したら移行せず、400の`NO_SUCH_USER`を返す。本家は取り直し(`ApPersonService.updatePerson`)の例外を`ApiError`にせずに投げるので、500の`INTERNAL_ERROR`になる。移行先の解決(`resolveUser`)に失敗したときは、どちらも`NO_SUCH_USER`。移行先を読めなかったことは同じなので、応答を分けていない。
 
+## アカウントの移行で、移行先を既にミュートしている人の扱い (#4580)
+
+移行元をミュートしている人には、移行先へのミュートを引き継ぐ。本家(`AccountMoveService.copyMutings`)が飛ばすのは、移行先を無期限でミュートしている人だけで、期限付きのミュートの行(掃除前の期限切れの行を含む)がある人にも行を足そうとする。`muting`は`(muterId, muteeId)`が一意で、足す行は1回の`INSERT`にまとめているので、そういう人が1人でもいると全員分が失敗する。
+
+Elythiaは1人ずつ書き、移行先への行が既にある人では、2つのミュートのうち長い方の期限(無期限が最も長い)にする。期限切れの行は新しい行に置き換える。
+
 ## 削除したアカウントのトークンで、認証が要るエンドポイントを呼んだとき (#4208)
 
 認証が要るエンドポイント(`RequireAuth` / `RequireSecure` / `RequireAdmin` / `RequireModerator` / `RequireRolePolicy`)に、削除したアカウントのトークンを付けて来たら、401の`AUTHENTICATION_FAILED`を返す。トークンが無効なときと同じ応答。それまでは401の`CREDENTIAL_REQUIRED`を返していた。認証が要らないエンドポイントでは、これまでどおり匿名として扱う。これらのgateを通らずに認証を確かめるエンドポイント(`i/revoke-token`など)は変えておらず、`CREDENTIAL_REQUIRED`のまま。
