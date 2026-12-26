@@ -253,13 +253,7 @@ func (s *Server) wireFederationRoutes(d federationRoutesDeps) (*ssrMetaHandler, 
 		noteRepo,
 		idGen.ParseTime,
 		func() string { return metaUGCVisibility(metaRepo) },
-		func(userID string) *model.UserProfile {
-			p, err := userRepo.FindProfileByUserID(userID)
-			if err != nil {
-				return nil
-			}
-			return p
-		},
+		feedProfiles(userRepo),
 		func(u *model.User) string {
 			if u.AvatarURL != nil && *u.AvatarURL != "" {
 				return *u.AvatarURL
