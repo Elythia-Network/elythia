@@ -644,10 +644,10 @@ func TestQueueInboxDelayed_AggregatesByHostFromSignature(t *testing.T) {
 // pagedInspector is a QueueInspector stub that always returns full pages,
 // emulating an inspector that has so many tasks the cursor never
 // reaches the end (or, worse, a misbehaving inspector that ignores empty
-// state). Used to verify the page cap defense in fetchAllDelayedTasks.
+// state). Used to verify the page cap defense in delayedTasksByHost.
 //
 // 他の QueueInspector method は embedded stubQueueInspector の zero-value に
-// fall through する (空 map / 空 slice 返却)。cap test では fetchAllDelayedTasks
+// fall through する (空 map / 空 slice 返却)。cap test では delayedTasksByHost
 // 経由の delayed list call しか走らないので問題なし。
 type pagedInspector struct {
 	stubQueueInspector

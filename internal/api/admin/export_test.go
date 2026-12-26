@@ -13,7 +13,7 @@ import (
 // Test seams exposed to admin_test (external) package. file 名が `_test.go`
 // で終わるので production build には含まれない。
 
-// DelayedTasksFetchPageSize は fetchAllDelayedTasks の page size を test 側
+// DelayedTasksFetchPageSize は delayedTasksByHost の page size を test 側
 // から参照するための seam。production code から書き換えてはならない。
 const DelayedTasksFetchPageSize = delayedTasksFetchPageSize
 
