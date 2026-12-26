@@ -261,6 +261,19 @@ func (m *MockFlashRepository) FindByID(id string) (*model.Flash, error) {
 	return f, nil
 }
 
+// FindByIDs returns the stored flashes among ids, each once.
+func (m *MockFlashRepository) FindByIDs(ids []string) ([]*model.Flash, error) {
+	var out []*model.Flash
+	seen := map[string]bool{}
+	for _, id := range ids {
+		if f, ok := m.Flashes[id]; ok && !seen[id] {
+			seen[id] = true
+			out = append(out, f)
+		}
+	}
+	return out, nil
+}
+
 func (m *MockFlashRepository) UpdateFields(flashID string, fields map[string]any) error {
 	m.LastUpdates = fields
 	if m.UpdateErr != nil {

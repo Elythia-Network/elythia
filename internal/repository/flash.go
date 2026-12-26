@@ -10,6 +10,9 @@ import (
 type FlashRepository interface {
 	Create(f *model.Flash) error
 	FindByID(id string) (*model.Flash, error)
+	// FindByIDs returns the flashes with the given ids in no particular order.
+	// Ids without a row are left out.
+	FindByIDs(ids []string) ([]*model.Flash, error)
 	UpdateFields(flashID string, fields map[string]any) error
 	Delete(f *model.Flash) error
 	// ListByUser returns flashes owned by userID with cursor (sinceID/untilID)
@@ -48,6 +51,18 @@ func (r *flashRepository) FindByID(id string) (*model.Flash, error) {
 		return nil, err
 	}
 	return &f, nil
+}
+
+func (r *flashRepository) FindByIDs(ids []string) ([]*model.Flash, error) {
+	ids = storableIDs(ids)
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	var flashes []*model.Flash
+	if err := r.db.Where("id IN ?", ids).Find(&flashes).Error; err != nil {
+		return nil, err
+	}
+	return flashes, nil
 }
 
 func (r *flashRepository) UpdateFields(flashID string, fields map[string]any) error {
