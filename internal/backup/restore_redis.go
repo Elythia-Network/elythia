@@ -5,9 +5,11 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/elythia-network/elythia/internal/core/cache"
 	"github.com/elythia-network/elythia/internal/misc/redisglob"
 )
 
@@ -141,6 +143,9 @@ func protectedKey(key, prefix string) bool {
 // RedisCleanupResult counts the deleted keys per pattern.
 type RedisCleanupResult struct {
 	Deleted map[string]int64
+	// Warnings are what the cleanup could not do but did not stop for, for the
+	// operator to read.
+	Warnings []string
 }
 
 // Total is the number of deleted keys.
@@ -174,7 +179,6 @@ func CleanRedisAfterRestore(ctx context.Context, t RedisCleanupTargets) (RedisCl
 	for _, p := range defaultPatterns {
 		jobs = append(jobs, job{target: t.Default, pattern: p})
 	}
-	jobs = append(jobs, job{target: t.Reactions, pattern: reactionBufferPattern})
 	jobs = append(jobs, job{target: t.JobQueue, pattern: deliverQueuePattern, keep: deliverQueueKept})
 	for _, j := range jobs {
 		if j.target.Client == nil {
@@ -187,7 +191,44 @@ func CleanRedisAfterRestore(ctx context.Context, t RedisCleanupTargets) (RedisCl
 			return res, fmt.Errorf("backup: delete redis keys %q: %w", j.pattern, err)
 		}
 	}
-	return res, nil
+	err := clearReactionsRedis(ctx, t, &res)
+	return res, err
+}
+
+// reactionsConnectTimeout bounds the wait for the reactions Redis to answer.
+const reactionsConnectTimeout = 10 * time.Second
+
+// clearReactionsRedis deletes the reaction buffer on the reactions client when
+// that is another Redis than the default one. A failure becomes a warning.
+//
+// **ここで失敗しても止めない。** 本体は redisForReactions に繋がらなくても動くので、
+// 止めると、誤った接続先を書いたまま動いているサーバーでリストアができなくなる。
+// 残るのはリアクション数の差分だけで、投稿や配送のように、戻した DB に無いものを
+// 外へ出すことは無い。
+func clearReactionsRedis(ctx context.Context, t RedisCleanupTargets, res *RedisCleanupResult) error {
+	c := t.Reactions.Client
+	if c == nil || (t.Default.Client != nil && cache.SameRedis(c, t.Default.Client)) {
+		return nil
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, reactionsConnectTimeout)
+	defer cancel()
+	err := c.Ping(pingCtx).Err()
+	if err == nil {
+		var n int64
+		n, err = deleteMatching(ctx, c, reactionBufferPattern, func(string) bool { return false })
+		res.Deleted[reactionBufferPattern] += n
+	}
+	if err == nil {
+		return nil
+	}
+	// 中断は、繋がらないこととは別。続けさせない。
+	if ctx.Err() != nil {
+		return fmt.Errorf("backup: delete redis keys %q: %w", reactionBufferPattern, err)
+	}
+	res.Warnings = append(res.Warnings, fmt.Sprintf(
+		"could not clear %s on redisForReactions (%s): %v. If it holds unflushed reaction counts, they may be added to the restored notes later; delete those keys, or correct redisForReactions",
+		reactionBufferPattern, c.Options().Addr, err))
+	return nil
 }
 
 // deleteMatching deletes every key matching pattern, except those keep

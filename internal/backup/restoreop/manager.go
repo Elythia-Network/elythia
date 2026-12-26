@@ -75,8 +75,9 @@ type Options struct {
 	// RunJudge runs a maintenance judge until ctx is done. The service
 	// competes for the judge lock like every other process (v2 §2.1).
 	RunJudge func(ctx context.Context)
-	// CleanRedis deletes what points at rows of the previous database.
-	CleanRedis func(ctx context.Context) error
+	// CleanRedis deletes what points at rows of the previous database. The
+	// warnings go to the journal and do not stop the operation.
+	CleanRedis func(ctx context.Context) (warnings []string, err error)
 	// Check runs the checks of the database that now has the server's name.
 	Check func(ctx context.Context) error
 	// ModLog records a moderation log of an operation of kind (KindRestore

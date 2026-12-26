@@ -48,6 +48,12 @@ func NewRedisClients(cfg *config.Config) (*RedisClients, error) {
 	return clients, nil
 }
 
+// SameRedis reports whether a and b use the same database of the same address.
+func SameRedis(a, b *redis.Client) bool {
+	x, y := a.Options(), b.Options()
+	return x.Network == y.Network && x.Addr == y.Addr && x.DB == y.DB
+}
+
 // newRedisClient creates one client. Tests replace it to see the clients.
 var newRedisClient = newClient
 

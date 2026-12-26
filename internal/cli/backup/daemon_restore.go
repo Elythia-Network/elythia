@@ -123,9 +123,9 @@ func (w restoreWiring) open(cfg *config.Config, d *daemon.Daemon, storage backup
 		RunJudge: func(ctx context.Context) {
 			judge.Run(ctx, maintmode.PollInterval)
 		},
-		CleanRedis: func(ctx context.Context) error {
-			_, err := backupkit.CleanRedisAfterRestore(ctx, redisCleanupTargets(cfg, clients))
-			return err
+		CleanRedis: func(ctx context.Context) ([]string, error) {
+			res, err := backupkit.CleanRedisAfterRestore(ctx, redisCleanupTargets(cfg, clients))
+			return res.Warnings, err
 		},
 		Check: func(ctx context.Context) error {
 			report, err := checkRestored(ctx, withAppName(cfg, "elythia-backup/check/"+selfID), coreDir, localDir)

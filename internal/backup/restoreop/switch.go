@@ -240,7 +240,7 @@ func (m *Manager) switchSteps(ctx context.Context, rec *Record) {
 	m.journal(ctx, rec.OpID, StepSwitched, "%s is now the %s database; the previous one is %s", rec.Database, swappedIn(rec), rec.Before)
 
 	// C6 / C7: Redis の後始末と検査。
-	if err := m.cleanAndCheck(ctx); err != nil {
+	if err := m.cleanAndCheck(ctx, rec.OpID); err != nil {
 		m.revert(ctx, rec, StepSwitched, err)
 		return
 	}
@@ -295,9 +295,18 @@ func (m *Manager) awaitResume(ctx context.Context, rec *Record) {
 	m.recordWithLine(ctx, rec.OpID, StepResuming, StepDone, l)
 }
 
-func (m *Manager) cleanAndCheck(ctx context.Context) error {
+// journalWarnings records what the Redis cleanup could not do.
+func (m *Manager) journalWarnings(ctx context.Context, opID, step string, warnings []string) {
+	for _, w := range warnings {
+		m.journal(ctx, opID, step, "warning: %s", w)
+	}
+}
+
+func (m *Manager) cleanAndCheck(ctx context.Context, opID string) error {
 	if m.o.CleanRedis != nil {
-		if err := m.o.CleanRedis(ctx); err != nil {
+		warnings, err := m.o.CleanRedis(ctx)
+		m.journalWarnings(ctx, opID, StepSwitched, warnings)
+		if err != nil {
 			return fmt.Errorf("clean redis: %w", err)
 		}
 	}
@@ -478,7 +487,9 @@ func (m *Manager) finishRevert(ctx context.Context, rec *Record) {
 		// 動き始めた後 (resuming や状態が消えた後) に消すと、元の DB の分まで消す
 		// ので、止まっている間だけにする。失敗しても元の DB へは戻っているので、
 		// 止めずに記録だけ残す。
-		if err := m.o.CleanRedis(ctx); err != nil {
+		warnings, err := m.o.CleanRedis(ctx)
+		m.journalWarnings(ctx, rec.OpID, StepReverting, warnings)
+		if err != nil {
 			m.journal(ctx, rec.OpID, StepReverting, "could not clean redis: %v", err)
 		}
 	}

@@ -556,11 +556,11 @@ func newEnv(t *testing.T, mutate ...func(*Options)) *env {
 			j := &maintmode.Judge{Store: e.maint, Counter: fakeCounter{e.db}, ID: "test-judge", DrainTimeout: time.Hour}
 			j.Run(ctx, 5*time.Millisecond)
 		},
-		CleanRedis: func(context.Context) error {
+		CleanRedis: func(context.Context) ([]string, error) {
 			e.mu.Lock()
 			defer e.mu.Unlock()
 			e.cleaned++
-			return e.db.failing("cleanRedis")
+			return nil, e.db.failing("cleanRedis")
 		},
 		Check: func(context.Context) error {
 			e.mu.Lock()

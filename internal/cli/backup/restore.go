@@ -285,6 +285,9 @@ func (e restoreEnv) clearRedis(ctx context.Context, cfg *config.Config) int {
 		fmt.Fprintln(e.stderr, "elythia backup restore: do not start the server until the keys in docs/deployment.md \"Redisの後始末\" are cleared")
 		return 1
 	}
+	for _, w := range cleaned.Warnings {
+		fmt.Fprintf(e.stderr, "elythia backup restore: WARNING: %s\n", w)
+	}
 	fmt.Fprintf(e.stdout, "cleared %d redis keys (timelines, caches, pending deliveries)\n", cleaned.Total())
 	return 0
 }

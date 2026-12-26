@@ -282,11 +282,11 @@ func TestRestore_RevertCannotReadTheMaintenance(t *testing.T) {
 	e := newEnv(t, withHook(&h))
 	e.process("p1")
 	e.db.fail["check"] = errors.New("doctor failed")
-	e.opts.CleanRedis = func(context.Context) error {
+	e.opts.CleanRedis = func(context.Context) ([]string, error) {
 		h.mu.Lock()
 		h.failGet = errors.New("redis down")
 		h.mu.Unlock()
-		return nil
+		return nil, nil
 	}
 	e.stop()
 	e.start()
@@ -294,6 +294,30 @@ func TestRestore_RevertCannotReadTheMaintenance(t *testing.T) {
 	require.NoError(t, e.m.Confirm(context.Background(), rec.OpID))
 	got := e.waitStep(rec.OpID, StepUnknown)
 	assert.Contains(t, got.Error, "read the maintenance")
+}
+
+// 後始末の警告では止めず、管理画面に出る記録に残す。元の DB へ戻すときも同じ。
+func TestRestore_CleanRedisWarningsAreJournaled(t *testing.T) {
+	for _, checkFails := range []bool{false, true} {
+		e := newEnv(t)
+		e.process("p1")
+		if checkFails {
+			e.db.fail["check"] = errors.New("doctor failed")
+		}
+		e.opts.CleanRedis = func(context.Context) ([]string, error) {
+			return []string{"could not clear the 100% buffer"}, nil
+		}
+		e.stop()
+		e.start()
+		rec, _ := e.prepare()
+		require.NoError(t, e.m.Confirm(context.Background(), rec.OpID))
+		want, lines := StepDone, 1
+		if checkFails {
+			want, lines = StepReverted, 2
+		}
+		e.waitStep(rec.OpID, want)
+		assert.Equal(t, lines, strings.Count(e.fullJournalText(rec.OpID), "warning: could not clear the 100% buffer"))
+	}
 }
 
 func TestRestore_AbortResumeTimesOut(t *testing.T) {

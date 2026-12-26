@@ -91,6 +91,18 @@ func rsEnv(calls *rsCalls) (restoreEnv, *bytes.Buffer, *bytes.Buffer) {
 	}, &out, &errOut
 }
 
+// 後始末の警告は標準エラー出力に出し、リストアは成功で終える。
+func TestClearRedis_PrintsTheWarnings(t *testing.T) {
+	var calls rsCalls
+	e, out, errOut := rsEnv(&calls)
+	e.cleanRedis = func(context.Context, *config.Config) (bkp.RedisCleanupResult, error) {
+		return bkp.RedisCleanupResult{Deleted: map[string]int64{"list:*": 3}, Warnings: []string{"could not clear the buffer"}}, nil
+	}
+	assert.Equal(t, 0, e.clearRedis(context.Background(), &config.Config{}))
+	assert.Contains(t, errOut.String(), "WARNING: could not clear the buffer")
+	assert.Contains(t, out.String(), "cleared 3 redis keys")
+}
+
 func TestRestoreFlags(t *testing.T) {
 	cfg := rsConfig(t, "elythia", rsBackupSection)
 	cases := map[string][]string{
