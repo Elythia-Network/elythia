@@ -11,6 +11,7 @@ import (
 const (
 	driveUserHostIndex = "IDX_92779627994ac79277f070c91e"
 	driveMD5Index      = "IDX_37bb9a1b4585f8a3beb24c62d6"
+	tokenSessionIndex  = "IDX_bf3a053c07d9fb5d87317c56ee"
 )
 
 // requireIndexMigrationTSBorn checks the same migration as
@@ -103,4 +104,30 @@ func TestDriveFileByHostAndMD5_UseIndexes(t *testing.T) {
 		require.EqualValues(t, 20, n)
 	})
 	requireAnalyzedIndexPlan(t, db, "drive_file", driveUserHostIndex, "userHost", sql, vars)
+}
+
+func TestMigration214_AccessTokenSessionIndex(t *testing.T) {
+	requireIndexMigration(t, "migrate214", 214, tokenSessionIndex, `.access_token USING btree (session)`)
+	requireIndexMigrationTSBorn(t, "migrate214ts", 214, tokenSessionIndex, "access_token", "session")
+}
+
+// The app asks for the MiAuth result by session, and that must not read every
+// issued token.
+func TestFindAccessTokenBySession_UsesIndex(t *testing.T) {
+	db, m := openPerfIndexSchema(t, "tokensessionplan")
+	require.NoError(t, runMigrate(m.Up))
+	for _, stmt := range []string{
+		`INSERT INTO "user" ("id", "username", "usernameLower") VALUES ('u1', 'u1', 'u1')`,
+		`INSERT INTO "access_token" ("id", "token", "hash", "userId", "session")
+			SELECT 't' || i, 'token' || i, 'hash' || i, 'u1', CASE WHEN i % 2 = 0 THEN 's' || i END
+			FROM generate_series(1, 20000) i`,
+	} {
+		require.NoError(t, db.Exec(stmt).Error, stmt)
+	}
+	sql, vars := recordSQL(t, db, func(s *gorm.DB) {
+		tok, err := NewAuthSessionRepository(s).FindAccessTokenBySession("s1500")
+		require.NoError(t, err)
+		require.Equal(t, "t1500", tok.ID)
+	})
+	requireAnalyzedIndexPlan(t, db, "access_token", tokenSessionIndex, "session", sql, vars)
 }
