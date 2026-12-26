@@ -131,6 +131,21 @@ func TestSetAndShow(t *testing.T) {
 	}
 }
 
+// NUL は保存できないので、DB に渡す前に 400 で断る。
+func TestRejectsNUL(t *testing.T) {
+	h, _ := setup(t, &stubAPI{})
+	for path, body := range map[string]string{
+		"POST /me/set": `{"text":"a\u0000b","duration":""}`,
+		"POST /show":   `{"userId":"u\u0000"}`,
+	} {
+		_, err := h.Call(t, path, plugintest.Request{UserID: "u1", Body: body})
+		var apiErr *plugin.StatusError
+		if !errors.As(err, &apiErr) || apiErr.Status != 400 {
+			t.Fatalf("%s: 400 で断るはず: %v", path, err)
+		}
+	}
+}
+
 // 未設定は「無い」であってエラーではない。表示側はこれを見て何も描かない。
 func TestShow_Unset(t *testing.T) {
 	h, _ := setup(t, &stubAPI{})
