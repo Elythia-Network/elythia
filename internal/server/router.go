@@ -2452,7 +2452,6 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 		notificationHook:             notificationHook,
 		blockingService:              blockingService,
 		mutingService:                mutingService,
-		pollService:                  pollService,
 		abuseInAppNotifier:           abuseInAppNotifier,
 		apURLs:                       apURLs,
 		apRenderer:                   apRenderer,

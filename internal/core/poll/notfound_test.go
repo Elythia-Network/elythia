@@ -1,7 +1,6 @@
 package poll_test
 
 import (
-	"context"
 	"errors"
 	"testing"
 
@@ -13,15 +12,6 @@ import (
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/testutil"
 )
-
-// countingNoteMaterializer records how many times it was asked to fetch a
-// remote note.
-type countingNoteMaterializer struct{ asked int }
-
-func (m *countingNoteMaterializer) EnsureNote(context.Context, string) (*model.Note, error) {
-	m.asked++
-	return nil, errors.New("unreachable")
-}
 
 type dbFailingNoteRepo struct {
 	*testutil.MockNoteRepository
@@ -38,9 +28,6 @@ type dbFailingPollRepo struct {
 func (r *dbFailingPollRepo) FindByNoteID(string) (*model.Poll, error) { return nil, r.err }
 
 // **DB 障害を ErrNoteNotFound / ErrNoPoll に丸めないこと** (#2799)。
-//
-// **materialize より前で分ける。** not-found でない error は materialize しても
-// 直らないのに、`EnsureNote` がリモート fetch を走らせる。
 func TestVote_DBFailureIsNotNotFound(t *testing.T) {
 	dbErr := errors.New("dial tcp 127.0.0.1:5432: connect: connection refused")
 	idGen, _ := id.NewGenerator("aidx")
@@ -50,12 +37,7 @@ func TestVote_DBFailureIsNotNotFound(t *testing.T) {
 		svc := poll.NewService(
 			&dbFailingNoteRepo{MockNoteRepository: testutil.NewMockNoteRepository(), err: dbErr},
 			testutil.NewMockPollRepository(), testutil.NewMockPollVoteRepository(), nil, idGen, nil)
-		// **materialize が走らないことまで見る** (上の理由と同じ)。
-		mat := &countingNoteMaterializer{}
-		svc.SetNoteMaterializer(mat)
-
 		err := svc.Vote(me, "n1", 0)
-		assert.Zero(t, mat.asked, "DB 障害で remote fetch を走らせている")
 		require.Error(t, err)
 		assert.False(t, errors.Is(err, poll.ErrNoteNotFound),
 			"DB 障害が not-found に丸められている")

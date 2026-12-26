@@ -18,7 +18,9 @@ package ephemeral
 //	clip_note.noteId           -> core/clip
 //	antenna_note_unread.noteId -> core/antenna
 //	note_unread.noteId         -> unread
-//	poll_vote.noteId           -> core/poll
+//
+// poll_vote.noteId は含まない。リレー由来の投稿は投票として扱わない (取り込みで HasPoll
+// を立てない) ので、投票の対象にならない。
 //
 // 著者だけを要求する契機もある。いずれも user への外部キーで、ノート行は要らない。
 //

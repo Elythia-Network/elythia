@@ -127,6 +127,39 @@ const ephActorDoc = `{
 	"publicKey": {"publicKeyPem": "PEM"}
 }`
 
+// リレー由来の投稿は投票として扱わない。選択肢を置く場所が無く、HasPoll を立てると、
+// DB へ昇格させたときに選択肢の無い投票が残る。直接届いた投稿は投票のまま。
+func TestResolveNoteEphemeral_QuestionIsNotAPoll(t *testing.T) {
+	docs := map[string]string{
+		"https://remote.example/notes/1": `{
+			"@context": "https://www.w3.org/ns/activitystreams",
+			"id": "https://remote.example/notes/1",
+			"type": "Question",
+			"attributedTo": "https://remote.example/users/alice",
+			"content": "which?",
+			"oneOf": [{"type": "Note", "name": "A"}, {"type": "Note", "name": "B"}],
+			"to": ["https://www.w3.org/ns/activitystreams#Public"]
+		}`,
+		"https://remote.example/users/alice": ephActorDoc,
+	}
+	r, sink, _, _ := ephResolverDocs(t, docs)
+	note, err := r.ResolveNoteEphemeral("https://remote.example/notes/1")
+	require.NoError(t, err)
+	assert.False(t, note.HasPoll)
+	require.Len(t, sink.notes, 1)
+	for _, n := range sink.notes {
+		assert.False(t, n.HasPoll)
+	}
+
+	r, _, _, _ = ephResolverDocs(t, docs)
+	pollRepo := testutil.NewMockPollRepository()
+	r.SetPollRepo(pollRepo)
+	note, err = r.ResolveNote("https://remote.example/notes/1")
+	require.NoError(t, err)
+	assert.True(t, note.HasPoll)
+	assert.Contains(t, pollRepo.Polls, note.ID)
+}
+
 // TestResolveNoteEphemeral_DoesNotTouchNoteRepo は本機能の核心。
 // リレー由来の投稿が DB に 1 行も入らないこと。
 func TestResolveNoteEphemeral_DoesNotTouchNoteRepo(t *testing.T) {

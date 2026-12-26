@@ -22,7 +22,6 @@ import (
 	"github.com/elythia-network/elythia/internal/core/muting"
 	"github.com/elythia-network/elythia/internal/core/note"
 	"github.com/elythia-network/elythia/internal/core/notification"
-	corepoll "github.com/elythia-network/elythia/internal/core/poll"
 	corereaction "github.com/elythia-network/elythia/internal/core/reaction"
 	corerelay "github.com/elythia-network/elythia/internal/core/relay"
 	corereversi "github.com/elythia-network/elythia/internal/core/reversi"
@@ -83,7 +82,6 @@ type streamingDeps struct {
 	notificationHook             *notification.Hook
 	blockingService              *blocking.Service
 	mutingService                *muting.Service
-	pollService                  *corepoll.Service
 	abuseInAppNotifier           *coreabuse.InAppNotifier
 	apURLs                       *activitypub.URLBuilder
 	apRenderer                   *activitypub.Renderer
@@ -160,7 +158,6 @@ func (s *Server) wireStreaming(d streamingDeps) (*coreabuse.CreatedNotifier, *co
 	notificationHook := d.notificationHook
 	blockingService := d.blockingService
 	mutingService := d.mutingService
-	pollService := d.pollService
 	abuseInAppNotifier := d.abuseInAppNotifier
 	apURLs := d.apURLs
 	apRenderer := d.apRenderer
@@ -423,7 +420,6 @@ func (s *Server) wireStreaming(d streamingDeps) (*coreabuse.CreatedNotifier, *co
 	ephemeralMaterializer := coreephemeral.NewMaterializer(ephemeralStore, noteRepo, federationResolver)
 	reactionService.SetNoteMaterializer(ephemeralMaterializer)   // note_reaction.noteId
 	noteCreateService.SetNoteMaterializer(ephemeralMaterializer) // note.replyId / renoteId
-	pollService.SetNoteMaterializer(ephemeralMaterializer)       // poll_vote.noteId
 	clipService.SetNoteMaterializer(ephemeralMaterializer)       // clip_note.noteId
 	// ノートを伴わない契機。いずれも user への外部キーだけを要求する。
 	mutingService.SetUserMaterializer(ephemeralMaterializer)   // muting.muteeId
