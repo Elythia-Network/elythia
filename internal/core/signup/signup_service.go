@@ -344,8 +344,8 @@ type txInserter interface {
 // IMPORTANT: tx には untyped nil (= `nil` literal) または有効な `*gorm.DB` を
 // 渡すこと。typed nil の `*gorm.DB` を渡すと interface comparison で not-nil
 // 扱いになり (`var tx *gorm.DB = nil; var i txInserter = tx; i != nil` が true)、
-// `tx.Create(...)` で nil deref panic になる。現 callsite (Signup /
-// promotePendingNoTx は literal nil、promotePendingTx は Begin 直後の valid tx)
+// `tx.Create(...)` で nil deref panic になる。現 callsite (createUserNoTx /
+// promotePendingNoTx は literal nil、createUserTx は呼び出し元の valid tx)
 // はこれを満たすので問題ないが、新規 callsite を追加する際の罠。
 func (s *Service) maybeCreateEd25519Keypair(tx txInserter, userID string) error {
 	if s.keypairExtraRepo == nil {
@@ -1136,8 +1136,9 @@ type createUserInput struct {
 // inside the caller's transaction.
 //
 // **db のある登録の経路は、すべてこれを使う** (Signup / promotePendingTx / 承認済み
-// 登録 #2580 / CreatePluginManaged)。生成の中身を経路ごとに書き写すと、片方だけ直したときに「この経路で作った account だけ鍵が無い」類の
-// ずれが生まれる。非 tx 経路 (createUserNoTx / promotePendingNoTx) は repo 越しなので
+// 登録 #2580 / CreatePluginManaged)。生成の中身を経路ごとに書き写すと、片方だけ
+// 直したときに「この経路で作った account だけ鍵が無い」類のずれが生まれる。
+// 非 tx 経路 (createUserNoTx / promotePendingNoTx) は repo 越しなので
 // 別実装のままだが、**tx 経路はここ 1 本に集約する**。
 func (s *Service) createUserTx(tx *gorm.DB, in createUserInput) (*model.User, *model.UserProfile, error) {
 	// username collision チェック (tx の visibility で in-flight 行も見える)
