@@ -216,6 +216,9 @@ func TestForwarder_Refusals(t *testing.T) {
 
 	rec = forward(f, "status", `{"broken`, nil)
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	// 本文がオブジェクトでない (null) ものも、壊れた JSON と同じく断る。
+	rec = forward(f, "status", `null`, map[string]string{"Authorization": "Bearer usertoken0000001"})
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	rec = forward(f, "status", strings.Repeat(" ", reauthBodyLimit+1), nil)
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 	req = httptest.NewRequest(http.MethodPost, RestorePathPrefix+"status", bytes.NewReader([]byte(`{"a":1}`)))
