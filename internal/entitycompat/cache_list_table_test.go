@@ -207,12 +207,17 @@ var cacheEntries = map[string]cacheEntry{
 	"internal/core/relay.Service": {kindDropLocal, "",
 		[]string{"accepted", "baseURL", "cacheLoaded", "cacheMaxAge", "cacheMu", "cacheRelays", "clock", "deliver", "idGen", "invalidated", "keypairRepo", "ldSigner", "renderer", "repo", "sysAcct"}, nil},
 	"internal/core/role.Service": {kindDropLocal, "",
-		[]string{"allUserRoleEpoch", "assignmentRepo", "effectivePolicyProviderCacheEntries", "idGen", "invalidationHook", "metaRepo", "policyProviderMu", "policyProviders", "policyReplacementConflicts", "roleAssignNotifier", "roleRepo", "rolesListCache", "rolesListEpoch", "rolesListExpiresAt", "rolesListFlight", "rolesListMu", "serverMaxFileSizeMb", "userRepo", "userRoleCache", "userRoleCacheMu", "userRoleCacheSweptAt", "userRoleEpoch", "userRoleFlights"}, map[string]string{
+		[]string{"allUserRoleEpoch", "assignmentRepo", "effectivePolicyProviderCacheEntries", "idGen", "invalidationHook", "metaRepo", "policyOverrides", "policyProviderMu", "policyProviders", "policyReplacementConflicts", "roleAssignNotifier", "roleRepo", "rolesListCache", "rolesListEpoch", "rolesListExpiresAt", "rolesListFlight", "rolesListMu", "serverMaxFileSizeMb", "userRepo", "userRoleCache", "userRoleCacheMu", "userRoleCacheSweptAt", "userRoleEpoch", "userRoleFlights"}, map[string]string{
+			"policyOverrides":            "ロールごとの解析済みのpolicies。生のJSONが同じときだけ使うので、捨てなくてよい",
 			"policyProviders":            "プラグインが登録したpolicyの提供元(構築のときの登録)。結果のキャッシュはpolicyProviderRuntimeの側で捨てる",
 			"policyReplacementConflicts": "置き換えの衝突の数え(ログのため)",
 			"rolesListFlight":            "実行中の読み込み。世代の番号で、捨てる前に始まった結果を積まない",
 			"userRoleFlights":            "実行中の読み込み。世代の番号で、捨てる前に始まった結果を積まない",
 		}},
+	"internal/core/role.decodedRolePolicies": {kindContentKeyed, "policyOverrideMemoの1件。解析に使った生のJSONと、その結果",
+		[]string{"overrides", "raw"}, nil},
+	"internal/core/role.policyOverrideMemo": {kindContentKeyed, "ロールのpoliciesの解析結果。覚えた生のJSONと同じときだけ使うので、ロールを変えれば解析し直す",
+		[]string{"entries", "mu"}, nil},
 	"internal/core/role.policyProviderRuntime": {kindDroppedByOwner, "プラグインのpolicyの結果。role.Service.DropLocal(InvalidateAllCachesLocally)がcacheとuserEpochを捨て、globalEpochを進める",
 		[]string{"cache", "cacheEntries", "cacheLRU", "cacheMu", "disabled", "fallbacks", "flights", "globalEpoch", "logger", "token", "userEpoch", "userFlights"}, map[string]string{
 			"disabled":    "失敗が続いたプラグインを止めた印",

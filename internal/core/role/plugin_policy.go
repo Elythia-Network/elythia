@@ -257,7 +257,7 @@ func (s *Service) resolvePolicies(userID string, providerKeys map[string]struct{
 	if len(roles) == 0 && len(providers) == 0 {
 		return s.applyServerCaps(base), nil
 	}
-	roleInputs := newRolePolicyInputs(roles)
+	roleInputs := s.newRolePolicyInputs(roles)
 
 	out = make(map[string]any, len(base))
 	for key, baseVal := range base {

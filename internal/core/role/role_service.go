@@ -399,6 +399,8 @@ type Service struct {
 	// policyReplacementConflicts は unchecked の本番経路でも置換競合を運用ログへ
 	// 届ける。logger は Service 構築時の default を保持する。
 	policyReplacementConflicts policyReplacementConflictRuntime
+	// policyOverrides は、ロールごとの解析済みの policies。
+	policyOverrides policyOverrideMemo
 }
 
 // RoleAssignNotifier records a 'roleAssigned' notification on role assignment
@@ -1097,7 +1099,7 @@ func (s *Service) BoolPolicyMayBeFalse(key string) bool {
 	if err != nil {
 		return true
 	}
-	for _, in := range newRolePolicyInputs(roles) {
+	for _, in := range s.newRolePolicyInputs(roles) {
 		if o, ok := in.overrides[key]; ok && !o.UseDefault {
 			if v, ok := o.Value.(bool); !ok || !v {
 				return true
@@ -1209,7 +1211,7 @@ func (s *Service) GetUsersWithPolicy(policyKey string) ([]*model.User, error) {
 	for _, r := range roles {
 		// 管理者ロールは policy を見ずに通る (HasRolePolicy が短絡する)。
 		// **モデレーターは短絡しない**ので、ここでも特別扱いしない。
-		if r.IsAdministrator || roleMentionsPolicy(r, policyKey) {
+		if r.IsAdministrator || s.roleMentionsPolicy(r, policyKey) {
 			roleIDs = append(roleIDs, r.ID)
 		}
 	}
@@ -1250,8 +1252,8 @@ func (s *Service) GetUsersWithPolicy(policyKey string) ([]*model.User, error) {
 // **値も priority も見ない。** ここは候補を集めるだけで、許可の有無は
 // `HasRolePolicy` が決める。`useDefault` の entry も候補には入れる —
 // 「高優先度でベース値を使う」宣言なので、cascade の結果を変えうる。
-func roleMentionsPolicy(r *model.Role, policyKey string) bool {
-	_, ok := parseRolePolicies(r.Policies)[policyKey]
+func (s *Service) roleMentionsPolicy(r *model.Role, policyKey string) bool {
+	_, ok := s.policyOverrides.of(r)[policyKey]
 	return ok
 }
 
@@ -1643,18 +1645,14 @@ func rolePolicyEntry(overrides map[string]rolePolicyOverride, key string, baseVa
 // newRolePolicyInputs は解決したロールを「ロールIDつきで集約できる」形へ変換する。
 // `Role.Policies` が空 / パース不能なロールは overrides が nil のまま入り、集約では
 // base 参加 = 従来と同じ。
-func newRolePolicyInputs(roles []*model.Role) []rolePolicyInput {
+func (s *Service) newRolePolicyInputs(roles []*model.Role) []rolePolicyInput {
 	out := make([]rolePolicyInput, 0, len(roles))
 	for _, r := range roles {
 		if r == nil {
 			out = append(out, rolePolicyInput{})
 			continue
 		}
-		if len(r.Policies) == 0 {
-			out = append(out, rolePolicyInput{roleID: r.ID})
-			continue
-		}
-		out = append(out, rolePolicyInput{roleID: r.ID, overrides: parseRolePolicies(r.Policies)})
+		out = append(out, rolePolicyInput{roleID: r.ID, overrides: s.policyOverrides.of(r)})
 	}
 	return out
 }
