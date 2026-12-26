@@ -33,6 +33,11 @@ defaults:
   run:
     working-directory: frontend
 
+# PR に push し直したら古い実行を止める。push と手動・定期の実行は止めない (docs/ci.md)
+concurrency:
+  group: frontend-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   # frontend に関係する変更があるかを判定する。**判定に迷ったら true に倒す** —
   # 誤って false にすると、frontend を壊す PR が required を緑のまま通る。

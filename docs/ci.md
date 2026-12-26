@@ -433,6 +433,27 @@ PR では回らない。失敗は Actions 上で確認して別 PR で対処す�
 `spec (ts …)` を常時回さないのは、upstream が変わらない限り答えが変わらないため。詳細は
 #2289。
 
+## 古い実行の取り消し
+
+PRで起動するworkflowは、どれも`concurrency`を持つ。**同じPRにpushし直すと、前のcommitの
+実行を取り消す。** 前のcommitの結果はマージの判断に使わないのに、最後まで走ってrunnerを
+占め、新しいcommitのCIを待たせるため(#4588)。
+
+```yaml
+concurrency:
+  group: <workflow のファイル名>-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+```
+
+- **PR以外のgroupは実行ごとに分ける(`github.run_id`)。** 共有すると、待っている実行は
+  1つしか持てず、`develop`へ続けてpushしたときに途中のcommitのCIが黙って取り消される
+- groupの名前はリポジトリ全体で共有される。workflowごとに違う接頭辞を付ける
+- `codeql`だけは、起動の方法を問わず、同じrefの前の実行を取り消す(`develop`と`main`への
+  push、週1回の実行、手動の実行も。最新のcommitの解析があれば足りる)
+
+`TestPullRequestWorkflowsCancelStaleRuns`(`internal/entitycompat/workflow_concurrency_test.go`)
+が、`pull_request`で起動するworkflowにこの指定があることと、groupが重ならないことを見る。
+
 ## action の版固定
 
 `.github/workflows/` から参照する action と reusable workflow は、**GitHub 公式
