@@ -2,12 +2,16 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"testing"
+	"time"
 
 	"github.com/elythia-network/elythia/internal/model"
+	"github.com/elythia-network/elythia/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/datatypes"
+	"gorm.io/gorm"
 )
 
 func cleanupRegistry(t *testing.T, userID string) {
@@ -154,4 +158,60 @@ func TestRegistryRepository_Remove_Error(t *testing.T) {
 	repo := NewRegistryRepository(testDB.WithContext(ctx))
 	err := repo.Remove("x", "k", []string{}, nil)
 	assert.Error(t, err)
+}
+
+// 同じキーを同時に書いても、行は 1 つにする。先の書き込みが commit する前に、
+// 後の書き込みが「まだ無い」と読んで行を足さないことを見る。
+func TestRegistryRepository_Set_ConcurrentSameKeyKeepsOneRow(t *testing.T) {
+	createTestUser(t, "reg_u_conc")
+	defer cleanupRegistry(t, "reg_u_conc")
+	newItem := func(id, value string) *model.RegistryItem {
+		return &model.RegistryItem{
+			ID: id, UserID: "reg_u_conc", Key: "theme",
+			Value: datatypes.JSON([]byte(value)), Scope: []string{"client", "base"},
+		}
+	}
+
+	first := testDB.Begin()
+	require.NoError(t, first.Error)
+	defer first.Rollback()
+	require.NoError(t, NewRegistryRepository(first).Set(newItem("ri_conc_1", `"a"`)))
+
+	done := make(chan error, 1)
+	go func() { done <- NewRegistryRepository(testDB).Set(newItem("ri_conc_2", `"b"`)) }()
+	select {
+	case err := <-done:
+		t.Fatalf("the second Set did not wait for the first one (err=%v)", err)
+	case <-time.After(300 * time.Millisecond):
+	}
+	require.NoError(t, first.Commit().Error)
+	require.NoError(t, <-done)
+
+	var rows []model.RegistryItem
+	require.NoError(t, testDB.Where(`"userId" = ?`, "reg_u_conc").Find(&rows).Error)
+	require.Len(t, rows, 1)
+	assert.JSONEq(t, `"b"`, string(rows[0].Value))
+}
+
+// 既にあるかの検索が失敗したら、「無い」とみなして行を足さずにエラーを返す。
+func TestRegistryRepository_Set_LookupFailureDoesNotInsert(t *testing.T) {
+	createTestUser(t, "reg_u_fail")
+	defer cleanupRegistry(t, "reg_u_fail")
+
+	// callback は接続の間で共有されるので、別の接続に登録する。
+	db, err := testutil.OpenTestDB()
+	require.NoError(t, err)
+	boom := errors.New("lookup failed")
+	require.NoError(t, db.Callback().Query().Before("gorm:query").Register("registry_test:fail", func(tx *gorm.DB) {
+		_ = tx.AddError(boom)
+	}))
+
+	err = NewRegistryRepository(db).Set(&model.RegistryItem{
+		ID: "ri_fail", UserID: "reg_u_fail", Key: "theme",
+		Value: datatypes.JSON([]byte(`"a"`)), Scope: []string{},
+	})
+	require.ErrorIs(t, err, boom)
+	var n int64
+	require.NoError(t, testDB.Model(&model.RegistryItem{}).Where(`"userId" = ?`, "reg_u_fail").Count(&n).Error)
+	assert.Zero(t, n)
 }
