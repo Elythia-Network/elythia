@@ -37,12 +37,14 @@ func newMockUserRepo() *mockUserRepo {
 	}
 }
 
-func (m *mockUserRepo) Create(u *model.User) error                { m.users[u.ID] = u; return nil }
-func (m *mockUserRepo) FindByID(id string) (*model.User, error)   { return m.findByID(id) }
-func (m *mockUserRepo) FindByURI(string) (*model.User, error)     { return nil, errMock }
-func (m *mockUserRepo) FindByToken(string) (*model.User, error)   { return nil, errMock }
-func (m *mockUserRepo) IncrementFollowingCount(string, int) error { return nil }
-func (m *mockUserRepo) IncrementFollowersCount(string, int) error { return nil }
+func (m *mockUserRepo) Create(u *model.User) error                   { m.users[u.ID] = u; return nil }
+func (m *mockUserRepo) FindByID(id string) (*model.User, error)      { return m.findByID(id) }
+func (m *mockUserRepo) FindByURI(string) (*model.User, error)        { return nil, errMock }
+func (m *mockUserRepo) FindByToken(string) (*model.User, error)      { return nil, errMock }
+func (m *mockUserRepo) IncrementFollowingCount(string, int) error    { return nil }
+func (m *mockUserRepo) IncrementFollowersCount(string, int) error    { return nil }
+func (m *mockUserRepo) IncrementFollowingCounts([]string, int) error { return nil }
+func (m *mockUserRepo) IncrementFollowersCounts([]string, int) error { return nil }
 func (m *mockUserRepo) SearchUsers(string, string, int, int, string) ([]*model.User, error) {
 	return nil, nil
 }

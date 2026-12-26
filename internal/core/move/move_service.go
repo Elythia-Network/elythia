@@ -488,6 +488,10 @@ func (s *Service) migrateFollowers(src, dst *model.User) {
 	}
 }
 
+// countAdjustBatch is how many users adjustFollowingCounts updates in one
+// statement. 1 文で全員を直すと、人数の多い移行で行のロックを長く持つ。
+const countAdjustBatch = 1000
+
 // adjustFollowingCounts zeroes the old account's counters and decrements the
 // counters of everyone who was in a follow relationship with it.
 //
@@ -510,10 +514,10 @@ func (s *Service) adjustFollowingCounts(localFollowerIDs []string, src *model.Us
 		slog.Warn("move: reset old account counters failed", "srcID", src.ID, "err", err)
 	}
 	// ローカルフォロワーの followingCount を 1 ずつ減らす。
-	for _, followerID := range localFollowerIDs {
-		if err := s.userRepo.IncrementFollowingCount(followerID, -1); err != nil {
-			slog.Warn("move: decrement follower's followingCount failed",
-				"followerID", followerID, "err", err)
+	for ids := range slices.Chunk(localFollowerIDs, countAdjustBatch) {
+		if err := s.userRepo.IncrementFollowingCounts(ids, -1); err != nil {
+			slog.Warn("move: decrement followers' followingCount failed",
+				"srcID", src.ID, "followers", len(ids), "firstID", ids[0], "err", err)
 		}
 	}
 	// 旧アカウントがフォローしていた相手の followersCount を 1 ずつ減らす。
@@ -522,10 +526,10 @@ func (s *Service) adjustFollowingCounts(localFollowerIDs []string, src *model.Us
 		slog.Warn("move: list followees of old account failed", "srcID", src.ID, "err", err)
 		return
 	}
-	for _, followeeID := range followeeIDs {
-		if err := s.userRepo.IncrementFollowersCount(followeeID, -1); err != nil {
-			slog.Warn("move: decrement followee's followersCount failed",
-				"followeeID", followeeID, "err", err)
+	for ids := range slices.Chunk(followeeIDs, countAdjustBatch) {
+		if err := s.userRepo.IncrementFollowersCounts(ids, -1); err != nil {
+			slog.Warn("move: decrement followees' followersCount failed",
+				"srcID", src.ID, "followees", len(ids), "firstID", ids[0], "err", err)
 		}
 	}
 	s.adjustInstanceFollowers(localFollowerIDs, src)

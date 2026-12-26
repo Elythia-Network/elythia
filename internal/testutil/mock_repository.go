@@ -477,6 +477,20 @@ func (m *MockUserRepository) IncrementFollowingCount(userID string, delta int) e
 	return nil
 }
 
+func (m *MockUserRepository) IncrementFollowingCounts(userIDs []string, delta int) error {
+	for _, id := range userIDs {
+		_ = m.IncrementFollowingCount(id, delta)
+	}
+	return nil
+}
+
+func (m *MockUserRepository) IncrementFollowersCounts(userIDs []string, delta int) error {
+	for _, id := range userIDs {
+		_ = m.IncrementFollowersCount(id, delta)
+	}
+	return nil
+}
+
 func (m *MockUserRepository) IncrementNotesCount(userID string, delta int, _ time.Time) error {
 	if u, ok := m.Users[userID]; ok {
 		u.NotesCount += delta

@@ -17,6 +17,7 @@ import (
 // the methods we cache or invalidate around. それ以外は zero-value pass-
 // through で十分 (caching とは無関係なので)。
 type countingUserRepo struct {
+	countsErr error
 	repository.UserRepository
 
 	users    map[string]*model.User
@@ -529,6 +530,48 @@ func TestCachedUserRepository_IncrementFollowersCountInvalidates(t *testing.T) {
 	require.NoError(t, cached.IncrementFollowersCount("u1", 1))
 	_, _ = cached.FindByID("u1")
 	assert.Equal(t, int64(2), inner.findByIDCalls.Load())
+}
+
+func (c *countingUserRepo) IncrementFollowingCounts([]string, int) error { return c.countsErr }
+func (c *countingUserRepo) IncrementFollowersCounts([]string, int) error { return c.countsErr }
+
+// まとめた更新も、対象の全員のキャッシュを捨て、他のプロセスへは 1 回で伝える (#4584)。
+func TestCachedUserRepository_IncrementCountsInvalidatesEveryUser(t *testing.T) {
+	for name, call := range map[string]func(*repository.CachedUserRepository, []string) error{
+		"following": func(c *repository.CachedUserRepository, ids []string) error {
+			return c.IncrementFollowingCounts(ids, -1)
+		},
+		"followers": func(c *repository.CachedUserRepository, ids []string) error {
+			return c.IncrementFollowersCounts(ids, -1)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			inner := newCountingUserRepo()
+			ids := []string{"u1", "u2"}
+			for _, id := range ids {
+				inner.users[id] = &model.User{ID: id}
+			}
+			cached := repository.NewCachedUserRepositoryWithTTL(inner, time.Hour)
+			var told []repository.UserCacheInvalidation
+			cached.SetInvalidationHook(func(inv repository.UserCacheInvalidation) { told = append(told, inv) })
+			readAll := func() {
+				for _, id := range ids {
+					_, err := cached.FindByID(id)
+					require.NoError(t, err)
+				}
+			}
+			readAll()
+			require.NoError(t, call(cached, ids))
+			readAll()
+			assert.Equal(t, int64(4), inner.findByIDCalls.Load())
+			require.NoError(t, call(cached, nil))
+			assert.Equal(t, []repository.UserCacheInvalidation{{IDs: ids}}, told)
+
+			inner.countsErr = errors.New("db down")
+			require.Error(t, call(cached, ids))
+			assert.Len(t, told, 1)
+		})
+	}
 }
 
 func TestCachedUserRepository_PublicInvalidate(t *testing.T) {
