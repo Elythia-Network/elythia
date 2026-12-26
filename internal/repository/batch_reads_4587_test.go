@@ -120,3 +120,78 @@ func TestGalleryRepository_ListLikedPostIDs(t *testing.T) {
 	_, err = NewGalleryRepository(canceledDB()).ListLikedPostIDs(liker.ID, ids)
 	assert.Error(t, err)
 }
+
+func TestClipRepositories_BatchReads(t *testing.T) {
+	clips, notes, favs := NewClipRepository(testDB), NewClipNoteRepository(testDB), NewClipFavoriteRepository(testDB)
+	owner, fan := insertTestUser(t, "br_clp_u1", "brclpu1"), insertTestUser(t, "br_clp_u2", "brclpu2")
+	t.Cleanup(func() { cleanupUser(t, owner.ID); cleanupUser(t, fan.ID) })
+	ids := []string{"br_clp_1", "br_clp_2", "br_clp_3"}
+	for i, id := range ids {
+		cleanupClip(t, id)
+		c := newTestClip(id, owner.ID, id)
+		c.IsPublic = i == 0
+		createRows(t, c)
+		t.Cleanup(func() { cleanupClip(t, id) })
+	}
+	text := "x"
+	for _, id := range []string{"br_cln_1", "br_cln_2"} {
+		createRows(t, &model.Note{ID: id, UserID: owner.ID, Text: &text, Visibility: model.NoteVisibilityPublic})
+	}
+	createRows(t,
+		&model.ClipNote{ID: "br_cn_1", ClipID: ids[0], NoteID: "br_cln_1"},
+		&model.ClipNote{ID: "br_cn_2", ClipID: ids[0], NoteID: "br_cln_2"},
+		&model.ClipNote{ID: "br_cn_3", ClipID: ids[1], NoteID: "br_cln_1"},
+		&model.ClipFavorite{ID: "br_cf_1", ClipID: ids[0], UserID: fan.ID},
+		&model.ClipFavorite{ID: "br_cf_2", ClipID: ids[0], UserID: owner.ID},
+		&model.ClipFavorite{ID: "br_cf_3", ClipID: ids[2], UserID: owner.ID},
+	)
+	query := []string{ids[1], ids[0], ids[0], ids[2], "missing", "a\x00b"}
+
+	found, err := clips.FindByIDs(query)
+	require.NoError(t, err)
+	require.Len(t, found, 3, "非公開のものも返し、重複は1行にする")
+	for _, c := range found {
+		one, err := clips.FindByID(c.ID)
+		require.NoError(t, err)
+		assert.Equal(t, one, c)
+	}
+	noteCounts, err := notes.CountByClips(query)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int64{ids[0]: 2, ids[1]: 1}, noteCounts)
+	favCounts, err := favs.CountByClips(query)
+	require.NoError(t, err)
+	assert.Equal(t, map[string]int64{ids[0]: 2, ids[2]: 1}, favCounts)
+	for _, id := range ids {
+		n, err := notes.CountByClip(id)
+		require.NoError(t, err)
+		assert.Equal(t, n, noteCounts[id])
+		n, err = favs.CountByClip(id)
+		require.NoError(t, err)
+		assert.Equal(t, n, favCounts[id])
+	}
+	mine, err := favs.ListFavoritedClipIDs(fan.ID, query)
+	require.NoError(t, err)
+	assert.Equal(t, []string{ids[0]}, mine)
+
+	for _, in := range [][]string{nil, {"a\x00b"}} {
+		found, err = clips.FindByIDs(in)
+		require.NoError(t, err)
+		assert.Empty(t, found)
+		noteCounts, err = notes.CountByClips(in)
+		require.NoError(t, err)
+		assert.Empty(t, noteCounts)
+		mine, err = favs.ListFavoritedClipIDs(fan.ID, in)
+		require.NoError(t, err)
+		assert.Empty(t, mine)
+	}
+
+	down := canceledDB()
+	_, err = NewClipRepository(down).FindByIDs(ids)
+	assert.Error(t, err)
+	_, err = NewClipNoteRepository(down).CountByClips(ids)
+	assert.Error(t, err)
+	_, err = NewClipFavoriteRepository(down).CountByClips(ids)
+	assert.Error(t, err)
+	_, err = NewClipFavoriteRepository(down).ListFavoritedClipIDs(fan.ID, ids)
+	assert.Error(t, err)
+}

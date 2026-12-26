@@ -14,6 +14,12 @@ type ClipFavoriteRepository interface {
 	// CountByClip returns the number of favorites for a clip. clip 応答の
 	// favoritedCount 実カウント用 (#1562、upstream clipFavoritesRepository.countBy)。
 	CountByClip(clipID string) (int64, error)
+	// CountByClips returns CountByClip per clip in one query. A clip without
+	// favorites is missing from the map.
+	CountByClips(clipIDs []string) (map[string]int64, error)
+	// ListFavoritedClipIDs returns the ids among clipIDs that userID has
+	// favorited, in no particular order.
+	ListFavoritedClipIDs(userID string, clipIDs []string) ([]string, error)
 }
 
 type clipFavoriteRepository struct {
@@ -54,4 +60,22 @@ func (r *clipFavoriteRepository) CountByClip(clipID string) (int64, error) {
 	err := r.db.Model(&model.ClipFavorite{}).
 		Where(`"clipId" = ?`, clipID).Count(&count).Error
 	return count, err
+}
+
+func (r *clipFavoriteRepository) CountByClips(clipIDs []string) (map[string]int64, error) {
+	return countRowsByClip(r.db.Model(&model.ClipFavorite{}), clipIDs)
+}
+
+func (r *clipFavoriteRepository) ListFavoritedClipIDs(userID string, clipIDs []string) ([]string, error) {
+	clipIDs = storableIDs(clipIDs)
+	if len(clipIDs) == 0 || !storable(userID) {
+		return nil, nil
+	}
+	var ids []string
+	if err := r.db.Model(&model.ClipFavorite{}).
+		Where(`"userId" = ? AND "clipId" IN ?`, userID, clipIDs).
+		Pluck("clipId", &ids).Error; err != nil {
+		return nil, err
+	}
+	return ids, nil
 }

@@ -28,6 +28,9 @@ type ClipNoteRepository interface {
 	// CountByClip returns the number of notes in the given clip. Used by
 	// noteEachClipsLimit policy gate (#1029 PR-1 follow-up).
 	CountByClip(clipID string) (int64, error)
+	// CountByClips returns CountByClip per clip in one query. A clip without
+	// notes is missing from the map.
+	CountByClips(clipIDs []string) (map[string]int64, error)
 	// ListClipIDsByNote returns the distinct clipIds that contain noteID,
 	// across all clips/owners. notes/clips が「この note を含む public clip」を
 	// 引くのに使う (upstream clipNotesRepository.findBy({noteId}))。
@@ -87,6 +90,33 @@ func (r *clipNoteRepository) CountByClip(clipID string) (int64, error) {
 		return 0, err
 	}
 	return count, nil
+}
+
+func (r *clipNoteRepository) CountByClips(clipIDs []string) (map[string]int64, error) {
+	return countRowsByClip(r.db.Model(&model.ClipNote{}), clipIDs)
+}
+
+// countRowsByClip counts the rows of q per clipId.
+func countRowsByClip(q *gorm.DB, clipIDs []string) (map[string]int64, error) {
+	out := make(map[string]int64, len(clipIDs))
+	clipIDs = storableIDs(clipIDs)
+	if len(clipIDs) == 0 {
+		return out, nil
+	}
+	var rows []struct {
+		ClipID string `gorm:"column:clipId"`
+		Count  int64  `gorm:"column:count"`
+	}
+	if err := q.Select(`"clipId", COUNT(*) AS "count"`).
+		Where(`"clipId" IN ?`, clipIDs).
+		Group(`"clipId"`).
+		Scan(&rows).Error; err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		out[row.ClipID] = row.Count
+	}
+	return out, nil
 }
 
 func (r *clipNoteRepository) ListClipIDsByNote(noteID string) ([]string, error) {
