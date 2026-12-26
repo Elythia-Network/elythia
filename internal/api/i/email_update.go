@@ -106,15 +106,9 @@ func (h *Handler) UpdateEmail(c *echo.Context) error {
 		fields["email"] = nil
 	} else {
 		addr := *req.Email
-		// email validation (banned + format + active/API)。verifymail / truemail
-		// API への outbound は SSRF-safe + forward proxy 経由 (#638)。
-		if h.metaRepo != nil {
-			if m, err := h.metaRepo.Fetch(); err == nil {
-				svc := coreemail.NewServiceWithClient(m, h.emailValidationClient)
-				if verr := svc.Validate(c.Request().Context(), addr); verr != nil {
-					return c.JSON(http.StatusBadRequest, apierr.Error("UNAVAILABLE", "Email is not available.", "a2defefb-f220-8849-0af6-17f816099323"))
-				}
-			}
+		// 形の誤りは、DB を引く前に断る (本家と同じ順)。
+		if !coreemail.ValidateFormat(addr) {
+			return c.JSON(http.StatusBadRequest, apierr.Error("UNAVAILABLE", "Email is not available.", "a2defefb-f220-8849-0af6-17f816099323"))
 		}
 		// **確認済みの重複を弾く。** 他人が確認済みのアドレスを設定できると、
 		// 確認メールがその相手に飛び、相手が (自分宛だと思って) リンクを踏むと
@@ -129,6 +123,17 @@ func (h *Handler) UpdateEmail(c *echo.Context) error {
 			}
 			if inUse {
 				return c.JSON(http.StatusBadRequest, apierr.Error("UNAVAILABLE", "Email is not available.", "a2defefb-f220-8849-0af6-17f816099323"))
+			}
+		}
+		// email validation (banned + format + active/API)。verifymail / truemail
+		// API への outbound は SSRF-safe + forward proxy 経由 (#638)。外への問い合わせ
+		// なので、重複で断れるものを断ってから行う (#4584)。
+		if h.metaRepo != nil {
+			if m, err := h.metaRepo.Fetch(); err == nil {
+				svc := coreemail.NewServiceWithClient(m, h.emailValidationClient)
+				if verr := svc.Validate(c.Request().Context(), addr); verr != nil {
+					return c.JSON(http.StatusBadRequest, apierr.Error("UNAVAILABLE", "Email is not available.", "a2defefb-f220-8849-0af6-17f816099323"))
+				}
 			}
 		}
 		fields["email"] = addr

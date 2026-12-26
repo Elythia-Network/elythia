@@ -6,6 +6,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -619,6 +621,53 @@ func TestApplicationRegister_EmailRequired_RejectsMissingOrBadAddress(t *testing
 		// **アドレスを見る前に ticket を発行しない。** 弾いた分だけ浮いた招待が残る。
 		assert.Empty(t, tickets.created)
 	})
+}
+
+// メールアドレスの検査は、外への問い合わせと DB の照会を伴う。申請のコードを
+// 知らない相手には走らせない (#4584)。
+func TestApplicationRegister_ChecksTheAddressLast(t *testing.T) {
+	const body = `{"claimCode":"c","username":"newbie","password":"hunter22","emailAddress":"dup@example.com"}`
+	env, _, _, _ := newApprovalEnvWithEmail(t)
+	asked := countVerifications(env.handler, env.meta)
+	users := testutil.NewMockUserRepository()
+	users.EmailInUseErr = errors.New("the address must not be looked up")
+	env.handler.SetUsernameLookups(users, nil)
+
+	env.apps.app.Status = model.SignupApplicationPending
+	assert.Contains(t, doPost(env.handler.ApplicationRegister, body).Body.String(), "NOT_APPROVED")
+	env.apps.code = "right"
+	assert.Contains(t, doPost(env.handler.ApplicationRegister, body).Body.String(), "NO_SUCH_APPLICATION")
+
+	// 使われているアドレスは、外へ問い合わせずに断る。
+	env.apps.code, env.apps.app.Status = "", model.SignupApplicationApproved
+	assert.Contains(t, doPost(env.handler.ApplicationRegister, strings.Replace(body, "dup@example.com", "not-an-address", 1)).Body.String(), "EMAIL_UNAVAILABLE")
+	addr := "dup@example.com"
+	users.EmailInUseErr = nil
+	users.Profiles["u1"] = &model.UserProfile{UserID: "u1", Email: &addr, EmailVerified: true}
+	assert.Contains(t, doPost(env.handler.ApplicationRegister, body).Body.String(), "EMAIL_UNAVAILABLE")
+	assert.Zero(t, asked.Load())
+
+	// 残りは問い合わせる。
+	delete(users.Profiles, "u1")
+	assert.Contains(t, doPost(env.handler.ApplicationRegister, body).Body.String(), "EMAIL_UNAVAILABLE")
+	assert.EqualValues(t, 1, asked.Load())
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }
+
+// countVerifications makes h ask the external address verifier, which always
+// fails, and counts the requests.
+func countVerifications(h *apisignup.Handler, meta *model.Meta) *atomic.Int32 {
+	key := "k"
+	meta.EnableVerifymailAPI, meta.VerifymailAuthKey = true, &key
+	var asked atomic.Int32
+	h.SetEmailValidationClient(&http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		asked.Add(1)
+		return nil, errors.New("refused")
+	})})
+	return &asked
 }
 
 // メール必須が無効なら従来どおり即時作成する。
