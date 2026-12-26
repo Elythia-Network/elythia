@@ -159,7 +159,7 @@ nodeinfoの`usage.users.total`、`/api/stats`の`usersCount`・`originalUsersCou
 
 期限付きのミュートは、期限を過ぎても、定期の掃除 (`checkExpiredMutings`) が消すまで行が残る。その間に同じ相手をミュートし直したとき、本家の`mute/create`は行の有無だけを見るので400 (`ALREADY_MUTING`) を返す。Elythiaは期限切れの行を消して、新しくミュートする。
 
-タイムラインなどの絞り込みは、本家もElythiaも期限切れの行を見ないので、利用者からはミュートが解けて見える。その状態でのミュートを断らないため。期限内のミュートがある相手には、本家と同じく`ALREADY_MUTING`を返す。
+本家は、タイムラインなどの絞り込み(`QueryService`)と、通知やストリームで使うミュートの一覧(`CacheService`の`userMutingsCache`)でも期限を見ない。期限を過ぎても掃除(5分ごと)まではミュートが効いたままなので、断っても食い違わない。Elythiaの絞り込みは期限切れの行を除くので、利用者からは期限の時点でミュートが解けて見える。その状態でのミュートを断らないため。期限内のミュートがある相手には、本家と同じく`ALREADY_MUTING`を返す。
 
 ## `/api.json`と`/api-doc` (#3810)
 

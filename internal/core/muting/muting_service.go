@@ -119,7 +119,8 @@ func (s *Service) Mute(muterID, muteeID string, expiresAt *time.Time) (*model.Mu
 
 	if existing != nil {
 		// 期限切れの行を消して作り直す。本家は掃除されるまでALREADY_MUTINGを返すが、
-		// 画面ではミュートが解けて見えているので、ミュートし直せるようにする。
+		// 本家では絞り込みも期限を見ず、掃除まではミュートが効いている。こちらの
+		// 絞り込みは期限切れの行を除くので、ミュートし直せるようにする。
 		if err := s.mutingRepo.Delete(existing); err != nil {
 			return nil, err
 		}
