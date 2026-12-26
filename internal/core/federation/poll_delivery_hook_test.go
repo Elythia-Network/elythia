@@ -21,7 +21,7 @@ import (
 // hook tests can assert what was scheduled without a real queue server. The
 // non-deliver methods are no-ops to satisfy queue.Enqueuer.
 type recordingEnqueuer struct {
-	// mu は、件数の多い配送が並べて積むとき (#4219) の delivers を守る。
+	// mu は、別の goroutine から積むときの delivers を守る。
 	mu       sync.Mutex
 	delivers []queue.DeliverPayload
 }

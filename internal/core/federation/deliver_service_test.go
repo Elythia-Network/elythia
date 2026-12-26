@@ -201,7 +201,7 @@ func TestDeliverActivity_StillExtractsStandaloneLocalNoteURL(t *testing.T) {
 
 // stubEnqueuer captures EnqueueDeliver calls.
 type stubEnqueuer struct {
-	// mu は、件数の多い配送が並べて積むとき (#4219) の calls と opts を守る。
+	// mu は、別の goroutine から積むときの calls と opts を守る。
 	mu    sync.Mutex
 	calls []queue.DeliverPayload
 	// opts は calls と同じ順で、各配送に渡された enqueue オプション。

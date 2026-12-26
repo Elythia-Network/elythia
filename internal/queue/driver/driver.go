@@ -17,6 +17,19 @@ type Client interface {
 	Close() error
 }
 
+// BulkClient is implemented by a Client that can enqueue many payloads of one
+// task type, with the same options, in far fewer round trips than one Enqueue
+// per payload (#4585).
+type BulkClient interface {
+	// EnqueueBulk enqueues payloads in order. On failure it returns the index
+	// of the first payload that failed and its error. A payload whose outcome
+	// is unknown (the reply was lost) is a failure and is not sent again; the
+	// payloads after it are still enqueued. It gives up on the rest only when
+	// a payload that was refused cannot be enqueued on its own either. A
+	// deduplication hit counts as enqueued, as with Enqueue.
+	EnqueueBulk(ctx context.Context, taskType string, payloads [][]byte, opts ...EnqueueOption) (failed int, err error)
+}
+
 // Server is the worker-side runtime: register handlers, then Start
 // to begin consuming jobs. Shutdown stops accepting new jobs and
 // waits for in-flight ones.
