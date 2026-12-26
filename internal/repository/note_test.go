@@ -1142,6 +1142,35 @@ func TestNoteRepository_IncrementReaction(t *testing.T) {
 	assert.NotContains(t, string(found.Reactions), "👍")
 }
 
+// 1 つのノートの差分は 1 文で書く (#4589)。結果は 1 種類ずつ書いたときと同じ。
+func TestNoteRepository_IncrementReactions(t *testing.T) {
+	repo := NewNoteRepository(testDB)
+	user := insertTestUser(t, "u_irxs_1", "irxsuser")
+	defer cleanupUser(t, user.ID)
+	start := datatypes.JSON([]byte(`{"👍": 2, "❤": 1, ":a@.:": 5, "keep": 3}`))
+	deltas := map[string]int{"👍": 3, "❤": -1, ":a@.:": -9, ":b\"\\@remote.example:": 4, "none": -2, "zero": 0}
+	for _, id := range []string{"n_irxs_1", "n_irxs_2", "n_irxs_3"} {
+		require.NoError(t, repo.Create(&model.Note{ID: id, UserID: user.ID, Visibility: model.NoteVisibilityPublic, Reactions: start}))
+		defer cleanupNote(t, id)
+	}
+	require.NoError(t, repo.IncrementReactions("n_irxs_1", deltas))
+	require.NoError(t, repo.IncrementReactions("n_irxs_1", nil))
+	require.NoError(t, repo.IncrementReactions("n_irxs_missing", deltas))
+	read := func(id string) string {
+		n, err := repo.FindByID(id)
+		require.NoError(t, err)
+		return string(n.Reactions)
+	}
+	assert.JSONEq(t, `{"👍": 5, ":b\"\\@remote.example:": 4, "keep": 3}`, read("n_irxs_1"))
+	assert.JSONEq(t, string(start), read("n_irxs_3"), "other notes are left alone")
+
+	delete(deltas, `:b"\@remote.example:`) // IncrementReaction は配列の文字列でパスを渡すので、引用符を書けない
+	for reaction, delta := range deltas {
+		require.NoError(t, repo.IncrementReaction("n_irxs_2", reaction, delta))
+	}
+	assert.JSONEq(t, `{"👍": 5, "keep": 3}`, read("n_irxs_2"))
+}
+
 func TestNoteRepository_IncrementCount(t *testing.T) {
 	repo := NewNoteRepository(testDB)
 	user := insertTestUser(t, "u_n_inc_1", "incuser1")

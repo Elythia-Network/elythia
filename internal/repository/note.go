@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"encoding/json"
 	"gorm.io/plugin/dbresolver"
 	"sort"
 	"strings"
@@ -78,6 +79,9 @@ type NoteRepository interface {
 	UpdateFieldsIfExists(noteID string, fields map[string]any) (bool, error)
 	IncrementCount(noteID, column string, delta int) error
 	IncrementReaction(noteID, reaction string, delta int) error
+	// IncrementReactions applies the deltas of several reactions of one note in
+	// one statement: either all of them are written or none.
+	IncrementReactions(noteID string, deltas map[string]int) error
 	ListByUserID(userID string, untilID, sinceID string, limit int) ([]*model.Note, error)
 	// ListPublicNotesForFeed returns the notes shown in a user's RSS/Atom/JSON feed.
 	ListPublicNotesForFeed(userID string, limit int) ([]*model.Note, error)
@@ -518,6 +522,27 @@ func (r *noteRepository) IncrementReaction(noteID, reaction string, delta int) e
 		Where("id = ?", noteID).
 		UpdateColumn("reactions",
 			gorm.Expr(expr, reaction, delta, pathArr, reaction, delta, reaction)).Error
+}
+
+// IncrementReactions is IncrementReaction for several reactions of one note, in
+// one statement.
+func (r *noteRepository) IncrementReactions(noteID string, deltas map[string]int) error {
+	if len(deltas) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(deltas)
+	if err != nil {
+		return err
+	}
+	// 差分のあるキーを一度落とし、正になる数だけを戻す。
+	const expr = `(reactions - ARRAY(SELECT jsonb_object_keys(?::jsonb))) || COALESCE((
+		SELECT jsonb_object_agg(d.key, COALESCE((reactions->>d.key)::int, 0) + d.value::int)
+		FROM jsonb_each_text(?::jsonb) d
+		WHERE COALESCE((reactions->>d.key)::int, 0) + d.value::int > 0
+	), '{}'::jsonb)`
+	return r.db.Model(&model.Note{}).
+		Where("id = ?", noteID).
+		UpdateColumn("reactions", gorm.Expr(expr, string(raw), string(raw))).Error
 }
 
 // ListByUserID returns the user's notes ordered by id, optionally

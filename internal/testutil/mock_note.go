@@ -291,6 +291,16 @@ func (m *MockNoteRepository) IncrementReaction(noteID, reaction string, delta in
 	return nil
 }
 
+// IncrementReactions applies IncrementReaction for every reaction.
+func (m *MockNoteRepository) IncrementReactions(noteID string, deltas map[string]int) error {
+	for reaction, delta := range deltas {
+		if err := m.IncrementReaction(noteID, reaction, delta); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // ListRenotesOf returns notes whose renoteId equals noteID.
 func (m *MockNoteRepository) ListRenotesOf(noteID, viewerID, untilID, sinceID string, limit int) ([]*model.Note, error) {
 	return m.listFiltered(func(n *model.Note) bool {

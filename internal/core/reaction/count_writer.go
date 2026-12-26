@@ -11,6 +11,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/core/cache"
 	"github.com/elythia-network/elythia/internal/repository"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/redis/go-redis/v9"
 )
 
@@ -31,6 +32,11 @@ type ReactionCountWriter interface {
 }
 
 const bufferKeyPrefix = "reaction-buffer:"
+
+// flushScanCount is how many keys one SCAN of a flush looks at. バッファのキーは
+// ほかの用途のキーと同じ Redis に混ざるので、小さいと、溜まりが無くてもキーの
+// 総数に比例した往復が FlushInterval ごとに走る (#4589)。
+const flushScanCount = 1000
 
 // --- Direct (no buffering) ---
 
@@ -91,7 +97,7 @@ func (w *bufferedWriter) flushAll(ctx context.Context, skip map[string]bool) (in
 	var cursor uint64
 	var flushed int
 	for {
-		keys, next, err := w.rdb.Scan(ctx, cursor, bufferKeyPrefix+"*", 100).Result()
+		keys, next, err := w.rdb.Scan(ctx, cursor, bufferKeyPrefix+"*", flushScanCount).Result()
 		if err != nil {
 			return flushed, kept, fmt.Errorf("reaction flush: scan: %w", err)
 		}
@@ -157,6 +163,36 @@ func (w *bufferedWriter) flushKey(ctx context.Context, key string) error {
 			continue
 		}
 		deltas[result[i]] = v
+	}
+
+	if len(deltas) > 1 {
+		all := make(map[string]int, len(deltas))
+		for reaction, delta := range deltas {
+			all[reaction] = int(delta)
+		}
+		err := w.noteRepo.IncrementReactions(noteID, all)
+		if err == nil {
+			return nil
+		}
+		var refused *pgconn.PgError
+		if !errors.As(err, &refused) {
+			// DB に届いたかが分からない。今すぐ 1 種類ずつ書き直すと、応答だけが
+			// 失われていたときに全種類を二重に数える。次の flush に任せる。
+			slog.Error("reaction flush: DB increment failed; keeping the counts in Redis", "note", noteID, "reactions", len(deltas), "error", err)
+			var kept bool
+			for reaction, delta := range deltas {
+				if w.restore(ctx, key, reaction, delta) {
+					kept = true
+				}
+			}
+			if kept {
+				return errCountsKept
+			}
+			return nil
+		}
+		// DB が断ったので、何も書かれていない。1 種類ずつ書き直す。DB が受け取れない
+		// 1 種類のために、ノートの全部の差分が残り続けないようにする。
+		slog.Warn("reaction flush: writing the counts together failed; writing them one by one", "note", noteID, "error", err)
 	}
 
 	var kept bool
