@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"sort"
+
+	"golang.org/x/sync/errgroup"
 )
 
 // maxMetaBytes bounds how much of meta.json / verify.json is read. Row counts
@@ -45,6 +47,9 @@ func (g Generation) Complete() bool {
 	return false
 }
 
+// generationReadConcurrency is how many objects ListGenerations reads at once.
+const generationReadConcurrency = 8
+
 // ListGenerations returns the generations in the storage, oldest first.
 func ListGenerations(ctx context.Context, st Storage) ([]Generation, error) {
 	objs, err := st.List(ctx, GenerationPrefix())
@@ -65,17 +70,30 @@ func ListGenerations(ctx context.Context, st Storage) ([]Generation, error) {
 		g.Size += o.Size
 		g.Objects = append(g.Objects, o)
 	}
-	out := make([]Generation, 0, len(byID))
+	// 世代ごとに meta.json と verify.json を読むので、1 つずつ読むと、S3 では世代の数 × 2 回の
+	// 往復を待つ (#4588)。読めなかったことは世代ごとに持ち、ほかの世代の読み取りは止めない。
+	var eg errgroup.Group
+	eg.SetLimit(generationReadConcurrency)
 	for _, g := range byID {
 		for _, o := range g.Objects {
 			switch o.Key {
 			case Key(g.ID, MetaFile):
-				g.Meta, g.MetaError = ReadMeta(ctx, st, g.ID)
+				eg.Go(func() error {
+					g.Meta, g.MetaError = ReadMeta(ctx, st, g.ID)
+					return nil
+				})
 			case Key(g.ID, VerifyFile):
-				// verify.json が読めなくても世代そのものは一覧に出す。
-				g.Verify, _ = ReadVerify(ctx, st, g.ID)
+				eg.Go(func() error {
+					// verify.json が読めなくても世代そのものは一覧に出す。
+					g.Verify, _ = ReadVerify(ctx, st, g.ID)
+					return nil
+				})
 			}
 		}
+	}
+	_ = eg.Wait()
+	out := make([]Generation, 0, len(byID))
+	for _, g := range byID {
 		out = append(out, *g)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
