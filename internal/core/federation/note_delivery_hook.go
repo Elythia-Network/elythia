@@ -59,29 +59,55 @@ var defaultRenderRetryDelays = []time.Duration{500 * time.Millisecond, 2 * time.
 // 配ると、相手はそれを正しい中身として保存する。このhookには再試行の仕組みが無い
 // ので、ここで少し待ってやり直し、それでも読めなければ配らない (本家もrenderNoteの
 // 例外で配送をやめる)。
-func renderForDelivery[T any](h *NoteDeliveryHook, noteID string, render func() (T, error)) (T, bool) {
+//
+// It also returns the note it rendered: the given one, or the row read again when
+// the note was edited while waiting.
+func renderForDelivery[T any](h *NoteDeliveryHook, note *model.Note, render func(*model.Note) (T, error)) (T, *model.Note, bool) {
 	var zero T
-	activity, err := render()
+	activity, err := render(note)
 	if err == nil {
-		return activity, true
+		return activity, note, true
 	}
 	for _, delay := range h.renderRetryDelays {
-		slog.Warn("note delivery: rendering failed; retrying", "noteId", noteID, "delay", delay, "err", err)
+		slog.Warn("note delivery: rendering failed; retrying", "noteId", note.ID, "delay", delay, "err", err)
 		time.Sleep(delay)
-		if activity, err = render(); err != nil {
-			continue
+		// **待つ間に消されたか編集されたかを、主DBで見直す。** 消されていたら配らない。
+		// Deleteを先に受け取った相手に、消したノートが後から届いて残ってしまう。編集されて
+		// いたら新しい行で描画する。手元の行のままだと、編集のUpdateの後に古い本文が出る。
+		current, ferr := h.currentNote(note.ID)
+		if repository.IsNotFound(ferr) {
+			return zero, nil, false
 		}
-		// 待つ間にノートが消されていたら配らない。Deleteを先に受け取った相手に、
-		// 消したノートが後から届いて残ってしまう。
-		found, ferr := h.noteRepo.ExistingNoteIDsOnPrimary([]string{noteID})
 		if ferr != nil {
 			err = ferr
 			continue
 		}
-		return activity, len(found) > 0
+		if !sameTime(current.UpdatedAt, note.UpdatedAt) {
+			note = current
+		}
+		if activity, err = render(note); err == nil {
+			return activity, note, true
+		}
 	}
-	slog.Error("note delivery: rendering failed; not federating the note", "noteId", noteID, "err", err)
-	return zero, false
+	slog.Error("note delivery: rendering failed; not federating the note", "noteId", note.ID, "err", err)
+	return zero, nil, false
+}
+
+// currentNote reads a note with its relations, on the primary when the
+// repository can.
+func (h *NoteDeliveryHook) currentNote(noteID string) (*model.Note, error) {
+	if primary, ok := h.noteRepo.(repository.NotePrimaryReader); ok {
+		return primary.FindByIDWithRelationsOnPrimary(noteID)
+	}
+	return h.noteRepo.FindByIDWithRelations(noteID)
+}
+
+// sameTime reports whether a and b are both nil or the same instant.
+func sameTime(a, b *time.Time) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return a.Equal(*b)
 }
 
 // ruleFor returns the delivery rule of a local note.
@@ -221,8 +247,8 @@ func (h *NoteDeliveryHook) OnNoteCreated(note *model.Note, author *model.User) {
 		}
 	}
 
-	create, ok := renderForDelivery(h, note.ID, func() (*activitypub.Create, error) {
-		return h.renderer.RenderCreate(note, h.idGen)
+	create, note, ok := renderForDelivery(h, note, func(n *model.Note) (*activitypub.Create, error) {
+		return h.renderer.RenderCreate(n, h.idGen)
 	})
 	if !ok {
 		return
@@ -522,8 +548,8 @@ func (h *NoteDeliveryHook) OnNoteEdited(note *model.Note, author *model.User, be
 	}
 	// 承認を引けなければ作らない (承認の抜けた Update は、相手側で承認済みの引用を
 	// 未承認に戻す)。
-	update, ok := renderForDelivery(h, note.ID, func() (*activitypub.Update, error) {
-		return h.renderer.RenderNoteUpdate(note, h.idGen)
+	update, note, ok := renderForDelivery(h, note, func(n *model.Note) (*activitypub.Update, error) {
+		return h.renderer.RenderNoteUpdate(n, h.idGen)
 	})
 	if !ok {
 		return
