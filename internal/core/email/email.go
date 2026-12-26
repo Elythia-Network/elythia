@@ -91,7 +91,7 @@ func (s *Service) Validate(ctx context.Context, email string) error {
 	case s.truemail != nil:
 		return s.truemail.verify(ctx, email)
 	case s.activeCheck:
-		return CheckMX(domain)
+		return CheckMX(ctx, domain)
 	}
 
 	return nil

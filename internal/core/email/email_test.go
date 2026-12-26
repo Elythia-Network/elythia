@@ -25,31 +25,25 @@ func TestValidateFormat(t *testing.T) {
 
 // --- MX ---
 
-func TestCheckMX_ValidDomain(t *testing.T) {
-	old := lookupMX
-	defer func() { lookupMX = old }()
-	lookupMX = func(_ string) ([]*net.MX, error) {
-		return []*net.MX{{Host: "mx.example.com", Pref: 10}}, nil
-	}
-	assert.NoError(t, CheckMX("example.com"))
-}
-
-func TestCheckMX_NoRecords(t *testing.T) {
-	old := lookupMX
-	defer func() { lookupMX = old }()
-	lookupMX = func(_ string) ([]*net.MX, error) {
-		return nil, nil
-	}
-	assert.ErrorIs(t, CheckMX("no-mx.example"), ErrMX)
-}
-
-func TestCheckMX_DNSError(t *testing.T) {
-	old := lookupMX
-	defer func() { lookupMX = old }()
-	lookupMX = func(_ string) ([]*net.MX, error) {
-		return nil, &net.DNSError{Err: "timeout"}
-	}
-	assert.NoError(t, CheckMX("timeout.example"))
+func TestCheckMX(t *testing.T) {
+	stubMX(t, func(domain string) ([]*net.MX, error) {
+		switch domain {
+		case "example.com":
+			return mxRecords("mx.example.com."), nil
+		case "empty.example":
+			return nil, nil
+		case "no-mx.example":
+			// 実際の resolver は、MX が無いときも名前が無いときもこの形で返す。
+			return nil, notFound(domain)
+		default:
+			return nil, &net.DNSError{Err: "timeout", IsTimeout: true}
+		}
+	})
+	ctx := context.Background()
+	assert.NoError(t, CheckMX(ctx, "example.com"))
+	assert.ErrorIs(t, CheckMX(ctx, "empty.example"), ErrMX)
+	assert.ErrorIs(t, CheckMX(ctx, "no-mx.example"), ErrMX)
+	assert.NoError(t, CheckMX(ctx, "timeout.example"))
 }
 
 // --- Banned domains ---
@@ -241,9 +235,7 @@ func TestService_BannedDomain(t *testing.T) {
 }
 
 func TestService_ActiveMXCheck(t *testing.T) {
-	old := lookupMX
-	defer func() { lookupMX = old }()
-	lookupMX = func(_ string) ([]*net.MX, error) { return nil, nil }
+	stubMX(t, func(domain string) ([]*net.MX, error) { return nil, notFound(domain) })
 	svc := NewService(&model.Meta{EnableActiveEmailValidation: true})
 	assert.ErrorIs(t, svc.Validate(context.Background(), "user@no-mx.example"), ErrMX)
 }
