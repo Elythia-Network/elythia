@@ -95,13 +95,13 @@ func (s *Server) wireFrontendRoutes(d frontendRoutesDeps) {
 	// client-assets配信 (バブルゲーム、フラッシュ等のフロントエンドアセット)
 	clientAssetsDir := frontendutil.ClientAssetsDir()
 	if _, err := os.Stat(clientAssetsDir); err == nil {
-		s.echo.Static("/client-assets", clientAssetsDir)
+		s.echo.Static("/client-assets", clientAssetsDir, cacheOnSuccess(weekCacheControl))
 	}
 
 	// 静的アセット配信 (favicon, splash, icons等)
 	staticDir := frontendutil.StaticDir()
 	if _, err := os.Stat(staticDir); err == nil {
-		s.echo.Static("/static-assets", staticDir)
+		s.echo.Static("/static-assets", staticDir, cacheOnSuccess(weekCacheControl))
 		// 埋め込み先サイトが読み込むローダー。upstream も staticAssets から
 		// 配っている (#2389)。
 		// echo の v5 の File は作業ディレクトリの外のファイルを開けないので、
