@@ -136,3 +136,20 @@ func TestClipUTF16(t *testing.T) {
 	assert.Equal(t, "a", clipUTF16("a\U0001F600", 2))
 	assert.Equal(t, "a\U0001F600", clipUTF16("a\U0001F600", 3))
 }
+
+// The target of a field is computed once and equals KeywordCheckTarget.
+func TestKeywordFields(t *testing.T) {
+	text, cw := "see https://%65vil.example/a", "plain"
+	wantText, wantCW := KeywordCheckTarget(text), KeywordCheckTarget(cw)
+	f := NewKeywordFields(&text, &cw)
+	if f.Text() != wantText || f.CW() != wantCW || wantText == text {
+		t.Fatalf("got %q / %q", f.Text(), f.CW())
+	}
+	text, cw = "changed", "changed"
+	if f.Text() != wantText || f.CW() != wantCW {
+		t.Fatal("the fields must not be parsed again")
+	}
+	if f := NewKeywordFields(nil, nil); f.Text() != "" || f.CW() != "" {
+		t.Fatal("absent fields are empty")
+	}
+}

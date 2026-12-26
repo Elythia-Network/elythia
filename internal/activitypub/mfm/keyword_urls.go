@@ -28,6 +28,40 @@ func KeywordCheckTarget(text string) string {
 	return text + "\n" + strings.Join(urls, "\n")
 }
 
+// KeywordFields holds the KeywordCheckTarget of a note's text and content
+// warning, computed at most once each.
+//
+// 1 つのノートを禁止語・センシティブ語・連合のルールで判定するたびに、同じ本文の
+// MFM を解析し直さないために使う (#4585)。複数の goroutine から同時に使わないこと。
+type KeywordFields struct {
+	text, cw keywordField
+}
+
+type keywordField struct {
+	raw    *string
+	target string
+	done   bool
+}
+
+// NewKeywordFields returns the fields of a note. nil means the field is absent.
+func NewKeywordFields(text, cw *string) *KeywordFields {
+	return &KeywordFields{text: keywordField{raw: text}, cw: keywordField{raw: cw}}
+}
+
+// Text returns KeywordCheckTarget of the text, or "" when it is absent.
+func (f *KeywordFields) Text() string { return f.text.get() }
+
+// CW returns KeywordCheckTarget of the content warning, or "" when it is absent.
+func (f *KeywordFields) CW() string { return f.cw.get() }
+
+func (f *keywordField) get() string {
+	if !f.done && f.raw != nil {
+		f.target = KeywordCheckTarget(*f.raw)
+	}
+	f.done = true
+	return f.target
+}
+
 // KeywordCheckURLs returns, for every MFM url and link node in text, the URL's
 // href and the URL in the form a client displays it: the host converted to
 // Unicode and the path, query and fragment percent-decoded. It mirrors upstream

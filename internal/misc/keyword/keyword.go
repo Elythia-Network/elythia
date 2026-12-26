@@ -21,6 +21,7 @@ import (
 	"fmt"
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // regexpFilterRe matches "/<pattern>/<flags>" — the marker for a regex-style
@@ -88,12 +89,42 @@ func IsKeyWordIncluded(text string, keywords []string) bool {
 // newline). JS-only flags (g / y / u / d) are ignored because they don't
 // affect whether a match exists.
 func matchRegex(text, pattern, flags string) bool {
+	re := cachedRegex(pattern, flags)
+	// 不正な regex は upstream の try/catch と同じく "match しない" 扱い
+	return re != nil && re.MatchString(text)
+}
+
+// regexCacheMax bounds regexCache. 管理者が設定する語の数より十分に大きい。
+const regexCacheMax = 1024
+
+// regexCache keeps the compiled regex filters of IsKeyWordIncluded (nil for a
+// malformed one). ノートの作成と受信のたびに同じ filter を判定するので、欄ごとに
+// コンパイルし直さない (#4585)。キーは filter の中身そのものなので、設定が
+// 変わっても捨てる操作は要らない。
+var regexCache = struct {
+	sync.RWMutex
+	m map[[2]string]*regexp.Regexp
+}{m: map[[2]string]*regexp.Regexp{}}
+
+func cachedRegex(pattern, flags string) *regexp.Regexp {
+	key := [2]string{pattern, flags}
+	regexCache.RLock()
+	re, ok := regexCache.m[key]
+	regexCache.RUnlock()
+	if ok {
+		return re
+	}
 	re, err := compileRegex(pattern, flags)
 	if err != nil {
-		// 不正な regex は upstream の try/catch と同じく "match しない" 扱い
-		return false
+		re = nil
 	}
-	return re.MatchString(text)
+	regexCache.Lock()
+	if len(regexCache.m) >= regexCacheMax {
+		clear(regexCache.m)
+	}
+	regexCache.m[key] = re
+	regexCache.Unlock()
+	return re
 }
 
 func compileRegex(pattern, flags string) (*regexp.Regexp, error) {
@@ -113,9 +144,8 @@ func compileRegex(pattern, flags string) (*regexp.Regexp, error) {
 // Matcher is a precompiled filter list with the same semantics as
 // IsKeyWordIncluded.
 //
-// IsKeyWordIncluded は呼ぶたびに regex をコンパイルする。受信のたびに評価する
-// 経路 (連合のルール、#3090) ではそのコストを毎回払わないよう、先にコンパイル
-// しておく。
+// 受信のたびに評価する経路 (連合のルール、#3090) では、filter の読み取りと regex の
+// コンパイルを先に済ませておく。
 type Matcher struct {
 	entries []matcherEntry
 }
@@ -138,8 +168,8 @@ func Compile(filters []string) (*Matcher, error) {
 //
 // 管理画面で保存済みの値 (meta.sensitiveWords など) を読む側は、1 つの誤った
 // filter で判定全体を止めたくない。IsKeyWordIncluded と同じく誤った regex を
-// 「一致しない」として飛ばし、多くの文字列を続けて判定するときに regex を
-// 1 回だけコンパイルするために使う (#3628)。
+// 「一致しない」として飛ばし、多くの文字列を続けて判定するときに filter を
+// 1 回だけ読むために使う (#3628)。
 func CompileLenient(filters []string) *Matcher {
 	m, _ := compile(filters, true)
 	return m
