@@ -77,7 +77,7 @@ id: aidx             # Misskey-TS側のID生成方式と一致させること
 
 Elythiaの追加テーブルを作り、共有テーブルを upstream の形に揃える。**Misskey-TSが書いたデータは原則として保持される** (例外は `000081` / `000084` / `000085` / `000094`、後述)。`000082` も行を DELETE するが、対象は upstream Misskey に無い `transfer-ownership` が作った行だけで TS 由来のものは含まない。
 
-共有テーブルにも触るものが 57 件あるので、内容と、TS へ戻したときの影響 (保証はしない) を[破壊的なマイグレーション](#破壊的なマイグレーション)にまとめてある。**先に読むこと。**
+共有テーブルにも触るものが 58 件あるので、内容と、TS へ戻したときの影響 (保証はしない) を[破壊的なマイグレーション](#破壊的なマイグレーション)にまとめてある。**先に読むこと。**
 
 **適用する前に、データベースのバックアップを取ること。** down が何もしない (戻せない) ものがあり、戻す手段はバックアップだけになる。
 
@@ -93,7 +93,7 @@ docker compose exec app /app/elythia migrate -config .config/default.yml -direct
 
 ### 破壊的なマイグレーション
 
-「追加のみ」ではない。共有テーブルに触るものが 57 件ある。**うち 50 件は Elythia 側だけが作るもの (列 / FK / index / seed / 重複行 / 譲渡が残した membership) の除去、その初期化、upstream 追随、Elythia が使わない本家の index の除去 (`000157`〜`000179`)、または書き込みを減らすための index の置き換えと設定 (`000180`〜`000191`) で、Misskey-TS が書いた列の値には影響しない。残る 7 件 (`000081` / `000084` / `000085` / `000094` / `000121` / `000138` / `000196`) は TS が書いた値にも当たる。ただし `000121` と `000138` が変えるのは値ではなく TS の列の型で、全行を書き直すが、TS が書いた値はそのまま残る (`000121` は `public`、`000138` は数を広い型へ移すだけ)。**
+「追加のみ」ではない。共有テーブルに触るものが 58 件ある。**うち 51 件は Elythia 側だけが作るもの (列 / FK / index / seed / 重複行 / 譲渡が残した membership) の除去、その初期化、upstream 追随、Elythia が使わない本家の index の除去 (`000157`〜`000179`)、または書き込みを減らすための index の置き換えと設定 (`000180`〜`000191`) で、Misskey-TS が書いた列の値には影響しない。残る 7 件 (`000081` / `000084` / `000085` / `000094` / `000121` / `000138` / `000196`) は TS が書いた値にも当たる。ただし `000121` と `000138` が変えるのは値ではなく TS の列の型で、全行を書き直すが、TS が書いた値はそのまま残る (`000121` は `public`、`000138` は数を広い型へ移すだけ)。**
 
 | migration | 内容 | 位置づけ |
 |---|---|---|
@@ -154,6 +154,7 @@ docker compose exec app /app/elythia migrate -config .config/default.yml -direct
 | `000196` | `user.emojis` を、初出順に重複を除いてから 128 件に切り詰める (`UPDATE`、128 件を超える行だけ) | **upstream 追随であり、TS が書いた値にも当たる** (#4415)。本家 2026.12.0 の `TruncateUserEmojis1796020350111` と同じ書き換えで、本家の同じ版へ上げた TS も同じ値になる。Elythia は #4399 から、読むときも先頭 128 件に絞っていたので、表示は変わらない。切り捨てた名前は戻せない (down は no-op) |
 | `000210` | `antenna` のうち、受信元がリスト (`src = 'list'`) で、無い `user_list` を指す行を DELETE。受信元がリストでない行の無い `userListId` と、空文字は NULL に `UPDATE`。その後、本家と同じ名前の外部キー `FK_709d7d32053d0dd7620f678eeb9` (`user_list` へ `ON DELETE CASCADE`) を足す | **upstream 追随** (#4574)。本家 `1579977526288-v12-5.js` と同じ外部キーにする。Elythia は列だけを作っていたので、リストを消すと、それを受信元にしたアンテナが何も受信しないまま残っていた。**TS 製 DB には元から本家の外部キーがあるので何もしない** (名前で有無を見て足す。外部キーがあれば無いリストの id は残りえないので、`DELETE` と `UPDATE` も当たらない)。消した行と NULL にした値は down でも戻らない |
 | `000211` | Elythia が作ったシステムアカウント (`system_account` にあり、名前が `<種類>.actor` のローカルの利用者) の `user."isExplorable"` を `false` に `UPDATE` | **Elythia が自分で書いた値の修正** (#4574)。本家は `false` で作るが、Elythia は列の既定値の `true` で作っていて、利用者の一覧 (`/api/users`) に出ていた。TS が作ったシステムアカウントは名前が `system.<種類>` で、元から `false` なので当たらない。TS が proxy として引き継いだ普通のアカウントにも当たらない。down は no-op |
+| `000219` | `note_unread."noteUserId"` から `user` への外部キー `note_unread_noteUserId_fkey` を `DROP CONSTRAINT IF EXISTS` | **Elythia だけが付けていた外部キーの除去** (#4583)。この列には索引が無く、利用者を 1 行消すたびに `note_unread` を全部読んでいた。行はノートの外部キーを通じて消えるので、残らない。本家には無いので、**TS 製 DB では何もしない**。down は Elythia で作った DB にだけ戻す |
 
 #### `000081` について
 
@@ -363,7 +364,7 @@ Elythia のコンテナは Misskey-TS と同じ **UID/GID 991** で起動する�
 
 今の版でどこまで戻れるかは、`make dropin-elythia-born-test` (Elythia 生まれの DB を TS に引き渡す) と `make dropin-swap-test` の復路の段階 (TS → Elythia → TS) で**測っている**。どちらも守る対象ではなく、意図的な変更で通らなくなったら期待値を更新し、何が戻らなくなったかを下の「[戻らなくなったもの](#戻らなくなったもの)」に記録する (手順は [dropin-e2e.md](dropin-e2e.md#復路は測る対象-3191))。Elythia が追加したテーブルは Misskey-TS からは無視される。
 
-[破壊的なマイグレーション](#破壊的なマイグレーション) の 57 件は戻らない。うち 50 件は Elythia が自分で作ったものの除去・初期化か upstream 追随、Elythia が使わない本家の index の除去、または書き込みを減らすための index の置き換えで、**戻す必要が無い**か、down で戻せる。`000157`〜`000179` が落とした本家の index と、`000185`〜`000191` が落とした全体の GIN (本家の名前と Elythia の名前) は、流さずに TS へ戻すと TS の一部の問い合わせが遅くなる (動きは変わらない)。down を流すと、それより後の migration の down も先に流すことになるので、TS 版から移った DB を TS へ戻すときは、戻す前に次の SQL を手で流して作り直す。**1 文ずつ、transaction の外で流す** (`CREATE INDEX CONCURRENTLY` は transaction の中では流せない。`psql -1` や transaction で包む GUI では失敗する)。`CREATE` はどれも `IF NOT EXISTS` なので、ある index は何もしない。`noteChannelId` の列と `get_birthday_date` の関数は TS 版から移った DB にはある。`note` の 1 本は作り直さず、`000083` が作った同じ定義の index の名前を本家の名前に戻す (作り直すと同じ定義の index が 2 本になる)。Elythia で作った DB を TS へ渡すときは、`000157`〜`000179` の分は元から無いので流さなくてよいが、下の全体の GIN 4 本は流す (Elythia で作った DB にも以前は全体の GIN があり、`000185`〜`000191` が落としたため)。
+[破壊的なマイグレーション](#破壊的なマイグレーション) の 58 件は戻らない。うち 51 件は Elythia が自分で作ったものの除去・初期化か upstream 追随、Elythia が使わない本家の index の除去、または書き込みを減らすための index の置き換えで、**戻す必要が無い**か、down で戻せる。`000157`〜`000179` が落とした本家の index と、`000185`〜`000191` が落とした全体の GIN (本家の名前と Elythia の名前) は、流さずに TS へ戻すと TS の一部の問い合わせが遅くなる (動きは変わらない)。down を流すと、それより後の migration の down も先に流すことになるので、TS 版から移った DB を TS へ戻すときは、戻す前に次の SQL を手で流して作り直す。**1 文ずつ、transaction の外で流す** (`CREATE INDEX CONCURRENTLY` は transaction の中では流せない。`psql -1` や transaction で包む GUI では失敗する)。`CREATE` はどれも `IF NOT EXISTS` なので、ある index は何もしない。`noteChannelId` の列と `get_birthday_date` の関数は TS 版から移った DB にはある。`note` の 1 本は作り直さず、`000083` が作った同じ定義の index の名前を本家の名前に戻す (作り直すと同じ定義の index が 2 本になる)。Elythia で作った DB を TS へ渡すときは、`000157`〜`000179` の分は元から無いので流さなくてよいが、下の全体の GIN 4 本は流す (Elythia で作った DB にも以前は全体の GIN があり、`000185`〜`000191` が落としたため)。
 
 ```sql
 CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_80ca6e6ef65fb9ef34ea8c90f4" ON "user" ("updatedAt");

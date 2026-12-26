@@ -1,0 +1,16 @@
+-- note_unread."noteUserId"から"user"への外部キーを外す。
+--
+-- この列を先頭に持つ索引は無い(000169で落とした。この列で引く問い合わせも無い)ので、
+-- 利用者を1行消すたびに、外部キーの処理がnote_unreadを全部読んでいた。
+--
+-- 外しても、消した利用者の行は残らない。"noteUserId"はノートの著者の写しで、著者を
+-- 消すとノートが消え(note."userId"のON DELETE CASCADE)、ノートが消えるとこの表の行も
+-- 消える("noteId"のON DELETE CASCADE)。
+--
+-- 本家のnote_unreadにこの外部キーは無い。000038がElythiaで作ったDBにだけ付けていた
+-- ので、TS版から移したDBでは何もしない。
+--
+-- 表は読まないので、lockを取れれば一瞬で終わる。ただしnote_unreadと"user"の
+-- ACCESS EXCLUSIVEのlockを取るので、長いトランザクション(pg_dumpなど)があるとその終わりを
+-- 待ち、待つあいだは後から来た読み取りも並ぶ(docs/deployment.md)。
+ALTER TABLE "note_unread" DROP CONSTRAINT IF EXISTS "note_unread_noteUserId_fkey";

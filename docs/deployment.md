@@ -883,7 +883,7 @@ worker 数は既定値がキューごとに違い、`stuck 検出` は**キュ�
 ```
   ok    config.url   https://example.com
   ok    config.consistency 効いていない設定は無い
-  ok    database     接続 ok / migration version 218
+  ok    database     接続 ok / migration version 219
   ok    database-health dead tuple と VACUUM に問題なし (122 テーブル)
   ok    pg-stat-statements 使っていない (shared_preload_libraries に無い)
   ok    root user    meta.rootUserId 設定済み
@@ -1584,7 +1584,7 @@ upstream以外の設定はTCP構成と同じ。同梱の`deploy/uds/nginx/mkgo.c
 
 既存のMisskey (TypeScript版)からの移行手順は[TS版からの移行ガイド](migration-from-ts.md)を参照。
 
-ElythiaはTS版のPostgreSQL/Redisをそのまま引き継いで起動できる。設定の`id`をTS版と揃えること、`migrate up`の前にバックアップを取ることなどの条件は移行ガイドにある。TS版へ戻すことは保証しない (#3191)。マイグレーションはTS版テーブルに対して原則追加のみだが、例外が 57 件ある ([TS版からの移行](migration-from-ts.md#破壊的なマイグレーション))。
+ElythiaはTS版のPostgreSQL/Redisをそのまま引き継いで起動できる。設定の`id`をTS版と揃えること、`migrate up`の前にバックアップを取ることなどの条件は移行ガイドにある。TS版へ戻すことは保証しない (#3191)。マイグレーションはTS版テーブルに対して原則追加のみだが、例外が 58 件ある ([TS版からの移行](migration-from-ts.md#破壊的なマイグレーション))。
 
 ## アップデート
 
@@ -1735,6 +1735,7 @@ SELECT version, dirty FROM schema_migrations;
 - **migration を流しているあいだ、Elythia は起動しない。** UDS の entrypoint と compose の `migrate` サービスは、migration を流し終えてからサーバーを起動する。作る時間は表の行数に比例する。検証用の DB (ノート 60 万件、`note` の本体 257MB、`note_unread` 10 万行、PostgreSQL 18、キャッシュに載った状態) では、`000123` (チャンネルの部分 index) が 0.34 秒、`000124` (`visibleUserIds` の GIN) が 0.39 秒、`000127` (`note_unread`) が 0.20 秒だった。`000140` は、別の検証用の DB (ノート 200 万件、`note` の本体 333MB、うちチャンネル付き 11.7 万件、PostgreSQL 18.6、キャッシュに載った状態) で 0.53 秒だった。`000141` は、使い捨ての `following` (100 万行、本体 208MB、PostgreSQL 18.6、キャッシュに載った状態) で 0.77 秒だった。`000150` は、使い捨ての `user` (2.2 万行、PostgreSQL 18.6、キャッシュに載った状態) で 0.03 秒だった (index に入るのは凍結・削除の行だけだが、作るときは表を全部読む)。`000155` はノート 60 万件、`000156` は `chat_message` 23 万行 (うち受け取った DM 1.5 万通) の検証用の DB (#4329 の調査、PostgreSQL 18、キャッシュに載った状態) で、それぞれ 0.33 秒と 0.1 秒だった。`000153` / `000154`、`000181`〜`000184`、`000204`、`000205`〜`000208`、`000212`〜`000218` は測っていない (`000181`〜`000184` は `note` の行数で見積もる。部分 index に入るのは空でない配列の行だけだが、作るときは表を全部読む)。本番の行数では測っていないので、`SELECT count(*) FROM note;` (`000141`・`000153`・`000154` なら `following`、`000150`・`000208` なら `"user"`、`000204` なら `user_profile`、`000156`・`000205`・`000206` なら `chat_message`、`000207`・`000212`・`000213` なら `drive_file`、`000214` なら `access_token`、`000215` なら `poll`、`000216`〜`000218` なら `hashtag`) で見積もる
 - **止めずに済ませたいときは、旧版を動かしたまま同じ SQL を先に流してよい。** どれも `IF NOT EXISTS` なので、後で migration が流れたときは名前で何もしない。index を足すだけの migration に限る (旧版のサーバーが、知らない index があっても動くため)
 - **`000126` は、作るあいだ `user` への書き込みを止める。** 止まる時間は `user` の行数に比例する (規模の例: 利用者 22,000 人の DB で 2 本合わせて 50ms)。先に流すなら、書き込みの少ない時間帯にする。**`user` に書き込み中の長い transaction があると、`000126` はその終わりを待ち、待っているあいだも後から来た `user` への書き込みが全て後ろに並ぶ。** 下の `lock_timeout` を 0 にして流すときは、待ちが切られずに続くので、この意味でも書き込みの少ない時間帯を選ぶ
+- **`000219` は、一瞬だけ `note_unread` と `user` の読み取りも止める。** 表は読まないのですぐ終わるが、長い transaction (バックアップの `pg_dump` など) があるとその終わりを待ち、待っているあいだは後から来た読み取りも後ろに並ぶ。旧版を動かしたまま流すときは、バックアップの時間を避ける
 - **`CONCURRENTLY` は、始まる前からある transaction が全て終わるのを待つ。** 長い transaction (バックアップの `pg_dump` など) が走っていると、その終わりまで進まない。待っているあいだも書き込みは止めないが、migration は終わらない
 - **DB やロールに `statement_timeout` / `lock_timeout` を設定していると、`CONCURRENTLY` が途中で切られる。** `statement_timeout` は作る時間全体に、`lock_timeout` は古い transaction の終わりを待つ部分に効く。どちらで切られても使えない (INVALID の) index が残り、管理表は dirty になる (下の項目と [マイグレーションが途中で止まったとき (dirty)](#マイグレーションが途中で止まったとき-dirty) で戻す)。設定は、Elythia と同じユーザーで同じ DB に繋いで `SHOW statement_timeout;` と `SHOW lock_timeout;` で確かめる (どちらも `0` なら切られない)。migration のあいだだけ両方を 0 にするには、接続の `options` で上書きする (バックアップの取得が自分の transaction で同じ設定を 0 にしているのと同じ考え方。[backup.md](backup.md))。`elythia migrate` は環境変数 `PGOPTIONS` を読む
 
