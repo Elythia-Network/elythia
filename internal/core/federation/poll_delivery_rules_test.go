@@ -10,6 +10,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/core/notedelivery"
 	"github.com/elythia-network/elythia/internal/model"
+	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/elythia-network/elythia/internal/testutil"
 	"github.com/elythia-network/elythia/plugin"
 )
@@ -85,11 +86,22 @@ func TestPollDeliveryHook_OnLocalPollUpdated_DeletedNoteGoesNowhere(t *testing.T
 	assert.Len(t, enq.delivers, 2, "an unrestricted note that exists reaches every follower")
 }
 
+// goneAfterRead still reads a note, but it no longer exists when checked.
+type goneAfterRead struct{ repository.NoteRepository }
+
+func (goneAfterRead) FindByIDWithRelations(noteID string) (*model.Note, error) {
+	return &model.Note{ID: noteID, UserID: "author", HasPoll: true, Visibility: model.NoteVisibilityPublic}, nil
+}
+
+func (goneAfterRead) ExistingNoteIDsOnPrimary([]string) ([]string, error) { return nil, nil }
+
 // A restricted rule read after the note was deleted may be what is left of the
 // rules halfway through the clean-up, so it does not let the update out
 // either (#4202).
 func TestPollDeliveryHook_OnLocalPollUpdated_DeletedRestrictedNoteGoesNowhere(t *testing.T) {
 	hook, enq, userRepo, keypairRepo, followingRepo, _ := newHookSetupWithRules(t, pollRules(t, "n1", plugin.DeliveryTargets{Mode: plugin.DeliveryTargetsExclude, Hosts: []string{"b.example"}}), testutil.NewMockNoteRepository())
+	// 配る直前に読めたノートが、条件を読む間に消えた形にする。
+	hook.notes = goneAfterRead{hook.notes}
 	seedSigner(t, userRepo, keypairRepo, "author")
 	followingRepo.RemoteInboxes["author"] = []string{"https://a.example/inbox", "https://b.example/inbox"}
 

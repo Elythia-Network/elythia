@@ -24,6 +24,34 @@ type UserMentionResolver struct {
 // 実装が外れると黙って共有の引き方に戻るので、ここで固定する (#3989)。
 var _ activitypub.UserLookupMentionResolver = (*UserMentionResolver)(nil)
 
+var _ activitypub.BulkMentionResolver = (*UserMentionResolver)(nil)
+
+// WithUsers returns a copy of r that has read userIDs at once (#4585). With
+// WithUserLookup it returns r itself: その引き方は、要求の中で引いた利用者を
+// 使い回している。
+//
+// まとめる読み取りはレプリカへ振られ、取り込んだばかりの利用者がまだ無いことがある。
+// 宛先を落とさないよう、返らなかった人は 1 件ずつ引き直す (FindByID)。
+func (r *UserMentionResolver) WithUsers(userIDs []string) (activitypub.MentionResolver, error) {
+	if r.findUser != nil {
+		return r, nil
+	}
+	users, err := r.userRepo.FindManyByIDs(userIDs)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]*model.User, len(users))
+	for _, u := range users {
+		byID[u.ID] = u
+	}
+	return r.WithUserLookup(func(userID string) (*model.User, error) {
+		if u := byID[userID]; u != nil {
+			return u, nil
+		}
+		return r.userRepo.FindByID(userID)
+	}), nil
+}
+
 func (r *UserMentionResolver) SetLocalFederationObserver(observer activitypub.LocalFederationObserver) {
 	r.localFederationObserver = observer
 }

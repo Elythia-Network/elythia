@@ -255,11 +255,15 @@ func (h *Handler) resolveAPAuthor(c *echo.Context, n *model.Note) (*model.User, 
 // referenceRenderer returns the renderer for a response whose references are
 // checked. Mentioned users are looked up through the request memo, so the
 // check reuses the rows rendering read instead of reading them again (#3989).
+//
+// 渡すノートはこの要求の中で読んだものなので、一緒に読んだリノート先・返信先・
+// 投票も引き直さない (#4585)。
 func (h *Handler) referenceRenderer(c *echo.Context) *activitypub.Renderer {
+	renderer := h.renderer.WithLoadedRelations()
 	if h.localFederationObserver == nil {
-		return h.renderer
+		return renderer
 	}
-	return h.renderer.WithMentionUserLookup(func(userID string) (*model.User, error) {
+	return renderer.WithMentionUserLookup(func(userID string) (*model.User, error) {
 		return h.lookupAPUser(c, userID)
 	})
 }
@@ -1788,13 +1792,22 @@ func (h *Handler) Outbox(c *echo.Context) error {
 			slog.Error("ap: render outbox item", "noteId", n.ID, "err", err)
 			return c.NoContent(http.StatusInternalServerError)
 		}
-		available, err := h.validateAPReferences(c, item)
+		// 確認のために作ったバイト列を、そのままページに載せる (#4585)。
+		data, err := json.Marshal(item)
+		if err != nil {
+			slog.Error("ap: marshal outbox item", "noteId", n.ID, "err", err)
+			return c.NoContent(http.StatusInternalServerError)
+		}
+		available := true
+		if h.localFederationObserver != nil {
+			available, err = h.validateAPReferenceData(c, data)
+		}
 		if err != nil {
 			slog.Error("ap: validate outbox item references", "noteId", n.ID, "err", err)
 			return c.NoContent(http.StatusInternalServerError)
 		}
 		if available {
-			items = append(items, item)
+			items = append(items, json.RawMessage(data))
 		}
 	}
 
@@ -1890,7 +1903,7 @@ func (h *Handler) NoteActivity(c *echo.Context) error {
 // per-activity @context は外す (collection 側が持つ)。
 func (h *Handler) packOutboxActivity(c *echo.Context, author *model.User, n *model.Note) (any, error) {
 	if corenote.IsPureRenote(n) && n.RenoteID != nil && *n.RenoteID != "" {
-		targetURI, err := h.renoteTargetURI(c, *n.RenoteID)
+		targetURI, err := h.renoteTargetURI(c, *n.RenoteID, n.Renote)
 		if err != nil {
 			return nil, err
 		}
@@ -1914,18 +1927,24 @@ func (h *Handler) packOutboxActivity(c *echo.Context, author *model.User, n *mod
 //
 // 読み取りの失敗は error で返す。「無い」と同じに扱うと、リノートを本文の空な
 // ノートの Create として返してしまう。
-func (h *Handler) renoteTargetURI(c *echo.Context, targetID string) (string, error) {
+//
+// loaded はノートと一緒に読んだリノート先 (無ければ nil)。
+func (h *Handler) renoteTargetURI(c *echo.Context, targetID string, loaded *model.Note) (string, error) {
 	// 未配線なら解決不能として扱う (呼び出し側が Create にフォールバックする)。
 	// panic で 500 になるより shape の valid な Create を返す方が良い。
 	if h.noteRepo == nil {
 		return "", nil
 	}
-	t, err := h.noteRepo.FindByID(targetID)
-	if err != nil && !repository.IsNotFound(err) {
-		return "", err
-	}
-	if err != nil || t == nil {
-		return "", nil
+	t := loaded
+	if t == nil || t.ID != targetID {
+		var err error
+		t, err = h.noteRepo.FindByID(targetID)
+		if err != nil && !repository.IsNotFound(err) {
+			return "", err
+		}
+		if err != nil || t == nil {
+			return "", nil
+		}
 	}
 	h.seedAPNote(c, t)
 	if t.UserHost == nil || *t.UserHost == "" {

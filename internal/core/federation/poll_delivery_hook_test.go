@@ -340,6 +340,13 @@ func TestPollDeliveryHook_OnLocalPollUpdated_SkipsWhenQuoteApprovalFails(t *test
 	assert.Empty(t, enq.delivers)
 }
 
+// stalePoll answers like a replica that lags behind.
+type stalePoll struct{}
+
+func (stalePoll) FindByNoteID(noteID string) (*model.Poll, error) {
+	return &model.Poll{NoteID: noteID, Choices: model.StringArray{"A"}, Votes: model.Int64Array{6}}, nil
+}
+
 // 前の更新を待つ間に編集・削除されたノートを、投票のときの本文で配らない (#4585)。
 func TestPollDeliveryHook_OnLocalPollUpdated_ReadsTheNoteAgain(t *testing.T) {
 	notes := testutil.NewMockNoteRepository()
@@ -352,10 +359,14 @@ func TestPollDeliveryHook_OnLocalPollUpdated_ReadsTheNoteAgain(t *testing.T) {
 	voted := text("before the edit")
 
 	notes.Notes["n1"] = text("after the edit")
+	// 票数は、読み直したノートと一緒に読んだものを配る。
+	hook.renderer.SetPollResolver(stalePoll{})
+	notes.Notes["n1"].Poll = &model.Poll{NoteID: "n1", Choices: model.StringArray{"A"}, Votes: model.Int64Array{7}}
 	hook.OnLocalPollUpdated(voted)
 	require.Len(t, enq.delivers, 1)
 	assert.Contains(t, string(enq.delivers[0].Body), "after the edit")
 	assert.NotContains(t, string(enq.delivers[0].Body), "before the edit")
+	assert.Contains(t, string(enq.delivers[0].Body), `"totalItems":7`)
 
 	delete(notes.Notes, "n1")
 	hook.OnLocalPollUpdated(voted)

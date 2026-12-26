@@ -12,6 +12,7 @@ import (
 	"math"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -306,6 +307,20 @@ type UserLookupMentionResolver interface {
 	WithUserLookup(find func(userID string) (*model.User, error)) MentionResolver
 }
 
+// BulkMentionResolver is a MentionResolver that can read many users at once
+// (#4585).
+type BulkMentionResolver interface {
+	MentionResolver
+	// WithUsers returns a resolver that answers for userIDs from one read. The
+	// derived resolver must answer exactly like the original.
+	WithUsers(userIDs []string) (MentionResolver, error)
+}
+
+// noteUsersBulkMin is the number of distinct users of a note from which they
+// are read at once. 少なければ、利用者のキャッシュに当たる 1 件ずつの方が安い
+// (まとめる読み取りは毎回 DB に行く)。
+const noteUsersBulkMin = 4
+
 // FileResolver loads drive files by ID for rendering Note attachments.
 type FileResolver interface {
 	FindByIDs(ids []string) ([]*model.DriveFile, error)
@@ -354,6 +369,8 @@ func actorTypeForUser(u *model.User) string {
 type Renderer struct {
 	urls            *URLBuilder
 	mentionResolver MentionResolver
+	// loadedRelations は WithLoadedRelations を参照。
+	loadedRelations bool
 	fileResolver    FileResolver
 	emojiResolver   EmojiResolver
 	noteResolver    NoteResolver
@@ -549,6 +566,19 @@ func (r *Renderer) WithMentionUserLookup(find func(userID string) (*model.User, 
 	// 要求ごとの浅いコピー。差し替えるのはメンションの引き方だけで、他の resolver は共有する。
 	cp := *r
 	cp.mentionResolver = mr.WithUserLookup(find)
+	return &cp
+}
+
+// WithLoadedRelations returns a renderer that takes the renote target, the
+// reply target and the poll of a note from the relations loaded with it
+// (n.Renote, n.Reply, n.Poll) instead of reading them again (#4585). r is not
+// modified.
+//
+// **読んですぐに描画するときだけ使う** (GET の応答と、主 DB から読み直した直後の
+// 票数の Update)。前に読んだノートに使うと、古い票数を出す。
+func (r *Renderer) WithLoadedRelations() *Renderer {
+	cp := *r
+	cp.loadedRelations = true
 	return &cp
 }
 
@@ -854,7 +884,7 @@ func (r *Renderer) renderNote(n *model.Note, idGen id.Generator, approvalOf func
 	// quote renote の URI を先に解決する (gate と quote-inline span の両方で使う)。
 	var quoteURI string
 	if IsQuote(n) {
-		uri, err := r.lookupNoteURI(*n.RenoteID)
+		uri, err := r.noteTargetURI(*n.RenoteID, n.Renote)
 		if err != nil {
 			return nil, fmt.Errorf("render note: quoted note: %w", err)
 		}
@@ -891,7 +921,7 @@ func (r *Renderer) renderNote(n *model.Note, idGen id.Generator, approvalOf func
 		// 指すべき。mk-go の local URL (`https://<self>/notes/<id>`) に
 		// してしまうと連合先が `inReplyTo` を解決できず reply chain が切れる
 		// (drop-in #369 で発覚)。
-		uri, err := r.lookupNoteURI(*n.ReplyID)
+		uri, err := r.noteTargetURI(*n.ReplyID, n.Reply)
 		if err != nil {
 			return nil, fmt.Errorf("render note: reply target: %w", err)
 		}
@@ -937,14 +967,21 @@ func (r *Renderer) renderNote(n *model.Note, idGen id.Generator, approvalOf func
 		return nil, fmt.Errorf("render note: emojis: %w", err)
 	}
 
-	to, cc := r.addressing(n)
+	resolveUser, err := r.noteUserLookup(n)
+	if err != nil {
+		return nil, fmt.Errorf("render note: users: %w", err)
+	}
+	to, cc, err := r.addressing(n, resolveUser)
+	if err != nil {
+		return nil, fmt.Errorf("render note: recipients: %w", err)
+	}
 
 	// Resolve mentions into Tag entries and add mentioned user URIs to the
 	// audience so receiving instances (特に Misskey) が mention 通知を作成できる。
 	// upstream は mention URI を public/home/followers では cc に、specified では
 	// to に置く (#1560、ApRendererService.ts:405-416)。mentionResolver 未設定
 	// なら tag は付けない (テスト互換)。
-	if r.mentionResolver != nil && len(n.Mentions) > 0 {
+	if resolveUser != nil && len(n.Mentions) > 0 {
 		// specified は to、それ以外は cc に追記する。
 		mentionToCC := n.Visibility != model.NoteVisibilitySpecified
 		seen := make(map[string]struct{}, len(to)+len(cc))
@@ -955,7 +992,7 @@ func (r *Renderer) renderNote(n *model.Note, idGen id.Generator, approvalOf func
 			seen[v] = struct{}{}
 		}
 		for _, uid := range n.Mentions {
-			name, uri, err := r.mentionResolver.ResolveMention(uid)
+			name, uri, err := resolveUser(uid)
 			switch {
 			case err == nil:
 				// 成功
@@ -988,7 +1025,7 @@ func (r *Renderer) renderNote(n *model.Note, idGen id.Generator, approvalOf func
 	// が設定されている場合、Note type を "Question" に変更し、選択肢を oneOf/anyOf
 	// として出力する。upstream renderNote の asPoll 部分と同等。
 	if n.HasPoll && r.pollResolver != nil {
-		poll, err := r.pollResolver.FindByNoteID(n.ID)
+		poll, err := r.notePoll(n)
 		if err != nil && !errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, fmt.Errorf("render note: poll: %w", err)
 		}
@@ -1117,6 +1154,67 @@ func (r *Renderer) resolveNoteURI(noteID string) string {
 	return r.urls.NoteURI(noteID)
 }
 
+// noteTargetURI is lookupNoteURI for the reply or renote target of a note.
+// loaded is the target loaded with the note, or nil.
+func (r *Renderer) noteTargetURI(noteID string, loaded *model.Note) (string, error) {
+	if r.loadedRelations && r.noteResolver != nil && loaded != nil && loaded.ID == noteID {
+		return r.canonicalNoteURI(noteID, loaded), nil
+	}
+	return r.lookupNoteURI(noteID)
+}
+
+func (r *Renderer) canonicalNoteURI(noteID string, note *model.Note) string {
+	if note.URI != nil && *note.URI != "" {
+		return *note.URI
+	}
+	return r.urls.NoteURI(noteID)
+}
+
+func (r *Renderer) notePoll(n *model.Note) (*model.Poll, error) {
+	if r.loadedRelations && n.Poll != nil && n.Poll.NoteID == n.ID {
+		return n.Poll, nil
+	}
+	return r.pollResolver.FindByNoteID(n.ID)
+}
+
+// noteUserLookup returns the function that resolves the mentioned users and
+// the recipients of n, or nil without a MentionResolver. Each user is resolved
+// once: 指名のノートでは、宛先とメンションに同じ人が並ぶ (#4585)。
+func (r *Renderer) noteUserLookup(n *model.Note) (func(userID string) (name, uri string, err error), error) {
+	if r.mentionResolver == nil {
+		return nil, nil
+	}
+	type result struct {
+		name, uri string
+		err       error
+	}
+	resolved := make(map[string]result, len(n.Mentions))
+	resolver := r.mentionResolver
+	if bulk, ok := resolver.(BulkMentionResolver); ok {
+		ids := slices.Clone([]string(n.Mentions))
+		if n.Visibility == model.NoteVisibilitySpecified {
+			ids = append(ids, n.VisibleUserIDs...)
+		}
+		slices.Sort(ids)
+		ids = slices.Compact(ids)
+		if len(ids) >= noteUsersBulkMin {
+			loaded, err := bulk.WithUsers(ids)
+			if err != nil {
+				return nil, err
+			}
+			resolver = loaded
+		}
+	}
+	return func(userID string) (string, string, error) {
+		res, ok := resolved[userID]
+		if !ok {
+			res.name, res.uri, res.err = resolver.ResolveMention(userID)
+			resolved[userID] = res
+		}
+		return res.name, res.uri, res.err
+	}, nil
+}
+
 // lookupNoteURI returns the canonical URI for a note, or "" when the note is
 // gone. A failed read is an error.
 //
@@ -1140,10 +1238,7 @@ func (r *Renderer) lookupNoteURI(noteID string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if note.URI != nil && *note.URI != "" {
-		return *note.URI, nil
-	}
-	return r.urls.NoteURI(noteID), nil
+	return r.canonicalNoteURI(noteID, note), nil
 }
 
 // addEmojiTags resolves custom emoji names and appends EmojiTag entries.
@@ -2177,8 +2272,9 @@ func (r *Renderer) RenderChatRoomMessage(msg *model.ChatMessage, senderURI strin
 	return c
 }
 
-// addressing computes to/cc lists for a note based on visibility.
-func (r *Renderer) addressing(n *model.Note) (to []string, cc []string) {
+// addressing computes to/cc lists for a note based on visibility. resolveUser
+// is what noteUserLookup returned for n.
+func (r *Renderer) addressing(n *model.Note, resolveUser func(string) (string, string, error)) (to, cc []string, err error) {
 	switch n.Visibility {
 	case model.NoteVisibilityPublic:
 		to = []string{Public}
@@ -2203,14 +2299,18 @@ func (r *Renderer) addressing(n *model.Note) (to []string, cc []string) {
 			// `/users/<内部ID>` を代わりに置くと、(a) 自分の DB に居ない user を
 			// 指す解決不能な URI になり、(b) 他の DM 宛先サーバへ内部 DB ID が
 			// 出る。mention 側 (RenderNote の Mentions ループ) も resolve 失敗は
-			// skip するので経路を揃える。
+			// skip するので経路を揃える。DB 障害は「無い」と違うので、宛先を欠いた
+			// ノートを配らずに失敗にする (mention 側と同じ)。
 			//
 			// resolver 未配線 (nil) のときだけ従来どおり local URI を置く。
 			// local か remote かを判別する手段が無く、全宛先を落とすと specified
 			// ノートの to が必ず空になるため。production は router.go が必ず
 			// 配線する。
-			if r.mentionResolver != nil {
-				_, resolved, err := r.mentionResolver.ResolveMention(uid)
+			if resolveUser != nil {
+				_, resolved, err := resolveUser(uid)
+				if err != nil && !errors.Is(err, ErrMentionUserNotFound) {
+					return nil, nil, err
+				}
 				if err != nil || resolved == "" {
 					continue
 				}
@@ -2220,7 +2320,7 @@ func (r *Renderer) addressing(n *model.Note) (to []string, cc []string) {
 			to = append(to, r.urls.UserURI(uid))
 		}
 	}
-	return to, cc
+	return to, cc, nil
 }
 
 func stringValue(p *string) string {
