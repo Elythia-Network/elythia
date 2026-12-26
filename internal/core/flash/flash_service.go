@@ -386,10 +386,22 @@ func (s *Service) MyLikes(userID, search, sinceID, untilID string, limit, offset
 	if err != nil {
 		return nil, err
 	}
+	ids := make([]string, 0, len(likes))
+	for _, l := range likes {
+		ids = append(ids, l.FlashID)
+	}
+	flashes, err := s.repo.FindByIDs(ids)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]*model.Flash, len(flashes))
+	for _, f := range flashes {
+		byID[f.ID] = f
+	}
 	out := make([]LikedFlash, 0, len(likes))
 	for _, l := range likes {
-		f, err := s.repo.FindByID(l.FlashID)
-		if err != nil {
+		f := byID[l.FlashID]
+		if f == nil {
 			// 削除されていたり権限が変わった Flash はスキップする。
 			continue
 		}

@@ -59,3 +59,30 @@ func TestAnnouncementRepository_ListReadIDs(t *testing.T) {
 	_, err = NewAnnouncementRepository(canceledDB()).ListReadIDs(reader.ID, []string{"br_ann_1"})
 	assert.Error(t, err)
 }
+
+func TestFlashRepository_FindByIDs(t *testing.T) {
+	repo := NewFlashRepository(testDB)
+	owner := insertTestUser(t, "br_fla_u1", "brflau1")
+	t.Cleanup(func() { cleanupUser(t, owner.ID) })
+	for _, id := range []string{"br_fla_1", "br_fla_2"} {
+		cleanupFlash(t, id)
+		require.NoError(t, repo.Create(newTestFlash(id, owner.ID, id)))
+		t.Cleanup(func() { cleanupFlash(t, id) })
+	}
+
+	got, err := repo.FindByIDs([]string{"br_fla_2", "missing", "br_fla_1", "br_fla_1", "a\x00b"})
+	require.NoError(t, err)
+	require.Len(t, got, 2)
+	for _, f := range got {
+		one, err := repo.FindByID(f.ID)
+		require.NoError(t, err)
+		assert.Equal(t, one, f)
+	}
+	for _, ids := range [][]string{nil, {"a\x00b"}} {
+		got, err = repo.FindByIDs(ids)
+		require.NoError(t, err)
+		assert.Empty(t, got)
+	}
+	_, err = NewFlashRepository(canceledDB()).FindByIDs([]string{"br_fla_1"})
+	assert.Error(t, err)
+}
