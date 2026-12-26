@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/elythia-network/elythia/internal/model"
+	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/elythia-network/elythia/internal/testutil"
 	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
@@ -76,4 +77,27 @@ func TestDrive_ListAndMoveDBFailureIs500(t *testing.T) {
 			assert.Equal(t, http.StatusInternalServerError, code, body)
 		})
 	}
+}
+
+type brokenAttachedNotesRepo struct {
+	*testutil.MockNoteRepository
+}
+
+func (brokenAttachedNotesRepo) ListByFileID(string, string, string, int) ([]*model.Note, error) {
+	return nil, errDB4577
+}
+
+func TestFilesAttachedNotes_DBFailureIs500(t *testing.T) {
+	h, files, folders := newHandlerWithRepos(t)
+	owner := "u1"
+	files.Files["f1"] = &model.DriveFile{ID: "f1", UserID: &owner}
+	run := func(notes repository.NoteRepository) int {
+		h.SetRepos(files, folders, notes)
+		c, rec := newJSONReq(t, `{"fileId":"f1"}`)
+		setUser(c, owner)
+		require.NoError(t, h.FilesAttachedNotes(c))
+		return rec.Code
+	}
+	require.Equal(t, http.StatusOK, run(testutil.NewMockNoteRepository()))
+	assert.Equal(t, http.StatusInternalServerError, run(brokenAttachedNotesRepo{testutil.NewMockNoteRepository()}))
 }
