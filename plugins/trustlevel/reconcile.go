@@ -41,8 +41,14 @@ func (r *reconciler) run(ctx context.Context) error {
 			break
 		}
 		scanned += len(users)
+		// ページごとに 1 回で読む。1 人ずつ読むと、付与済みの利用者も含めて人数だけ往復する。
+		states, err := r.load(ctx, users)
+		if err != nil {
+			runErr = err
+			break
+		}
 		for _, u := range users {
-			ok, err := r.evaluate(ctx, caller, u)
+			ok, err := r.evaluate(ctx, caller, u, states[u.ID])
 			switch {
 			case err != nil:
 				failed++
@@ -124,11 +130,7 @@ func (r *reconciler) page(ctx context.Context, caller plugin.Caller, offset int)
 
 // evaluate decides one user and grants the role when they qualify.
 // 戻り値の bool は「この回で新たに付与したか」。
-func (r *reconciler) evaluate(ctx context.Context, caller plugin.Caller, u user) (bool, error) {
-	state, err := r.load(ctx, u.ID)
-	if err != nil {
-		return false, err
-	}
+func (r *reconciler) evaluate(ctx context.Context, caller plugin.Caller, u user, state state) (bool, error) {
 	// 既に付与済み / 保留中は何もしない。**保留は運営者の判断なので、
 	// 条件を満たしても覆さない。**
 	if state.held {
@@ -140,6 +142,16 @@ func (r *reconciler) evaluate(ctx context.Context, caller plugin.Caller, u user)
 
 	if reason, ok := r.qualifies(u); !ok {
 		r.save(ctx, u.ID, false, reason, "")
+		return false, nil
+	}
+
+	// **付与する直前に読み直す。** 状態はページの先頭でまとめて読むので、その後で運営者が
+	// 保留にした利用者へ付与しないようにする。ここへ来るのは新しく条件を満たした人だけ。
+	latest, err := r.load(ctx, []user{u})
+	if err != nil {
+		return false, err
+	}
+	if latest[u.ID].held || latest[u.ID].granted {
 		return false, nil
 	}
 
@@ -201,18 +213,29 @@ type state struct {
 	held    bool
 }
 
-func (r *reconciler) load(ctx context.Context, userID string) (state, error) {
-	var s state
-	err := r.db.QueryRowContext(ctx,
-		`SELECT granted, held FROM subjects WHERE user_id = $1`, userID).
-		Scan(&s.granted, &s.held)
-	if errors.Is(err, sql.ErrNoRows) {
-		return state{}, nil
+// load returns what is remembered about users, keyed by user id. Users without
+// a row are absent.
+func (r *reconciler) load(ctx context.Context, users []user) (map[string]state, error) {
+	ids := make([]string, len(users))
+	for i, u := range users {
+		ids[i] = u.ID
 	}
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT user_id, granted, held FROM subjects WHERE user_id = ANY($1)`, ids)
 	if err != nil {
-		return state{}, err
+		return nil, err
 	}
-	return s, nil
+	defer func() { _ = rows.Close() }()
+	out := make(map[string]state, len(users))
+	for rows.Next() {
+		var id string
+		var s state
+		if err := rows.Scan(&id, &s.granted, &s.held); err != nil {
+			return nil, err
+		}
+		out[id] = s
+	}
+	return out, rows.Err()
 }
 
 // save upserts the evaluation outcome. 失敗はログに留める — 記録が書けなくても
