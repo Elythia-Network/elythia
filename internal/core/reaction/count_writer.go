@@ -3,6 +3,7 @@ package reaction
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"sync/atomic"
@@ -305,7 +306,11 @@ type SwitchableWriter struct {
 	buffering atomic.Bool
 	// drainUntil は、溜まった分を読みに足し flush を積み続ける期限 (UnixNano)。
 	drainUntil atomic.Int64
-	now        func() time.Time
+	// former は、以前の版がバッファを書いていた Redis (DrainFormerBuffer)。
+	// 接続先が同じなら nil。formerUntil は flush がそこも見る期限 (UnixNano)。
+	former      *bufferedWriter
+	formerUntil atomic.Int64
+	now         func() time.Time
 }
 
 // NewSwitchableWriter returns a writer that starts in the given mode.
@@ -324,6 +329,38 @@ func NewSwitchableWriter(rdb *redis.Client, noteRepo repository.NoteRepository, 
 		w.extendDrain()
 	}
 	return w
+}
+
+// DrainFormerBuffer makes the flushes also move the counts left in rdb, the
+// Redis where the buffer used to be. It does nothing when rdb is the Redis the
+// writer already uses. Call it once while wiring, before the writer is used.
+//
+// 以前の版は redisForReactions を読まず、バッファを既定の Redis に書いていた
+// (#4578)。更新の時点でそこに残った差分を、新しい接続先だけを見て取り残さない。
+// 見るのは起動から BufferDrainWindow の間で、残りを見つけるたびに延ばす (版の違う
+// プロセスが並んで動く間は、古い版が書き続ける)。読みには足さない。足すと、別の
+// 書き方で同じ Redis を指している設定では、同じ差分を 2 回数えて見せる。
+func (w *SwitchableWriter) DrainFormerBuffer(rdb *redis.Client) {
+	if SameRedis(rdb, w.buffered.rdb) {
+		return
+	}
+	w.former = &bufferedWriter{rdb: rdb, noteRepo: w.buffered.noteRepo}
+	w.extendFormer()
+}
+
+// SameRedis reports whether a and b use the same database of the same address.
+func SameRedis(a, b *redis.Client) bool {
+	x, y := a.Options(), b.Options()
+	return x.Network == y.Network && x.Addr == y.Addr && x.DB == y.DB
+}
+
+func (w *SwitchableWriter) extendFormer() {
+	w.formerUntil.Store(w.now().Add(BufferDrainWindow).UnixNano())
+}
+
+// drainsFormer reports whether the former Redis may still hold counts.
+func (w *SwitchableWriter) drainsFormer() bool {
+	return w.former != nil && w.now().UnixNano() < w.formerUntil.Load()
 }
 
 func (w *SwitchableWriter) extendDrain() {
@@ -358,14 +395,21 @@ func (w *SwitchableWriter) Increment(noteID, reaction string, delta int) error {
 	if w.buffering.Load() {
 		return w.buffered.Increment(noteID, reaction, delta)
 	}
+	if w.drainsFormer() {
+		w.moveBeforeDirectWrite(w.former, noteID)
+	}
 	if w.NeedsFlush() {
-		if err := w.buffered.flushKey(context.Background(), bufferKeyPrefix+noteID); err != nil {
-			// 移せなくても書き込みは止めない (リアクション自体は成立している)。
-			// 残った分は後の flush が移す。
-			slog.Warn("reaction: moving the buffered counts before a direct write failed", "note", noteID, "err", err)
-		}
+		w.moveBeforeDirectWrite(w.buffered, noteID)
 	}
 	return w.direct.Increment(noteID, reaction, delta)
+}
+
+func (w *SwitchableWriter) moveBeforeDirectWrite(from *bufferedWriter, noteID string) {
+	if err := from.flushKey(context.Background(), bufferKeyPrefix+noteID); err != nil {
+		// 移せなくても書き込みは止めない (リアクション自体は成立している)。
+		// 残った分は後の flush が移す。
+		slog.Warn("reaction: moving the buffered counts before a direct write failed", "note", noteID, "err", err)
+	}
 }
 
 // Flush moves the Redis buffer to the DB whatever the current mode is.
@@ -373,14 +417,23 @@ func (w *SwitchableWriter) Increment(noteID, reaction string, delta int) error {
 // 無効でも移す。設定を見て飛ばすと、有効の間に溜まった分が Redis に残り続ける
 // (#1780)。無効のときに残りを見つけたら窓を延ばす。
 func (w *SwitchableWriter) Flush(ctx context.Context) error {
+	// 以前の接続先を先に移す。そこの +1 より新しい側の -1 を先に DB へ書くと、
+	// DB は 0 未満を覚えないので数が 1 つ多く残る。
+	var former int
+	var formerErr error
+	if w.drainsFormer() {
+		if former, formerErr = w.former.flushAll(ctx); former > 0 {
+			w.extendFormer()
+		}
+	}
 	n, err := w.buffered.flushAll(ctx)
 	// 延ばすのは残りを見つけたときだけ。SCAN の失敗では延ばさない (次の tick が
 	// 試し直す)。延ばすと、Redis が落ちている間ずっと窓が閉じず、無効なのに
 	// 書き込みと読みのたびに落ちた Redis を引く。
-	if !w.buffering.Load() && n > 0 {
+	if !w.buffering.Load() && n+former > 0 {
 		w.extendDrain()
 	}
-	return err
+	return errors.Join(formerErr, err)
 }
 
 // SetClock replaces the clock used for the drain window. Intended for tests.

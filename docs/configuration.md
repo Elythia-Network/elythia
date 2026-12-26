@@ -139,7 +139,7 @@ Elythiaの接続は、既定でPostgreSQLのJITを切って動く(#4327)。
 | `redisForPubsub.*` | PubSub (イベント配信) |
 | `redisForJobQueue.*` | ジョブキュー (mkq が使う) |
 | `redisForTimelines.*` | タイムラインキャッシュ |
-| `redisForReactions.*` | リアクションバッファ |
+| `redisForReactions.*` | リアクションバッファ (`enableReactionsBuffering`)。#4578 より前の版は、書いても読まず `redis` を使っていた。`redis` と違う接続先が起動時に応答しなければ、`redisForReactions does not answer` を Error で出す (起動は止めない。バッファが有効な間、リアクションの数が失われる) |
 
 **`redisForPubsub` のユーザーに Redis の ACL を設定するときは、チャネルを接頭辞の単位で許す (`&stream:*` と `&internal:*`、または `allchannels`)。** Elythia は購読者のいるチャネルだけを、チャネルごとに `SUBSCRIBE` する (#3991)。チャネルの一部だけを許す設定では、拒まれたチャネルを送り直し続け、拒まれるチャネルが多いと受信全体が遅れる。拒まれるチャネルを抱えたまま Redis への接続が切れると、繋ぎ直しで許されたチャネルまで張られなくなる。#3991 より前の形 (`PSUBSCRIBE stream:*`) は、チャネルの一部だけを許す設定ではそもそも購読できなかった。
 
