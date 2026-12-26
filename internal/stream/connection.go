@@ -91,25 +91,25 @@ type Connection struct {
 	// 並行するので hardMuteMu で protect する。
 	hardMuteMu    sync.RWMutex
 	hardMuteRules []byte
+	hardMuteLoads loadOrder
 
 	// followingSnapshot は viewer の followee 一覧と各 followee の withReplies
 	// 設定を保持する map (#1063)。HomeTimelineChannel / HybridTimelineChannel /
 	// LocalTimelineChannel が reply note の表示可否を決めるときに upstream の
 	// `this.following[note.userId]?.withReplies` 相当の参照を行う。snapshot は
-	// 接続確立時に 1 回 fetch する。Following 変更時に refresh する subscriber
-	// は将来 #1063 follow-up で導入する想定だが、現状の接続単位の精度でも
-	// "自分の reply が流れない" / "self-thread が流れない" / "reply-to-me が
-	// 流れない" の 3 escape hatch には影響しないため drop-in 互換性回復は
-	// 完了する。read (per-publish) と write (refresh) は followingMu で protect。
+	// 接続確立時に fetch し、フォローが変わったら RelationReloadTopic で取り直す
+	// (#2400)。read (per-publish) と write (refresh) は followingMu で protect。
 	followingMu       sync.RWMutex
 	followingSnapshot map[string]bool
+	followingLoads    loadOrder
 
 	// muteBlock は viewer の mute/block snapshot (#1711)。main / notifications
 	// channel が notification / mention 配信時に instance-mute / block / mute を
-	// gate するのに使う。接続確立時に 1 回 fetch する。followingSnapshot と同じく
-	// read (per-publish) と write (set) が並行するので muteBlockMu で protect。
-	muteBlockMu sync.RWMutex
-	muteBlock   *MuteBlockSnapshot
+	// gate するのに使う。接続確立時に fetch し、変わったら取り直す。followingSnapshot
+	// と同じく read (per-publish) と write (set) が並行するので muteBlockMu で protect。
+	muteBlockMu    sync.RWMutex
+	muteBlock      *MuteBlockSnapshot
+	muteBlockLoads loadOrder
 
 	// policies は viewer の role policy snapshot (#1942)。timeline channel が
 	// init() で ltlAvailable / gtlAvailable を gate するのに使う。接続確立時に
@@ -118,6 +118,34 @@ type Connection struct {
 	// nil = provider 未配線 (test/旧挙動) → gate skip (fail-open)。
 	policiesMu sync.RWMutex
 	policies   map[string]any
+}
+
+// loadOrder keeps the result of the load that started last when loads of the
+// same snapshot overlap. The zero value is ready to use; the caller holds the
+// mutex of the snapshot.
+//
+// 接続の開始時の読み込みと、変更の通知による取り直しは並行する。先に始まった方は
+// 変更の前の値を読んでいることがあり、後から終わると、取り直した新しい値を古い値で
+// 上書きする。変更の通知は書き込みの後に届くので、最後に始まった読み込みは、
+// それまでに通知されたすべての変更を含む。
+type loadOrder struct {
+	started uint64
+	applied uint64
+}
+
+// start returns the number of a load that is about to read.
+func (o *loadOrder) start() uint64 {
+	o.started++
+	return o.started
+}
+
+// finish reports whether the result of load n should be stored.
+func (o *loadOrder) finish(n uint64) bool {
+	if n <= o.applied {
+		return false
+	}
+	o.applied = n
+	return true
 }
 
 // NewConnection wraps an upgraded WebSocket. id は呼び出し側 (Manager) が一意
@@ -176,9 +204,23 @@ func (c *Connection) User() *model.User { return c.user }
 // then again whenever a wordmute reload event for this user arrives via
 // pubsub (#791) so changes propagate without forcing the client to reconnect.
 func (c *Connection) SetHardMuteRules(rules []byte) {
+	c.beginHardMuteLoad()(rules)
+}
+
+// beginHardMuteLoad marks the start of a load of the hardMutedWords rules.
+// Call it before reading, and pass the result to the returned function, which
+// drops it when a load that started later has already been stored.
+func (c *Connection) beginHardMuteLoad() func(rules []byte) {
 	c.hardMuteMu.Lock()
-	c.hardMuteRules = rules
-	c.hardMuteMu.Unlock()
+	defer c.hardMuteMu.Unlock()
+	n := c.hardMuteLoads.start()
+	return func(rules []byte) {
+		c.hardMuteMu.Lock()
+		defer c.hardMuteMu.Unlock()
+		if c.hardMuteLoads.finish(n) {
+			c.hardMuteRules = rules
+		}
+	}
 }
 
 // HardMuteRules returns the currently active hardMutedWords rules. Safe for
@@ -210,9 +252,21 @@ func (c *Connection) HardMuteRules() []byte {
 // (#791 と同等) を実装するときも必ず「新しい map を作って Set する」パターン
 // を守ること** — 既存 map を mutate すると in-flight な reader と race する。
 func (c *Connection) SetFollowingSnapshot(snap map[string]bool) {
+	c.beginFollowingLoad()(snap)
+}
+
+// beginFollowingLoad is beginHardMuteLoad for the following snapshot.
+func (c *Connection) beginFollowingLoad() func(snap map[string]bool) {
 	c.followingMu.Lock()
-	c.followingSnapshot = snap
-	c.followingMu.Unlock()
+	defer c.followingMu.Unlock()
+	n := c.followingLoads.start()
+	return func(snap map[string]bool) {
+		c.followingMu.Lock()
+		defer c.followingMu.Unlock()
+		if c.followingLoads.finish(n) {
+			c.followingSnapshot = snap
+		}
+	}
 }
 
 // FollowingSnapshot returns the viewer's followee map. Safe for concurrent
@@ -285,9 +339,21 @@ func (c *Connection) UpdateFollowingSnapshot(followeeID string, following bool) 
 // 全置換するだけで snapshot 内 map は mutate しない (reader は古い snapshot を
 // そのまま読み続けて GC される)。
 func (c *Connection) SetMuteBlockSnapshot(snap *MuteBlockSnapshot) {
+	c.beginMuteBlockLoad()(snap)
+}
+
+// beginMuteBlockLoad is beginHardMuteLoad for the mute/block snapshot.
+func (c *Connection) beginMuteBlockLoad() func(snap *MuteBlockSnapshot) {
 	c.muteBlockMu.Lock()
-	c.muteBlock = snap
-	c.muteBlockMu.Unlock()
+	defer c.muteBlockMu.Unlock()
+	n := c.muteBlockLoads.start()
+	return func(snap *MuteBlockSnapshot) {
+		c.muteBlockMu.Lock()
+		defer c.muteBlockMu.Unlock()
+		if c.muteBlockLoads.finish(n) {
+			c.muteBlock = snap
+		}
+	}
 }
 
 // MuteBlockSnapshot returns the viewer's mute/block snapshot. Safe for

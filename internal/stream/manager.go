@@ -224,23 +224,6 @@ func (m *Manager) Accept(ws *websocket.Conn, user *model.User, scopes []string, 
 	if scopes != nil {
 		c.SetPermissions(scopes)
 	}
-	if m.hardMute != nil && user != nil {
-		// 接続後、最初の channel publish より前に rules を attach。fetch 失敗は
-		// nil 返却で degrade — streaming は filter 無しで動き続ける (#787)。
-		c.SetHardMuteRules(m.hardMute.HardMutedWordsForUser(user.ID))
-	}
-	if m.followingLookup != nil && user != nil {
-		// 接続後、最初の channel publish より前に followee snapshot を attach。
-		// fetch 失敗 (= lookup nil 返却) は anonymous 同等に degrade し、reply
-		// gate は escape hatch のみで動く (#1063)。
-		c.SetFollowingSnapshot(m.followingLookup.FollowingSnapshotForUser(user.ID))
-	}
-	if m.muteBlockLookup != nil && user != nil {
-		// 接続後、最初の publish より前に mute/block snapshot を attach。fetch
-		// 失敗 (= nil 返却) は fail-open に degrade し、main / notifications は
-		// filter 無しで動き続ける (#1711)。
-		c.SetMuteBlockSnapshot(m.muteBlockLookup.MuteBlockSnapshotForUser(user.ID))
-	}
 	if m.policyProvider != nil {
 		// timeline channel の ltlAvailable / gtlAvailable gate 用に role policy を
 		// 接続確立時に 1 回 fetch (#1942)。anon (user==nil) は base policy
@@ -276,8 +259,50 @@ func (m *Manager) Accept(ws *websocket.Conn, user *model.User, scopes []string, 
 		// 一覧の取得と入れ違っても、どちらかで必ず閉じられる。
 		c.CloseWithCode(ServiceRestartCloseCode, "server restarting")
 	}
+	// **登録の後、読み取りの前に読む** (#4580)。登録の前に読むと、読んでから登録する
+	// までの間に届いた変更の通知がこの接続を見つけられず、つなぎ直すまで古いままに
+	// なる。登録の後なら、読んだ後の変更は必ず通知から取り直される。クライアントの
+	// メッセージはStartまで処理しないので、読み終わる前にchannelが動くことは無い。
+	m.loadSnapshots(c)
 	// Start ブロックするので呼び出し元 goroutine 上で読み続ける。
 	c.Start()
+}
+
+// loadSnapshots reads the per-viewer filters of a connection that was just
+// registered: the hardMutedWords rules (#787), the followees (#1063) and the
+// mutes / blocks (#1711). A lookup that fails returns nil, which leaves its
+// filter off (hardMute / muteBlock) or passes replies through the escape
+// hatches only (following).
+func (m *Manager) loadSnapshots(c *Connection) {
+	user := c.User()
+	if user == nil || c.isClosing() {
+		return
+	}
+	if m.hardMute != nil {
+		apply := c.beginHardMuteLoad() // 読む前に始める
+		apply(m.hardMute.HardMutedWordsForUser(user.ID))
+	}
+	if m.followingLookup != nil {
+		apply := c.beginFollowingLoad()
+		apply(m.followingLookup.FollowingSnapshotForUser(user.ID))
+	}
+	if m.muteBlockLookup != nil {
+		apply := c.beginMuteBlockLoad()
+		apply(m.muteBlockLookup.MuteBlockSnapshotForUser(user.ID))
+	}
+}
+
+// connectionsOf returns the registered connections of userID.
+func (m *Manager) connectionsOf(userID string) []*Connection {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	var targets []*Connection
+	for _, c := range m.conns {
+		if u := c.User(); u != nil && u.ID == userID {
+			targets = append(targets, c)
+		}
+	}
+	return targets
 }
 
 // Count returns the number of currently registered connections. 主にテストと
@@ -306,20 +331,19 @@ func (m *Manager) RefreshHardMuteRules(userID string) {
 	if m.hardMute == nil || userID == "" {
 		return
 	}
-	rules := m.hardMute.HardMutedWordsForUser(userID)
-	m.mu.RLock()
-	targets := make([]*Connection, 0)
-	for _, c := range m.conns {
-		if u := c.User(); u != nil && u.ID == userID {
-			targets = append(targets, c)
-		}
-	}
-	m.mu.RUnlock()
-	// SetHardMuteRules は lock 外で呼ぶ — Connection の internal mutex が
-	// あるので thread-safe、Manager の mu は早めに release してデッドロック
-	// 経路を作らない。
+	// lookup と反映は lock 外で行う — Connection の internal mutex があるので
+	// thread-safe、Manager の mu は早めに release してデッドロック経路を作らない。
+	targets := m.connectionsOf(userID)
+	applies := make([]func([]byte), 0, len(targets))
 	for _, c := range targets {
-		c.SetHardMuteRules(rules)
+		applies = append(applies, c.beginHardMuteLoad())
+	}
+	if len(applies) == 0 {
+		return
+	}
+	rules := m.hardMute.HardMutedWordsForUser(userID)
+	for _, apply := range applies {
+		apply(rules)
 	}
 }
 

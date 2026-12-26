@@ -88,38 +88,34 @@ func (m *Manager) RefreshRelations(userID string, scope RelationScope) {
 	}
 	// 未知の scope は両方取り直す方へ倒す。新しい publisher が古い subscriber に
 	// 当たっても取りこぼさない。
-	refreshFollowing := scope != RelationScopeMuteBlock
-	refreshMuteBlock := scope != RelationScopeFollowing
+	refreshFollowing := scope != RelationScopeMuteBlock && m.followingLookup != nil
+	refreshMuteBlock := scope != RelationScopeFollowing && m.muteBlockLookup != nil
 
-	m.mu.RLock()
-	targets := make([]*Connection, 0)
-	for _, c := range m.conns {
-		if u := c.User(); u != nil && u.ID == userID {
-			targets = append(targets, c)
-		}
-	}
-	m.mu.RUnlock()
+	targets := m.connectionsOf(userID)
 	if len(targets) == 0 {
 		return
 	}
 
 	// lookup は Manager の mu を離してから行う。DB 往復を lock 内でやると
 	// 接続 accept / 切断が待たされる。
-	var following map[string]bool
-	if refreshFollowing && m.followingLookup != nil {
-		following = m.followingLookup.FollowingSnapshotForUser(userID)
-	}
-	var muteBlock *MuteBlockSnapshot
-	if refreshMuteBlock && m.muteBlockLookup != nil {
-		muteBlock = m.muteBlockLookup.MuteBlockSnapshotForUser(userID)
-	}
-
-	for _, c := range targets {
-		if refreshFollowing && m.followingLookup != nil {
-			c.SetFollowingSnapshot(following)
+	if refreshFollowing {
+		applies := make([]func(map[string]bool), 0, len(targets))
+		for _, c := range targets {
+			applies = append(applies, c.beginFollowingLoad())
 		}
-		if refreshMuteBlock && m.muteBlockLookup != nil {
-			c.SetMuteBlockSnapshot(muteBlock)
+		snap := m.followingLookup.FollowingSnapshotForUser(userID)
+		for _, apply := range applies {
+			apply(snap)
+		}
+	}
+	if refreshMuteBlock {
+		applies := make([]func(*MuteBlockSnapshot), 0, len(targets))
+		for _, c := range targets {
+			applies = append(applies, c.beginMuteBlockLoad())
+		}
+		snap := m.muteBlockLookup.MuteBlockSnapshotForUser(userID)
+		for _, apply := range applies {
+			apply(snap)
 		}
 	}
 }
