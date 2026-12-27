@@ -48,7 +48,7 @@ func (m *mockUserRepo) IncrementFollowersCounts([]string, int) error { return ni
 func (m *mockUserRepo) SearchUsers(string, string, int, int, string) ([]*model.User, error) {
 	return nil, nil
 }
-func (m *mockUserRepo) SearchByUsernameAndHost(string, *string, bool, int) ([]*model.User, error) {
+func (m *mockUserRepo) SearchByUsernameAndHost(string, *string, bool, string, int) ([]*model.User, error) {
 	return nil, nil
 }
 func (m *mockUserRepo) UpdateUser(string, map[string]any) error                   { return nil }

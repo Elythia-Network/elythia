@@ -662,7 +662,12 @@ func (h *Handler) SearchByUsernameAndHost(c *echo.Context) error {
 	}
 	// host=nil → local user、host=*string → 当該 host のみで絞り込む
 	// (#766 fix、upstream Misskey TS の同 endpoint と同じ semantics)。
-	users, err := h.userService.SearchByUsernameAndHost(username, req.Host, limit)
+	viewer := middleware.GetUser(c)
+	viewerID := ""
+	if viewer != nil {
+		viewerID = viewer.ID
+	}
+	users, err := h.userService.SearchByUsernameAndHost(username, req.Host, viewerID, limit)
 	if err != nil {
 		return c.JSON(http.StatusInternalServerError, apierr.Error("INTERNAL_ERROR", "Internal error.", "5d37dbcb-891e-41ca-a3d6-e690c97775ac"))
 	}
@@ -676,7 +681,7 @@ func (h *Handler) SearchByUsernameAndHost(c *echo.Context) error {
 	// モデレーター向けの項目・関係 (#1980)・カウントのゲート・ピン留め・移行先を
 	// DetailedMany でまとめて組み、自分の行は MeDetailed にする (#3330)。
 	ctx := c.Request().Context()
-	return c.JSON(http.StatusOK, h.packDetailedAll(ctx, middleware.GetUser(c), users, h.userService.GetProfilesByUserIDs(userIDs(users))))
+	return c.JSON(http.StatusOK, h.packDetailedAll(ctx, viewer, users, h.userService.GetProfilesByUserIDs(userIDs(users))))
 }
 
 // UpdateMemo handles POST /api/users/update-memo.
