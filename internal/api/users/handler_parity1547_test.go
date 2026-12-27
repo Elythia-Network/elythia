@@ -2,7 +2,9 @@ package users
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"strings"
 	"testing"
 
 	"github.com/elythia-network/elythia/internal/model"
@@ -252,4 +254,20 @@ func TestShow_BulkUserIDs_EmbedsViewerRelation(t *testing.T) {
 	require.Len(t, anon, 1)
 	_, has := anon[0]["isFollowing"]
 	assert.False(t, has, "匿名 bulk show には relation を出さない")
+}
+
+// 101 件以上の userIds は、切り詰めずに本家と同じエラーにする (#4612)。
+func TestShow_BulkUserIDs_TooMany(t *testing.T) {
+	h, _ := newTestHandler(t)
+	ids := func(n int) string {
+		s := make([]string, n)
+		for i := range s {
+			s[i] = fmt.Sprintf(`"x%d"`, i)
+		}
+		return `{"userIds":[` + strings.Join(s, ",") + `]}`
+	}
+	assert.Equal(t, http.StatusOK, post(h.Show, ids(100)).Code)
+	rec := post(h.Show, ids(101))
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.JSONEq(t, `{"error":{"message":"Too many userIds.","code":"TOO_MANY_USER_IDS","id":"3c2b5348-2d79-4fc9-b7fa-0ea4d3325ab3","kind":"client"}}`, rec.Body.String())
 }
