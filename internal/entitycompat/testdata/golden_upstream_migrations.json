@@ -350,5 +350,7 @@
   "FollowApprovalByAccountAge1791109435844",
   "FixMetaMigratedConfigColumnDefaults1794385801836",
   "FollowingRequestId1794917481157",
-  "TruncateUserEmojis1796020350111"
+  "TruncateUserEmojis1796020350111",
+  "NormalizeChannelColor1797747921883",
+  "ClearUsedTwoFactorTempSecret1798002906405"
 ]
