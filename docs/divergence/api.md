@@ -298,7 +298,7 @@ Elythiaは1人ずつ書き、移行先への行が既にある人では、2つ�
 
 削除したアカウントのトークンは、削除のジョブが消すまで残る。行を残す退会(#3207)ではジョブの最初に消すが、管理者の削除などではノートなどを全部消し終えて行を消すまで残り、ジョブが失敗するとそのまま残る。ジョブがトークンを消した後は、もともと`AUTHENTICATION_FAILED`になるので、それより前の間も同じ応答にした。`CREDENTIAL_REQUIRED`のままだと、frontendはトークンが無効と確かめられなかった失敗として扱い、端末からこのアカウントを外せない(frontendの側は[frontend.md](frontend.md)の#4208の行)。
 
-本家はこの間、普通に認証する(`ApiCallService`も`AuthenticateService`も`isDeleted`を見ない)。ジョブが行ごと消した後は、トークンが引けずに`AUTHENTICATION_FAILED`になる。
+本家は2026.12.1から、この間は403の`USER_IS_DELETED`を返す(認証が要らないエンドポイントでも同じ)。それより前は普通に認証していた。Elythiaは、上の理由で401の`AUTHENTICATION_FAILED`のままにする。ジョブが行ごと消した後は、トークンが引けずに`AUTHENTICATION_FAILED`になる。
 
 あわせて、native tokenの検索がDBの一時的な失敗で落ちたときは、access_tokenの検索へ進まずにそこで打ち切るようにした(`resolveUser`)。進むとnot foundで終わり、有効なトークンに`AUTHENTICATION_FAILED`を返していた。打ち切った後の扱いは次の節。
 
