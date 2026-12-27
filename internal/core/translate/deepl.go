@@ -10,6 +10,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 
 	"github.com/elythia-network/elythia/internal/safehttp"
@@ -163,6 +164,9 @@ type deeplResponse struct {
 	} `json:"translations"`
 }
 
+// traditionalChineseRe matches the language tags written in traditional Chinese.
+var traditionalChineseRe = regexp.MustCompile(`(?i)^zh-(hant|tw|hk|mo)\b`)
+
 // TranslateResult holds a single translation result.
 type TranslateResult struct {
 	SourceLang string `json:"sourceLang"`
@@ -174,7 +178,10 @@ func (c *DeepLClient) Translate(ctx context.Context, text, targetLang string) (*
 	// 本家は `targetLang.split('-')[0]` で地域の部分を落としてから送る (#3369)。
 	// 同梱の frontend は `ja-JP` のような地域付きの言語を送るので、そのまま送ると
 	// DeepL が受けない target_lang になる。
-	if i := strings.IndexByte(targetLang, '-'); i >= 0 {
+	// 繁体字だけは `ZH-HANT` で送る (本家 2026.12.1)。`ZH` は簡体字になる。
+	if traditionalChineseRe.MatchString(targetLang) {
+		targetLang = "ZH-HANT"
+	} else if i := strings.IndexByte(targetLang, '-'); i >= 0 {
 		targetLang = targetLang[:i]
 	}
 	body := url.Values{
