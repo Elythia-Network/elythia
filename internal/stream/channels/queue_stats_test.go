@@ -18,8 +18,8 @@ func TestQueueStatsFactory_RequestLogServesHistorical(t *testing.T) {
 			json.RawMessage(`{"deliver":{"active":2}}`),
 		},
 	}
-	factory := NewQueueStatsFactory(logger)
-	ctx := newCtx(nil)
+	factory := NewQueueStatsFactory(logger, statsRoles)
+	ctx := newCtx(statsMod)
 	ch := factory(ctx)
 	require.NoError(t, ch.Init(nil))
 	ch.OnClientMessage("requestLog", json.RawMessage(`{"length":10}`))

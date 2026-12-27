@@ -18,25 +18,24 @@ type StatsLogProvider interface {
 type ServerStatsChannel struct {
 	ctx       stream.ChannelContext
 	logger    StatsLogProvider // optional: nil なら requestLog で空配列を返す
+	roles     AdminRoleChecker
 	connected bool
 }
 
-// NewServerStats returns a channel factory for "serverStats" without a stats
-// log provider. requestLog 応答は常に空配列。テスト / 移行用 fallback。
-func NewServerStats(ctx stream.ChannelContext) stream.Channel {
-	return &ServerStatsChannel{ctx: ctx}
-}
-
-// NewServerStatsFactory returns a ChannelFactory that captures a StatsLogProvider
-// in a closure so the resulting channel can serve requestLog from real
-// historical data (#571 item 2)。
-func NewServerStatsFactory(logger StatsLogProvider) stream.ChannelFactory {
+// NewServerStatsFactory returns a ChannelFactory for "serverStats". roles decides who
+// may subscribe; logger serves requestLog and may be nil, in which case the
+// answer is always an empty list.
+func NewServerStatsFactory(logger StatsLogProvider, roles AdminRoleChecker) stream.ChannelFactory {
 	return func(ctx stream.ChannelContext) stream.Channel {
-		return &ServerStatsChannel{ctx: ctx, logger: logger}
+		return &ServerStatsChannel{ctx: ctx, logger: logger, roles: roles}
 	}
 }
 
 func (c *ServerStatsChannel) Init(_ json.RawMessage) error {
+	// 本家 2026.12.1 から、見られるのはモデレーターだけ (requireModerator)
+	if connectedModerator(c.ctx, c.roles) == nil {
+		return stream.ErrInvalidParams
+	}
 	c.connected = true
 	c.ctx.Subscribe("serverStats")
 	return nil
@@ -67,6 +66,9 @@ func (c *ServerStatsChannel) OnClientMessage(msgType string, body json.RawMessag
 
 // ShouldShare implements stream.ShareableChannel.
 func (c *ServerStatsChannel) ShouldShare() bool { return true }
+
+// RequiredPermission implements stream.PermittedChannel.
+func (c *ServerStatsChannel) RequiredPermission() string { return "read:admin:server-info" }
 
 func (c *ServerStatsChannel) Dispose() {
 	if c.connected {

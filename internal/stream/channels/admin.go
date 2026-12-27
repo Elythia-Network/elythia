@@ -22,6 +22,16 @@ type AdminRoleChecker interface {
 	IsModerator(userID string) bool
 }
 
+// connectedModerator returns the user of the connection when they are a
+// moderator (or administrator), and nil otherwise. A nil checker rejects everyone.
+func connectedModerator(ctx stream.ChannelContext, roles AdminRoleChecker) *model.User {
+	user, ok := ctx.User().(*model.User)
+	if !ok || user == nil || roles == nil || !roles.IsModerator(user.ID) {
+		return nil
+	}
+	return user
+}
+
 // AdminChannel forwards admin-only events. Requires authenticated admin user.
 type AdminChannel struct {
 	ctx         stream.ChannelContext
@@ -46,14 +56,11 @@ func (f *AdminFactory) New(ctx stream.ChannelContext) stream.Channel {
 }
 
 func (c *AdminChannel) Init(_ json.RawMessage) error {
-	user, ok := c.ctx.User().(*model.User)
-	if !ok || user == nil {
-		return stream.ErrInvalidParams
-	}
 	// moderator/admin 権限チェック (read:admin:stream scope 相当、AdminRoleChecker
 	// の docstring 参照)。moderator も abuse report 等を受信できる (#1948-20。以前は
 	// IsAdministrator で admin 限定だった)。
-	if c.roleChecker == nil || !c.roleChecker.IsModerator(user.ID) {
+	user := connectedModerator(c.ctx, c.roleChecker)
+	if user == nil {
 		return stream.ErrInvalidParams
 	}
 	c.connected = true

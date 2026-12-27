@@ -10,24 +10,24 @@ import (
 type QueueStatsChannel struct {
 	ctx       stream.ChannelContext
 	logger    StatsLogProvider // optional: nil なら requestLog で空配列を返す
+	roles     AdminRoleChecker
 	connected bool
 }
 
-// NewQueueStats returns a channel factory for "queueStats" without a stats
-// log provider. requestLog 応答は常に空配列。テスト / 移行用 fallback。
-func NewQueueStats(ctx stream.ChannelContext) stream.Channel {
-	return &QueueStatsChannel{ctx: ctx}
-}
-
-// NewQueueStatsFactory returns a ChannelFactory that captures a StatsLogProvider
-// (#571 item 2)。詳細は server_stats.go の同名 factory を参照。
-func NewQueueStatsFactory(logger StatsLogProvider) stream.ChannelFactory {
+// NewQueueStatsFactory returns a ChannelFactory for "queueStats". roles decides who
+// may subscribe; logger serves requestLog and may be nil, in which case the
+// answer is always an empty list.
+func NewQueueStatsFactory(logger StatsLogProvider, roles AdminRoleChecker) stream.ChannelFactory {
 	return func(ctx stream.ChannelContext) stream.Channel {
-		return &QueueStatsChannel{ctx: ctx, logger: logger}
+		return &QueueStatsChannel{ctx: ctx, logger: logger, roles: roles}
 	}
 }
 
 func (c *QueueStatsChannel) Init(_ json.RawMessage) error {
+	// 本家 2026.12.1 から、見られるのはモデレーターだけ (requireModerator)
+	if connectedModerator(c.ctx, c.roles) == nil {
+		return stream.ErrInvalidParams
+	}
 	c.connected = true
 	c.ctx.Subscribe("queueStats")
 	return nil
@@ -55,6 +55,9 @@ func (c *QueueStatsChannel) OnClientMessage(msgType string, body json.RawMessage
 
 // ShouldShare implements stream.ShareableChannel.
 func (c *QueueStatsChannel) ShouldShare() bool { return true }
+
+// RequiredPermission implements stream.PermittedChannel.
+func (c *QueueStatsChannel) RequiredPermission() string { return "read:admin:queue" }
 
 func (c *QueueStatsChannel) Dispose() {
 	if c.connected {
