@@ -17,6 +17,7 @@ import (
 	"time"
 
 	apmfm "github.com/elythia-network/elythia/internal/activitypub/mfm"
+	"github.com/elythia-network/elythia/internal/misc/emojicode"
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/misc/identicon"
 	"github.com/elythia-network/elythia/internal/model"
@@ -731,7 +732,7 @@ func (r *Renderer) RenderPerson(u *model.User, profile *model.UserProfile, publi
 
 	// profile から追加フィールドを埋める
 	if profile != nil {
-		r.enrichPersonFromProfile(p, profile)
+		r.enrichPersonFromProfile(p, profile, u.Emojis)
 	}
 
 	// ユーザーのカスタム絵文字をEmoji tagとして追加
@@ -773,13 +774,14 @@ func rewriteFieldURLValue(value string) string {
 	return `<a href="` + esc + `" rel="me nofollow noopener" target="_blank">` + esc + `</a>`
 }
 
-// enrichPersonFromProfile fills profile-derived fields into Person.
-func (r *Renderer) enrichPersonFromProfile(p *Person, profile *model.UserProfile) {
+// enrichPersonFromProfile fills profile-derived fields into Person. emojis is
+// the user's stored custom emoji.
+func (r *Renderer) enrichPersonFromProfile(p *Person, profile *model.UserProfile, emojis []string) {
 	// #2106 L50: _misskey_summary / _misskey_followedMessage は raw 値を常時出力する (null/値)。
 	// pointer をそのまま渡し、空時も null として出す。Summary (AS2 HTML) は非空時のみ MFM 変換。
 	p.MisskeySummary = lenientStringPtr(profile.Description)
 	if profile.Description != nil && *profile.Description != "" {
-		nodes := mfm.Parse(*profile.Description)
+		nodes := emojicode.ParserOf(emojis).Parse(*profile.Description)
 		p.Summary = APLenientString(apmfm.ToHTML(nodes, r.host))
 	}
 	if profile.Birthday != nil && *profile.Birthday != "" {
@@ -853,7 +855,10 @@ func (r *Renderer) renderNote(n *model.Note, idGen id.Generator, approvalOf func
 	var htmlContent string
 	var nodes []*mfm.Node
 	if text != "" {
-		nodes = mfm.Parse(text)
+		// 絵文字の情報 (tag) に載せる名前と同じ読み方をする (#4604)。絵文字として書けば
+		// 前後にゼロ幅スペースが入るので、直後の英数字と区切られ、`:name:` を英数字に
+		// 続けて読まないサーバーでも絵文字になる。
+		nodes = emojicode.ParserOf(n.Emojis).Parse(text)
 		// 本家 ApMfmService.getNoteHtml と同じく、ノートの mentionedRemoteUsers 列を
 		// 渡し、リモートのメンションをその利用者の url (無ければ uri) へリンクする
 		htmlContent = apmfm.ToHTMLWithMentions(nodes, r.host, apmfm.ParseMentionedRemoteUsers(n.MentionedRemoteUsers))

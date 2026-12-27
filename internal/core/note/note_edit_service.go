@@ -11,7 +11,6 @@ import (
 	"github.com/elythia-network/elythia/internal/misc/jsstr"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
-	"github.com/elythia-network/mfm"
 )
 
 // ErrCannotEditPureRenote is returned when the edit target is a renote without
@@ -148,9 +147,13 @@ func (s *CreateService) Edit(in EditInput) (*model.Note, error) {
 	// メンションは作成と同じ手順で作り直す。上限の判定は、作成と同じく宛先
 	// (specified の visibleUserIds) と返信先の作者も数える。
 	limitIn := CreateInput{User: in.User, VisibleUserIDs: target.VisibleUserIDs}
+	parser, err := s.noteParser(in.Text, in.CW, pollChoices)
+	if err != nil {
+		return nil, err
+	}
 	var mentionRes *mentionResolution
 	if s.userRepo != nil {
-		if mentions := extractNoteMentions(in.Text, in.CW, poll); len(mentions) > 0 {
+		if mentions := extractNoteMentions(parser, in.Text, in.CW, poll); len(mentions) > 0 {
 			mentionRes = s.lookupMentionsInDB(mentions, in.User.Host)
 		}
 	}
@@ -179,7 +182,7 @@ func (s *CreateService) Edit(in EditInput) (*model.Note, error) {
 			}
 		}
 	} else if in.Text != nil {
-		mentions = append(mentions, ExtractMentions(*in.Text)...)
+		mentions = append(mentions, extractMentions(parser, *in.Text)...)
 	}
 	mentionedRemoteUsers := "[]"
 	if s.userRepo != nil && len(mentions) > 0 && !allMentionsLocal(mentions, mentionRes.localUserIDs(), replyTarget) {
@@ -194,7 +197,7 @@ func (s *CreateService) Edit(in EditInput) (*model.Note, error) {
 		hashtagParts = append(hashtagParts, *in.CW)
 	}
 	hashtagParts = append(hashtagParts, pollChoices...)
-	tags := model.StringArray(hashtag.ExtractNoteTags(hashtagParts...))
+	tags := model.StringArray(hashtag.ExtractNoteTagsWith(parser, hashtagParts...))
 	if tags == nil {
 		// nil の StringArray は SQL の NULL になり、NOT NULL の列に入らない。
 		tags = model.StringArray{}
@@ -207,7 +210,7 @@ func (s *CreateService) Edit(in EditInput) (*model.Note, error) {
 	if in.CW != nil {
 		cw = *in.CW
 	}
-	emojis := model.StringArray(mfm.CollectEmojiCodes(text, cw))
+	emojis := model.StringArray(parser.CollectEmojiCodes(text, cw))
 	if emojis == nil {
 		emojis = model.StringArray{}
 	}

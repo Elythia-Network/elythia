@@ -64,7 +64,7 @@ func newFeedTestHandler(notes []*model.Note) *feedHandler {
 			return &model.UserProfile{FollowingVisibility: "public", FollowersVisibility: "public"}, nil
 		},
 		avatarURL: func(*model.User) string { return "https://example.test/avatar.png" },
-		toHTML:    func(text, _ string) string { return "<p>" + text + "</p>" },
+		toHTML:    func(text, _ string, _ []string) string { return "<p>" + text + "</p>" },
 	}
 }
 
@@ -148,14 +148,17 @@ func TestFeed_PassesMentionedRemoteUsers(t *testing.T) {
 	notes := sampleFeedNotes()
 	notes[0].MentionedRemoteUsers = `[{"uri":"https://remote.example/users/1","username":"bob","host":"remote.example"}]`
 	h := newFeedTestHandler(notes)
+	notes[0].Emojis = model.StringArray{"blob"}
 	var got string
-	h.toHTML = func(_, mentionedRemoteUsers string) string {
-		got = mentionedRemoteUsers
+	var gotEmojis []string
+	h.toHTML = func(_, mentionedRemoteUsers string, emojis []string) string {
+		got, gotEmojis = mentionedRemoteUsers, emojis
 		return ""
 	}
 	rec := doFeedReq(t, h.JSON, "alice")
 	require.Equal(t, http.StatusOK, rec.Code)
 	assert.Equal(t, notes[0].MentionedRemoteUsers, got)
+	assert.Equal(t, []string{"blob"}, gotEmojis)
 }
 
 // TestFeedNoteHTML checks that the feed's HTML links a remote mention to the
@@ -163,11 +166,15 @@ func TestFeed_PassesMentionedRemoteUsers(t *testing.T) {
 func TestFeedNoteHTML(t *testing.T) {
 	toHTML := feedNoteHTML("example.test")
 	got := toHTML("@bob@remote.example @carol@other.example",
-		`[{"uri":"https://remote.example/users/1","url":"https://remote.example/@bob","username":"bob","host":"remote.example"}]`)
+		`[{"uri":"https://remote.example/users/1","url":"https://remote.example/@bob","username":"bob","host":"remote.example"}]`, nil)
 	assert.Equal(t,
 		`<a href="https://remote.example/@bob" class="u-url mention">@bob@remote.example</a> `+
 			`<a href="https://example.test/@carol@other.example" class="u-url mention">@carol@other.example</a>`,
 		got)
+
+	// ノートに保存した絵文字で読む。連合の content と同じく、後ろは URL になる (#4604)
+	got = toHTML(":blob:https://e.example/@bob", "[]", []string{"blob"})
+	assert.Equal(t, "\u200b:blob:\u200b"+`<a href="https://e.example/@bob">https://e.example/@bob</a>`, got)
 }
 
 // 存在しないユーザーは 404。upstream も同じ。
@@ -483,7 +490,7 @@ func TestNewFeedHandlerKeepsDependencies(t *testing.T) {
 		func(*model.User) string { called = append(called, "avatarURL"); return "" },
 		func([]string) ([]*model.DriveFile, error) { called = append(called, "files"); return nil, nil },
 		func(*model.DriveFile) string { called = append(called, "fileURL"); return "" },
-		func(string, string) string { called = append(called, "toHTML"); return "" },
+		func(string, string, []string) string { called = append(called, "toHTML"); return "" },
 		rules)
 	assert.Same(t, rules, h.noteDelivery)
 	assert.Equal(t, "https://local.example", h.baseURL)
@@ -498,7 +505,7 @@ func TestNewFeedHandlerKeepsDependencies(t *testing.T) {
 		func() { _ = h.avatarURL(&model.User{}) },
 		func() { _, _ = h.files(nil) },
 		func() { _ = h.fileURL(nil) },
-		func() { _ = h.toHTML("", "") },
+		func() { _ = h.toHTML("", "", nil) },
 	} {
 		f()
 	}

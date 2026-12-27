@@ -21,6 +21,7 @@ import (
 	"github.com/elythia-network/elythia/internal/bgwork"
 	corelocalfederation "github.com/elythia-network/elythia/internal/core/localfederation"
 	"github.com/elythia-network/elythia/internal/entity"
+	"github.com/elythia-network/elythia/internal/misc/emojicode"
 	"github.com/elythia-network/elythia/internal/misc/hashtag"
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/misc/idnhost"
@@ -248,9 +249,11 @@ type CreateService struct {
 	// rolePolicyProvider は mentionLimit の gate に使う (#2321)。nil なら
 	// DefaultMentionLimit にフォールバックする。
 	rolePolicyProvider role.PolicyProvider
-	pollRepo           repository.PollRepository
-	followingRepo      repository.FollowingRepository
-	idGen              id.Generator
+	// emojiFinder は本文の絵文字名を集めるときに使う (#4604)。
+	emojiFinder   emojicode.Finder
+	pollRepo      repository.PollRepository
+	followingRepo repository.FollowingRepository
+	idGen         id.Generator
 	// entityPacker は main stream へ流す投稿を包む依存を持つ (#3790)。
 	entityPacker *entity.Packer
 	fanoutHook   TimelineFanoutHook
@@ -350,6 +353,33 @@ func (s *CreateService) SetFeaturedRanking(r FeaturedRanking) {
 // SetUserRepo attaches a UserRepository for resolving mention usernames to IDs.
 func (s *CreateService) SetUserRepo(r repository.UserRepository) {
 	s.userRepo = r
+}
+
+// SetEmojiFinder attaches the lookup of the local custom emoji, with which an
+// emoji code directly followed by a letter or digit is collected as an emoji
+// (#4604). nil keeps such a code as text.
+func (s *CreateService) SetEmojiFinder(f emojicode.Finder) {
+	s.emojiFinder = f
+}
+
+// noteParser returns the parser for the text, CW and poll choices of a note by
+// a local user. Mentions, hashtags and emoji codes are taken with this one
+// parser: an emoji can turn the text after it into a URL, so taking them with
+// different options would notify a user whom the note only shows inside a URL.
+// An error is a failed emoji lookup.
+func (s *CreateService) noteParser(text, cw *string, choices []string) (mfm.Parser, error) {
+	texts := make([]string, 0, 2+len(choices))
+	if text != nil {
+		texts = append(texts, *text)
+	}
+	if cw != nil {
+		texts = append(texts, *cw)
+	}
+	p, err := emojicode.ParserFor(s.emojiFinder, append(texts, choices...)...)
+	if err != nil {
+		return p, fmt.Errorf("look up the emoji of a note: %w", err)
+	}
+	return p, nil
 }
 
 // SetLocalHost sets this instance's own host (`config.url` authority) so a
@@ -844,6 +874,11 @@ func (s *CreateService) Create(in CreateInput) (*model.Note, error) {
 		in.VisibleUserIDs = existing
 	}
 
+	parser, err := s.noteParser(in.Text, in.CW, prohibitedPollChoices)
+	if err != nil {
+		return nil, err
+	}
+
 	// mention の解決はここで 1 回だけ行い、上限チェックと note.Mentions の
 	// 両方で使い回す (host ごとの batch query を二重に投げないため)。
 	// 本家 (NoteCreateService.create) は本文・CW・投票の選択肢を合わせた構文木から
@@ -855,7 +890,7 @@ func (s *CreateService) Create(in CreateInput) (*model.Note, error) {
 	// ここで超えていれば外向きのリクエストを出さずに弾ける。
 	var mentionRes *mentionResolution
 	if !in.NoExtractMentions && s.userRepo != nil {
-		if mentions := extractNoteMentions(in.Text, in.CW, in.Poll); len(mentions) > 0 {
+		if mentions := extractNoteMentions(parser, in.Text, in.CW, in.Poll); len(mentions) > 0 {
 			mentionRes = s.lookupMentionsInDB(mentions, in.User.Host)
 		}
 	}
@@ -914,7 +949,7 @@ func (s *CreateService) Create(in CreateInput) (*model.Note, error) {
 		// upstream NoteCreateService は note.tags を normalizeForSearch (NFKC +
 		// lowercase) で正規化し、>128 char を drop、32 件 cap してから格納する。
 		// search-by-tag が同 normalize を query に適用するため一致させる (#1948-18)。
-		tags = hashtag.ExtractNoteTags(hashtagParts...)
+		tags = hashtag.ExtractNoteTagsWith(parser, hashtagParts...)
 	}
 
 	note := &model.Note{
@@ -992,7 +1027,7 @@ func (s *CreateService) Create(in CreateInput) (*model.Note, error) {
 				note.Mentions = mentionUserIDs
 			}
 		} else if in.Text != nil {
-			note.Mentions = ExtractMentions(*in.Text)
+			note.Mentions = extractMentions(parser, *in.Text)
 		}
 	}
 
@@ -1038,7 +1073,7 @@ func (s *CreateService) Create(in CreateInput) (*model.Note, error) {
 		if in.CW != nil {
 			cw = *in.CW
 		}
-		if names := mfm.CollectEmojiCodes(text, cw); len(names) > 0 {
+		if names := parser.CollectEmojiCodes(text, cw); len(names) > 0 {
 			note.Emojis = names
 		}
 	}
@@ -1355,7 +1390,11 @@ func appendUniqueID(ids []string, id string) []string {
 // Misskeyのnote.mentions列はユーザーIDの配列だが、本サービスではユーザー解決を
 // 別レイヤで行う前提で、ここではユーザー名形式のままで返す。重複は除去する。
 func ExtractMentions(text string) []string {
-	mentions := ExtractMentionStructs(text)
+	return extractMentions(mfm.Parser{}, text)
+}
+
+func extractMentions(p mfm.Parser, text string) []string {
+	mentions := extractMentionStructs(p, text)
 	if len(mentions) == 0 {
 		return nil
 	}
@@ -1380,6 +1419,10 @@ func ExtractMentions(text string) []string {
 // (misc/extract-mentions.ts)。正規表現で拾うと、メールアドレスやコードの中の
 // @がメンションになり、末尾の"."をhostに含めて宛先を落とす(#3304)。
 func ExtractMentionStructs(text string) []Mention {
+	return extractMentionStructs(mfm.Parser{}, text)
+}
+
+func extractMentionStructs(p mfm.Parser, text string) []Mention {
 	if text == "" {
 		return nil
 	}
@@ -1400,7 +1443,7 @@ func ExtractMentionStructs(text string) []Mention {
 			walk(c)
 		}
 	}
-	for _, n := range mfm.Parse(text) {
+	for _, n := range p.Parse(text) {
 		walk(n)
 	}
 	return out
@@ -1950,11 +1993,11 @@ func (s *CreateService) mentionLookupHost(host string, authorHost *string) strin
 // extractNoteMentions returns the mentions of the note's text, CW and poll
 // choices in this order, like upstream which parses the three and concatenates
 // the trees before extractMentions.
-func extractNoteMentions(text, cw *string, poll *PollInput) []Mention {
+func extractNoteMentions(p mfm.Parser, text, cw *string, poll *PollInput) []Mention {
 	var out []Mention
 	seen := make(map[Mention]struct{})
 	add := func(src string) {
-		for _, m := range ExtractMentionStructs(src) {
+		for _, m := range extractMentionStructs(p, src) {
 			if _, dup := seen[m]; dup {
 				continue
 			}
