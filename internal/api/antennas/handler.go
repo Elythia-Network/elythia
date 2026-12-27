@@ -204,9 +204,9 @@ const antennaNameMaxLength = 100
 // nameTooLong reports whether name exceeds upstream's maxLength.
 //
 // 本家に揃えた検証 (#3748) が先に 400 にするが、上限 (16KiB、トークン 256) を
-// 超える body は検証せずに handler へ渡る。本家はキーワードや利用者の数に上限
-// を持たないので、普通の編集でも超えうる。そのときも名前の長さは本家と同じに
-// 見る (以前は 128 文字まで保存し、それより長いと列に入らず 500 だった)。
+// 超える body は検証せずに handler へ渡る。本家が許す数のキーワードや利用者でも
+// 超えうるので、そのときも名前の長さは本家と同じに見る (以前は 128 文字まで保存し、
+// それより長いと列に入らず 500 だった)。
 func nameTooLong(name string) bool {
 	return utf8.RuneCountInString(name) > antennaNameMaxLength
 }

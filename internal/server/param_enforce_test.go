@@ -5,6 +5,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"io"
 	"math"
 	"net"
 	"net/http"
@@ -37,6 +39,7 @@ import (
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/elythia-network/elythia/internal/safehttp"
+	"github.com/elythia-network/elythia/internal/server/paramshadow"
 )
 
 // backupAcceptedStop is where an accepted corpus input of admin/backup/*
@@ -281,6 +284,26 @@ var handlerStricterThanUpstream = map[string]stricterCase{
 		}
 		return false
 	}},
+}
+
+// overValidatorLimits reports whether the enforcer hands in to the handler
+// unvalidated because of its size (paramshadow's limits).
+func overValidatorLimits(t *testing.T, in []byte) bool {
+	t.Helper()
+	if len(in) > paramshadow.DefaultMaxBody {
+		return true
+	}
+	dec := json.NewDecoder(bytes.NewReader(in))
+	dec.UseNumber()
+	n := 0
+	for {
+		_, err := dec.Token()
+		if errors.Is(err, io.EOF) {
+			return n > paramshadow.DefaultMaxValues
+		}
+		require.NoError(t, err)
+		n++
+	}
 }
 
 // extraAcceptedInputs are inputs ajv accepts that the corpus does not have,
@@ -1097,6 +1120,9 @@ func TestEnforcedEndpointsMatchTheCorpus(t *testing.T) {
 	// overlayAccepted counts the rejected corpus inputs that the overlays of
 	// elythia_overlays.json accept, by endpoint and upstream's first error.
 	overlayAccepted := map[string]int{}
+	// oversized counts the rejected corpus inputs too large for the validator
+	// that the handler answers without upstream's info.
+	oversized := map[string]int{}
 	var overlays map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(paramschema.ElythiaOverlays(), &overlays))
 	overlaid := map[string]bool{}
@@ -1475,16 +1501,33 @@ func TestEnforcedEndpointsMatchTheCorpus(t *testing.T) {
 			assert.Equal(t, tc.path, verr.SchemaPath, "%s (corpus line %d): the overlay changes upstream's first error", name, tc.line)
 		}
 		if assert.Equal(t, http.StatusBadRequest, rec.Code, "%s (corpus line %d)", name, tc.line) {
+			// 検証器の上限を超える大きさの入力は、handler の検査が 400 にする。本家と
+			// 同じ info を返す handler (pages/create) は、下で同じに確かめる。
+			if env.Error.Info.Param == "" && overValidatorLimits(t, tc.in) {
+				oversized[tc.ep+" "+tc.path]++
+				continue
+			}
 			assert.Equal(t, "INVALID_PARAM", env.Error.Code, name)
 			assert.Equal(t, tc.path, env.Error.Info.Param, name)
 			assert.Equal(t, tc.msg, env.Error.Info.Reason, name)
 		}
 	}
-	// 重ねる宣言が本家の拒否する corpus の入力を許すのは、デコレーションの id: "" だけ。
+	// 重ねる宣言が本家の拒否する corpus の入力を許すのは、デコレーションの id: "" と、
+	// アンテナの更新での条件の上限 (保存済みの大きさと比べる handler が断る) だけ。
 	// 許した入力が流れたこと (宣言が効いていること) を、本家が拒否した位置ごとに
 	// 確かめ、他の位置で許したら気付く。
-	assert.Equal(t, map[string]int{"i/update #/properties/avatarDecorations/items/properties/id/format": 1}, overlayAccepted,
-		"the rejected corpus inputs the overlays accept, by upstream's first error")
+	assert.Equal(t, map[string]int{
+		"i/update #/properties/avatarDecorations/items/properties/id/format": 1,
+		"antennas/update #/properties/keywords/maxItems":                     1,
+		"antennas/update #/properties/keywords/items/maxItems":               1,
+		"antennas/update #/properties/keywords/items/items/maxLength":        2,
+		"antennas/update #/properties/excludeKeywords/maxItems":              1,
+		"antennas/update #/properties/excludeKeywords/items/maxItems":        1,
+		"antennas/update #/properties/excludeKeywords/items/items/maxLength": 2,
+		"antennas/update #/properties/users/maxItems":                        1,
+	}, overlayAccepted, "the rejected corpus inputs the overlays accept, by upstream's first error")
+	assert.Equal(t, map[string]int{"antennas/create #/properties/users/maxItems": 1}, oversized,
+		"the rejected corpus inputs too large for the validator that the handler answers its own way")
 	assert.Zero(t, outbound.Load(), "the corpus inputs made outbound requests")
 	var hosts []string
 	lookedUp.Range(func(k, _ any) bool {

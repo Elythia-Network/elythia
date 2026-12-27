@@ -367,6 +367,32 @@
 		}
 	},
 	"antennas/update": {
+		"properties": {
+			"keywords": {
+				"description": "Upstream's limits, except that a set stored before the limits can be saved again at its own size.",
+				"x-elythia-liftLimits": ["maxItems"],
+				"items": {
+					"x-elythia-liftLimits": ["maxItems"],
+					"items": {
+						"x-elythia-liftLimits": ["maxLength"]
+					}
+				}
+			},
+			"excludeKeywords": {
+				"description": "Upstream's limits, except that a set stored before the limits can be saved again at its own size.",
+				"x-elythia-liftLimits": ["maxItems"],
+				"items": {
+					"x-elythia-liftLimits": ["maxItems"],
+					"items": {
+						"x-elythia-liftLimits": ["maxLength"]
+					}
+				}
+			},
+			"users": {
+				"description": "Upstream's limits, except that a set stored before the limits can be saved again at its own size.",
+				"x-elythia-liftLimits": ["maxItems"]
+			}
+		},
 		"x-elythia-properties": {
 			"isActive": {
 				"description": "Whether the antenna is active; null and absent make it active again, like upstream does on an edit.",

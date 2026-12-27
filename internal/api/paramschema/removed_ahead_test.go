@@ -15,7 +15,6 @@ func TestRemovedAheadOfUpstream(t *testing.T) {
 	require.NoError(t, err)
 	eff, err := Effective()
 	require.NoError(t, err)
-	require.NotEmpty(t, removedAheadOfUpstream)
 	for _, name := range removedAheadOfUpstream {
 		_, inGolden := up[name]
 		assert.True(t, inGolden, "%s is no longer in the upstream golden; remove it from removedAheadOfUpstream", name)

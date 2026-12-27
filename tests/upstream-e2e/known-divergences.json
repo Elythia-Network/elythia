@@ -37,22 +37,19 @@
 		},
 		{
 			"file": "test/e2e/users.ts",
-			"reason": "search-by-username-and-host の並び順。upstream は 4 query の優先順位付き UNION で、未フォローかつ未投稿の user (updatedAt IS NULL) がどの query にも一致せず検索から消える。mk-go は『新規 user をフォローするまで選べない』のを実用上の不具合と判断して採用していない (#2286、docs/divergence.md 記載済み)。",
+			"reason": "search-by-username-and-host に、ノートの無い user も載せる。upstream は updatedAt IS NULL の user をフォロイーの query でしか拾わないので、未フォローかつ未投稿の user が検索から消える。mk-go は『新規 user をフォローするまで選べない』のを実用上の不具合と判断して採用していない (#2286、docs/divergence.md 記載済み)。フォロイーが先に並ぶのは upstream と同じ (#4612)。",
 			"names": [
-				"ユーザー > をID&ホスト指定で検索できる(ローカル)",
 				"ユーザー > をID&ホスト指定で検索できる(ローカルでノートなしは検索に載らない)"
 			]
 		},
 		{
 			"file": "test/e2e/users.ts",
-			"reason": "ハーネスの構造差。mk-go はジョブワーカーを同一プロセスで動かすので、i/delete-account の直後 (実測 200ms) にカスケードが走って user 行が物理削除され、以降 404 になる。upstream も最終的には行を消す (DeleteAccountProcessorService の usersRepository.delete) が、upstream の e2e はワーカーを起動しないので行が isDeleted: true のまま残り、テストはそれを見ている。mk-go 側にワーカーを止める起動モードが無いため、この構成では通らない。\n\n`を取得することができ、undefined` の #9〜#12 は、本家の test.each の「削除済みになっている」「自分以外から見たときは削除済みか判定できない」「削除済み(byAdmin)になっている」「自分以外から見たときは削除済み(byAdmin)か判定できない」の行。`を検索することができ、結果にundefined` の #8 / #9 は「削除済ユーザーが含まれる」「削除済(byAdmin)ユーザーが含まれる」の行。",
+			"reason": "ハーネスの構造差。mk-go はジョブワーカーを同一プロセスで動かすので、i/delete-account の直後 (実測 200ms) にカスケードが走って user 行が物理削除され、以降 404 になる。upstream も最終的には行を消す (DeleteAccountProcessorService の usersRepository.delete) が、upstream の e2e はワーカーを起動しないので行が isDeleted: true のまま残り、テストはそれを見ている。mk-go 側にワーカーを止める起動モードが無いため、この構成では通らない。\n\n`を取得することができ、undefined` の #9 / #10 は、本家の test.each の「自分以外から見たときは削除済みか判定できない」「自分以外から見たときは削除済み(byAdmin)か判定できない」の行。`を検索することができ、結果にundefined` の #8 / #9 は「削除済ユーザーが含まれる」「削除済(byAdmin)ユーザーが含まれる」の行。",
 			"names": [
 				"ユーザー > をリスト形式で取得することができ、結果に削除済ユーザーが含まれる",
 				"ユーザー > をリスト形式で取得することができ、結果に削除済(byAdmin)ユーザーが含まれる",
 				"ユーザー > を取得することができ、undefined #9",
 				"ユーザー > を取得することができ、undefined #10",
-				"ユーザー > を取得することができ、undefined #11",
-				"ユーザー > を取得することができ、undefined #12",
 				"ユーザー > をID指定のリスト形式で取得することができ、結果に削除済ユーザーが含まれる",
 				"ユーザー > をID指定のリスト形式で取得することができ、結果に削除済(byAdmin)ユーザーが含まれる",
 				"ユーザー > を検索することができ、結果にundefined #8",
@@ -63,6 +60,28 @@
 				"ユーザー > がよくリプライをするユーザーのリストを取得でき、結果に削除済(byAdmin)ユーザーが含まれる",
 				"ユーザー > をハッシュタグ指定で取得することができ、結果に削除済ユーザーが含まれる",
 				"ユーザー > をハッシュタグ指定で取得することができ、結果に削除済(byAdmin)ユーザーが含まれる"
+			]
+		},
+		{
+			"file": "test/e2e/users.ts",
+			"reason": "退会したアカウントの資格情報への答え。upstream は 2026.12.1 から、削除の処理中だけ 403 USER_IS_DELETED を返し、行が消えた後は 401 AUTHENTICATION_FAILED を返す。mk-go は処理中から 401 AUTHENTICATION_FAILED にする (docs/divergence/api.md 記載済み)。`をundefined` は「を$label自身としては取得することができないこと」の 2 行 (削除済ユーザー・削除済(byAdmin)ユーザー)。",
+			"names": [
+				"ユーザー > をundefined"
+			]
+		},
+		{
+			"file": "test/e2e/api.ts",
+			"reason": "同上。退会したアカウントのトークンには、403 USER_IS_DELETED でなく 401 AUTHENTICATION_FAILED を返す (docs/divergence/api.md 記載済み)。",
+			"names": [
+				"API > 削除処理中のユーザー > 認証が必要なAPIを呼び出せない",
+				"API > 削除処理中のユーザー > 認証が不要なAPIもユーザーとしては呼び出せない"
+			]
+		},
+		{
+			"file": "test/e2e/note.ts",
+			"reason": "リノートの連鎖を展開する深さ。upstream は 2026.12.1 から 3 段目 (詳細なし) までで止める。mk-go は以前から 2 段目 (リノート → 引用 → 引用先) で止めている。画面が描くのは 2 段目までで、増やすと埋め込みの可視性の判定も同じ深さまで要る (docs/divergence/api.md 記載済み)。",
+			"names": [
+				"Note > renote先は一定の深さまで含まれる"
 			]
 		},
 		{

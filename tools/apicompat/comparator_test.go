@@ -272,7 +272,8 @@ func TestCollectTSDirectRoutes(t *testing.T) {
 
 // 本家 2026.11.1 (#18190) から、GET と POST だけを `fastify.route({ method, url,
 // handler })` で登録する。endpoint ごとの登録 (url が `'/' + endpoint.name`) は
-// 拾わず、url が literal のものを method ごとに拾う (#4277)。
+// 拾わず、url が literal のものを method ごとに拾う (#4277)。2026.12.1 から、
+// endpoint はまとめて `/*` で登録する。これも拾わない (#4612)。
 func TestCollectTSDirectRoutes_RouteForm(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "ApiServerService.ts")
 	src := `
@@ -295,6 +296,17 @@ func TestCollectTSDirectRoutes_RouteForm(t *testing.T) {
 			handler: (request, reply) => {
 				reply.code(204);
 			},
+		});
+
+		fastify.route<{
+			Body: Record<string, unknown>,
+		}>({
+			method: ['GET', 'POST'],
+			url: '/*',
+			config: {
+				getAccessLogRoute: request => getEndpoint(request),
+			},
+			handler: async (request, reply) => reply,
 		});
 	`
 	if err := os.WriteFile(path, []byte(src), 0o644); err != nil {

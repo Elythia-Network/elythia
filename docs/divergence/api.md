@@ -77,6 +77,12 @@ Page に作者だけが見られる `private` を足し、公開範囲を `publi
 - リモートの利用者はランキングに入らないので、いつもこの fallback になる
 - ランキングが空でないときの選び方は本家と同じ
 
+## リノートの連鎖を展開する深さ (#2237 / #4612)
+
+応答のノートの`renote`は、Elythiaは2段目 (リノート → 引用 → 引用先) まで展開する。本家は2026.12.1から、3段目を`renote`・`reply`を持たない簡略な形で載せて止める (それより前は制限が無かった)。
+
+3段目を足さないのは、本家の画面が引用の中の引用を描かず、足しても表示が変わらないため。足すなら、埋め込みを閲覧者に見せてよいかの判定 (REST・ストリーム・プッシュ通知・Webhook) も同じ深さまで広げる必要がある。`renoteId`は2段目のノートにも載るので、クライアントは`notes/show`で取れる。
+
 ## `hashtags/trend` のランキングの数え方 (#3579 より前から)
 
 応答の形 (`tag` / `chart` / `usersCount`) は本家と同じだが、どのタグを選ぶかと chart の数え方が違う。#3579 は同時の呼び出しをまとめただけで、この差は変えていない。
@@ -366,7 +372,7 @@ Elythiaは1人ずつ書き、移行先への行が既にある人では、2つ�
 
 ## 1. API endpoint
 
-upstream の endpoint は `endpoints/` 配下 438 件 + `ApiServerService.ts` の fastify 直登録 8 件 (POST 6 / GET 2) = **446 件**。うち、提供しない `email-address/available` を除く **445 件を実装済み**。直登録の `/clear-browser-cache` (2026.11.1 からは `fastify.route` で GET と POST だけを登録する) は GET と POST の 2 件と数える (#3926)。
+upstream の endpoint は `endpoints/` 配下 437 件 + `ApiServerService.ts` の fastify 直登録 8 件 (POST 6 / GET 2) = **445 件**。**すべて実装済み**。直登録の `/clear-browser-cache` (2026.11.1 からは `fastify.route` で GET と POST だけを登録する) は GET と POST の 2 件と数える (#3926)。
 
 ### 1-1. Elythia にしかない (131)
 

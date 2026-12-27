@@ -866,7 +866,7 @@ dropin-frontend-swap-test: ## TS-A → mk-A 切替まで含む frontend e2e
 # 以前は upstream の Dockerfile の `ARG NODE_VERSION` (`26.4.0-trixie` の形で、版と
 # distro の両方を持つ) から取っていた (#2921) が、#3379 で本家の Dockerfile は
 # 取り込まなくなった。版は CI (`node-version-file`) と同じ .node-version を見て、
-# distro は upstream の Dockerfile と同じ trixie を置く (2026.12.0 で確かめた)。本家の版を上げた
+# distro は upstream の Dockerfile と同じ trixie を置く (2026.12.1 で確かめた)。本家の版を上げた
 # ときは、本家の Dockerfile の distro が変わっていないかを確かめる。
 # recipe の中で読む — `$(shell ...)` は使わない (REVISION_LDFLAGS の理由)。
 #
@@ -1754,9 +1754,7 @@ UPSTREAM_E2E_ASSETS_ENV = \
 upstream-e2e-test: build ## 本家 backend e2e を Elythia に対して実行 (VITEST_ARGS で引数追加)
 	cp -R $(UPSTREAM_E2E_HARNESS)/. $(UPSTREAM_E2E_BACKEND)/
 	node $(UPSTREAM_E2E_HARNESS)/extend-user-lite-dto.mjs $(UPSTREAM_E2E_BACKEND)/test/e2e/users.ts
-	node $(UPSTREAM_E2E_HARNESS)/send-token-before-file.mjs $(UPSTREAM_E2E_BACKEND)/test/utils.ts
-	node $(UPSTREAM_E2E_HARNESS)/serve-images-locally.mjs $(UPSTREAM_E2E_BACKEND)/test/e2e
-	node $(UPSTREAM_E2E_HARNESS)/wait-for-stream.mjs $(UPSTREAM_E2E_BACKEND)/test
+	node $(UPSTREAM_E2E_HARNESS)/serve-images-locally.mjs $(UPSTREAM_E2E_BACKEND)/test/e2e/drive.ts
 	cd $(UPSTREAM_E2E_BACKEND) && \
 		$(UPSTREAM_E2E_ASSETS_ENV) \
 		MKGO_BIN=$(CURDIR)/built/$(BINARY) \

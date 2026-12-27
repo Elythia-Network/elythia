@@ -1,4 +1,4 @@
-{"misskeyVersion":"2026.12.0","ajv":"8.20.0","paramdefsSha256":"a2c196dc3160d48af4d812547dd5803e8729dbff06e941db4cb9107c9da6de31","elythiaParamdefsSha256":"e90148a3338099ecc46d2e60734aa51634bf154f16a4e1eb8a3d7d46a4c23e4d","cases":4550}
+{"misskeyVersion":"2026.12.1","ajv":"8.20.0","paramdefsSha256":"bef9102603220d22b7f3c2e8145de296ab15afc5c3115baa26c4ae3b681c4e81","elythiaParamdefsSha256":"e90148a3338099ecc46d2e60734aa51634bf154f16a4e1eb8a3d7d46a4c23e4d","cases":4550}
 {"ep":"admin/access-tokens/admin-scoped"}
 {"in":{},"ok":true}
 {"in":null,"ok":false,"path":"#/type","msg":"must be object"}

@@ -36,6 +36,10 @@ func overlaidKeywordPaths(t *testing.T, raw []byte) map[string]map[string]bool {
 				out[ep][path+"/enum"] = true
 			case "x-elythia-formatAlso":
 				out[ep][path+"/format"] = true
+			case "x-elythia-liftLimits":
+				for _, limit := range o.vals[k].([]any) {
+					out[ep][path+"/"+limit.(string)] = true
+				}
 			}
 		}
 	}
@@ -201,6 +205,11 @@ func TestApplyOverlaysRejects(t *testing.T) {
 		{"formatAlso duplicate value", `{"admin/drive/files":{"properties":{"userId":{"x-elythia-formatAlso":{"values":["@a","@a"]}}}}}`, "distinct strings"},
 		{"formatAlso pattern not a string", `{"admin/drive/files":{"properties":{"userId":{"x-elythia-formatAlso":{"pattern":1}}}}}`, "pattern must be a string"},
 		{"formatAlso bad pattern", `{"admin/drive/files":{"properties":{"userId":{"x-elythia-formatAlso":{"pattern":"("}}}}}`, "#/properties/userId"},
+		{"liftLimits not an array", `{"antennas/update":{"properties":{"keywords":{"x-elythia-liftLimits":"maxItems"}}}}`, "must be a non-empty array"},
+		{"liftLimits empty", `{"antennas/update":{"properties":{"keywords":{"x-elythia-liftLimits":[]}}}}`, "must be a non-empty array"},
+		{"liftLimits unknown limit", `{"antennas/update":{"properties":{"keywords":{"x-elythia-liftLimits":["minItems"]}}}}`, "unsupported x-elythia-liftLimits value minItems"},
+		{"liftLimits without the limit", `{"antennas/update":{"properties":{"keywords":{"x-elythia-liftLimits":["maxLength"]}}}}`, "upstream has no maxLength to lift"},
+		{"liftLimits twice", `{"antennas/update":{"properties":{"keywords":{"x-elythia-liftLimits":["maxItems","maxItems"]}}}}`, "upstream has no maxItems to lift"},
 		{"added properties not an object", `{"antennas/update":{"x-elythia-properties":[]}}`, "x-elythia-properties must be a non-empty object"},
 		{"added properties empty", `{"antennas/update":{"x-elythia-properties":{}}}`, "x-elythia-properties must be a non-empty object"},
 		{"added property of upstream", `{"antennas/update":{"x-elythia-properties":{"name":{"type":"string"}}}}`, `upstream has the property "name"`},

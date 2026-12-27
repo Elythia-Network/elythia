@@ -23,8 +23,8 @@ var MkGoVersion = "2.4.0"
 
 // MisskeyVersion is the compatible Misskey version. Override at build time via:
 //
-//	go build -ldflags "-X github.com/elythia-network/elythia/internal/config.MisskeyVersion=2026.12.0"
-var MisskeyVersion = "2026.12.0"
+//	go build -ldflags "-X github.com/elythia-network/elythia/internal/config.MisskeyVersion=2026.12.1"
+var MisskeyVersion = "2026.12.1"
 
 // MkGoCommit is the source revision this binary was built from (short hash).
 // The number of digits varies with where it was built, so compare two of them
