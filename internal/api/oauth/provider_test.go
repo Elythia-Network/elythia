@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/elythia-network/elythia/internal/model"
+	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/labstack/echo/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -73,7 +74,10 @@ func (s *fakeStore) GetGrantToken(_ context.Context, code string) (string, error
 	return s.tokens[code], nil
 }
 
-type fakeUserRepo struct{ byToken map[string]*model.User }
+type fakeUserRepo struct {
+	byToken     map[string]*model.User
+	findByIDErr error
+}
 
 func (r *fakeUserRepo) FindByToken(token string) (*model.User, error) {
 	u, ok := r.byToken[token]
@@ -81,6 +85,18 @@ func (r *fakeUserRepo) FindByToken(token string) (*model.User, error) {
 		return nil, ErrNotFound
 	}
 	return u, nil
+}
+
+func (r *fakeUserRepo) FindByID(id string) (*model.User, error) {
+	if r.findByIDErr != nil {
+		return nil, r.findByIDErr
+	}
+	for _, u := range r.byToken {
+		if u.ID == id {
+			return u, nil
+		}
+	}
+	return nil, repository.ErrNotFound
 }
 
 type fakeTokenStore struct {
@@ -151,6 +167,8 @@ func newHarness(t *testing.T) *testHarness {
 
 	store := newFakeStore()
 	users := &fakeUserRepo{byToken: map[string]*model.User{}}
+	// seedGrant の利用者。
+	users.byToken["seeded"] = &model.User{ID: "u1"}
 	tokens := &fakeTokenStore{}
 	hn := &testHarness{store: store, users: users, tokens: tokens, clientID: srv.URL + "/", redirect: srv.URL + "/cb"}
 	hn.h = NewHandler(store, srv.Client(), users, tokens, &fakeIDGen{}, "https://mk.example", true, func(c *echo.Context, m ConsentMeta) error {
@@ -326,6 +344,27 @@ func TestDecision_BadLoginToken(t *testing.T) {
 	assert.Empty(t, rec.Header().Get("Location"), "redirect させないこと")
 }
 
+// login_token does not pass the auth middleware, so the account is checked here.
+func TestDecision_InactiveAccount(t *testing.T) {
+	for name, tt := range map[string]struct {
+		user   model.User
+		status int
+	}{
+		"suspended": {model.User{ID: "u1", IsSuspended: true}, http.StatusForbidden},
+		"deleted":   {model.User{ID: "u1", IsDeleted: true}, http.StatusBadRequest},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hn := newHarness(t)
+			hn.users.byToken["native-tok"] = &tt.user
+			hn.store.txns["txn1"] = &transaction{ClientID: hn.clientID, RedirectURI: hn.redirect}
+			rec := hn.post(t, hn.h.Decision, url.Values{"transaction_id": {"txn1"}, "login_token": {"native-tok"}})
+			assert.Equal(t, tt.status, rec.Code)
+			assert.Empty(t, rec.Header().Get("Location"))
+			assert.Empty(t, hn.store.grants)
+		})
+	}
+}
+
 // 期限切れ / 未知の transaction は access_denied (403)。transaction_id 欠落の
 // invalid_request (400) とは種別が違う。
 func TestDecision_ExpiredTransaction(t *testing.T) {
@@ -373,6 +412,30 @@ func TestToken_Success(t *testing.T) {
 	assert.Equal(t, hn.clientID, *tok.Name)
 	assert.ElementsMatch(t, []string{"read:account", "write:notes"}, []string(tok.Permission))
 	assert.Nil(t, tok.AppID, "OAuth token has no registered app")
+}
+
+// The account may have been suspended or deleted after its code was issued.
+func TestToken_UnavailableAccount(t *testing.T) {
+	for name, tt := range map[string]struct {
+		change func(*fakeUserRepo)
+		status int
+		code   string
+	}{
+		"suspended": {func(r *fakeUserRepo) { r.byToken["seeded"].IsSuspended = true }, http.StatusBadRequest, "invalid_grant"},
+		"deleted":   {func(r *fakeUserRepo) { r.byToken["seeded"].IsDeleted = true }, http.StatusBadRequest, "invalid_grant"},
+		"gone":      {func(r *fakeUserRepo) { delete(r.byToken, "seeded") }, http.StatusBadRequest, "invalid_grant"},
+		"db error":  {func(r *fakeUserRepo) { r.findByIDErr = errors.New("down") }, http.StatusInternalServerError, "server_error"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			hn := newHarness(t)
+			seedGrant(hn, "code1")
+			tt.change(hn.users)
+			rec := hn.post(t, hn.h.Token, validTokenForm(hn, "code1"))
+			assert.Equal(t, tt.status, rec.Code)
+			assert.Contains(t, rec.Body.String(), `"`+tt.code+`"`)
+			assert.Empty(t, hn.tokens.created)
+		})
+	}
 }
 
 // TestToken_JSONBody confirms the token endpoint also accepts an
