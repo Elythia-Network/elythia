@@ -2,6 +2,7 @@ package antenna
 
 import (
 	"bytes"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,16 +19,36 @@ func oneWordRows(size int) [][]string {
 	return [][]string{{strings.Repeat("a", size-2*entryOverhead)}}
 }
 
+// rowsOfSize returns a keyword set of exactly size bytes as KeywordsSize counts
+// it, within the caps on the number and the length of the words.
+func rowsOfSize(size int) [][]string {
+	var rows [][]string
+	for size > 0 {
+		size -= entryOverhead
+		var row []string
+		for size > entryOverhead && len(row) < maxKeywordsPerGroup {
+			n := min(size-entryOverhead, maxKeywordRunes)
+			row = append(row, strings.Repeat("a", n))
+			size -= entryOverhead + n
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
 func TestConditionSize(t *testing.T) {
 	assert.Equal(t, 0, KeywordsSize(nil))
 	assert.Equal(t, entryOverhead, KeywordsSize([][]string{{}}), "an empty row still counts")
 	assert.Equal(t, 2*entryOverhead, KeywordsSize([][]string{{""}}), "an empty word still counts")
 	assert.Equal(t, 3*entryOverhead+len("あいb"), KeywordsSize([][]string{{"あい", "b"}}))
 	assert.Equal(t, 100, KeywordsSize(oneWordRows(100)))
+	for _, d := range []int{0, 1, 50, 100, 101} {
+		assert.Equal(t, MaxConditionBytes+d, KeywordsSize(rowsOfSize(MaxConditionBytes+d)))
+	}
 }
 
 func TestCreate_ConditionSizeLimit(t *testing.T) {
-	at, over := oneWordRows(MaxConditionBytes), oneWordRows(MaxConditionBytes+1)
+	at, over := rowsOfSize(MaxConditionBytes), rowsOfSize(MaxConditionBytes+1)
 	usersAt := []string{strings.Repeat("u", MaxConditionBytes-entryOverhead)}
 	usersOver := []string{usersAt[0] + "u"}
 	for _, tt := range []struct {
@@ -53,11 +74,11 @@ func TestCreate_ConditionSizeLimit(t *testing.T) {
 // An antenna stored before the limit existed can be edited and shrunk, but
 // not grown.
 func TestUpdate_ConditionSizeLimitKeepsStoredValues(t *testing.T) {
-	stored := oneWordRows(MaxConditionBytes + 100)
-	shrunk := oneWordRows(MaxConditionBytes + 50)
-	grown := oneWordRows(MaxConditionBytes + 101)
+	stored := rowsOfSize(MaxConditionBytes + 100)
+	shrunk := rowsOfSize(MaxConditionBytes + 50)
+	grown := rowsOfSize(MaxConditionBytes + 101)
 	usersOf := func(g [][]string) *[]string {
-		u := []string{g[0][0]}
+		u := []string{strings.Repeat("u", KeywordsSize(g))}
 		return &u
 	}
 	for _, tt := range []struct {
@@ -85,10 +106,36 @@ func TestUpdate_ConditionSizeLimitKeepsStoredValues(t *testing.T) {
 	t.Run("a small antenna cannot grow past the limit", func(t *testing.T) {
 		svc, repo := newSvc(t)
 		repo.Antennas["a1"] = makeAntenna(t, "a1", "u1", [][]string{{"a"}})
-		over := oneWordRows(MaxConditionBytes + 1)
+		over := rowsOfSize(MaxConditionBytes + 1)
 		_, err := svc.Update("u1", "a1", UpdateInput{Keywords: &over})
 		require.ErrorIs(t, err, ErrConditionTooLarge)
 	})
+}
+
+// The caps on the number of conditions are compared one by one with what the
+// antenna already stores.
+func TestConditionCountLimits(t *testing.T) {
+	rows := func(n int) [][]string { return slices.Repeat([][]string{{"a"}}, n) }
+	words := func(n int) [][]string { return [][]string{slices.Repeat([]string{"a"}, n)} }
+	// 長さはバイトでも UTF-16 でもなく文字で数える。
+	runes := func(n int) [][]string { return [][]string{{strings.Repeat("𠮷", n)}} }
+	for name, tt := range map[string]struct {
+		of    func(int) [][]string
+		limit int
+	}{"rows": {rows, 100}, "words in a row": {words, 16}, "length of a word": {runes, 128}} {
+		assert.False(t, KeywordsExceedLimit(tt.of(tt.limit), nil), name)
+		assert.True(t, KeywordsExceedLimit(tt.of(tt.limit+1), nil), name)
+		assert.False(t, KeywordsExceedLimit(tt.of(tt.limit+2), tt.of(tt.limit+2)), name)
+		assert.False(t, KeywordsExceedLimit(tt.of(tt.limit+1), tt.of(tt.limit+2)), name)
+		assert.True(t, KeywordsExceedLimit(tt.of(tt.limit+3), tt.of(tt.limit+2)), name)
+	}
+	assert.True(t, KeywordsExceedLimit(words(17), rows(200)), "one cap must not lift another")
+
+	users := func(n int) []string { return slices.Repeat([]string{"@a"}, n) }
+	assert.False(t, UsersExceedLimit(users(1000), nil))
+	assert.True(t, UsersExceedLimit(users(1001), nil))
+	assert.False(t, UsersExceedLimit(users(1001), users(1001)))
+	assert.True(t, UsersExceedLimit(users(1002), users(1001)))
 }
 
 // A stored value over the limit is still matched in full.

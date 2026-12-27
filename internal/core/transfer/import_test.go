@@ -489,6 +489,8 @@ func TestImport_Antennas_SkipsMalformedOrOversizedConditions(t *testing.T) {
 		{"null row", `"keywords":[null]`, ""},
 		{"null word", `"keywords":[["a",null]]`, ""},
 		{"oversized keywords", `"keywords":[["` + big + `"]]`, ""},
+		{"too many keyword rows", `"keywords":[` + strings.Repeat(`["a"],`, 100) + `["a"]]`, ""},
+		{"too many users", `"keywords":[["a"]],"users":[` + strings.Repeat(`"@a",`, 1000) + `"@a"]`, ""},
 		{"malformed excludeKeywords", `"keywords":[["a"]],"excludeKeywords":{}`, ""},
 		{"oversized excludeKeywords", `"keywords":[["a"]],"excludeKeywords":[["` + big + `"]]`, ""},
 		{"oversized users", `"keywords":[["a"]],"users":["` + big + `"]`, ""},
