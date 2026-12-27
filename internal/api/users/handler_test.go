@@ -1912,23 +1912,6 @@ func TestShow_BulkUserIDs_PreservesOrder(t *testing.T) {
 	assert.Equal(t, "u2", out[2]["id"])
 }
 
-// 100 件を超えた userIds は先頭 100 件に切り捨てる動作を担保する (TS 互換)。
-func TestShow_BulkUserIDs_Truncates100(t *testing.T) {
-	h, repo := newTestHandler(t)
-	ids := make([]string, 0, 105)
-	for i := 0; i < 105; i++ {
-		uid := fmt.Sprintf("ub%03d", i)
-		repo.Users[uid] = &model.User{ID: uid, Username: uid, AvatarDecorations: datatypes.JSON([]byte("[]"))}
-		ids = append(ids, fmt.Sprintf("%q", uid))
-	}
-	body := `{"userIds":[` + strings.Join(ids, ",") + `]}`
-	rec := post(h.Show, body)
-	assert.Equal(t, http.StatusOK, rec.Code)
-	var out []map[string]any
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
-	assert.Len(t, out, 100, "userIds は 100 件で切り捨てられるはず")
-}
-
 // addSuspendedBulkFixture wires alice (alive), bob (suspended), carol (alive).
 func addSuspendedBulkFixture(repo *testutil.MockUserRepository) {
 	repo.Users["u1"] = &model.User{ID: "u1", Username: "alice", AvatarDecorations: datatypes.JSON([]byte("[]"))}

@@ -546,7 +546,9 @@ func (h *Handler) Show(c *echo.Context) error {
 	// JSON "userIds":[] は空スライス (len==0) として届く。nil はフィールド未指定。
 	if req.UserIDs != nil {
 		if len(req.UserIDs) > 100 {
-			req.UserIDs = req.UserIDs[:100]
+			// 本家 2026.12.1 と同じく、切り詰めずにエラーにする。切り詰めると、呼び出し側は
+			// 残りの利用者が居ないものとして扱う
+			return c.JSON(http.StatusBadRequest, apierr.Error("TOO_MANY_USER_IDS", "Too many userIds.", "3c2b5348-2d79-4fc9-b7fa-0ea4d3325ab3"))
 		}
 		// 旧実装は ShowByID をループで呼んで最大 200 round-trip の N+1 を
 		// 出していた (#503)。ShowManyByIDs は 2 batch query で済む。

@@ -880,7 +880,8 @@
   },
   "users/show": {
     "FAILED_TO_RESOLVE_REMOTE_USER": "ef7b9be4-9cba-4e6f-ab41-90ed171c7d3c",
-    "NO_SUCH_USER": "4362f8dc-731f-4ad8-a694-be5a88922a24"
+    "NO_SUCH_USER": "4362f8dc-731f-4ad8-a694-be5a88922a24",
+    "TOO_MANY_USER_IDS": "3c2b5348-2d79-4fc9-b7fa-0ea4d3325ab3"
   },
   "users/update-memo": {
     "NO_SUCH_USER": "6fef56f3-e765-4957-88e5-c6f65329b8a5"
