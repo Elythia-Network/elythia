@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"regexp"
 	"strconv"
 	"unicode/utf8"
 
@@ -250,6 +251,9 @@ type CreateRequest struct {
 	AllowRenoteToExternal *bool   `json:"allowRenoteToExternal"`
 }
 
+// channelColorRe is the pattern upstream's paramDef puts on color.
+var channelColorRe = regexp.MustCompile(`^#(?:[0-9a-fA-F]{3}){1,2}$`)
+
 // Create handles POST /api/channels/create.
 //
 // canCreateChannel role policy gate は #1020 で router 側の
@@ -262,13 +266,13 @@ func (h *Handler) Create(c *echo.Context) error {
 	}
 	// #2106 L12/L13: upstream paramDef の長さ制約を検証する (超過時 DB の varchar 制約で
 	// 500 になるのを防ぎ 400 INVALID_PARAM を返す)。name 1-128 / description <=2048 /
-	// color 指定時 1-16 (空文字 color は minLength:1 違反で reject)。
+	// color 指定時は #rgb か #rrggbb (本家 2026.12.1)。
 	if utf8.RuneCountInString(req.Name) > 128 ||
 		(req.Description != nil && utf8.RuneCountInString(*req.Description) > 2048) {
 		return apierr.JSONInvalidParam(c)
 	}
 	if req.Color != nil {
-		if n := utf8.RuneCountInString(*req.Color); n < 1 || n > 16 {
+		if !channelColorRe.MatchString(*req.Color) {
 			return apierr.JSONInvalidParam(c)
 		}
 	}
@@ -406,7 +410,7 @@ func (h *Handler) Update(c *echo.Context) error {
 		return apierr.JSONInvalidParam(c)
 	}
 	// #2106 L12: upstream update.ts paramDef の長さ制約を検証する (超過時 DB 制約 500 でなく
-	// 400)。name 指定時 1-128 / description 非 null 時 <=2048 / color 指定時 1-16。
+	// 400)。name 指定時 1-128 / description 非 null 時 <=2048 / color 指定時は #rgb か #rrggbb。
 	if req.Name != nil {
 		if n := utf8.RuneCountInString(*req.Name); n < 1 || n > 128 {
 			return apierr.JSONInvalidParam(c)
@@ -417,7 +421,7 @@ func (h *Handler) Update(c *echo.Context) error {
 		return apierr.JSONInvalidParam(c)
 	}
 	if req.Color != nil {
-		if n := utf8.RuneCountInString(*req.Color); n < 1 || n > 16 {
+		if !channelColorRe.MatchString(*req.Color) {
 			return apierr.JSONInvalidParam(c)
 		}
 	}
