@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-only
  */
 
-import { shallowRef, watch } from 'vue';
+import { computed, shallowRef, watch } from 'vue';
 import * as Misskey from 'misskey-js';
 import { misskeyApi, misskeyApiGet } from '@/misskey-api.js';
 
@@ -27,6 +27,17 @@ watch(customEmojis, emojis => {
 		customEmojisMap.set(emoji.name, emoji);
 	}
 }, { immediate: true });
+
+const customEmojiNames = computed(() => new Set(customEmojis.value.map(emoji => emoji.name)));
+
+/**
+ * Reports whether this server has the custom emoji.
+ */
+export function hasCustomEmoji(name: string): boolean {
+	// Elythia (#4604): customEmojisMap は変更を追えないので、描画から呼ぶとあとから
+	// 届いた一覧が反映されない。computed を通し、呼んだ描画だけを描き直させる。
+	return customEmojiNames.value.has(name);
+}
 
 export async function fetchCustomEmojis(force = false) {
 	const now = Date.now();

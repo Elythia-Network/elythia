@@ -18,6 +18,7 @@ import MkGoogle from '@/components/MkGoogle.vue';
 import MkSparkle from '@/components/MkSparkle.vue';
 import MkA from '@/components/global/MkA.vue';
 import { prefer } from '@/preferences.js';
+import { hasCustomEmoji } from '@/custom-emojis.js';
 
 type MfmProps = MfmBaseProps & {
 	enableEmojiMenu?: boolean;
@@ -40,6 +41,7 @@ export default createMfmRenderer<MfmProps>({
 		Search: MkGoogle,
 		Sparkle: MkSparkle,
 	}),
+	hasCustomEmoji,
 	getOptions: () => ({
 		advancedMfm: prefer.s.advancedMfm,
 		animatedMfm: prefer.s.animatedMfm,

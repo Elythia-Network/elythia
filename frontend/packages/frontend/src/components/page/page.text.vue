@@ -17,6 +17,7 @@ import { defineAsyncComponent } from 'vue';
 import * as mfm from '@/utility/mfm.js';
 import * as Misskey from 'misskey-js';
 import { extractUrlFromMfm } from '@/utility/extract-url-from-mfm.js';
+import { hasCustomEmoji } from '@/custom-emojis.js';
 import { isEnabledUrlPreview } from '@/utility/url-preview.js';
 
 const MkUrlPreview = defineAsyncComponent(() => import('@/components/MkUrlPreview.vue'));
@@ -26,7 +27,7 @@ const props = defineProps<{
 	page: Misskey.entities.Page,
 }>();
 
-const urls = props.block.text ? extractUrlFromMfm(mfm.parse(props.block.text)) : [];
+const urls = props.block.text ? extractUrlFromMfm(mfm.parse(props.block.text, { hasEmoji: hasCustomEmoji })) : [];
 </script>
 
 <style lang="scss" module>

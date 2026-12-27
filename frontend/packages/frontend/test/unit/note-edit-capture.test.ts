@@ -57,6 +57,7 @@ function makeNote(over: Record<string, unknown> = {}) {
 	return {
 		id: 'n1',
 		userId: 'me',
+		user: { id: 'me', host: null },
 		createdAt: new Date().toISOString(),
 		text: 'before',
 		cw: null,
@@ -214,6 +215,30 @@ describe('useNote and edits', () => {
 		mod.emitNoteEdited(edited({ cw: null, text: Array.from({ length: 10 }, (_, i) => `line${i}`).join('\n') }));
 		await nextTick();
 		expect(view()).toBe('line0|true');
+	});
+
+	// 直後が英数字の `:name:` は、ローカルの投稿なら登録済みの一覧、リモートの投稿なら一緒に
+	// 届いた絵文字の情報で決める (#4604)
+	test('reads an emoji followed by a letter with the emoji of the author\'s server', async () => {
+		const { customEmojis } = await import('@/custom-emojis.js');
+		customEmojis.value = [{ name: 'here', aliases: [], category: null, url: 'x' }];
+		const text = ':here:a :there:a';
+		const names = (note: never) => {
+			let result!: ReturnType<typeof useNote>;
+			render(defineComponent({
+				setup() {
+					result = useNote({ note } as never);
+					return () => h('span');
+				},
+			}));
+			return result.parsed.value?.flatMap(node => node.type === 'emojiCode' ? [node.props.name] : []);
+		};
+		try {
+			expect(names(makeNote({ text, user: { id: 'me', host: null } }))).toEqual(['here']);
+			expect(names(makeNote({ text, user: { id: 'other', host: 'remote.example' }, emojis: { there: 'x' } }))).toEqual(['there']);
+		} finally {
+			customEmojis.value = [];
+		}
 	});
 });
 

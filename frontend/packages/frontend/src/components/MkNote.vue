@@ -44,7 +44,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 	</div>
 	<div v-else-if="renoteCollapsed" :class="$style.collapsedRenoteTarget">
 		<MkAvatar :class="$style.collapsedRenoteTargetAvatar" :user="appearNote.user" link preview/>
-		<Mfm :text="getNoteSummary(appearNote)" :plain="true" :nowrap="true" :author="appearNote.user" :nyaize="'respect'" :class="$style.collapsedRenoteTargetText" @click="renoteCollapsed = false"/>
+		<Mfm :text="getNoteSummary(appearNote)" :plain="true" :nowrap="true" :author="appearNote.user" :emojiUrls="getNoteSummaryEmojis(appearNote)" :nyaize="'respect'" :class="$style.collapsedRenoteTargetText" @click="renoteCollapsed = false"/>
 	</div>
 	<article v-else :class="$style.article" @contextmenu.stop="onContextmenu">
 		<div v-if="appearNote.channel" :class="$style.colorBar" :style="{ backgroundColor: appearNote.channel.color }"></div>
@@ -58,6 +58,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 						v-if="$appearNote.cw != ''"
 						:text="$appearNote.cw"
 						:author="appearNote.user"
+						:emojiUrls="appearNote.emojis"
 						:nyaize="'respect'"
 						:enableEmojiMenu="true"
 						:enableEmojiMenuReaction="true"
@@ -216,6 +217,7 @@ import { prefer } from '@/preferences.js';
 import { i18n } from '@/i18n.js';
 import { userPage } from '@@/js/user.js';
 import { getNoteSummary } from '@/utility/get-note-summary.js';
+import { getNoteSummaryEmojis } from '@/utility/get-note-summary-emojis.js';
 import { isEnabledUrlPreview } from '@/utility/url-preview.js';
 import { focusPrev, focusNext, focusPrevItem, focusNextItem, isInWrappedItem } from '@/utility/focus.js';
 import number from '@/filters/number.js';
