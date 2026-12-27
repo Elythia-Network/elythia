@@ -1287,13 +1287,31 @@ func TestCreate_NameTooLong(t *testing.T) {
 	assert.Equal(t, http.StatusBadRequest, rec.Code)
 }
 
-// #2106 L13: explicit に color:"" を送ると minLength:1 違反で 400 (absent は default 適用)。
-func TestCreate_EmptyColorRejected(t *testing.T) {
-	h, _, _, _ := newHandler(t)
-	c, rec := newReq(t, `{"name":"x","color":""}`)
-	setUser(c, "alice")
-	require.NoError(t, h.Create(c))
-	assert.Equal(t, http.StatusBadRequest, rec.Code)
+// color は #rgb か #rrggbb だけを受ける (本家 2026.12.1、#4612)。absent は default 適用。
+func TestCreateAndUpdate_ColorPattern(t *testing.T) {
+	for color, want := range map[string]int{
+		"#abc": http.StatusOK, "#12EF90": http.StatusOK,
+		"": http.StatusBadRequest, "red": http.StatusBadRequest, "#abcd": http.StatusBadRequest,
+		"#abcdef1": http.StatusBadRequest, "#abcdef123": http.StatusBadRequest, "#ggg": http.StatusBadRequest, "x#abc": http.StatusBadRequest,
+		`#abc\n`: http.StatusBadRequest,
+	} {
+		h, _, _, _ := newHandler(t)
+		c, rec := newReq(t, `{"name":"x","color":"`+color+`"}`)
+		setUser(c, "alice")
+		require.NoError(t, h.Create(c))
+		assert.Equal(t, want, rec.Code, "create %q", color)
+
+		c, rec = newReq(t, `{"name":"x"}`)
+		setUser(c, "alice")
+		require.NoError(t, h.Create(c))
+		require.Equal(t, http.StatusOK, rec.Code)
+		var ch struct{ ID string }
+		require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &ch))
+		c, rec = newReq(t, `{"channelId":"`+ch.ID+`","color":"`+color+`"}`)
+		setUser(c, "alice")
+		require.NoError(t, h.Update(c))
+		assert.Equal(t, want, rec.Code, "update %q", color)
+	}
 }
 
 // **列に入らないカーソルは 400 (#3025)。** NUL を含む値は `id < ?` の bind
