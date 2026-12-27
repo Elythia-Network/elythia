@@ -759,6 +759,13 @@ vite の hash class を selector に使わない (`[class*="_button_"]` 等)。p
 「Prohibited words for usernames」のように前方が同じものを取り違える。ラベルは画面に
 出る文字の全体を渡す (`(Recommended)` のような後ろの文字も含める)。
 
+**メニューの項目をマウスで押すときは、開き切ってから押す。** `fixtures/ui_timeline.ts` の
+`clickMenuItem` か `clickOpenedMenuItem` を使い、locator の `click()` を直接呼ばない。メニューは
+0.9 倍から広がりながら開き、広がり始める前は位置が変わらないので、Playwright は止まっていると
+見て押す。広がるとマウスの下が隣の項目に変わり、子メニューが隣のものに入れ替わる (#4611)。
+`fixtures/ui_post_form.ts` の `clickMenuItem` は、マウスを動かさず要素を直接クリックするので
+影響を受けない。
+
 **保存の spec は、値を変えて、読み直して確かめる。** 保存の応答が返るのを待つだけだと、
 値を変えずに押しても、別の項目を書いても緑になる。`meta` を書き換える spec は、始める
 前の値を覚えておき `finally` で戻す (他の spec と共有しているため。空の値に戻すと既定値を

@@ -21,7 +21,7 @@ import { type Principal } from '../../../fixtures/auth';
 import { signinWithState } from '../../../fixtures/settings_table';
 import { clickButtonByText, clickButtonContainingText, clickButtonWithIcon } from '../../../fixtures/ui_click';
 import { coversRoutes, gotoRoute } from '../../../fixtures/ui_route';
-import { apiOk, clickMenuItem, freshUser } from '../../../fixtures/ui_timeline';
+import { apiOk, clickMenuItem, clickOpenedMenuItem, freshUser } from '../../../fixtures/ui_timeline';
 
 type Relation = { isMuted: boolean; isRenoteMuted: boolean; isBlocking: boolean; isFollowing: boolean; hasPendingFollowRequestFromYou: boolean };
 
@@ -93,7 +93,7 @@ test.describe('UI: user menu actions', () => {
     await openUserMenu(page, baseURL!, target);
     await clickMenuItem(page, 'Add to list');
     const pushed = expectCall(page, 'users/lists/push');
-    await page.locator('[role="menu"] [role="menuitemcheckbox"]').filter({ hasText: name }).click();
+    await clickOpenedMenuItem(page.locator('[role="menu"] [role="menuitemcheckbox"]').filter({ hasText: name }));
     await pushed;
     const shown = await apiOk(request, 'users/lists/show', { i: me.token, listId: list.id }) as { userIds: string[] };
     expect(shown.userIds, 'リストに入らない').toContain(target.id);
