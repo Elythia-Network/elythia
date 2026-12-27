@@ -75,12 +75,18 @@ overrides:
   # js-beautify 1.15.4 が CLI の globSync にだけ使い、14 にも同じ名前がある。10 系と 13 系に修正版は無い。
   # ws も advisory の修正版へ上げる(Dependabot alerts)。happy-dom と @vitest/browser がテストで使うだけ。
   # cross-spawn も advisory の修正版へ上げる(Dependabot alerts)。eslint と cross-env が使うだけ。
+  # semver の 7 系も advisory の修正版へ上げる(Dependabot alerts)。@microsoft/api-extractor と
+  # @rushstack/node-core-library が使うだけ。
   '@xmldom/xmldom@0.9.10': 0.9.12
   axios@<1.20.0: 1.20.0
   brace-expansion@<1.1.20: 1.1.21
   brace-expansion@>=2.0.0 <2.1.6: 2.1.7
   brace-expansion@>=4.0.0 <5.0.11: 5.0.12
   cross-spawn@>=7.0.0 <7.1.2: 7.1.2
+  # domutils は、配る bundle に入る (sanitize-html の htmlparser2 が使う)。advisory の修正版へ上げる
+  # (Dependabot alerts)。entities は 8 と 9 の両方が入るが、htmlparser2 12.0.0 は 9 で消えた
+  # export を使うので、9 へまとめない。
+  domutils@<4.1.0: 4.1.2
   fast-uri@<3.1.9: 3.1.9
   fast-uri@>=4.0.0 <4.2.3: 4.2.3
   fastify@<5.12.6: 5.12.6
@@ -91,6 +97,7 @@ overrides:
   joi@<18.2.6: 18.2.9
   js-cookie@<3.0.7: 3.0.8
   js-yaml@>=4.0.0 <4.3.2: 4.3.2
+  semver@>=7.0.0 <7.8.6: 7.8.6
   source-map-js@<1.2.2: 1.2.2
   # uuid は moderate の advisory で、配る bundle に入る (@syuilo/aiscript 1.2.1 が 11.1.0、
   # 0.19.0 が 9.0.1 を使う)。どちらも v4 を buf なしで呼ぶだけで該当しないが、lock から
