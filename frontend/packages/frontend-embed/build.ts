@@ -38,10 +38,10 @@ async function buildAllLocale() {
 
 	await inliner.saveAllLocales(locales);
 	// Elythia: 埋め込みの HTML から先読みする一覧 (#3992)。boot.ts は動き出してすぐ、
-	// アイコンの CSS を `await import` し、ui.vue を `defineAsyncComponent` で読む。
+	// ui.vue を `defineAsyncComponent` で読む。
 	await inliner.savePreloads({
 		dynamicImports: {
-			'src/boot.ts': ['icons-subsetter/built/tabler-icons-frontendEmbed.css', 'src/ui.vue'],
+			'src/boot.ts': ['src/ui.vue'],
 		},
 	});
 

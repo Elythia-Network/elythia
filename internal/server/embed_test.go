@@ -433,7 +433,7 @@ func cspDirective(t *testing.T, csp, name string) string {
 //
 //   - chunk (entry の静的 import の閉包と ui.vue) はロケールごとのディレクトリにあり、
 //     ロケールは boot.js が決めるので、`scripts/...` のまま CLIENT_PRELOADS で渡す
-//   - CSS (アイコンの CSS と ui.vue の CSS) はロケールに依らないので、HTML に
+//   - CSS (ui.vue の CSS) はロケールに依らないので、HTML に
 //     `<link rel="preload" as="style">` で出す
 func TestEmbedShell_Preloads(t *testing.T) {
 	const manifest = `{

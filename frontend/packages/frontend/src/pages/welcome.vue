@@ -12,16 +12,22 @@ SPDX-License-Identifier: AGPL-3.0-only
 </template>
 
 <script lang="ts" setup>
-import { computed } from 'vue';
+import { computed, ref } from 'vue';
+import type * as Misskey from 'misskey-js';
 import { instanceName } from '@@/js/config.js';
 import XSetup from './welcome.setup.vue';
 import XEntranceClassic from './welcome.entrance.classic.vue';
 import XEntranceSimple from './welcome.entrance.simple.vue';
 import { definePage } from '@/page.js';
-// Elythia: 読み込み済みのインスタンス情報ですぐ描く。本家は /api/meta を取り直してから描く (#3967)
-import { useWelcomeInstance } from '@/utility/elythia-welcome-instance.js';
+import { instance as cachedInstance, fetchInstance } from '@/instance.js';
 
-const instance = useWelcomeInstance();
+// HTML に埋め込まれた meta (またはそのキャッシュ) があれば取得を待たずに描画する。
+// キャッシュが古い場合は fetchInstance() が取得し直す
+const instance = ref<Misskey.entities.MetaDetailed | null>(Object.keys(cachedInstance).length > 0 ? cachedInstance : null);
+
+fetchInstance().then((res) => {
+	instance.value = res;
+});
 
 const headerActions = computed(() => []);
 

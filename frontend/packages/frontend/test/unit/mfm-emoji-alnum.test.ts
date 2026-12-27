@@ -127,10 +127,12 @@ describe('texts parsed before they are drawn', () => {
 		expect(drawn.length).toBeGreaterThanOrEqual(28);
 		expect(drawn.filter(({ tag }) => {
 			// 要約には、要約したノートと同じノートの絵文字を渡す
-			const summarized = /:text="getNoteSummary\(([^),]+)/.exec(tag)?.[1];
+			const summarized = /:text="(?:getN|n)oteSummary\(([^),]+)/.exec(tag)?.[1];
+			// ミュートしたノートを名前だけにする noteSummary では、絵文字も同じ判定で選ぶ
+			const muted = tag.includes(':text="noteSummary(') ? ', isMutedNote' : '';
 			return summarized == null
 				? !/:emojiUrls="[^"]+\.emojis"/.test(tag)
-				: !tag.includes(`:emojiUrls="getNoteSummaryEmojis(${summarized})"`);
+				: !tag.includes(`:emojiUrls="getNoteSummaryEmojis(${summarized}${muted})"`);
 		})).toEqual([]);
 	});
 
@@ -161,6 +163,19 @@ describe('getNoteSummaryEmojis', () => {
 			reply: { emojis: { replied: '2', same: '2' }, renote: { emojis: { deep: '3' } } },
 			renote: { emojis: { renoted: '4', same: '4' } },
 		} as never)).toEqual({ own: '1', same: '1', replied: '2', deep: '3', renoted: '4' });
+	});
+
+	// 要約はミュートしたノートを「(名前) が何かを言いました」に替えるので、名前の絵文字を渡す
+	test('has only the emoji of the author name for a muted note', async () => {
+		customEmojis.value = [emoji('blob'), emoji('text')];
+		await nextTick();
+		const muted = (n: unknown) => (n as { muted?: boolean }).muted === true;
+		expect(getNoteSummaryEmojis({
+			muted: true, emojis: { text: '1' }, user: { name: ':n:', host: 'remote.example', emojis: { n: '2' } }, renote: { emojis: { q: '3' } },
+		} as never, muted)).toEqual({ n: '2' });
+		expect(getNoteSummaryEmojis({
+			emojis: { own: '1' }, renote: { muted: true, text: ':text:', user: { name: ':blob:', host: null } },
+		} as never, muted)).toEqual({ own: '1', blob: emoji('blob').url });
 	});
 
 	test('has nothing for a note of this server', () => {

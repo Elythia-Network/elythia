@@ -10,66 +10,52 @@ SPDX-License-Identifier: AGPL-3.0-only
 			<SearchText>{{ i18n.ts._settings.privacyBanner }}</SearchText>
 		</MkFeatureBanner>
 
-		<SearchMarker :keywords="['follow', 'approval']">
-			<FormSection first>
-				<template #label><SearchLabel>{{ i18n.ts._followApproval.groupTitle }}</SearchLabel></template>
+		<SearchMarker :keywords="['follow', 'lock']">
+			<MkSwitch v-model="isLocked" @update:modelValue="save()">
+				<template #label><SearchLabel>{{ i18n.ts.makeFollowManuallyApprove }}</SearchLabel></template>
+				<template #caption><SearchText><i class="ti ti-alert-triangle" style="color: var(--MI_THEME-warn);"></i> {{ i18n.ts.lockedAccountInfo }}</SearchText></template>
+			</MkSwitch>
+		</SearchMarker>
+
+		<SearchMarker v-slot="slotProps" :keywords="['follow', 'request', 'approval', 'age']">
+			<MkFolder :defaultOpen="slotProps.isParentOfTarget">
+				<template #label><SearchLabel>{{ i18n.ts._followApproval.title }}</SearchLabel></template>
+
 				<div class="_gaps_m">
-					<SearchMarker :keywords="['follow', 'lock']">
-						<MkSwitch v-model="isLocked" @update:modelValue="save()">
-							<template #label><SearchLabel>{{ i18n.ts.makeFollowManuallyApprove }}</SearchLabel></template>
-							<template #caption><SearchText>{{ i18n.ts.lockedAccountInfo }}</SearchText></template>
-						</MkSwitch>
-					</SearchMarker>
-
-					<SearchMarker
-						:keywords="[
-							'follow', 'request', 'approval', 'age',
-							i18n.ts._followApproval.local,
-							i18n.ts._followApproval.localDescription,
-							i18n.ts._followApproval.remote,
-							i18n.ts._followApproval.remoteDescription,
-						]"
-					>
-						<FormSlot>
-							<template #label><SearchLabel>{{ i18n.ts._followApproval.title }}</SearchLabel></template>
-							<div class="_gaps_m">
-								<div><SearchText>{{ i18n.ts._followApproval.description }}</SearchText></div>
-								<MkInfo v-if="isLocked"><SearchText>{{ i18n.ts._followApproval.lockedDescription }}</SearchText></MkInfo>
-								<div class="_gaps_m">
-									<div v-for="setting in followApprovalSettings" :key="setting.key" class="_gaps_s">
-										<MkSelect v-model="setting.mode" :items="followApprovalModes" @update:modelValue="saveFollowApproval(setting)">
-											<template #label>{{ setting.label }}</template>
-											<template #caption>{{ setting.caption }}</template>
-										</MkSelect>
-										<MkInput v-if="setting.mode === 'custom'" v-model="setting.amount" type="number" :min="1 / FOLLOW_APPROVAL_UNIT_SECONDS[setting.unit]" :max="FOLLOW_APPROVAL_MAX_SECONDS / FOLLOW_APPROVAL_UNIT_SECONDS[setting.unit]" step="any" @update:modelValue="scheduleFollowApprovalSave(setting)">
-											<template #label>{{ i18n.ts._followApproval.period }}</template>
-											<template #suffix>{{ setting.unit === 'day' ? i18n.ts._time.day : i18n.ts._time.hour }}</template>
-											<template v-if="followApprovalPeriodToSeconds(setting.amount, setting.unit) == null" #caption>{{ i18n.ts._followApproval.invalidPeriod }}</template>
-										</MkInput>
-										<MkSelect v-if="setting.mode === 'custom'" v-model="setting.unit" :items="followApprovalUnits" @update:modelValue="saveFollowApproval(setting)">
-											<template #label>{{ i18n.ts._followApproval.unit }}</template>
-										</MkSelect>
-									</div>
-									<SearchMarker :keywords="['follow', 'approval', 'silent']">
-										<MkSelect v-model="followApprovalAction" :items="followApprovalActionDef" @update:modelValue="saveFollowApprovalAction()">
-											<template #label><SearchLabel>{{ i18n.ts._followApproval.action }}</SearchLabel></template>
-											<template #caption><SearchText>{{ i18n.ts._followApproval.actionDescription }}</SearchText></template>
-										</MkSelect>
-									</SearchMarker>
-									<MkButton v-if="followApprovalAction === 'silentFollow'" type="routerLink" to="/my/follow-requests?tab=silent" rounded><i class="ti ti-bell-off"></i> {{ i18n.ts._followApproval.silentFollows }}</MkButton>
-								</div>
-							</div>
-						</FormSlot>
-					</SearchMarker>
-
-					<SearchMarker :keywords="['follow', 'auto', 'accept']">
-						<MkSwitch v-model="autoAcceptFollowed" @update:modelValue="save()">
-							<template #label><SearchLabel>{{ i18n.ts.autoAcceptFollowed }}</SearchLabel></template>
-							<template #caption><SearchText>{{ i18n.ts._followApproval.autoAcceptDescription }}</SearchText></template>
-						</MkSwitch>
-					</SearchMarker>
+					<MkInfo><SearchText>{{ i18n.ts._followApproval.description }}</SearchText></MkInfo>
+					<MkInfo v-if="isLocked"><SearchText>{{ i18n.ts._followApproval.lockedDescription }}</SearchText></MkInfo>
+					<div class="_gaps_m">
+						<div v-for="setting in followApprovalSettings" :key="setting.key" class="_gaps_s">
+							<MkSelect v-model="setting.mode" :items="followApprovalModes" @update:modelValue="saveFollowApproval(setting)">
+								<template #label>{{ setting.label }}</template>
+								<template #caption>{{ setting.caption }}</template>
+							</MkSelect>
+							<MkInput v-if="setting.mode === 'custom'" v-model="setting.amount" type="number" :min="1 / FOLLOW_APPROVAL_UNIT_SECONDS[setting.unit]" :max="FOLLOW_APPROVAL_MAX_SECONDS / FOLLOW_APPROVAL_UNIT_SECONDS[setting.unit]" step="any" @update:modelValue="scheduleFollowApprovalSave(setting)">
+								<template #label>{{ i18n.ts._followApproval.period }}</template>
+								<template #suffix>{{ setting.unit === 'day' ? i18n.ts._time.day : i18n.ts._time.hour }}</template>
+								<template v-if="followApprovalPeriodToSeconds(setting.amount, setting.unit) == null" #caption>{{ i18n.ts._followApproval.invalidPeriod }}</template>
+							</MkInput>
+							<MkSelect v-if="setting.mode === 'custom'" v-model="setting.unit" :items="followApprovalUnits" @update:modelValue="saveFollowApproval(setting)">
+								<template #label>{{ i18n.ts._followApproval.unit }}</template>
+							</MkSelect>
+						</div>
+						<SearchMarker :keywords="['follow', 'approval', 'silent']">
+							<MkSelect v-model="followApprovalAction" :items="followApprovalActionDef" @update:modelValue="saveFollowApprovalAction()">
+								<template #label><SearchLabel>{{ i18n.ts._followApproval.action }}</SearchLabel></template>
+								<template #caption><SearchText>{{ i18n.ts._followApproval.actionDescription }}</SearchText></template>
+							</MkSelect>
+						</SearchMarker>
+						<MkButton v-if="followApprovalAction === 'silentFollow'" type="routerLink" to="/my/follow-requests?tab=silent" rounded><i class="ti ti-bell-off"></i> {{ i18n.ts._followApproval.silentFollows }}</MkButton>
+					</div>
 				</div>
-			</FormSection>
+			</MkFolder>
+		</SearchMarker>
+
+		<SearchMarker :keywords="['follow', 'auto', 'accept']">
+			<MkSwitch v-model="autoAcceptFollowed" @update:modelValue="save()">
+				<template #label><SearchLabel>{{ i18n.ts.autoAcceptFollowed }}</SearchLabel></template>
+				<template #caption><SearchText>{{ i18n.ts._followApproval.autoAcceptDescription }}</SearchText></template>
+			</MkSwitch>
 		</SearchMarker>
 
 		<SearchMarker :keywords="['reaction', 'public']">
@@ -281,6 +267,7 @@ import { FOLLOW_APPROVAL_MAX_SECONDS, FOLLOW_APPROVAL_UNIT_SECONDS, followApprov
 import * as os from '@/os.js';
 import MkInfo from '@/components/MkInfo.vue';
 import MkFeatureBanner from '@/components/MkFeatureBanner.vue';
+import MkFolder from '@/components/MkFolder.vue';
 
 const $i = ensureSignin();
 // 止め方 (followApprovalAction) は Elythia 独自 (#3466) なので、misskey-js の型には無い。
