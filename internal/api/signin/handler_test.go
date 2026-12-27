@@ -278,6 +278,19 @@ func TestSignin_SuspendedUser(t *testing.T) {
 	assert.Equal(t, http.StatusForbidden, rec.Code)
 }
 
+// A deleted account answers like a missing one, even while its credentials
+// still exist.
+func TestSignin_DeletedUser(t *testing.T) {
+	h, repo := newTestHandler(t)
+	user := createTestUser(repo, "gone", "pass")
+	user.IsDeleted = true
+	for name, handler := range map[string]echo.HandlerFunc{"signin": h.Signin, "signin-flow": h.SigninFlow} {
+		rec := doPost(handler, `{"username":"gone","password":"pass"}`)
+		assert.Equal(t, http.StatusNotFound, rec.Code, name)
+		assert.Contains(t, rec.Body.String(), "6cc579cc-885d-43d8-95c2-b8c7fc963280", name)
+	}
+}
+
 func TestSignin_NoProfile(t *testing.T) {
 	h, repo := newTestHandler(t)
 	repo.Users["u1"] = &model.User{

@@ -204,7 +204,8 @@ func (h *Handler) Signin(c *echo.Context) error {
 	// (#3468)。** 居ない利用者と同じ応答にする。パスワードを持たないので
 	// 下の検証でも落ちるが、パスワードやパスキーが何かの経路で入っても
 	// ログインできないことを、ここで保証する。
-	if user.IsPluginManaged() {
+	// 退会したアカウントも、資格情報を消すジョブが終わる前から同じ応答にする。
+	if user.IsPluginManaged() || user.IsDeleted {
 		return c.JSON(http.StatusNotFound, errBody("6cc579cc-885d-43d8-95c2-b8c7fc963280"))
 	}
 
@@ -362,7 +363,8 @@ func (h *Handler) SigninFlow(c *echo.Context) error {
 	// (#3468)。** 居ない利用者と同じ応答にする。パスワードを持たないので
 	// 下の検証でも落ちるが、パスワードやパスキーが何かの経路で入っても
 	// ログインできないことを、ここで保証する。
-	if user.IsPluginManaged() {
+	// 退会したアカウントも、資格情報を消すジョブが終わる前から同じ応答にする。
+	if user.IsPluginManaged() || user.IsDeleted {
 		return c.JSON(http.StatusNotFound, errBody("6cc579cc-885d-43d8-95c2-b8c7fc963280"))
 	}
 

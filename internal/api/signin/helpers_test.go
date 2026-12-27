@@ -308,6 +308,15 @@ func TestFinishPasskeySignin_Suspended(t *testing.T) {
 	assert.Equal(t, "e03a5f46-d309-4865-9b69-56282d94e1eb", errMap["id"])
 }
 
+func TestFinishPasskeySignin_Deleted(t *testing.T) {
+	h := &Handler{}
+	c := newCtx()
+	rec := c.Response().(*echo.Response).ResponseWriter.(*httptest.ResponseRecorder)
+	require.NoError(t, h.finishPasskeySignin(c, &model.User{ID: "u1", IsDeleted: true}, nil))
+	assert.Equal(t, http.StatusForbidden, rec.Code)
+	assert.Contains(t, rec.Body.String(), "652f899f-66d4-490e-993e-6606c8ec04c3")
+}
+
 func TestFinishPasskeySignin_NoProfile(t *testing.T) {
 	repo := testutil.NewMockUserRepository()
 	repo.Users["u1"] = &model.User{ID: "u1"}
