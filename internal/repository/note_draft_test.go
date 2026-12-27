@@ -165,3 +165,28 @@ func TestNoteDraftRepository_UpdateOnlyLiveRows(t *testing.T) {
 	_, err = repo.FindByIDAndUser(d.ID, u.ID)
 	assert.True(t, IsNotFound(err), "the draft must stay deleted: %v", err)
 }
+
+// Unschedule only clears the schedule it was asked to clear.
+func TestNoteDraftRepository_Unschedule(t *testing.T) {
+	repo := NewNoteDraftRepository(testDB)
+	u := insertTestUser(t, "u_unsch", "unschuser")
+	defer cleanupUser(t, u.ID)
+	at := time.Now().Add(time.Hour)
+	require.NoError(t, repo.Create(&model.NoteDraft{ID: "d_unsch", UserID: u.ID, Visibility: "public", IsActuallyScheduled: true, ScheduledAt: &at}))
+	d, err := repo.FindByID("d_unsch")
+	require.NoError(t, err)
+	require.NotNil(t, d.ScheduledAt)
+
+	ok, err := repo.Unschedule("d_unsch", d.ScheduledAt.Add(time.Minute))
+	require.NoError(t, err)
+	assert.False(t, ok)
+	for _, want := range []bool{true, false} {
+		ok, err = repo.Unschedule("d_unsch", *d.ScheduledAt)
+		require.NoError(t, err)
+		assert.Equal(t, want, ok)
+	}
+	d, err = repo.FindByID("d_unsch")
+	require.NoError(t, err)
+	assert.False(t, d.IsActuallyScheduled)
+	assert.Nil(t, d.ScheduledAt)
+}

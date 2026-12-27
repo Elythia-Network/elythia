@@ -27,6 +27,20 @@ type stubDraftRepo struct {
 	deleted []string
 	findErr error
 	delErr  error
+	// unschedErr fails Unschedule.
+	unschedErr error
+}
+
+func (s *stubDraftRepo) Unschedule(id string, scheduledAt time.Time) (bool, error) {
+	if s.unschedErr != nil {
+		return false, s.unschedErr
+	}
+	d, ok := s.drafts[id]
+	if !ok || !d.IsActuallyScheduled || d.ScheduledAt == nil || !d.ScheduledAt.Equal(scheduledAt) {
+		return false, nil
+	}
+	d.IsActuallyScheduled, d.ScheduledAt = false, nil
+	return true, nil
 }
 
 func (s *stubDraftRepo) FindByID(id string) (*model.NoteDraft, error) {
@@ -738,38 +752,75 @@ func TestPostScheduledNote_ContentOverLimit(t *testing.T) {
 
 func ptr(s string) *string { return &s }
 
-// A draft whose author left with the account retained (isDeleted) or is
-// suspended when the schedule fires is not published.
-func TestPostScheduledNote_DeletedOrSuspendedAuthor(t *testing.T) {
-	cases := map[string]struct {
+// A draft whose author left with the account retained (isDeleted), is
+// suspended or has moved away when the schedule fires is not published.
+func TestPostScheduledNote_AuthorWhoCannotPost(t *testing.T) {
+	for name, tc := range map[string]struct {
 		user       model.User
 		wantNotify bool
 	}{
 		"deleted":   {user: model.User{ID: "u1", IsDeleted: true, IsSuspended: true}},
 		"suspended": {user: model.User{ID: "u1", IsSuspended: true}, wantNotify: true},
-	}
-	for name, tc := range cases {
+		"moved":     {user: model.User{ID: "u1", MovedToURI: ptr("https://remote.example/users/a")}, wantNotify: true},
+	} {
 		t.Run(name, func(t *testing.T) {
 			scheduledAt := timeFromMs(1234)
-			drafts := map[string]*model.NoteDraft{
-				"d1": {ID: "d1", UserID: "u1", Visibility: "public", Text: ptr("x"),
-					IsActuallyScheduled: true, ScheduledAt: &scheduledAt},
-			}
+			draft := &model.NoteDraft{ID: "d1", UserID: "u1", Visibility: "public", Text: ptr("x"),
+				IsActuallyScheduled: true, ScheduledAt: &scheduledAt}
 			user := tc.user
-			p, dr, pub := newProcessor(drafts, map[string]*model.User{"u1": &user})
+			p, dr, pub := newProcessor(map[string]*model.NoteDraft{"d1": draft}, map[string]*model.User{"u1": &user})
 			notif := &stubNotifier{}
 			p.SetNotifier(notif)
 
-			require.NoError(t, p.Handle(context.Background(), taskFor("d1")), "retry しても変わらない")
+			// 同じ job が二重に届いても、知らせるのは 1 回
+			for range 2 {
+				require.NoError(t, p.Handle(context.Background(), taskFor("d1")), "retry しても変わらない")
+			}
 			assert.Empty(t, pub.calls, "publish しない")
 			assert.Empty(t, dr.deleted, "下書きは消さない")
+			assert.Equal(t, !tc.wantNotify, draft.IsActuallyScheduled, "投稿できない間だけの人は予約を外す")
 			if !tc.wantNotify {
 				assert.Empty(t, notif.calls, "退会した利用者には通知しない")
 				return
 			}
+			assert.Nil(t, draft.ScheduledAt)
 			require.Len(t, notif.calls, 1)
 			assert.Equal(t, notification.TypeScheduledNotePostFailed, notif.calls[0].Type)
 			assert.Equal(t, "d1", notif.calls[0].Extra["noteDraftId"])
 		})
 	}
+}
+
+// rescheduledDraftRepo hands out a copy of the draft as it was before it was
+// rescheduled, like a job that read the row just before notes/drafts/update.
+type rescheduledDraftRepo struct {
+	*stubDraftRepo
+	stale model.NoteDraft
+}
+
+func (r *rescheduledDraftRepo) FindByID(string) (*model.NoteDraft, error) {
+	d := r.stale
+	return &d, nil
+}
+
+// A schedule set after the job read the draft is kept, and a failure to clear
+// the schedule is retried.
+func TestPostScheduledNote_SuspendedAuthor_KeepsNewerSchedule(t *testing.T) {
+	before, after := timeFromMs(1234), timeFromMs(5678)
+	draft := &model.NoteDraft{ID: "d1", UserID: "u1", Visibility: "public", Text: ptr("x"), IsActuallyScheduled: true, ScheduledAt: &after}
+	stale := *draft
+	stale.ScheduledAt = &before
+	repo := &rescheduledDraftRepo{stubDraftRepo: &stubDraftRepo{drafts: map[string]*model.NoteDraft{"d1": draft}}, stale: stale}
+	users := &stubUserRepo{users: map[string]*model.User{"u1": {ID: "u1", IsSuspended: true}}}
+	p := NewPostScheduledNoteProcessor(repo, users, &stubPublisher{}, nil)
+	notif := &stubNotifier{}
+	p.SetNotifier(notif)
+
+	require.NoError(t, p.Handle(context.Background(), taskFor("d1")))
+	assert.True(t, draft.IsActuallyScheduled)
+	assert.Empty(t, notif.calls)
+
+	repo.unschedErr = errors.New("db down")
+	require.Error(t, p.Handle(context.Background(), taskFor("d1")))
+	assert.Empty(t, notif.calls)
 }

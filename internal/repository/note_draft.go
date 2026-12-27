@@ -1,6 +1,8 @@
 package repository
 
 import (
+	"time"
+
 	"github.com/elythia-network/elythia/internal/model"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -33,6 +35,9 @@ type NoteDraftRepository interface {
 	// DeleteReportingScheduled is Delete that also reports whether the deleted
 	// draft was flagged with isActuallyScheduled.
 	DeleteReportingScheduled(id, userID string) (deleted, scheduled bool, err error)
+	// Unschedule clears the schedule of a draft that is still scheduled at
+	// scheduledAt and reports whether it did. The draft itself is kept.
+	Unschedule(id string, scheduledAt time.Time) (bool, error)
 	CountByUser(userID string) (int64, error)
 	// CountScheduledByUser returns the number of drafts owned by userID that
 	// are flagged with isActuallyScheduled=true. Used to enforce
@@ -115,6 +120,14 @@ func (r *noteDraftRepository) DeleteReportingScheduled(id, userID string) (delet
 		return false, false, tx.Error
 	}
 	return true, rows[0].IsActuallyScheduled, nil
+}
+
+func (r *noteDraftRepository) Unschedule(id string, scheduledAt time.Time) (bool, error) {
+	// 読んだ後に予約し直されていたら、新しい予約は外さない。
+	tx := r.db.Model(&model.NoteDraft{}).
+		Where(`"id" = ? AND "isActuallyScheduled" = true AND "scheduledAt" = ?`, id, scheduledAt).
+		Updates(map[string]any{"isActuallyScheduled": false, "scheduledAt": nil})
+	return tx.RowsAffected > 0, tx.Error
 }
 
 func (r *noteDraftRepository) CountByUser(userID string) (int64, error) {
