@@ -133,7 +133,7 @@ func TestSearchRejectsUnmatchableQueryBeforeQuerying(t *testing.T) {
 	const unmatchable = "a\x00b"
 
 	t.Run("users", func(t *testing.T) {
-		users, err := NewUserRepository(db).SearchByUsernameAndHost(unmatchable, nil, true, 10)
+		users, err := NewUserRepository(db).SearchByUsernameAndHost(unmatchable, nil, true, "", 10)
 		require.NoError(t, err, "LIKE のパターンに載せてしまっている")
 		assert.Empty(t, users)
 	})
@@ -165,7 +165,7 @@ func TestSearchStillMatchesOrdinaryQuery(t *testing.T) {
 	require.NoError(t, db.Create(u).Error)
 	t.Cleanup(func() { db.Delete(&model.User{}, `"id" = ?`, u.ID) })
 
-	users, err := repo.SearchByUsernameAndHost("nulguardsearch", nil, true, 10)
+	users, err := repo.SearchByUsernameAndHost("nulguardsearch", nil, true, "", 10)
 	require.NoError(t, err)
 	require.Len(t, users, 1, "普通の検索語まで空にしている")
 	assert.Equal(t, u.ID, users[0].ID)

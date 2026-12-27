@@ -3,8 +3,10 @@ package repository
 import (
 	"context"
 	"errors"
+	"fmt"
 	"gorm.io/gorm"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -12,6 +14,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/datatypes"
+	"gorm.io/gorm/logger"
 )
 
 func insertTestUser(t *testing.T, id, username string) *model.User {
@@ -562,6 +565,45 @@ func TestUserRepository_SearchUsers_Parity(t *testing.T) {
 //
 // IDX_user_usernameLower_local_unique 制約があるので local user は 1 つに
 // 留め、remote 同士は host が違えば同 username でも OK な前提で組む。
+// Users the viewer follows come first, and the remaining slots are filled with
+// the others, as upstream's UserSearchService orders them (#4612).
+func TestUserRepository_SearchByUsernameAndHost_FolloweesFirst(t *testing.T) {
+	repo := NewUserRepository(testDB)
+	viewer := insertTestUser(t, "u_ff_viewer", "ffviewer")
+	defer cleanupUser(t, viewer.ID)
+	for i, followers := range []int{1, 5, 9, 3} {
+		u := insertTestUser(t, fmt.Sprintf("u_ff_%d", i), fmt.Sprintf("fforder%d", i))
+		defer cleanupUser(t, u.ID)
+		require.NoError(t, repo.UpdateUser(u.ID, map[string]any{"followersCount": followers}))
+	}
+	for i, followee := range []string{"u_ff_0", "u_ff_3"} {
+		f := &model.Following{ID: fmt.Sprintf("f_ff_%d", i), FollowerID: viewer.ID, FolloweeID: followee}
+		require.NoError(t, testDB.Create(f).Error)
+		defer testDB.Exec(`DELETE FROM "following" WHERE id = ?`, f.ID)
+	}
+	for _, tc := range []struct {
+		viewer string
+		limit  int
+		want   []string
+	}{
+		{"", 10, []string{"u_ff_2", "u_ff_1", "u_ff_3", "u_ff_0"}},
+		{"u_ff_viewer", 10, []string{"u_ff_3", "u_ff_0", "u_ff_2", "u_ff_1"}},
+		{"u_ff_viewer", 3, []string{"u_ff_3", "u_ff_0", "u_ff_2"}},
+		{"u_ff_viewer", 2, []string{"u_ff_3", "u_ff_0"}},
+		{"u_ff_viewer", 1, []string{"u_ff_3"}},
+		// フォローしている人が居なければ、今までの並びのまま
+		{"u_ff_1", 10, []string{"u_ff_2", "u_ff_1", "u_ff_3", "u_ff_0"}},
+	} {
+		out, err := repo.SearchByUsernameAndHost("fforder", nil, false, tc.viewer, tc.limit)
+		require.NoError(t, err)
+		got := make([]string, len(out))
+		for i, u := range out {
+			got[i] = u.ID
+		}
+		assert.Equal(t, tc.want, got, "viewer=%q limit=%d", tc.viewer, tc.limit)
+	}
+}
+
 func TestUserRepository_SearchByUsernameAndHost(t *testing.T) {
 	repo := NewUserRepository(testDB)
 	local := insertTestUser(t, "u_sh_local", "hosttest")
@@ -581,7 +623,7 @@ func TestUserRepository_SearchByUsernameAndHost(t *testing.T) {
 	// だけ入力した状態で host=undefined を送るため、それでは remote user 候補
 	// が一切出なくなる drop-in 互換性違反だった。
 	t.Run("host=nil returns local and remote", func(t *testing.T) {
-		out, err := repo.SearchByUsernameAndHost("hosttest", nil, false, 10)
+		out, err := repo.SearchByUsernameAndHost("hosttest", nil, false, "", 10)
 		require.NoError(t, err)
 		ids := make(map[string]bool, len(out))
 		for _, u := range out {
@@ -596,7 +638,7 @@ func TestUserRepository_SearchByUsernameAndHost(t *testing.T) {
 	// Service レイヤで判定した結果、repo に降りてくるフラグ。host IS NULL の
 	// user のみ返る。host pointer は無視される。
 	t.Run("localOnly=true returns only local", func(t *testing.T) {
-		out, err := repo.SearchByUsernameAndHost("hosttest", nil, true, 10)
+		out, err := repo.SearchByUsernameAndHost("hosttest", nil, true, "", 10)
 		require.NoError(t, err)
 		ids := make(map[string]bool, len(out))
 		for _, u := range out {
@@ -611,7 +653,7 @@ func TestUserRepository_SearchByUsernameAndHost(t *testing.T) {
 		// `remote.example` (exact) を渡すと same-host の user のみ hit。
 		// `other.example` は prefix が異なるので除外。test 名は service test の
 		// 同等 case (`host=remoteHost narrows to host prefix match`) と命名統一。
-		out, err := repo.SearchByUsernameAndHost("hosttest", &remoteHost, false, 10)
+		out, err := repo.SearchByUsernameAndHost("hosttest", &remoteHost, false, "", 10)
 		require.NoError(t, err)
 		ids := make(map[string]bool, len(out))
 		for _, u := range out {
@@ -627,7 +669,7 @@ func TestUserRepository_SearchByUsernameAndHost(t *testing.T) {
 	// hostNorm=nil を渡すので production 経路では併存しないが、interface
 	// contract として明示する regression guard。
 	t.Run("localOnly=true ignores host pointer", func(t *testing.T) {
-		out, err := repo.SearchByUsernameAndHost("hosttest", &remoteHost, true, 10)
+		out, err := repo.SearchByUsernameAndHost("hosttest", &remoteHost, true, "", 10)
 		require.NoError(t, err)
 		ids := make(map[string]bool, len(out))
 		for _, u := range out {
@@ -640,7 +682,7 @@ func TestUserRepository_SearchByUsernameAndHost(t *testing.T) {
 
 	t.Run("host comparison is case-insensitive", func(t *testing.T) {
 		upper := "REMOTE.EXAMPLE"
-		out, err := repo.SearchByUsernameAndHost("hosttest", &upper, false, 10)
+		out, err := repo.SearchByUsernameAndHost("hosttest", &upper, false, "", 10)
 		require.NoError(t, err)
 		ids := make(map[string]bool, len(out))
 		for _, u := range out {
@@ -657,7 +699,7 @@ func TestUserRepository_SearchByUsernameAndHost(t *testing.T) {
 		t.Cleanup(func() {
 			_ = repo.UpdateUser(local.ID, map[string]any{"isSuspended": false})
 		})
-		out, err := repo.SearchByUsernameAndHost("hosttest", nil, true, 10)
+		out, err := repo.SearchByUsernameAndHost("hosttest", nil, true, "", 10)
 		require.NoError(t, err)
 		ids := make(map[string]bool, len(out))
 		for _, u := range out {
@@ -672,7 +714,7 @@ func TestUserRepository_SearchByUsernameAndHost(t *testing.T) {
 	// で remote user 候補が一切出ない。
 	t.Run("host prefix match hits remote users", func(t *testing.T) {
 		prefix := "rem"
-		out, err := repo.SearchByUsernameAndHost("hosttest", &prefix, false, 10)
+		out, err := repo.SearchByUsernameAndHost("hosttest", &prefix, false, "", 10)
 		require.NoError(t, err)
 		ids := make(map[string]bool, len(out))
 		for _, u := range out {
@@ -706,7 +748,7 @@ func TestUserRepository_SearchByUsernameAndHost_LikeWildcardEscape(t *testing.T)
 		// escape 有りなら literal `_` として扱われ、`with_underscore.example`
 		// のみ hit する。
 		prefix := "with_"
-		out, err := repo.SearchByUsernameAndHost("wildtest", &prefix, false, 10)
+		out, err := repo.SearchByUsernameAndHost("wildtest", &prefix, false, "", 10)
 		require.NoError(t, err)
 		ids := make(map[string]bool, len(out))
 		for _, u := range out {
@@ -721,7 +763,7 @@ func TestUserRepository_SearchByUsernameAndHost_LikeWildcardEscape(t *testing.T)
 		// confirm するため: `%` を渡しても全 host にマッチする wildcard と
 		// しては解釈されず、literal `%` を含む host のみ hit する (= 0 件)。
 		prefix := "%"
-		out, err := repo.SearchByUsernameAndHost("wildtest", &prefix, false, 10)
+		out, err := repo.SearchByUsernameAndHost("wildtest", &prefix, false, "", 10)
 		require.NoError(t, err)
 		assert.Empty(t, out, "literal `%` should not match any actual host (= regression guard for `%` wildcard escape)")
 	})
@@ -744,7 +786,7 @@ func TestUserRepository_SearchByUsernameAndHost_LikeWildcardEscape(t *testing.T)
 		// 両 user の host を同じく `with_underscore.example` に設定したので、
 		// 結果差は username escape 由来であることが特定できる。
 		withUnderscoreHost := "with_underscore.example"
-		out, err := repo.SearchByUsernameAndHost("wildtest_", &withUnderscoreHost, false, 10)
+		out, err := repo.SearchByUsernameAndHost("wildtest_", &withUnderscoreHost, false, "", 10)
 		require.NoError(t, err)
 		ids := make(map[string]bool, len(out))
 		for _, u := range out {
@@ -822,6 +864,42 @@ func TestUserRepository_UpdatePasswordIfCurrent(t *testing.T) {
 	found, err = repo.FindProfileByUserID(user.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "$2a$10$new", *found.Password)
+}
+
+// A followee unfollowed between the two reads matches both of them.
+func TestUserRepository_SearchByUsernameAndHost_UnfollowedMeanwhile(t *testing.T) {
+	viewer := insertTestUser(t, "u_fu_viewer", "fuviewer")
+	defer cleanupUser(t, viewer.ID)
+	for i := range 3 {
+		u := insertTestUser(t, fmt.Sprintf("u_fu_%d", i), fmt.Sprintf("fuorder%d", i))
+		defer cleanupUser(t, u.ID)
+	}
+	require.NoError(t, testDB.Create(&model.Following{ID: "f_fu_1", FollowerID: viewer.ID, FolloweeID: "u_fu_1"}).Error)
+	defer testDB.Exec(`DELETE FROM "following" WHERE id = 'f_fu_1'`)
+
+	unfollow := &afterFirstSQL{Interface: logger.Discard, do: func() {
+		require.NoError(t, testDB.Exec(`DELETE FROM "following" WHERE id = 'f_fu_1'`).Error)
+	}}
+	out, err := NewUserRepository(testDB.Session(&gorm.Session{Logger: unfollow})).SearchByUsernameAndHost("fuorder", nil, false, viewer.ID, 10)
+	require.NoError(t, err)
+	got := make([]string, len(out))
+	for i, u := range out {
+		got[i] = u.ID
+	}
+	assert.Equal(t, []string{"u_fu_1", "u_fu_0", "u_fu_2"}, got)
+}
+
+// afterFirstSQL runs do once, right after the first statement.
+type afterFirstSQL struct {
+	logger.Interface
+	once sync.Once
+	do   func()
+}
+
+func (l *afterFirstSQL) LogMode(logger.LogLevel) logger.Interface { return l }
+
+func (l *afterFirstSQL) Trace(context.Context, time.Time, func() (string, int64), error) {
+	l.once.Do(l.do)
 }
 
 func TestUserRepository_UpdatePasswordIfCurrentMissingAndDBError(t *testing.T) {
@@ -1737,7 +1815,7 @@ func TestUserRepository_SearchByUsernameAndHost_FindsNeverPostedUser(t *testing.
 	// 明示的に NULL へ落とす。
 	require.NoError(t, testDB.Exec(`UPDATE "user" SET "updatedAt" = NULL WHERE id = ?`, u.ID).Error)
 
-	got, err := repo.SearchByUsernameAndHost("srchnew", nil, true, 10)
+	got, err := repo.SearchByUsernameAndHost("srchnew", nil, true, "", 10)
 	require.NoError(t, err)
 
 	found := false

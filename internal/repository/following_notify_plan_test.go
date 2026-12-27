@@ -20,6 +20,12 @@ type sqlRecorder struct {
 	mu   sync.Mutex
 	sql  string
 	vars []interface{}
+	all  []recordedSQL
+}
+
+type recordedSQL struct {
+	sql  string
+	vars []interface{}
 }
 
 // ParamsFilter is called by GORM with the un-interpolated SQL and its vars.
@@ -27,6 +33,7 @@ func (r *sqlRecorder) ParamsFilter(_ context.Context, sql string, params ...inte
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.sql, r.vars = sql, params
+	r.all = append(r.all, recordedSQL{sql, params})
 	return sql, params
 }
 

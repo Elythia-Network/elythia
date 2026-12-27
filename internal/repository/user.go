@@ -3,6 +3,7 @@ package repository
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -77,7 +78,8 @@ type UserRepository interface {
 	//     (prefix match)
 	// caller は username / host を pre-lowercase して渡すこと。self-hostname
 	// や "." の取り扱い (= local 限定への remap) は Service レイヤで行う。
-	SearchByUsernameAndHost(query string, host *string, localOnly bool, limit int) ([]*model.User, error)
+	// viewerID が空でなければ、その利用者がフォローしている人を先に並べる。
+	SearchByUsernameAndHost(query string, host *string, localOnly bool, viewerID string, limit int) ([]*model.User, error)
 	UpdateUser(userID string, fields map[string]any) error
 	// SetAccountCreatedAtIfNull stores a remote account's creation time only
 	// while "accountCreatedAt" is still NULL (#3465). The bool reports whether
@@ -561,43 +563,67 @@ func applyUserSearchOrigin(q *gorm.DB, origin string) *gorm.DB {
 // 実用上の不具合に近い。upstream の 4 query 構成は並び順 (フォロー中・アクティブ
 // を優先) が主目的で、NULL 除外はその副作用と読める。
 //
-// 意図的な divergence として docs/divergence.md に記録済み (#2286)。並び順の
-// 優先度付けを入れる場合も、NULL 除外は持ち込まないこと。
-func (r *userRepository) SearchByUsernameAndHost(query string, host *string, localOnly bool, limit int) ([]*model.User, error) {
+// 意図的な divergence として docs/divergence.md に記録済み (#2286)。
+//
+// **フォロー中を先に並べるところだけは本家と揃える** (#4612)。viewerID が空でなければ、
+// その利用者がフォローしている人を先に、残りの枠をそれ以外の人で埋める。アクティブかどうか
+// では分けず、NULL 除外も持ち込まない。並べ替えの式 1 つにせず 2 回に分けるのは、フォロー
+// 中の人の数だけを読んで済ませ、2 回目の実行計画を変えないため。
+func (r *userRepository) SearchByUsernameAndHost(query string, host *string, localOnly bool, viewerID string, limit int) ([]*model.User, error) {
 	// 列に入らない文字は保存された値に現れないので、一致しえない (#3025)。
 	// **引く前に弾く** — LIKE のパターンに載せるとクエリごと落ちて 500 になる。
 	if !storable(query) || (host != nil && !storable(*host)) {
 		return nil, nil
 	}
-	var users []*model.User
-	q := r.db.Where("\"isSuspended\" = false")
-	// upstream generateUserQueryBuilder は `if (params.username)` で falsy を
-	// 素通りさせる。username 無し (= host だけ指定) の検索を許すため、空文字は
-	// 前方一致条件を付けない。
-	if query != "" {
-		// 前方一致を LIKE ではなくバイト順の範囲で書く (#4557)。LIKE だと、使い回した
-		// 文が汎用の計画に切り替わったときに、パターンが定数でないので索引の範囲に
-		// ならない。~>=~ と ~<~ は text_pattern_ops の索引 (000208) の比較で、DB の
-		// 照合順序に依らない。
-		lower, upper, bounded := PrefixRange(query)
-		q = q.Where(`"usernameLower" ~>=~ ?`, lower)
-		if bounded {
-			q = q.Where(`"usernameLower" ~<~ ?`, upper)
+	search := func(limit int, scope func(*gorm.DB) *gorm.DB) ([]*model.User, error) {
+		var users []*model.User
+		q := r.db.Where("\"isSuspended\" = false")
+		// upstream generateUserQueryBuilder は `if (params.username)` で falsy を
+		// 素通りさせる。username 無し (= host だけ指定) の検索を許すため、空文字は
+		// 前方一致条件を付けない。
+		if query != "" {
+			// 前方一致を LIKE ではなくバイト順の範囲で書く (#4557)。LIKE だと、使い回した
+			// 文が汎用の計画に切り替わったときに、パターンが定数でないので索引の範囲に
+			// ならない。~>=~ と ~<~ は text_pattern_ops の索引 (000208) の比較で、DB の
+			// 照合順序に依らない。
+			lower, upper, bounded := PrefixRange(query)
+			q = q.Where(`"usernameLower" ~>=~ ?`, lower)
+			if bounded {
+				q = q.Where(`"usernameLower" ~<~ ?`, upper)
+			}
 		}
+		switch {
+		case localOnly:
+			q = q.Where("\"host\" IS NULL")
+		case host != nil:
+			q = q.Where(`lower("host") LIKE lower(?) ESCAPE '\'`, escapeSQLLikePattern(*host)+"%")
+		}
+		if err := scope(q).
+			Order("\"followersCount\" DESC, id ASC").
+			Limit(limit).
+			Find(&users).Error; err != nil {
+			return nil, err
+		}
+		return users, nil
 	}
-	switch {
-	case localOnly:
-		q = q.Where("\"host\" IS NULL")
-	case host != nil:
-		q = q.Where(`lower("host") LIKE lower(?) ESCAPE '\'`, escapeSQLLikePattern(*host)+"%")
+	if viewerID == "" {
+		return search(limit, func(q *gorm.DB) *gorm.DB { return q })
 	}
-	if err := q.
-		Order("\"followersCount\" DESC, id ASC").
-		Limit(limit).
-		Find(&users).Error; err != nil {
+	followees := func() *gorm.DB {
+		return r.db.Model(&model.Following{}).Select(`"followeeId"`).Where(`"followerId" = ?`, viewerID)
+	}
+	users, err := search(limit, func(q *gorm.DB) *gorm.DB { return q.Where(`"id" IN (?)`, followees()) })
+	if err != nil || len(users) >= limit {
+		return users, err
+	}
+	rest, err := search(limit-len(users), func(q *gorm.DB) *gorm.DB { return q.Where(`"id" NOT IN (?)`, followees()) })
+	if err != nil {
 		return nil, err
 	}
-	return users, nil
+	// 2 回の読み取りの間にフォローを外された人は、どちらにも当たる。
+	return append(users, slices.DeleteFunc(rest, func(u *model.User) bool {
+		return slices.ContainsFunc(users, func(f *model.User) bool { return f.ID == u.ID })
+	})...), nil
 }
 
 // UpdateUser updates the given columns on the user table.

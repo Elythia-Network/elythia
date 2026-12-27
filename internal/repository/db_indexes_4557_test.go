@@ -6,6 +6,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/gorm"
+	"gorm.io/gorm/logger"
 )
 
 const (
@@ -285,7 +286,7 @@ func TestSearchByUsernameAndHost_UsesPrefixIndex(t *testing.T) {
 
 	var ids []string
 	sql, vars := recordSQL(t, db, func(s *gorm.DB) {
-		users, err := NewUserRepository(s).SearchByUsernameAndHost("a_b", nil, false, 10)
+		users, err := NewUserRepository(s).SearchByUsernameAndHost("a_b", nil, false, "", 10)
 		require.NoError(t, err)
 		for _, u := range users {
 			ids = append(ids, u.ID)
@@ -293,4 +294,22 @@ func TestSearchByUsernameAndHost_UsesPrefixIndex(t *testing.T) {
 	})
 	assert.ElementsMatch(t, []string{"x1", "x2"}, ids)
 	requireIndexPlan(t, db, "user", usernameIndex, "usernameLower.*~>=~.*usernameLower.*~<~", sql, vars)
+
+	// ログイン中は、フォロー中の人とそれ以外の人を続けて読む (#4612)。どちらも利用者の表を
+	// 頭から読まない。
+	require.NoError(t, db.Exec(`INSERT INTO "following" ("id", "followerId", "followeeId")
+		SELECT 'f' || i, 'u1', 'u' || i FROM generate_series(2, 1000) i`).Error)
+	rec := &sqlRecorder{Interface: logger.Discard}
+	_, err := NewUserRepository(db.Session(&gorm.Session{Logger: rec})).SearchByUsernameAndHost("a_b", nil, false, "u1", 10)
+	require.NoError(t, err)
+	require.Len(t, rec.all, 2)
+	for _, analyzed := range []bool{false, true} {
+		if analyzed {
+			require.NoError(t, db.Exec(`ANALYZE "user", "following"`).Error)
+		}
+		for _, s := range rec.all {
+			plan := genericPlan(t, db, s.sql, s.vars)
+			assert.NotRegexp(t, `Seq Scan on "?(user|following)\b`, plan, "analyzed=%v:\n%s", analyzed, plan)
+		}
+	}
 }

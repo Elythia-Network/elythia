@@ -56,7 +56,7 @@ func (s *stubUserRepo) IncrementFollowersCounts([]string, int) error            
 func (s *stubUserRepo) SearchUsers(string, string, int, int, string) ([]*model.User, error) {
 	return nil, nil
 }
-func (s *stubUserRepo) SearchByUsernameAndHost(string, *string, bool, int) ([]*model.User, error) {
+func (s *stubUserRepo) SearchByUsernameAndHost(string, *string, bool, string, int) ([]*model.User, error) {
 	return nil, nil
 }
 func (s *stubUserRepo) UpdateUser(string, map[string]any) error                   { return nil }

@@ -732,8 +732,28 @@ type failingSearchRepo struct {
 	*testutil.MockUserRepository
 }
 
-func (f *failingSearchRepo) SearchByUsernameAndHost(_ string, _ *string, _ bool, _ int) ([]*model.User, error) {
+func (f *failingSearchRepo) SearchByUsernameAndHost(_ string, _ *string, _ bool, _ string, _ int) ([]*model.User, error) {
 	return nil, assert.AnError
+}
+
+// The viewer reaches the search, so the users they follow come first (#4612).
+func TestSearchByUsernameAndHost_PassesTheViewer(t *testing.T) {
+	userRepo := testutil.NewMockUserRepository()
+	for _, id := range []string{"a1", "a2", "a3"} {
+		userRepo.Users[id] = &model.User{ID: id, Username: "name" + id, UsernameLower: "name" + id}
+	}
+	userRepo.SearchFollowees = map[string]map[string]bool{"viewer": {"a3": true}}
+	idGen, _ := id.NewGenerator("aidx")
+	noteRepo := testutil.NewMockNoteRepository()
+	userSvc := coreuser.NewService(userRepo, noteRepo, testutil.NewMockUserNotePiningRepository(), idGen, nil)
+	h := users.NewHandler(userSvc, nil, noteRepo, idGen, nil, nil, nil, nil, nil, nil, nil, nil, nil)
+
+	rec := postExtra(h.SearchByUsernameAndHost, `{"username":"name","detail":false}`, &model.User{ID: "viewer"})
+	require.Equal(t, http.StatusOK, rec.Code)
+	var got []struct{ ID string }
+	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &got))
+	require.Len(t, got, 3)
+	assert.Equal(t, "a3", got[0].ID)
 }
 
 func TestSearchByUsernameAndHost_Error(t *testing.T) {

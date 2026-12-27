@@ -1211,13 +1211,13 @@ func TestService_SearchByUsernameAndHost(t *testing.T) {
 	// upstream の paramDef は username / host の anyOf なので、username 省略
 	// (= host だけの検索) も有効。username 空文字は「username で絞らない」。
 	t.Run("empty query searches without a username filter", func(t *testing.T) {
-		out, err := svc.SearchByUsernameAndHost("", nil, 10)
+		out, err := svc.SearchByUsernameAndHost("", nil, "", 10)
 		require.NoError(t, err)
 		assert.Len(t, out, 3)
 	})
 
 	t.Run("@ prefix is stripped and host=nil returns local+remote", func(t *testing.T) {
-		out, err := svc.SearchByUsernameAndHost("@alice", nil, 10)
+		out, err := svc.SearchByUsernameAndHost("@alice", nil, "", 10)
 		require.NoError(t, err)
 		ids := make(map[string]bool, len(out))
 		for _, u := range out {
@@ -1231,7 +1231,7 @@ func TestService_SearchByUsernameAndHost(t *testing.T) {
 	// #1064: host=nil は upstream `params.host` falsy 経路で host filter なし
 	// = local + remote 両方返す。旧来は local 限定だったが drift だった。
 	t.Run("host=nil returns local and remote", func(t *testing.T) {
-		out, err := svc.SearchByUsernameAndHost("alice", nil, 10)
+		out, err := svc.SearchByUsernameAndHost("alice", nil, "", 10)
 		require.NoError(t, err)
 		ids := make(map[string]bool, len(out))
 		for _, u := range out {
@@ -1244,7 +1244,7 @@ func TestService_SearchByUsernameAndHost(t *testing.T) {
 
 	t.Run("host=empty string is treated as nil (no filter)", func(t *testing.T) {
 		empty := ""
-		out, err := svc.SearchByUsernameAndHost("alice", &empty, 10)
+		out, err := svc.SearchByUsernameAndHost("alice", &empty, "", 10)
 		require.NoError(t, err)
 		ids := make(map[string]bool, len(out))
 		for _, u := range out {
@@ -1258,7 +1258,7 @@ func TestService_SearchByUsernameAndHost(t *testing.T) {
 	// #1064: "." は upstream で local 限定への shortcut。
 	t.Run("host=. returns only local", func(t *testing.T) {
 		dot := "."
-		out, err := svc.SearchByUsernameAndHost("alice", &dot, 10)
+		out, err := svc.SearchByUsernameAndHost("alice", &dot, "", 10)
 		require.NoError(t, err)
 		require.Len(t, out, 1)
 		assert.Equal(t, "u_local", out[0].ID)
@@ -1272,7 +1272,7 @@ func TestService_SearchByUsernameAndHost(t *testing.T) {
 		svc.SetSelfHostname("my.example")
 		t.Cleanup(func() { svc.SetSelfHostname("") })
 		self := "my.example"
-		out, err := svc.SearchByUsernameAndHost("alice", &self, 10)
+		out, err := svc.SearchByUsernameAndHost("alice", &self, "", 10)
 		require.NoError(t, err)
 		require.Len(t, out, 1)
 		assert.Equal(t, "u_local", out[0].ID)
@@ -1283,7 +1283,7 @@ func TestService_SearchByUsernameAndHost(t *testing.T) {
 		svc.SetSelfHostname("My.Example")
 		t.Cleanup(func() { svc.SetSelfHostname("") })
 		upper := "MY.EXAMPLE"
-		out, err := svc.SearchByUsernameAndHost("alice", &upper, 10)
+		out, err := svc.SearchByUsernameAndHost("alice", &upper, "", 10)
 		require.NoError(t, err)
 		require.Len(t, out, 1)
 		assert.Equal(t, "u_local", out[0].ID)
@@ -1296,7 +1296,7 @@ func TestService_SearchByUsernameAndHost(t *testing.T) {
 		svc.SetSelfHostname("  my.example  ")
 		t.Cleanup(func() { svc.SetSelfHostname("") })
 		self := "my.example"
-		out, err := svc.SearchByUsernameAndHost("alice", &self, 10)
+		out, err := svc.SearchByUsernameAndHost("alice", &self, "", 10)
 		require.NoError(t, err)
 		require.Len(t, out, 1)
 		assert.Equal(t, "u_local", out[0].ID)
@@ -1310,7 +1310,7 @@ func TestService_SearchByUsernameAndHost(t *testing.T) {
 		t.Cleanup(func() { svc.SetSelfHostname("") })
 		// 任意の host 文字列を与えても local 限定にならない (= host filter として動く)。
 		other := "my.example"
-		out, err := svc.SearchByUsernameAndHost("alice", &other, 10)
+		out, err := svc.SearchByUsernameAndHost("alice", &other, "", 10)
 		require.NoError(t, err)
 		// 仕込み user に `my.example` host を持つものは無いので 0 件。
 		// remap が誤って効いて local 1 件返ったらこの assertion が落ちる。
@@ -1322,7 +1322,7 @@ func TestService_SearchByUsernameAndHost(t *testing.T) {
 	t.Run("self-hostname unset leaves other inputs as host filter", func(t *testing.T) {
 		svc.SetSelfHostname("")
 		other := "my.example"
-		out, err := svc.SearchByUsernameAndHost("alice", &other, 10)
+		out, err := svc.SearchByUsernameAndHost("alice", &other, "", 10)
 		require.NoError(t, err)
 		// selfHostname 未設定なので "my.example" prefix match。仕込み user に
 		// `my.example` host を持つものは無いので 0 件。
@@ -1330,7 +1330,7 @@ func TestService_SearchByUsernameAndHost(t *testing.T) {
 	})
 
 	t.Run("host=remoteHost narrows to host prefix match", func(t *testing.T) {
-		out, err := svc.SearchByUsernameAndHost("alice", &remoteHost, 10)
+		out, err := svc.SearchByUsernameAndHost("alice", &remoteHost, "", 10)
 		require.NoError(t, err)
 		require.Len(t, out, 1)
 		assert.Equal(t, "u_remote", out[0].ID)
@@ -1338,7 +1338,7 @@ func TestService_SearchByUsernameAndHost(t *testing.T) {
 
 	t.Run("host comparison is case-insensitive", func(t *testing.T) {
 		upper := "REMOTE.EXAMPLE"
-		out, err := svc.SearchByUsernameAndHost("alice", &upper, 10)
+		out, err := svc.SearchByUsernameAndHost("alice", &upper, "", 10)
 		require.NoError(t, err)
 		require.Len(t, out, 1)
 		assert.Equal(t, "u_remote", out[0].ID)
@@ -1347,7 +1347,7 @@ func TestService_SearchByUsernameAndHost(t *testing.T) {
 	// #1054 / #1060: host prefix match は維持される。`rem` で remote.example が hit。
 	t.Run("host prefix matches remote host", func(t *testing.T) {
 		prefix := "rem"
-		out, err := svc.SearchByUsernameAndHost("alice", &prefix, 10)
+		out, err := svc.SearchByUsernameAndHost("alice", &prefix, "", 10)
 		require.NoError(t, err)
 		require.Len(t, out, 1)
 		assert.Equal(t, "u_remote", out[0].ID)
@@ -1362,7 +1362,7 @@ func TestService_SearchByUsernameAndHost(t *testing.T) {
 		}
 		idGen, _ := id.NewGenerator("aidx")
 		s2 := user.NewService(repo2, testutil.NewMockNoteRepository(), testutil.NewMockUserNotePiningRepository(), idGen, nil)
-		out, err := s2.SearchByUsernameAndHost("many", nil, 0)
+		out, err := s2.SearchByUsernameAndHost("many", nil, "", 0)
 		require.NoError(t, err)
 		assert.Len(t, out, 10)
 	})

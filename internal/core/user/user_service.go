@@ -526,7 +526,9 @@ func (s *Service) Search(query, meID string, limit, offset int, origin string) (
 // falsy で host filter を skip するので合わせる。"." と self-hostname だけ
 // local 限定への remap を Service 側で行う (= self-hostname は Service 設定
 // から引く)。
-func (s *Service) SearchByUsernameAndHost(username string, host *string, limit int) ([]*model.User, error) {
+//
+// viewerID が空でなければ、その利用者がフォローしている人を先に並べる。
+func (s *Service) SearchByUsernameAndHost(username string, host *string, viewerID string, limit int) ([]*model.User, error) {
 	// username 省略 (= host だけの検索) も upstream は許すので、空文字は
 	// 「username で絞らない」を意味する。repository 側で条件を落とす。
 	q := strings.TrimSpace(strings.TrimPrefix(username, "@"))
@@ -548,7 +550,7 @@ func (s *Service) SearchByUsernameAndHost(username string, host *string, limit i
 			hostNorm = &h
 		}
 	}
-	return s.userRepo.SearchByUsernameAndHost(strings.ToLower(q), hostNorm, localOnly, limit)
+	return s.userRepo.SearchByUsernameAndHost(strings.ToLower(q), hostNorm, localOnly, viewerID, limit)
 }
 
 // UpdateInput represents the editable fields of a user profile.

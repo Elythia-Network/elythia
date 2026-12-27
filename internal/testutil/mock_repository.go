@@ -20,6 +20,9 @@ var mockLocalUsernamePattern = regexp.MustCompile(`^[a-zA-Z0-9_]{1,20}$`)
 
 // MockUserRepository is a test double for repository.UserRepository.
 type MockUserRepository struct {
+	// SearchFollowees maps a viewer to the users they follow, for the order of
+	// SearchByUsernameAndHost.
+	SearchFollowees map[string]map[string]bool
 	// CountLocalUsersErr forces CountLocalUsers to fail (fail-closed の枝用)。
 	CountLocalUsersErr error
 	// EmailInUseErr forces EmailVerifiedInUse to fail (fail-closed の枝用)。
@@ -565,7 +568,7 @@ func (m *MockUserRepository) SearchUsers(query, meID string, limit, offset int, 
 // (`TestUserRepository_SearchByUsernameAndHost_LikeWildcardEscape`) で
 // 検証する分担にしている。mock を使う上位 (service / handler) test では
 // wildcard を含む host を渡さないこと。
-func (m *MockUserRepository) SearchByUsernameAndHost(query string, host *string, localOnly bool, limit int) ([]*model.User, error) {
+func (m *MockUserRepository) SearchByUsernameAndHost(query string, host *string, localOnly bool, viewerID string, limit int) ([]*model.User, error) {
 	var matches []*model.User
 	hostPrefix := ""
 	if host != nil {
@@ -590,6 +593,12 @@ func (m *MockUserRepository) SearchByUsernameAndHost(query string, host *string,
 				matches = append(matches, u)
 			}
 		}
+	}
+	// 並びは、閲覧者がフォローしている利用者 (SearchFollowees) を先にするところだけを写す
+	if followees := m.SearchFollowees[viewerID]; viewerID != "" && len(followees) > 0 {
+		sort.SliceStable(matches, func(i, j int) bool {
+			return followees[matches[i].ID] && !followees[matches[j].ID]
+		})
 	}
 	if limit > 0 && len(matches) > limit {
 		matches = matches[:limit]
