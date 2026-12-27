@@ -186,14 +186,16 @@ func (h *Handler) TwoFADone(c *echo.Context) error {
 	// tempSecretをsecretに移動、2FAを有効化、backup codes を保存
 	// **書き込みの失敗を握り潰さない。** 捨てると、利用者は 2FA が有効になったと
 	// 信じて、保存されていないバックアップコードを控えることになる。
-	if err := h.userService.UpdateProfileFields(user.ID, map[string]any{
-		"twoFactorSecret":       *profile.TwoFactorTempSecret,
-		"twoFactorTempSecret":   nil,
-		"twoFactorEnabled":      true,
-		"twoFactorBackupSecret": model.StringArray(backupCodes),
-	}); err != nil {
+	// **仮の秘密は一度きり** (本家 2026.12.1 と同じ)。同時に 2 回届くと、後の書き込みが
+	// 先に返したバックアップコードを上書きするので、照合した値が残っているときだけ書く。
+	enabled, err := h.userService.EnableTwoFactor(user.ID, *profile.TwoFactorTempSecret, backupCodes)
+	if err != nil {
 		slog.Error("i/2fa/done: failed to enable 2FA", "userId", user.ID, "err", err)
 		return apierr.JSONInternalError(c)
+	}
+	if !enabled {
+		// 仮の秘密が無いときと同じ応答にする。
+		return apierr.JSONInvalidParam(c)
 	}
 
 	if h.twoFAPending != nil {
@@ -278,6 +280,7 @@ func (h *Handler) TwoFAUnregister(c *echo.Context) error {
 	// 落としており、自己解除の経路だけが取り残されていた。
 	if err := h.userService.UpdateProfileFields(user.ID, map[string]any{
 		"twoFactorSecret":       nil,
+		"twoFactorTempSecret":   nil,
 		"twoFactorEnabled":      false,
 		"twoFactorBackupSecret": model.StringArray(nil),
 		"usePasswordLessLogin":  false,

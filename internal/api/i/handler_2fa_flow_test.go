@@ -138,6 +138,27 @@ func TestTwoFADone_Success(t *testing.T) {
 	assert.Len(t, profile.TwoFactorBackupSecret, 5)
 }
 
+// The temp secret is used once: the request that loses the race must not
+// replace the backup codes the other one has returned (#4612).
+func TestTwoFADone_TempSecretUsedMeanwhile(t *testing.T) {
+	h, repo := newExtraHandler(t)
+	user := setupUserWithPassword(repo, "u1", "pass")
+	require.Equal(t, http.StatusOK, postExtra(h.TwoFARegister, `{"password":"pass"}`, user).Code)
+	token, err := totp.GenerateCode(*repo.Profiles["u1"].TwoFactorTempSecret, time.Now())
+	require.NoError(t, err)
+	// 読んだ後、書く前に、もう一方の要求が仮の秘密を使い終える
+	repo.EnableTwoFactorHook = func() {
+		p := repo.Profiles["u1"]
+		p.TwoFactorTempSecret, p.TwoFactorEnabled = nil, true
+		p.TwoFactorBackupSecret = model.StringArray{"first"}
+	}
+
+	rec := postExtra(h.TwoFADone, `{"token":"`+token+`"}`, user)
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "INVALID_PARAM")
+	assert.Equal(t, model.StringArray{"first"}, repo.Profiles["u1"].TwoFactorBackupSecret)
+}
+
 // #1767: upstream done.ts は token から空白を除去してから検証する
 // (authenticator が "123 456" と表示する code を受け付ける)。
 func TestTwoFADone_StripsWhitespaceFromToken(t *testing.T) {
@@ -315,6 +336,7 @@ func TestTwoFAUnregister_Success(t *testing.T) {
 	secret := "JBSWY3DPEHPK3PXP"
 	repo.Profiles["u1"].TwoFactorSecret = &secret
 	repo.Profiles["u1"].TwoFactorEnabled = true
+	repo.Profiles["u1"].TwoFactorTempSecret = &secret
 	h.totpReplayGuard = newReplayGuard(t)
 
 	// upstream 互換: 2FA 有効中の unregister は TOTP token も要求される。
@@ -326,6 +348,7 @@ func TestTwoFAUnregister_Success(t *testing.T) {
 	profile := repo.Profiles["u1"]
 	assert.False(t, profile.TwoFactorEnabled)
 	assert.Nil(t, profile.TwoFactorSecret)
+	assert.Nil(t, profile.TwoFactorTempSecret)
 }
 
 // TestTwoFAUnregister_MissingTOTP_With2FAEnabled guards the new TOTP gate:

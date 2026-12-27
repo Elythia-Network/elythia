@@ -65,6 +65,8 @@ func (s *stubUserRepo) WakeFromHibernation(string) (bool, error)                
 func (s *stubUserRepo) UpdateProfile(string, map[string]any) error                { return nil }
 func (s *stubUserRepo) RemoveBackupCode(_, _ string) error                        { return nil }
 
+func (s *stubUserRepo) EnableTwoFactor(string, string, []string) (bool, error) { return false, nil }
+
 func (s *stubUserRepo) UpdatePasswordIfCurrent(string, string, string) (bool, error) {
 	return false, nil
 }

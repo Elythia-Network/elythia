@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"gorm.io/gorm"
 	"strings"
 	"sync"
 	"testing"
@@ -14,6 +13,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/datatypes"
+	"gorm.io/gorm"
 	"gorm.io/gorm/logger"
 )
 
@@ -864,6 +864,34 @@ func TestUserRepository_UpdatePasswordIfCurrent(t *testing.T) {
 	found, err = repo.FindProfileByUserID(user.ID)
 	require.NoError(t, err)
 	assert.Equal(t, "$2a$10$new", *found.Password)
+}
+
+func TestUserRepository_EnableTwoFactor(t *testing.T) {
+	repo := NewUserRepository(testDB)
+	user := insertTestUser(t, "tfa_cas_1", "tfacas1")
+	defer cleanupUser(t, user.ID)
+	temp := "TEMP"
+	require.NoError(t, testDB.Create(&model.UserProfile{UserID: user.ID, TwoFactorTempSecret: &temp, Fields: datatypes.JSON([]byte("[]"))}).Error)
+
+	for _, tc := range []struct {
+		secret, code string
+		want         bool
+	}{{"OTHER", "x", false}, {temp, "first", true}, {temp, "second", false}} {
+		enabled, err := repo.EnableTwoFactor(user.ID, tc.secret, []string{tc.code})
+		require.NoError(t, err)
+		assert.Equal(t, tc.want, enabled, tc.code)
+	}
+	p, err := repo.FindProfileByUserID(user.ID)
+	require.NoError(t, err)
+	assert.True(t, p.TwoFactorEnabled)
+	assert.Equal(t, &temp, p.TwoFactorSecret)
+	assert.Nil(t, p.TwoFactorTempSecret)
+	assert.Equal(t, model.StringArray{"first"}, p.TwoFactorBackupSecret)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err = NewUserRepository(testDB.WithContext(ctx)).EnableTwoFactor(user.ID, temp, nil)
+	assert.Error(t, err)
 }
 
 // A followee unfollowed between the two reads matches both of them.

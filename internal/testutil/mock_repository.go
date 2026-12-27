@@ -38,12 +38,14 @@ type MockUserRepository struct {
 	// (IsFollowedByLocal, #4433). FollowedByLocalErr makes it fail.
 	// FollowedByLocalAll makes every user followed, for a user whose row a test
 	// creates through the resolver (#4436).
-	FollowedByLocal           map[string]bool
-	FollowedByLocalAll        bool
-	FollowedByLocalErr        error
-	Tokens                    map[string]*model.User        // keyed by token
-	Profiles                  map[string]*model.UserProfile // keyed by userID
-	FindByUsernameLowerFn     func(username string, host *string) (*model.User, error)
+	FollowedByLocal       map[string]bool
+	FollowedByLocalAll    bool
+	FollowedByLocalErr    error
+	Tokens                map[string]*model.User        // keyed by token
+	Profiles              map[string]*model.UserProfile // keyed by userID
+	FindByUsernameLowerFn func(username string, host *string) (*model.User, error)
+	// EnableTwoFactorHook runs before EnableTwoFactor reads the stored profile.
+	EnableTwoFactorHook       func()
 	UpdatePasswordIfCurrentFn func(userID, currentHash, newHash string) (bool, error)
 	RemoveBackupCodeFn        func(userID, code string) error
 	// RecommendationFollowing maps viewerID -> list of followeeIDs to exclude
@@ -996,6 +998,24 @@ func (m *MockUserRepository) RemoveBackupCode(userID, code string) error {
 	}
 	p.TwoFactorBackupSecret = out
 	return nil
+}
+
+func (m *MockUserRepository) EnableTwoFactor(userID, tempSecret string, backupCodes []string) (bool, error) {
+	if m.EnableTwoFactorHook != nil {
+		m.EnableTwoFactorHook()
+	}
+	p, ok := m.Profiles[userID]
+	if !ok || p.TwoFactorTempSecret == nil || *p.TwoFactorTempSecret != tempSecret {
+		return false, nil
+	}
+	// 書き込みの失敗の注入 (UpdateProfileFn / UpdateProfileErr) は UpdateProfile と同じに効かせる
+	err := m.UpdateProfile(userID, map[string]any{
+		"twoFactorSecret":       tempSecret,
+		"twoFactorTempSecret":   nil,
+		"twoFactorEnabled":      true,
+		"twoFactorBackupSecret": model.StringArray(backupCodes),
+	})
+	return err == nil, err
 }
 
 func (m *MockUserRepository) UpdatePasswordIfCurrent(userID, currentHash, newHash string) (bool, error) {

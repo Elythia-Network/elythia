@@ -1250,6 +1250,12 @@ func (s *Service) UpdateUserFields(userID string, fields map[string]any) error {
 	return s.userRepo.UpdateUser(userID, fields)
 }
 
+// EnableTwoFactor enables 2FA with the temp secret the caller has verified. It
+// reports false when the temp secret was used or replaced in the meantime.
+func (s *Service) EnableTwoFactor(userID, tempSecret string, backupCodes []string) (bool, error) {
+	return s.userRepo.EnableTwoFactor(userID, tempSecret, backupCodes)
+}
+
 // UpdateProfileFields updates arbitrary fields on the user_profile table.
 func (s *Service) UpdateProfileFields(userID string, fields map[string]any) error {
 	return s.userRepo.UpdateProfile(userID, fields)
