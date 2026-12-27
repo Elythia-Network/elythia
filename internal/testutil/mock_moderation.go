@@ -515,13 +515,14 @@ func (m *MockRoleAssignmentRepository) ListByUser(userID string) ([]*model.RoleA
 	now := time.Now()
 	for _, a := range m.Assignments {
 		if a.UserID == userID && (a.ExpiresAt == nil || a.ExpiresAt.After(now)) {
-			// ロール情報を付与
+			// 保存している行に書くと、並行に読むテストで競合するので、写しに付ける。
+			a := *a
 			if m.RoleRepo != nil {
 				if r, ok := m.RoleRepo.Roles[a.RoleID]; ok {
 					a.Role = r
 				}
 			}
-			result = append(result, a)
+			result = append(result, &a)
 		}
 	}
 	return result, nil
