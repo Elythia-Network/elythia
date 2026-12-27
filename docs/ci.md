@@ -104,7 +104,7 @@ PR を出すと十数個の check が走る。**どれが何を見ていて、�
 | `analyze (go)` / `analyze (actions)` | CodeQL | **自分のコード**の静的解析 (Go の全 module と workflow の式) | 未計測 | 手元では回せない (CodeQL CLI が要る)。Code scanning alerts で見る |
 | `plugin-tests` | CI | 同梱プラグインのテスト (別 module なので `go list ./...` に入らない) | 1 min | `make plugin-test` |
 | `apicompat` | apicompat | **`docs/api-compat.md` が実態とずれていないか** (生成物なので再生成して diff を見る)。あわせて golden (本家の`paramDef`とajvの照合corpusを含む、#3673) が本家の版に追いついているか、`frontend/locales` が本家の版と同じか (`make upstream-check`、#3378 / #4071) | 未計測 | `make apicompat` (**プラグイン抜き + testMode が要る**。手順は docs/development.md) |
-| `e2e (1/4)` 〜 `4/4` | Upstream backend e2e | **本家の backend e2e 1321 テスト**が Elythia に対して通るか | 3-7 min | `make upstream-e2e` |
+| `e2e (1/4)` 〜 `4/4` | Upstream backend e2e | **本家の backend e2e 1322 テスト**が Elythia に対して通るか | 3-7 min | `make upstream-e2e` |
 | `diff` | Diff e2e | Elythia と TS の**レスポンスの値**が一致するか (endpoint 比較 35 件) | 4 min | `make diff-check` |
 | `upgrade` | Upgrade from the previous release | **前のリリースの image で作った DB を、今のコードで`migrate up`して引き継げるか** (#4123)。サーバーのコードか migration を変えた PR と、リリースの前の手動実行で回る | 未計測 | `make upgrade-test` |
 | `cherrypick` | Move from CherryPick | **CherryPick 4.18.0-beta.1 で作った DB を、今のコードで運営者の手順どおりに移せるか** (#4249)。サーバーのコードか migration を変えた PR と、手動実行で回る | 未計測 | `make cherrypick-test` |
