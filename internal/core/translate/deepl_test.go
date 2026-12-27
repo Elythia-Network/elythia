@@ -39,9 +39,11 @@ func TestDeepL_Translate_Success(t *testing.T) {
 }
 
 // The region of targetLang is dropped before it is sent, as upstream's
-// `targetLang.split('-')[0]` does (#3369).
+// `targetLang.split('-')[0]` does (#3369), except that traditional Chinese is
+// sent as ZH-HANT (#4612).
 func TestDeepL_Translate_DropsRegionOfTargetLang(t *testing.T) {
-	for in, want := range map[string]string{"ja-JP": "JA", "en-US": "EN", "zh-Hans-CN": "ZH", "ja": "JA", "-x": ""} {
+	for in, want := range map[string]string{"ja-JP": "JA", "en-US": "EN", "zh-Hans-CN": "ZH", "ja": "JA", "-x": "",
+		"zh-CN": "ZH", "zh": "ZH", "zh-TW": "ZH-HANT", "zh-hk": "ZH-HANT", "zh-MO": "ZH-HANT", "zh-Hant": "ZH-HANT", "zh-Hant-TW": "ZH-HANT", "zh-twx": "ZH"} {
 		var got string
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			_ = r.ParseForm()
