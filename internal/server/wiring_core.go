@@ -22,6 +22,7 @@ import (
 	coremodlog "github.com/elythia-network/elythia/internal/core/moderationlog"
 	coremuting "github.com/elythia-network/elythia/internal/core/muting"
 	corenote "github.com/elythia-network/elythia/internal/core/note"
+	"github.com/elythia-network/elythia/internal/core/notesfilter"
 	corenotification "github.com/elythia-network/elythia/internal/core/notification"
 	corepage "github.com/elythia-network/elythia/internal/core/page"
 	corepoll "github.com/elythia-network/elythia/internal/core/poll"
@@ -292,6 +293,8 @@ func (s *Server) buildCore(w *wiring, idGen id.Generator, roleService *corerole.
 	mutingService := coremuting.NewService(userRepo, mutingRepo, idGen)
 	// Service を直接呼ぶ通知 (絵文字の申請) にもミュートを効かせる (#4065)
 	notificationService.SetMuteChecker(mutingService)
+	// 届くノートがハードワードミュートに当たる通知を作らない (#4612)
+	notificationService.SetHardMuteChecker(notesfilter.NewNotificationHardMute(userRepo, followingRepo, idGen))
 	renoteMutingService := coremuting.NewRenoteService(userRepo, renoteMutingRepo, idGen)
 	// note 著者にブロックされた user の投票を弾く (upstream youHaveBeenBlocked、#1538)。
 	pollService := corepoll.NewService(noteRepo, pollRepo, pollVoteRepo, followingRepo, idGen, blockingService)

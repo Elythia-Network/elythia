@@ -8,8 +8,9 @@
 //	]
 //
 // The judgement follows upstream frontend utility/check-word-mute.ts, which is
-// the matcher upstream actually applies (backend misc/check-word-mute.ts has no
-// caller in 2026.10.0): keywords are compared case-sensitively, and a string
+// the matcher upstream applies to the note lists. Notifications follow backend
+// misc/check-word-mute.ts instead, as upstream does since 2026.12.1 (see
+// MatchAppearNoteOnServer). In both, keywords are compared case-sensitively, and a string
 // entry that is not a /pattern/flags literal never matches.
 //
 // Frontend sends and renders the same shape, so persistence layer never
@@ -60,6 +61,13 @@ const (
 // concatenation). When the text is empty after trim, no rule can hit so the
 // function returns false fast.
 func Match(rulesJSON []byte, text string) bool {
+	return match(rulesJSON, text, false)
+}
+
+// match implements Match. With re2 the regexes are evaluated the way upstream's
+// backend checkWordMute does it (node-re2) instead of being left to the
+// frontend when JavaScript could disagree (jsRisk).
+func match(rulesJSON []byte, text string, re2 bool) bool {
 	// **本文の前後は frontend (`text.trim()`) と同じ文字で除く (#3369)。** Go の
 	// strings.TrimSpace は U+0085 を除き U+FEFF を除かないので、先頭や末尾に固定する
 	// 規則 (`/^foo/`、`/foo$/`、`/foo/y`) が片方だけで当たっていた。
@@ -67,7 +75,7 @@ func Match(rulesJSON []byte, text string) bool {
 	if text == "" {
 		return false
 	}
-	rs := parse(rulesJSON)
+	rs := parse(rulesJSON, re2)
 	if rs == nil || len(rs.rules) == 0 {
 		return false
 	}
@@ -189,12 +197,6 @@ func evaluableFlags(flags string) bool {
 	return !seen['v']
 }
 
-// inlineFlagPrefix detects an existing `(?flags)` or `(?flags:...)` inline
-// flag group at the start of a pattern. 既に inline flag を含んでいるなら
-// 二重指定を避けるため flag 注入を skip する。`(?:...)` (non-capture) や
-// `(?P<name>...)` (named group) は flag 設定ではないので一致させない。
-var inlineFlagPrefix = regexp.MustCompile(`^\(\?[imsU]+[):]`)
-
 // parsedCacheSize は parsedCache の size cap。TS upstream の AhoCorasick
 // cache (`acCache.size > 1000`) と同じ閾値で、active user × rule revision
 // が多くなっても memory が monotonic に grow しないようにする (#790)。
@@ -236,11 +238,15 @@ func init() {
 	matchMemo = m
 }
 
-func parse(raw []byte) *ruleSet {
+func parse(raw []byte, re2 bool) *ruleSet {
 	if len(raw) == 0 {
 		return nil
 	}
 	key := string(raw)
+	if re2 {
+		// 規則の読み方が違うので、鍵を分ける。JSON の配列は `[` か空白で始まるので衝突しない。
+		key = "re2:" + key
+	}
 	if v, ok := parsedCache.Get(key); ok {
 		return v
 	}
@@ -255,7 +261,7 @@ func parse(raw []byte) *ruleSet {
 	// ものだけを落とす (後ろの小さいものは残る)。
 	instsUsed := 0
 	for _, e := range entries {
-		r, insts := parseEntry(e)
+		r, insts := parseEntry(e, re2)
 		if r == nil {
 			continue
 		}
@@ -273,13 +279,14 @@ func parse(raw []byte) *ruleSet {
 }
 
 // parseEntry parses one entry. For a regex literal it also returns the size of
-// the compiled program; a literal over the per-entry limits is dropped.
-func parseEntry(e json.RawMessage) (rule, int) {
+// the compiled program; a literal over the per-entry limits is dropped. re2 keeps
+// the literals that JavaScript could evaluate differently (see match).
+func parseEntry(e json.RawMessage, re2 bool) (rule, int) {
 	var s string
 	if err := json.Unmarshal(e, &s); err == nil {
 		// Misskey TS upstream allows /regex/flags literal as a string entry.
 		var guard textGuard
-		if m := regexLiteral.FindStringSubmatch(s); m != nil {
+		if m := regexLiteral.FindStringSubmatch(s); m != nil && !re2 {
 			if !evaluableFlags(m[2]) {
 				return nil, 0
 			}
@@ -291,6 +298,9 @@ func parseEntry(e json.RawMessage) (rule, int) {
 			if guard, ok = jsRisk(m[1], m[2]); !ok {
 				return nil, 0
 			}
+		}
+		if re2 {
+			s = re2UnicodeEscapes(s)
 		}
 		if re, insts, isLiteral, err := goRegexFromLiteral(s); isLiteral {
 			if err != nil || insts > maxRegexInsts {
@@ -319,6 +329,21 @@ func parseEntry(e json.RawMessage) (rule, int) {
 		return out, 0
 	}
 	return nil, 0
+}
+
+// unicodeEscape matches one escape. 3 つ目の選択肢は `\\u3042` (バックスラッシュと文字の
+// u3042) の後ろ半分を読まないため。
+var unicodeEscape = regexp.MustCompile(`\\(?:u([0-9a-fA-F]{4})|u\{([0-9a-fA-F]+)\}|.)`)
+
+// re2UnicodeEscapes rewrites \uXXXX and \u{...} to the \x{...} of Go, as node-re2
+// does before it compiles a pattern.
+func re2UnicodeEscapes(s string) string {
+	return unicodeEscape.ReplaceAllStringFunc(s, func(m string) string {
+		if g := unicodeEscape.FindStringSubmatch(m); g[1]+g[2] != "" {
+			return `\x{` + g[1] + g[2] + `}`
+		}
+		return m
+	})
 }
 
 // errRegexpTooLarge reports a literal whose source exceeds maxRegexPatternBytes.
@@ -384,11 +409,15 @@ func literalProgram(s string, compile bool) (string, int, bool, error) {
 	// 構文を含む規則は判定に使わない (jsRisk)。それ以外の flags は無視する (本家 i/update の node-re2 も知らない flags を
 	// 無視して受け付ける。判定に使うかは parseEntry の evaluableFlags が決める)。
 	sticky := strings.ContainsRune(flags, 'y')
-	// 二重指定回避: pattern が既に inline flag group `(?ims)` で始まる場合のみ skip。
-	if inline != "" && !inlineFlagPrefix.MatchString(pattern) {
+	// パターンが `(?s)` などで始まっていても前に置く (本家の node-re2 も flags を全体に掛ける)。
+	if inline != "" {
 		pattern = "(?" + inline + ")" + pattern
 	}
 	if sticky {
+		// 包むと、対応の無い括弧 (`foo)|(bar`) が釣り合って読めてしまうので、先に読む。
+		if _, err := syntax.Parse(pattern, syntax.Perl); err != nil {
+			return "", 0, true, err
+		}
 		pattern = `\A(?:` + pattern + `)`
 	}
 	// 命令数は regexp.Compile と同じ手順 (Parse → Simplify → Compile) で数える。
@@ -547,11 +576,14 @@ func validate(raw json.RawMessage, compile bool) ([]int, error) {
 // notes authored by the viewer. Caller passes the viewer's own user ID; an
 // empty viewerID disables the self-skip.
 func MatchNote(rulesJSON []byte, noteUserID, viewerID, noteText, noteCW string) bool {
+	return matchNote(rulesJSON, noteUserID, viewerID, noteText, noteCW, false)
+}
+
+func matchNote(rulesJSON []byte, noteUserID, viewerID, noteText, noteCW string, re2 bool) bool {
 	if viewerID != "" && noteUserID == viewerID {
 		return false
 	}
-	combined := jsstr.Trim(noteCW + "\n" + noteText)
-	return Match(rulesJSON, combined)
+	return match(rulesJSON, jsstr.Trim(noteCW+"\n"+noteText), re2)
 }
 
 // Note is the part of one note, and of the notes it embeds, that the hard-mute
@@ -577,6 +609,20 @@ type Note struct {
 // that note, its reply target and its renote (quote) target, each with
 // checkWordMute (so each one skips its own author's viewer).
 func MatchAppearNote(rulesJSON []byte, viewerID string, n *Note) bool {
+	return matchAppearNote(rulesJSON, viewerID, n, false)
+}
+
+// MatchAppearNoteOnServer is MatchAppearNote for a decision that upstream makes
+// on the server, with RE2 (notifications, since 2026.12.1).
+//
+// **JavaScript と結果が変わりうる規則も、ここでは判定する。** 一覧とストリームは、判定
+// しなくても frontend が隠す。通知は、プッシュ通知にも通知の一覧の一部にも frontend の
+// 判定が無く、判定しない規則に当たるノートの本文が届く。
+func MatchAppearNoteOnServer(rulesJSON []byte, viewerID string, n *Note) bool {
+	return matchAppearNote(rulesJSON, viewerID, n, true)
+}
+
+func matchAppearNote(rulesJSON []byte, viewerID string, n *Note, re2 bool) bool {
 	if n == nil || len(rulesJSON) == 0 {
 		return false
 	}
@@ -584,16 +630,16 @@ func MatchAppearNote(rulesJSON []byte, viewerID string, n *Note) bool {
 	if n.PureRenote && n.Renote != nil {
 		appear = n.Renote
 	}
-	return matchVisible(rulesJSON, viewerID, appear) ||
-		matchVisible(rulesJSON, viewerID, appear.Reply) ||
-		matchVisible(rulesJSON, viewerID, appear.Renote)
+	return matchVisible(rulesJSON, viewerID, appear, re2) ||
+		matchVisible(rulesJSON, viewerID, appear.Reply, re2) ||
+		matchVisible(rulesJSON, viewerID, appear.Renote, re2)
 }
 
-func matchVisible(rulesJSON []byte, viewerID string, n *Note) bool {
+func matchVisible(rulesJSON []byte, viewerID string, n *Note, re2 bool) bool {
 	// **隠される中身では判定しない。** 本家は hideNote で本文を消した後の packed
 	// note を判定するので一致しない。見えないノートの中身は判定に使わない。
 	if n == nil || n.Hidden {
 		return false
 	}
-	return MatchNote(rulesJSON, n.UserID, viewerID, n.Text, n.CW)
+	return matchNote(rulesJSON, n.UserID, viewerID, n.Text, n.CW, re2)
 }

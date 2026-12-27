@@ -17,7 +17,7 @@ const (
 
 // evaluatedOn reports whether the server evaluates the single rule of rules on text.
 func evaluatedOn(rules []byte, text string) bool {
-	rs := parse(rules)
+	rs := parse(rules, false)
 	if rs == nil || len(rs.rules) != 1 {
 		return false
 	}
@@ -226,7 +226,7 @@ func TestMatch_EvaluatesOnlyWhatJavaScriptReadsTheSame(t *testing.T) {
 		{"i without u evaluated on k", `k`, "i", "K", jsHit, true},
 		{"i with u on Kelvin sign", `k`, "iu", "\u212a", jsHit, true},
 		{"\\W without u skipped with emoji", `\W`, "", "😀", noEval, true},
-		{"unmatched ) balanced by the y wrapper", `a)(?:b`, "y", "ab", noEval, true},
+		{"unmatched ) balanced by the y wrapper", `a)(?:b`, "y", "ab", noEval, false},
 		{"\\x over 0x7F with i", `\xe5`, "i", "\u212b", noEval, true},
 		{"\\x{} is x repeated without u", `\x{41}`, "", "A", noEval, true},
 		{"quantifier with a leading zero", `^a{01}$`, "", "a{01}", noEval, true},
