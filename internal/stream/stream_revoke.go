@@ -21,8 +21,8 @@ import (
 // 失効を処理したプロセスから直接閉じることはできず、pubsub で配る
 // (#791 の wordmute reload と同型)。
 //
-// **upstream は現行版でもサーバー側から切っていない。** mk-go 独自の硬化
-// (docs/divergence.md)。
+// upstream も 2026.12.1 からサーバー側で切る。残る違いは
+// docs/divergence/security.md に書いてある。
 const StreamRevokeTopic = "credential:revoke"
 
 // StreamRevokePayload is the JSON wire format for StreamRevokeTopic.
