@@ -262,10 +262,9 @@ func renderFrontendShell(c *echo.Context, cfg *config.Config, metaRepo repositor
 		for _, css := range clientEntry.CSS {
 			cssLinkTags += fmt.Sprintf(`<link rel="stylesheet" href="/vite/%s">`, css) + "\n"
 		}
-		// _boot_.ts が `await import` するアイコンの CSS を先に取りに行かせる (#4266)。
-		// entry はこれを読み終えるまで mainBoot() に進まないので、無いと entry の JS →
-		// アイコンの CSS → `/api/i` と UI の部品、と 1 往復が直列に入る。`as="style"` の
-		// preload は適用されないので、描画は変わらない。
+		// entry が動き出してから動的に読む CSS を先に取りに行かせる (#4266)。今のビルドには
+		// 無い (アイコンの CSS は本家 2026.12.1 から静的な import になり、上の一覧に入る)。
+		// 一覧 (`preloads.json`) に載ったときだけ出る。
 		//
 		// **`crossorigin` を付ける。** vite は動的 import の CSS を
 		// `<link rel="stylesheet" crossorigin="">` (CORS) で差し込むので、付けないと

@@ -14,6 +14,7 @@ import { callApi } from '../../../../fixtures/api';
 import { randomUsername, signupUser } from '../../../../fixtures/auth';
 import { pageBody } from '../../../../fixtures/route_check';
 import { type AccountRow, expectControl, labeledSwitch, runAccountRow, setControl } from '../../../../fixtures/settings_table';
+import { openFolderByLabel } from '../../../../fixtures/ui_folder';
 import { coversRoutes } from '../../../../fixtures/ui_route';
 import { apiOk, follow, postNote, runTag } from '../../../../fixtures/ui_timeline';
 
@@ -58,12 +59,24 @@ async function expectOption(page: Page, label: string, option: string): Promise<
   await expectControl(await labeled(page, label), { kind: 'select', label: option });
 }
 
+// 作りたてのアカウントからのフォローの設定は、本家 2026.12.1 からフォルダの中にある
+async function chooseApproval(page: Page, label: string, option: string): Promise<void> {
+  await openFolderByLabel(page, APPROVAL_FOLDER);
+  await chooseOption(page, label, option);
+}
+
+async function expectApproval(page: Page, label: string, option: string): Promise<void> {
+  await openFolderByLabel(page, APPROVAL_FOLDER);
+  await expectOption(page, label, option);
+}
+
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 const LOCKED = 'Follow requests require approval';
 const AUTO_ACCEPT = "Automatically approve follow requests from users you're following";
+const APPROVAL_FOLDER = 'Restrict follows from new accounts';
 const LOCAL_APPROVAL = 'Follows from local users';
 const REMOTE_APPROVAL = 'Follows from remote servers';
 const APPROVAL_ACTION = 'Follows from accounts younger than the period';
@@ -106,9 +119,9 @@ test.describe('settings: account (privacy)', () => {
     {
       name: 'followApprovalLocalSeconds → 604800', route: '/settings/privacy',
       // 「期間を指定」を選ぶと、既定の 7 日 (followApprovalPeriodFromSeconds) で送る
-      set: ({ page }) => chooseOption(page, LOCAL_APPROVAL, CUSTOM_PERIOD),
+      set: ({ page }) => chooseApproval(page, LOCAL_APPROVAL, CUSTOM_PERIOD),
       read: (me) => me.followApprovalLocalSeconds, expected: 604800,
-      shows: ({ page }) => expectOption(page, LOCAL_APPROVAL, CUSTOM_PERIOD),
+      shows: ({ page }) => expectApproval(page, LOCAL_APPROVAL, CUSTOM_PERIOD),
       effect: async ({ request, user }) => {
         // 作ったばかりのローカルの利用者からのフォローは、期間の内なのでリクエストになる
         const other = await signupUser(request, randomUsername('pwnewf'));
@@ -119,16 +132,16 @@ test.describe('settings: account (privacy)', () => {
     },
     {
       name: 'followApprovalRemoteSeconds → 604800', route: '/settings/privacy',
-      set: ({ page }) => chooseOption(page, REMOTE_APPROVAL, CUSTOM_PERIOD),
+      set: ({ page }) => chooseApproval(page, REMOTE_APPROVAL, CUSTOM_PERIOD),
       read: (me) => me.followApprovalRemoteSeconds, expected: 604800,
-      shows: ({ page }) => expectOption(page, REMOTE_APPROVAL, CUSTOM_PERIOD),
+      shows: ({ page }) => expectApproval(page, REMOTE_APPROVAL, CUSTOM_PERIOD),
       effect: { skip: 'リモートの作りたてのアカウントからのフォローにだけ効く (internal/core/following/follow_approval.go)。この spec のスタックにはリモートの利用者がいない' },
     },
     {
       name: 'followApprovalAction → silentRequest', route: '/settings/privacy',
-      set: ({ page }) => chooseOption(page, APPROVAL_ACTION, 'Turn into a follow request without notifying'),
+      set: ({ page }) => chooseApproval(page, APPROVAL_ACTION, 'Turn into a follow request without notifying'),
       read: (me) => me.followApprovalAction, expected: 'silentRequest',
-      shows: ({ page }) => expectOption(page, APPROVAL_ACTION, 'Turn into a follow request without notifying'),
+      shows: ({ page }) => expectApproval(page, APPROVAL_ACTION, 'Turn into a follow request without notifying'),
       effect: async ({ request, user }) => {
         // 止め方は期間の制限が効いているときだけ使われるので、期間を API で入れておく
         await apiOk(request, 'i/update', { i: user.token, followApprovalLocalSeconds: 604800 });

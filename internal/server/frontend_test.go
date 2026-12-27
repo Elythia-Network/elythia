@@ -1249,7 +1249,7 @@ func TestRenderFrontendShell_ClientPreloads(t *testing.T) {
 		assert.NotContains(t, body, `rel="preload"`)
 	})
 
-	// _boot_.ts が `await import` するアイコンの CSS は、HTML から先に取りに行かせる (#4266)
+	// entry が動的に import するものの CSS は、HTML から先に取りに行かせる (#4266)
 	t.Run("preloads the stylesheets the entry imports dynamically", func(t *testing.T) {
 		body, _ := render(t, frontendutil.ClientEntryInfo{
 			Script:        "scripts/entry-AAAAAAAA.js",

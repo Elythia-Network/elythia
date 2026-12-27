@@ -149,6 +149,7 @@ import { formatTimeString } from '@/utility/format-time-string.js';
 import { Autocomplete } from '@/utility/autocomplete.js';
 import * as os from '@/os.js';
 import { misskeyApi } from '@/utility/misskey-api.js';
+import { fetchUsersByIds } from '@/utility/fetch-users-by-ids.js';
 import { chooseDriveFile } from '@/utility/drive.js';
 import { store } from '@/store.js';
 import MkInfo from '@/components/MkInfo.vue';
@@ -446,9 +447,7 @@ if (replyTargetNote.value && ['home', 'followers', 'specified'].includes(replyTa
 
 	if (visibility.value === 'specified') {
 		if (replyTargetNote.value.visibleUserIds) {
-			misskeyApi('users/show', {
-				userIds: replyTargetNote.value.visibleUserIds.filter(uid => uid !== $i.id && uid !== replyTargetNote.value?.userId),
-			}).then(users => {
+			fetchUsersByIds(replyTargetNote.value.visibleUserIds.filter(uid => uid !== $i.id && uid !== replyTargetNote.value?.userId)).then(users => {
 				users.forEach(u => pushVisibleUser(u));
 			});
 		}
@@ -1518,7 +1517,7 @@ async function openAccountMenu(ev: PointerEvent) {
 				}
 				visibleUsers.value = [];
 				if (draft.visibleUserIds != null && draft.visibleUserIds.length > 0) {
-					misskeyApi('users/show', { userIds: draft.visibleUserIds }).then(users => {
+					fetchUsersByIds(draft.visibleUserIds).then(users => {
 						users.forEach(u => pushVisibleUser(u));
 					});
 				}
@@ -1661,7 +1660,7 @@ onMounted(() => {
 					poll.value = draft.data.poll;
 				}
 				if (draft.data.visibleUserIds) {
-					misskeyApi('users/show', { userIds: draft.data.visibleUserIds }).then(users => {
+					fetchUsersByIds(draft.data.visibleUserIds).then(users => {
 						users.forEach(u => pushVisibleUser(u));
 					});
 				}
@@ -1693,7 +1692,7 @@ onMounted(() => {
 				};
 			}
 			if (init.visibleUserIds) {
-				misskeyApi('users/show', { userIds: init.visibleUserIds }).then(users => {
+				fetchUsersByIds(init.visibleUserIds).then(users => {
 					users.forEach(u => pushVisibleUser(u));
 				});
 			}

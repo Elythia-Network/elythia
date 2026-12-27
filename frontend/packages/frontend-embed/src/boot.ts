@@ -6,12 +6,7 @@
 // https://vitejs.dev/config/build-options.html#build-modulepreload
 import 'vite/modulepreload-polyfill';
 
-if (import.meta.env.DEV) {
-	await import('@tabler/icons-webfont/dist/tabler-icons.scss');
-} else {
-	await import('icons-subsetter/built/tabler-icons-frontendEmbed.css');
-}
-
+import 'tabler-icons.css';
 import '@/style.scss';
 import { createApp, defineAsyncComponent } from 'vue';
 // Elythia: 既定のテーマは Elythia Light / Elythia Dark (2.0.0)。本家は Mi Light / Mi Dark

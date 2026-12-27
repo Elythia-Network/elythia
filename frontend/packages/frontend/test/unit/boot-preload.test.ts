@@ -46,7 +46,7 @@ describe('staticImportClosure', () => {
 	});
 });
 
-// 埋め込みの entry が動き出してすぐ動的に読むもの (アイコンの CSS と ui.vue) も一覧に並べる (#3992)。
+// 埋め込みの entry が動き出してすぐ動的に読むもの (ui.vue) も一覧に並べる (#3992)。
 describe('LocaleInliner.collectPreloads with dynamic imports', () => {
 	// embed の manifest の形 (vite 8)。`_i18n.js` は inline 化で消える import。
 	const manifest = {
@@ -113,21 +113,18 @@ describe('LocaleInliner.collectPreloads with dynamic imports', () => {
 	it('is written by the embed build for boot.ts', () => {
 		const source = readFileSync(join(__dirname, '../../../frontend-embed/build.ts'), 'utf8');
 		const call = source.match(/inliner\.savePreloads\(([\s\S]*?)\);/);
-		expect(call?.[1]).toContain("'src/boot.ts': ['icons-subsetter/built/tabler-icons-frontendEmbed.css', 'src/ui.vue']");
+		expect(call?.[1]).toContain("'src/boot.ts': ['src/ui.vue']");
 	});
 
-	// 本体のビルドも、_boot_.ts が `await import` するアイコンの CSS を書く (#4266)。
-	// 書かないと HTML の preload が黙って消え、entry の JS の後に 1 往復が直列に入る。
-	it('is written by the client build for _boot_.ts', () => {
+	it('is written by the client build', () => {
 		const source = readFileSync(join(__dirname, '../../build.ts'), 'utf8');
-		const call = source.match(/inliner\.savePreloads\(([\s\S]*?)\);/);
-		expect(call?.[1]).toContain("'src/_boot_.ts': ['icons-subsetter/built/tabler-icons-frontend.css']");
+		expect(source).toContain('await inliner.savePreloads();');
 	});
 
-	// 名指しするのは _boot_.ts が本番で読む CSS と同じファイル (別の名前だと先読みが外れる)
-	it('names the stylesheet that _boot_.ts imports in production', () => {
-		const boot = readFileSync(join(__dirname, '../../src/_boot_.ts'), 'utf8');
-		expect(boot).toContain("await import('icons-subsetter/built/tabler-icons-frontend.css');");
+	// アイコンの CSS は静的に import する (本家 2026.12.1)。動的 import に戻すと、entry の JS の
+	// 後に CSS を取りに行く 1 往復が直列に入り、上の一覧にも載らない (#4266)
+	it.each(['frontend/src/_boot_.ts', 'frontend-embed/src/boot.ts'])('%s imports the icon stylesheet statically', (path) => {
+		expect(readFileSync(join(__dirname, '../../..', path), 'utf8')).toMatch(/^import 'tabler-icons\.css';$/m);
 	});
 
 	it('fails the build when a named import is missing or ambiguous', () => {
@@ -151,6 +148,20 @@ function runPreloadRegion(globals: { CLIENT_ENTRY: string | null; CLIENT_PRELOAD
 	);
 	return Array.from(head.querySelectorAll('link')).map(l => [l.getAttribute('rel'), l.getAttribute('href')]);
 }
+
+// boot.js が読む CLIENT_* は、サーバーが HTML に埋め込む定数。本家が増やした定数を boot.js だけに
+// 取り込むと、本番では ReferenceError で起動しない (#4612)。
+describe.each([
+	['frontend', 'frontend.go'],
+	['frontend-embed', 'embed.go'],
+])('%s boot.js constants', (pkg, server) => {
+	it('reads only the constants the server embeds', () => {
+		const used = new Set(readFileSync(join(__dirname, `../../../${pkg}/public/loader/boot.js`), 'utf8').match(/\bCLIENT_\w+/g));
+		const embedded = new Set([...readFileSync(join(__dirname, `../../../../../internal/server/${server}`), 'utf8').matchAll(/const (CLIENT_\w+) = %s;/g)].map(m => m[1]));
+		expect(used).toContain('CLIENT_ENTRY');
+		expect([...used].filter(name => !embedded.has(name))).toEqual([]);
+	});
+});
 
 describe('boot.js preload', () => {
 	it('preloads the entry and the listed chunks under the locale directory', () => {

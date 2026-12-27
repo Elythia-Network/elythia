@@ -5,7 +5,7 @@
 
 // `test/setup-network.unit.ts` が、答えを決めていない API の要求を待たせたままにして
 // いることを固定する (#3369)。外れると、mount の中で API を叩く部品を描いたテストが、
-// サーバーの無い `localhost:3000` への ECONNREFUSED を unhandled rejection として
+// 本家の `setup.unit.ts` の `TypeError` を unhandled rejection として
 // 受けて落ちる (本家の `home.test.ts` に await を挟んだ形)。
 
 import { afterEach, describe, expect, test } from 'vitest';
@@ -100,7 +100,7 @@ describe('unanswered API requests in unit tests', () => {
 	});
 
 	// 本家の `home.test.ts` と同じ描き方で、`XFiles` が `users/notes` を叩くまで待つ。
-	// ここで ECONNREFUSED が着地すると、vitest が unhandled rejection で落とす。
+	// ここで失敗が着地すると、vitest が unhandled rejection で落とす。
 	test('rendering home.vue and waiting does not surface a network error', async () => {
 		render(XHome, {
 			props: {

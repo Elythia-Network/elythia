@@ -65,10 +65,11 @@ SPDX-License-Identifier: AGPL-3.0-only
 				</div>
 				<template v-else>
 					<img
-						v-if="(!originalContentLoaded || !thumbnailContentLoaded) && (content.thumbnailUrl != null)"
+						v-if="thumbnailUrl != null"
 						ref="thumbnailEl"
 						:class="[$style.content, $style.thumbnail]"
-						:src="content.thumbnailUrl"
+						:src="thumbnailUrl"
+						:alt="content.file?.comment ?? undefined"
 						draggable="false"
 						@load="thumbnailContentLoaded = true"
 					>
@@ -78,11 +79,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 							v-if="content.type === 'image'"
 							ref="imageEl"
 							:class="[$style.content, { [$style.pixelatedZoom]: pixelatedZoom }]"
+							:style="{ visibility: thumbnailUrl != null ? 'hidden' : undefined }"
 							:src="content.url"
 							:alt="content.file?.comment ?? content.alt ?? undefined"
 							draggable="false"
-							@load="originalContentLoaded = true"
-							@error="onOriginalContentError"
 						>
 						<video
 							v-else-if="content.type === 'video'"
@@ -110,7 +110,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 								:alt="content.file?.comment ?? content.alt ?? undefined"
 								:class="$style.audio"
 								controls
-								@loadedmetadata="originalContentLoaded = true"
+								@loadedmetadata="originalContentState = 'ready'"
 								@error="onOriginalContentError"
 							></audio>
 						</div>
@@ -122,12 +122,12 @@ SPDX-License-Identifier: AGPL-3.0-only
 							:isPlaying="isMediaPlaying"
 							:volume="volume"
 							@click.stop="onMediaClick"
-							@loadedmetadata="originalContentLoaded = true"
+							@loadedmetadata="originalContentState = 'ready'"
 							@loadError="onOriginalContentError"
 						/>
 					</template>
 
-					<div v-if="activated && !originalContentLoadFailed && (!originalContentLoaded || (isMediaControlledByMisskey && isMediaPlaying && (!isMediaReady || !isMediaActuallyPlaying)))" :class="$style.loading" data-testid="lightbox-loading">
+					<div v-if="activated && (originalContentState === 'loading' || (isMediaControlledByMisskey && isMediaPlaying && (!isMediaReady || !isMediaActuallyPlaying)))" :class="$style.loading" data-testid="lightbox-loading">
 						<MkLoading/>
 					</div>
 					<!--
@@ -290,11 +290,28 @@ const mediaEl = computed<HTMLVideoElement | HTMLAudioElement | null>(() => {
 
 provide(DI.mkLightboxItemMediaEl, mediaEl);
 
-const originalContentLoaded = ref(false);
-// 読み込みに失敗したことを表す。成功のイベントしか見ていないと、再生できない形式などで
-// 読み込み中の表示が出たままになり、待てばよいのか分からなくなるため (#4150)
-const originalContentLoadFailed = ref(false);
+const originalContentState = ref<'loading' | 'ready' | 'error'>('loading');
+// 読み込みに失敗したら、読み込み中の表示を失敗の表示に替える (#4150)
+const originalContentLoadFailed = computed(() => originalContentState.value === 'error');
+const originalContentLoaded = computed(() => originalContentState.value === 'ready');
 const thumbnailContentLoaded = ref(false);
+const thumbnailUrl = computed(() => {
+	if (originalContentLoaded.value && (props.content.type === 'image' || thumbnailContentLoaded.value)) return null;
+	return props.content.thumbnailUrl;
+});
+
+watch(imageEl, async (image) => {
+	originalContentState.value = 'loading';
+	if (image == null) return;
+
+	try {
+		await image.decode();
+		if (imageEl.value === image) originalContentState.value = 'ready';
+	} catch {
+		if (imageEl.value === image) originalContentState.value = 'error';
+	}
+});
+
 const enableTransition = ref(false);
 const infoShowing = ref(false);
 const hide = ref(true);
@@ -345,11 +362,11 @@ const videoAspectRatio = ref<number | null>(
 function onOriginalContentError(ev?: Event) {
 	if (originalContentLoaded.value) return;
 	if (ev?.target instanceof Element && !ev.target.isConnected) return;
-	originalContentLoadFailed.value = true;
+	originalContentState.value = 'error';
 }
 
 function onVideoLoadedMetadata() {
-	originalContentLoaded.value = true;
+	originalContentState.value = 'ready';
 
 	// ドライブ上のメタデータが無い場合に限り、動画自体の初期サイズから縦横比を確定させる
 	if (videoAspectRatio.value != null) return;
@@ -986,10 +1003,10 @@ watch([rootEl, hide], ([newRootEl, isHidden]) => {
 
 // 隠してから表示し直すとメディアの要素が作り直されて読み直すので、前の失敗を持ち越さない
 watch(hide, (isHidden) => {
-	if (!isHidden) originalContentLoadFailed.value = false;
+	if (!isHidden && originalContentLoadFailed.value) originalContentState.value = 'loading';
 });
 
-watch(props.content, (newContent) => {
+watch(() => props.content, (newContent) => {
 	hide.value = shouldHideInGallery(newContent);
 }, { deep: true, immediate: true });
 
@@ -1189,6 +1206,11 @@ defineExpose({
 	width: 100%;
 	height: 100%;
 	object-fit: contain;
+
+	&:fullscreen {
+		// 全画面表示時は通常表示の中央寄せ用の移動を解除する
+		translate: none;
+	}
 }
 
 .videoSized {

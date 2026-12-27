@@ -267,9 +267,8 @@ func (h *embedHandlers) buildHTML(instanceName, iconURL, appleTouchIconURL, them
 	for _, css := range h.entry.CSS {
 		head.WriteString(fmt.Sprintf(`<link rel="stylesheet" href="/embed_vite/%s">`, html.EscapeString(css)) + "\n")
 	}
-	// entry が動き出してから読む CSS (アイコンの CSS の `await import` と、
-	// `defineAsyncComponent` で読む ui.vue の CSS) を先に取りに行かせる (#3992)。
-	// これが無いと entry → 静的 import → アイコンの CSS → ui.vue と、読み終わる
+	// entry が動き出してから読む CSS (`defineAsyncComponent` で読む ui.vue の CSS) を
+	// 先に取りに行かせる (#3992)。これが無いと entry → 静的 import → ui.vue と、読み終わる
 	// たびに次が分かる直列の取得になる。CSS はロケールに依らない (`assets/`) ので
 	// HTML に直接出せる。chunk はロケールごとのディレクトリにあり、ロケールは boot.js が
 	// localStorage と navigator.language から決めるので、こちらは CLIENT_PRELOADS で

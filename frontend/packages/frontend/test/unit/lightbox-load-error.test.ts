@@ -7,7 +7,7 @@
 // 失敗したことを出すことを固定する (#4150)。成功のイベントしか見ていないと、
 // ブラウザが再生できない形式(ALACなど)で読み込み中の表示が出たままになる。
 
-import { afterEach, describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import { nextTick } from 'vue';
 import { cleanup, fireEvent, render, type RenderResult } from '@testing-library/vue';
 import { directives } from '@/directives/index.js';
@@ -38,6 +38,23 @@ vi.mock('@/utility/double-tap.js', () => ({
 
 // 別オリジンにして、ビジュアライザがcrossorigin付きで読み始めるようにする
 const MEDIA_URL = 'https://remote.example/files/media';
+
+// 画像の読み込みの成否は、本家 2026.12.1 から decode() で見る。要素ごとに、テストから
+// 終わらせるまで待たせる
+const decoding = new Map<HTMLElement, { resolve: () => void; reject: (err: Error) => void }>();
+
+async function settleDecode(img: HTMLElement, result: 'ok' | 'failed'): Promise<void> {
+	const pending = await vi.waitFor(() => {
+		const p = decoding.get(img);
+		if (p == null) throw new Error('decode() is not called yet');
+		return p;
+	});
+	if (result === 'ok') pending.resolve();
+	else pending.reject(new DOMException('The source image cannot be decoded.', 'EncodingError'));
+	// decode() の結果が state に入り、描き直されるまで待つ
+	await new Promise((resolve) => setTimeout(resolve, 0));
+	await nextTick();
+}
 
 function renderItem(type: Content['type']): RenderResult {
 	return render(XItem, {
@@ -85,8 +102,19 @@ async function hideAndReveal(item: RenderResult): Promise<void> {
 	await vi.waitFor(() => mediaEl(item, 'img'));
 }
 
+beforeEach(() => {
+	Object.defineProperty(HTMLImageElement.prototype, 'decode', {
+		configurable: true,
+		value(this: HTMLImageElement) {
+			return new Promise<void>((resolve, reject) => decoding.set(this, { resolve, reject }));
+		},
+	});
+});
+
 afterEach(() => {
 	cleanup();
+	decoding.clear();
+	Reflect.deleteProperty(HTMLImageElement.prototype, 'decode');
 	popupMenu.mockClear();
 	doubleTapTouchstart.mockClear();
 	vi.restoreAllMocks();
@@ -97,7 +125,7 @@ describe('lightbox load failure', () => {
 		const item = renderItem('image');
 		expectFailed(item, false);
 
-		await fireEvent.error(mediaEl(item, 'img'));
+		await settleDecode(mediaEl(item, 'img'), 'failed');
 
 		expectFailed(item, true);
 		expect(failureLink(item).getAttribute('href')).toBe(MEDIA_URL);
@@ -136,7 +164,7 @@ describe('lightbox load failure', () => {
 		const capture = vi.fn();
 		vi.spyOn(HTMLElement.prototype, 'setPointerCapture').mockImplementation(capture);
 		const item = renderItem('image');
-		await fireEvent.error(mediaEl(item, 'img'));
+		await settleDecode(mediaEl(item, 'img'), 'failed');
 
 		// 比較のため、メディアの側を押すと捕捉することを先に確かめる
 		await fireEvent.pointerDown(mediaEl(item, 'img'), { pointerId: 1 });
@@ -149,7 +177,7 @@ describe('lightbox load failure', () => {
 
 	test('does not close the lightbox when the failure link is clicked', async () => {
 		const item = renderItem('image');
-		await fireEvent.error(mediaEl(item, 'img'));
+		await settleDecode(mediaEl(item, 'img'), 'failed');
 		// 比較のため、メディアの側を押して離すと閉じることを先に確かめる
 		await fireEvent.pointerDown(mediaEl(item, 'img'), { pointerId: 1 });
 		await fireEvent.pointerUp(mediaEl(item, 'img'), { pointerId: 1 });
@@ -166,7 +194,7 @@ describe('lightbox load failure', () => {
 
 	test('does not pass a touch on the failure link to the double tap detector', async () => {
 		const item = renderItem('image');
-		await fireEvent.error(mediaEl(item, 'img'));
+		await settleDecode(mediaEl(item, 'img'), 'failed');
 		// 指が1本でないタッチは判定に渡さない (本家 2026.11.1、#18031) ので、1本で触る
 		await fireEvent.touchStart(mediaEl(item, 'img'), { touches: [{ clientX: 0, clientY: 0 }] });
 		expect(doubleTapTouchstart).toHaveBeenCalledTimes(1);
@@ -189,7 +217,7 @@ describe('lightbox load failure', () => {
 
 	test('does not carry the failure over after hiding and revealing again', async () => {
 		const item = renderItem('image');
-		await fireEvent.error(mediaEl(item, 'img'));
+		await settleDecode(mediaEl(item, 'img'), 'failed');
 		expectFailed(item, true);
 
 		await hideAndReveal(item);
@@ -200,19 +228,29 @@ describe('lightbox load failure', () => {
 	test('ignores a late error from the element removed by hiding', async () => {
 		const item = renderItem('image');
 		const removed = mediaEl(item, 'img');
+		await vi.waitFor(() => expect(decoding.has(removed)).toBe(true));
 
 		await hideAndReveal(item);
 		expect(removed.isConnected).toBe(false);
-		await fireEvent.error(removed);
+		await settleDecode(removed, 'failed');
 
 		expectFailed(item, false);
 	});
 
-	test('does not treat an error after loading as a load failure', async () => {
+	test('removes the loading indicator without a failure when an image is decoded', async () => {
 		const item = renderItem('image');
 
-		await fireEvent.load(mediaEl(item, 'img'));
-		await fireEvent.error(mediaEl(item, 'img'));
+		await settleDecode(mediaEl(item, 'img'), 'ok');
+
+		expect(item.queryByTestId('lightbox-loading')).toBeNull();
+		expect(item.queryByTestId('lightbox-load-failed')).toBeNull();
+	});
+
+	test('does not treat an error after loading as a load failure', async () => {
+		const item = renderItem('video');
+
+		await fireEvent(mediaEl(item, 'video'), new Event('loadedmetadata'));
+		await fireEvent.error(mediaEl(item, 'video'));
 
 		expect(item.queryByTestId('lightbox-load-failed')).toBeNull();
 	});
