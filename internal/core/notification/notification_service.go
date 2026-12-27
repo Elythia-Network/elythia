@@ -16,6 +16,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/bgwork"
 	"github.com/elythia-network/elythia/internal/misc/id"
+	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/redis/go-redis/v9"
 )
@@ -237,6 +238,7 @@ type Service struct {
 	policyResolver      PolicyResolver
 	receiveConfig       ReceiveConfigChecker
 	muteChecker         MuteChecker
+	hardMute            HardMuteChecker
 	// background は unreadNotification と Web Push を遅らせて送る timer を持つ
 	// 箱 (#3661)。nil なら time.AfterFunc で待つ (テスト)。
 	background *bgwork.Group
@@ -366,6 +368,32 @@ func (s *Service) passesReceiveConfig(in CreateInput) bool {
 // checks it earlier and marks the input, so it is not checked twice.
 func (s *Service) SetMuteChecker(c MuteChecker) {
 	s.muteChecker = c
+}
+
+// HardMuteChecker reports whether the note a notification is about matches the
+// notifiee's hardMutedWords. load reads the note and is only called when the
+// notifiee has such words.
+type HardMuteChecker interface {
+	IsNoteHardMuted(notifieeID string, load func() (*model.Note, error)) bool
+}
+
+// SetHardMuteChecker wires the hard word mute gate, as upstream
+// NotificationService.createNotification applies it since 2026.12.1 (#4612).
+func (s *Service) SetHardMuteChecker(c HardMuteChecker) {
+	s.hardMute = c
+}
+
+// passesHardMute applies the hard word mute gate to the notifications that
+// show the content of someone else's note. ノートを渡さない通知と未配線は許可側に倒す。
+func (s *Service) passesHardMute(in CreateInput) bool {
+	if s.hardMute == nil || in.NoteSource == nil {
+		return true
+	}
+	switch in.Type {
+	case TypeReply, TypeMention, TypeQuote, TypeNote, TypePollEnded:
+		return !s.hardMute.IsNoteHardMuted(in.NotifieeID, in.NoteSource.Note)
+	}
+	return true
 }
 
 // mutesApply reports whether muting the notifier suppresses a notification of
@@ -586,8 +614,8 @@ func (s *Service) entriesOfType(ctx context.Context, userID string, typ Type) ([
 //
 // **抑制されると (nil, nil) を返す。** ロール policy の opt-out
 // (SetPolicyResolver) か、受け取る人の受信の設定 (SetReceiveConfigChecker、
-// #4058)、受け取る人による送り主のミュート (SetMuteChecker、#4065) に当たった
-// 場合で、エラーではない。戻り値の
+// #4058)、受け取る人による送り主のミュート (SetMuteChecker、#4065)、ハードワードミュート
+// (SetHardMuteChecker、#4612) に当たった場合で、エラーではない。戻り値の
 // Notification を使う呼び出し元は nil を確認すること。
 func (s *Service) Create(ctx context.Context, in CreateInput) (*Notification, error) {
 	return s.createWithPush(ctx, in, nil)
@@ -624,6 +652,10 @@ func (s *Service) createWithPush(ctx context.Context, in CreateInput, pushFn fun
 	}
 	// 受け手のミュート (#4065)。Hook を通る経路は判定済み
 	if !s.passesMute(in) {
+		return nil, nil
+	}
+	// 受け手のハードワードミュート (#4612)。ノートを読むことがあるので最後に見る
+	if !s.passesHardMute(in) {
 		return nil, nil
 	}
 

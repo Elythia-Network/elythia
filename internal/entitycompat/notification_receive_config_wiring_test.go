@@ -20,3 +20,10 @@ func TestNotificationMuteCheckerIsWired(t *testing.T) {
 	assertWired(t, serverPkg, "notificationHook.SetMuteChecker(mutingService)",
 		"ミュートしている相手からの通知が届く")
 }
+
+// ハードワードミュートの判定も、Service に渡さないと、本人が隠した語を含むノートの通知が
+// 作られ続ける (#4612)。
+func TestNotificationHardMuteCheckerIsWired(t *testing.T) {
+	assertWired(t, serverPkg, "notificationService.SetHardMuteChecker(notesfilter.NewNotificationHardMute(userRepo, followingRepo, idGen))",
+		"ハードワードミュートに当たるノートの通知が届く (#4612)")
+}

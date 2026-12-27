@@ -70,7 +70,7 @@ func TestMatch_MemoizesRegexResults(t *testing.T) {
 	rules := mustJSON(t, []string{"/memo-[0-9]+/"})
 	text := "memo-123 " + strings.Repeat("z", 100)
 	assert.True(t, Match(rules, text))
-	rs := parse(rules)
+	rs := parse(rules, false)
 	require.NotNil(t, rs)
 	got, ok := matchMemo.Get(matchKey{ruleSet: rs.id, text: maphash.String(matchSeed, text)})
 	require.True(t, ok, "結果を覚えていない")

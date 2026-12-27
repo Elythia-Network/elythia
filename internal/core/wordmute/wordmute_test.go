@@ -1,7 +1,9 @@
 package wordmute_test
 
 import (
+	"encoding/json"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/elythia-network/elythia/internal/core/wordmute"
@@ -296,4 +298,44 @@ func TestMatchAppearNote(t *testing.T) {
 	}
 	assert.False(t, wordmute.MatchAppearNote(nil, "viewer", muted("a")))
 	assert.False(t, wordmute.MatchAppearNote([]byte(`[]`), "viewer", muted("a")))
+}
+
+// The same rules are read in two ways, so neither may reuse the parse or the
+// remembered result of the other (#4612).
+func TestMatchAppearNoteOnServer_DoesNotShareResults(t *testing.T) {
+	rules := []byte(`["/ネタバレ共有/i"]`)
+	n := &wordmute.Note{UserID: "bob", Text: "ネタバレ共有"}
+	for range 2 {
+		assert.False(t, wordmute.MatchAppearNote(rules, "me", n))
+		assert.True(t, wordmute.MatchAppearNoteOnServer(rules, "me", n))
+	}
+	assert.False(t, wordmute.MatchAppearNoteOnServer(rules, "bob", n), "own note")
+}
+
+func TestMatchAppearNoteOnServer_KeepsTheLimits(t *testing.T) {
+	n := &wordmute.Note{UserID: "bob", Text: strings.Repeat("a", 2000)}
+	assert.False(t, wordmute.MatchAppearNoteOnServer([]byte(`["/(?:a{50}){20}/"]`), "me", n))
+}
+
+// Upstream evaluates these on the server with node-re2 (#4612).
+func TestMatchAppearNoteOnServer_FollowsNodeRE2(t *testing.T) {
+	for _, tc := range []struct {
+		rule, text string
+		want       bool
+	}{
+		{`/(?s:a.b)|foo/i`, "FOO", true},
+		{`/(?i)foo.bar/s`, "FOO\nbar", true},
+		{`/foo)|(bar/y`, "x bar", false},
+		{`/)(?:^/y`, "x", false},
+		{`/foo/y`, "x foo", false},
+		{`/foo/y`, "foo x", true},
+		{`/[\u3040-\u309f]{3}/`, "ねたばれ", true},
+		{`/\u{1F600}/u`, "\U0001F600", true},
+		{`/\\u3042/`, "あ", false},
+		{`/\\u3042/`, `\u3042`, true},
+	} {
+		rules, err := json.Marshal([]string{tc.rule})
+		assert.NoError(t, err)
+		assert.Equal(t, tc.want, wordmute.MatchAppearNoteOnServer(rules, "me", &wordmute.Note{UserID: "bob", Text: tc.text}), "%s %q", tc.rule, tc.text)
+	}
 }

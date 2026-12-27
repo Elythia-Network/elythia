@@ -47,7 +47,7 @@ func ApplyHardMute(lookup ProfileLookup, viewer *model.User, notes []*model.Note
 	nowMs := time.Now().UnixMilli()
 	out := notes[:0]
 	for _, n := range notes {
-		if wordmute.MatchAppearNote(rules, viewer.ID, hardMuteTree(viewer, n, idGen, nowMs)) {
+		if wordmute.MatchAppearNote(rules, viewer.ID, hardMuteTree(viewer, n, idGen, neverFollows, nowMs)) {
 			continue
 		}
 		out = append(out, n)
@@ -69,7 +69,7 @@ func ApplyHardMute(lookup ProfileLookup, viewer *model.User, notes []*model.Note
 // 閲覧者が見られる top-level のノートだけを引いているため (SQL の可視性の条件か
 // FilterVisible)。見えない top-level を返す経路 (notes/conversation) には
 // ハードミュートを掛けない。
-func hardMuteTree(viewer *model.User, n *model.Note, idGen id.Generator, nowMs int64) *wordmute.Note {
+func hardMuteTree(viewer *model.User, n *model.Note, idGen id.Generator, follows func(string) bool, nowMs int64) *wordmute.Note {
 	if n == nil {
 		return nil
 	}
@@ -78,25 +78,25 @@ func hardMuteTree(viewer *model.User, n *model.Note, idGen id.Generator, nowMs i
 	if n.Reply != nil {
 		topFacts.ReplyTargetAuthorID = n.Reply.UserID
 	}
-	top.Hidden = corenote.HideNoteByPrefsDecision(viewer, topFacts, neverFollows, nowMs)
+	top.Hidden = corenote.HideNoteByPrefsDecision(viewer, topFacts, follows, nowMs)
 	top.PureRenote = corenote.IsPureRenote(n)
-	top.Reply = hardMuteEmbed(viewer, n.Reply, idGen, nowMs)
-	top.Renote = hardMuteEmbed(viewer, n.Renote, idGen, nowMs)
+	top.Reply = hardMuteEmbed(viewer, n.Reply, idGen, follows, nowMs)
+	top.Renote = hardMuteEmbed(viewer, n.Renote, idGen, follows, nowMs)
 	if top.Renote != nil {
 		// 埋め込みの 2 段目 (renote.reply / renote.renote) はパックされるものだけ。
 		// reply の埋め込みは子を持たない (packer の detail:false)。
-		top.Renote.Reply = hardMuteEmbed(viewer, n.Renote.Reply, idGen, nowMs)
-		top.Renote.Renote = hardMuteEmbed(viewer, n.Renote.Renote, idGen, nowMs)
+		top.Renote.Reply = hardMuteEmbed(viewer, n.Renote.Reply, idGen, follows, nowMs)
+		top.Renote.Renote = hardMuteEmbed(viewer, n.Renote.Renote, idGen, follows, nowMs)
 	}
 	return top
 }
 
-func hardMuteEmbed(viewer *model.User, n *model.Note, idGen id.Generator, nowMs int64) *wordmute.Note {
+func hardMuteEmbed(viewer *model.User, n *model.Note, idGen id.Generator, follows func(string) bool, nowMs int64) *wordmute.Note {
 	if n == nil {
 		return nil
 	}
 	node := hardMuteNode(n)
-	node.Hidden = corenote.HideEmbedDecision(viewer, corenote.FactsFromModel(n, createdAtMs(idGen, n.ID)), neverFollows, nowMs)
+	node.Hidden = corenote.HideEmbedDecision(viewer, corenote.FactsFromModel(n, createdAtMs(idGen, n.ID)), follows, nowMs)
 	return node
 }
 
