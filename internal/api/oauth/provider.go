@@ -12,6 +12,7 @@ import (
 	"github.com/elythia-network/elythia/internal/misc"
 	"github.com/elythia-network/elythia/internal/misc/permissions"
 	"github.com/elythia-network/elythia/internal/model"
+	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/labstack/echo/v5"
 )
 
@@ -20,12 +21,14 @@ import (
 // bits) is ample and well within the limit.
 const tokenLen = 64
 
-// UserResolver resolves a user by their native session token. Only native
+// UserResolver resolves accounts. FindByToken takes a native session token: only native
 // login tokens (users.token) match — app/MiAuth access tokens live in a
 // separate table — so this naturally restricts the consent step to a logged-in
 // browser session.
 type UserResolver interface {
 	FindByToken(token string) (*model.User, error)
+	// FindByID re-reads the account when its authorization code is exchanged.
+	FindByID(id string) (*model.User, error)
 }
 
 // TokenStore mints and revokes OAuth access tokens.
@@ -248,8 +251,13 @@ func (h *Handler) Decision(c *echo.Context) error {
 	// login_token は auth middleware を通らない (form の値なので) ため、
 	// 外からの native token を拒否する gate がここには効かない。居ない利用者と
 	// 同じ応答にする。
-	if user.IsPluginManaged() {
+	// 退会したアカウントも同じ。どちらも auth middleware が断る状態だが、
+	// ここは通らない。
+	if user.IsPluginManaged() || user.IsDeleted {
 		return directError(c, "No such user")
+	}
+	if user.IsSuspended {
+		return directAccessDenied(c, "User is suspended")
 	}
 
 	code := misc.SecureRandomString(tokenLen, misc.AlphanumericChars)
@@ -370,6 +378,15 @@ func (h *Handler) Token(c *echo.Context) error {
 	}
 	if !verifyS256(codeVerifier, g.CodeChallenge) {
 		return tokenError(c, http.StatusBadRequest, "invalid_grant", "PKCE verification failed")
+	}
+	// 認可コードを出した後に凍結・退会したアカウントにはトークンを出さない。
+	user, err := h.userRepo.FindByID(g.UserID)
+	if err != nil && !repository.IsNotFound(err) {
+		slog.Error("oauth: user lookup failed", "userId", g.UserID, "err", err)
+		return tokenError(c, http.StatusInternalServerError, "server_error", "internal error")
+	}
+	if err != nil || user == nil || user.IsDeleted || user.IsSuspended {
+		return tokenError(c, http.StatusBadRequest, "invalid_grant", "the account is not available")
 	}
 
 	now := time.Now()
