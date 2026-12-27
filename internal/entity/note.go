@@ -131,9 +131,9 @@ type PollChoice struct {
 // packing. 純粋リノート (boost) が引用投稿 (quote) を包む場合、TL の最上位は
 // pure renote で、その renote (= quote) の renote (= 引用先) まで出さないと
 // frontend が引用先を「削除されたノート」として描画してしまう。upstream
-// NoteEntityService は renote 埋め込みを detail:true で再帰 pack するため
-// renote チェーンは実質無制限だが、frontend の quote box (MkNoteSimple) は
-// 再帰しないので表示には 2 段で足りる。reply 埋め込みは detail:false (子を
+// NoteEntityService は 2026.12.1 から 3 段目 (detail:false) までで止める
+// (それより前は無制限) が、frontend の quote box (MkNoteSimple) は再帰しない
+// ので表示には 2 段で足りる。reply 埋め込みは detail:false (子を
 // 持たない) なので depth ではなく detail gate で 1 段に止める (下記 packNoteAtDepth)。
 // 2 にすることで preload / batch loader 側も renote ブランチを 2 段供給する。
 const maxNoteEmbedDepth = 2

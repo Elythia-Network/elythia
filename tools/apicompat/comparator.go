@@ -159,9 +159,9 @@ var fastifyDirectRe = regexp.MustCompile(`fastify\.(post|get|all)\s*(?:<[^()]*?>
 
 // fastifyRouteRe matches the head of a `fastify.route({ ... })` registration,
 // used since upstream 2026.11.1 (#18190) to register only GET and POST. It
-// captures the options before `handler:` (the handler body has braces, the
-// options before it do not).
-var fastifyRouteRe = regexp.MustCompile(`fastify\.route\s*(?:<[^()]*?>)?\s*\(\s*\{([^{}]*?)\bhandler\s*:`)
+// captures the options up to `url:`, which come before the ones with braces
+// (`config:` and `handler:`).
+var fastifyRouteRe = regexp.MustCompile(`fastify\.route\s*(?:<[^()]*?>)?\s*\(\s*\{([^{}]*?\burl\s*:[^,{}]+,)`)
 
 // fastifyRouteURLRe and fastifyRouteMethodRe read `url` and `method` out of
 // the options fastifyRouteRe captured. method is a string or an array of them.

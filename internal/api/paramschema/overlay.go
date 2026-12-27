@@ -23,7 +23,7 @@ var elythiaOverlays []byte
 // has them, so the entry is dropped then.
 //
 // goldenにあるendpointを、Elythiaが先に消したときに使う。
-var removedAheadOfUpstream = []string{"email-address/available"}
+var removedAheadOfUpstream = []string{}
 
 // RemovedAheadOfUpstream returns a copy of removedAheadOfUpstream.
 func RemovedAheadOfUpstream() []string {
@@ -144,6 +144,8 @@ func applyOverlay(n *node, o *orderedObject) error {
 			err = overlayEnumPattern(n, v)
 		case "x-elythia-formatAlso":
 			err = overlayFormatAlso(n, v)
+		case "x-elythia-liftLimits":
+			err = overlayLiftLimits(n, v)
 		default:
 			// 必須を外すなどの操作は、要る段で足す(#3667の(4))。
 			err = fmt.Errorf("%s: unsupported overlay keyword %q", n.path, k)
@@ -412,6 +414,31 @@ func overlayFormatAlso(n *node, v any) error {
 			}
 		}
 		return false
+	}
+	return nil
+}
+
+// overlayLiftLimits drops the listed upper limits (maxItems, maxLength) of n,
+// for a value the handler compares with what is stored before refusing it.
+func overlayLiftLimits(n *node, v any) error {
+	arr, ok := v.([]any)
+	if !ok || len(arr) == 0 {
+		return fmt.Errorf("%s: x-elythia-liftLimits must be a non-empty array", n.path)
+	}
+	for _, x := range arr {
+		var limit **int
+		switch x {
+		case "maxItems":
+			limit = &n.maxItems
+		case "maxLength":
+			limit = &n.maxLength
+		default:
+			return fmt.Errorf("%s: unsupported x-elythia-liftLimits value %v", n.path, x)
+		}
+		if *limit == nil {
+			return fmt.Errorf("%s: upstream has no %s to lift", n.path, x)
+		}
+		*limit = nil
 	}
 	return nil
 }

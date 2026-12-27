@@ -38,12 +38,7 @@ var kindMissingScope = map[string]string{}
 // a golden declaring neither fails too.
 //
 // 本家の未リリースの修正で kind が変わったものを、先に取り込んだときに使う。
-var kindAheadOfUpstream = map[string]struct{ was, now string }{
-	"drive/files/attached-chat-messages": {was: "read:drive", now: "read:chat"},
-	"notes/drafts/create":                {was: "write:account", now: "write:notes"},
-	"notes/drafts/update":                {was: "write:account", now: "write:notes"},
-	"notes/drafts/delete":                {was: "write:account", now: "write:notes"},
-}
+var kindAheadOfUpstream = map[string]struct{ was, now string }{}
 
 // TestOAuthKindDrift checks that mk-go's middleware.RequireScope matches
 // Misskey's meta.kind for every endpoint both sides implement.

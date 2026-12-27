@@ -72,7 +72,7 @@ Elythia は Misskey (TypeScript/NestJS) から生まれ、バックエンドを 
 
 ### 3.1 `internal/api/` — HTTP ハンドラ（60 パッケージ / 553 ルート）
 
-upstream `server/api/endpoints/` の endpoint 群を、ディレクトリ単位で実装。**upstream の 446 endpoint のうち、提供しない `email-address/available` を除く 445 を実装済み**。一次情報は `make apicompat` が生成する [api-compat.md](api-compat.md)。
+upstream `server/api/endpoints/` の endpoint 群を、ディレクトリ単位で実装。**upstream の 445 endpoint をすべて実装済み**。一次情報は `make apicompat` が生成する [api-compat.md](api-compat.md)。
 
 ルート数は `internal/server` が `/api/*` に静的登録する数 (`api.POST` 516 + `api.GET` 14 +
 `api.Match(chartMethods, …)` 12 × 2 methods = 554 と、全メソッドで受ける

@@ -1,6 +1,6 @@
 # API互換性状況
 
-対象バージョン: **Misskey 2026.12.0** (Elythia 2.4.0)
+対象バージョン: **Misskey 2026.12.1** (Elythia 2.4.0)
 最終更新: 2026-09-23
 
 本ドキュメントは互換性調査 (#107, #124) と、Playwright Phase 1-4 で発見・修正した drift backlog の**履歴**を集約したもの。
@@ -17,8 +17,8 @@
 
 ## 概要
 
-- **upstream catch-up**: **2026.12.0 まで追従完了**。2026.3.2 → 2026.5.1 → 2026.5.4 → 2026.6.0 → 2026.7.0 → 2026.9.0 → 2026.9.1 → 2026.10.0 → 2026.10.1 → 2026.11.0 → 2026.11.1 → 2026.12.0 と段階的に追従した (**2026.8.0 に stable は無い**)。各 release 差分は [`docs/update/`](update/) を参照 (`<yyyymm><nn>diff.md`。`nn` は**対象 upstream release の patch 番号**で日付ではない。backend に変更が無い release は doc を作らないので番号は飛ぶ。同じディレクトリに `<yyyymmdd>-<issue>-triage.md` 形式の triage note も同居する)
-- **本家 backend e2e**: Misskey 本家の `test/e2e/**` を本家ソースを正本として Elythia に向けて実行する基盤を整備し、**25 ファイル 1256 テストが全通過**。ローカル連合状態は UserLite の期待DTOだけに追加し、ほかの比較を維持する。PR ごとに CI で回る。『通らないことが正しい』24 件 (`known-divergences.json` の `names` の数) は根拠付きで expected-failure として登録している ([`upstream-backend-e2e.md`](upstream-backend-e2e.md))
+- **upstream catch-up**: **2026.12.1 まで追従完了**。2026.3.2 → 2026.5.1 → 2026.5.4 → 2026.6.0 → 2026.7.0 → 2026.9.0 → 2026.9.1 → 2026.10.0 → 2026.10.1 → 2026.11.0 → 2026.11.1 → 2026.12.0 → 2026.12.1 と段階的に追従した (**2026.8.0 に stable は無い**)。各 release 差分は [`docs/update/`](update/) を参照 (`<yyyymm><nn>diff.md`。`nn` は**対象 upstream release の patch 番号**で日付ではない。backend に変更が無い release は doc を作らないので番号は飛ぶ。同じディレクトリに `<yyyymmdd>-<issue>-triage.md` 形式の triage note も同居する)
+- **本家 backend e2e**: Misskey 本家の `test/e2e/**` を本家ソースを正本として Elythia に向けて実行する基盤を整備し、**27 ファイル 1321 テストが全通過**。ローカル連合状態は UserLite の期待DTOだけに追加し、ほかの比較を維持する。PR ごとに CI で回る。『通らないことが正しい』25 件 (`known-divergences.json` の `names` の数) は根拠付きで expected-failure として登録している ([`upstream-backend-e2e.md`](upstream-backend-e2e.md))
 - **Playwright e2e**: 397 spec ファイルを PR ごとに実行。Misskey TS backend に対しては upstream 追従時に実行し、spec が Elythia の挙動に引きずられていないかを検証する
 - **drift backlog**: Phase 1-4 の spec 整備中に発見した 40+ 件の drop-in 互換 drift は fix 済
 
@@ -31,7 +31,7 @@
 
 当時の数値は router.go 登録の 448 endpoint のうち 242 endpoint (54.3%)。残りは
 smoke 範囲外 (WebSocket / 複雑 mutation / federation delivery / cron / push server)
-または smoke 化困難な mutation。現在は本家 backend e2e が別軸で 1256 テストを
+または smoke 化困難な mutation。現在は本家 backend e2e が別軸で 1321 テストを
 回しているため、Playwright だけで cover 率を語る意味は薄れている。
 
 | カテゴリ | 主要 endpoint 群 | 状態 |
@@ -62,7 +62,7 @@ Misskey 公式フロントの一部ページが未登録エンドポイントの
 method に関わらず 404 を返す (#2822。200 だと送信側が「受け口が無い」と
 「プラグインが空の応答を返した」を区別できない。詳細は
 [peer プロトコル](plugin-peer-protocol.md))。いずれも warn ログ
-(`unimplemented API endpoint`) が出る。なお **upstream endpoint のうち、Elythia が提供しないのは `email-address/available` の 1 件だけ (445/446)**。
+(`unimplemented API endpoint`) が出る。なお **upstream endpoint はすべて提供している (445/445)**。
 
 ## 対応済みの互換性修正
 
@@ -371,7 +371,7 @@ drop-in テスト (#367) で発見した補完カラム:
   upstream に無い additive 拡張になる。
   ただし入力側だけは Elythia に意図的乖離がある — `admin/promo/create` は public
   以外の note を reject する (`docs/divergence/security.md` §7)
-- **upstream 2026.12.0 まで追従済** — `#947` (2026.3.2 → 2026.5.1) / `#1164` (2026.5.1 → 2026.5.4、LD-Signature 初期実装 + 2026.5.4 hardening 含む) を経て 2026.6.0 → 2026.7.0 → 2026.9.0 → 2026.9.1 → 2026.10.0 → 2026.10.1 → 2026.11.0 → 2026.11.1 → 2026.12.0 まで完了。各 release 差分は [`docs/update/`](update/) を参照 (`<yyyymm><nn>diff.md`。`nn` は**対象 upstream release の patch 番号**で日付ではない。backend に変更が無い release は doc を作らないので番号は飛ぶ。同じディレクトリに `<yyyymmdd>-<issue>-triage.md` 形式の triage note も同居する)
+- **upstream 2026.12.1 まで追従済** — `#947` (2026.3.2 → 2026.5.1) / `#1164` (2026.5.1 → 2026.5.4、LD-Signature 初期実装 + 2026.5.4 hardening 含む) を経て 2026.6.0 → 2026.7.0 → 2026.9.0 → 2026.9.1 → 2026.10.0 → 2026.10.1 → 2026.11.0 → 2026.11.1 → 2026.12.0 → 2026.12.1 まで完了。各 release 差分は [`docs/update/`](update/) を参照 (`<yyyymm><nn>diff.md`。`nn` は**対象 upstream release の patch 番号**で日付ではない。backend に変更が無い release は doc を作らないので番号は飛ぶ。同じディレクトリに `<yyyymmdd>-<issue>-triage.md` 形式の triage note も同居する)
 
 詳細は[TS版からの移行ガイド](migration-from-ts.md)の「既知の制限」セクションも参照。
 
