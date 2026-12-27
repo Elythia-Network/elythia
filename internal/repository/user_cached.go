@@ -842,6 +842,16 @@ func (c *CachedUserRepository) RevokeDeletedLocalCredentials(userID string) erro
 // 対象は grace 期間を過ぎた非活動ユーザー。**この 1 つだけが override されて
 // いないのは漏れではない**ので、消して回らないこと。
 
+// EnableTwoFactor invalidates the cached profile when 2FA was enabled.
+func (c *CachedUserRepository) EnableTwoFactor(userID, tempSecret string, backupCodes []string) (bool, error) {
+	enabled, err := c.UserRepository.EnableTwoFactor(userID, tempSecret, backupCodes)
+	if err != nil || !enabled {
+		return enabled, err
+	}
+	c.invalidate(userID)
+	return true, nil
+}
+
 func (c *CachedUserRepository) UpdatePasswordIfCurrent(userID, currentHash, newHash string) (bool, error) {
 	updated, err := c.UserRepository.UpdatePasswordIfCurrent(userID, currentHash, newHash)
 	if err != nil || !updated {

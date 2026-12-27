@@ -94,6 +94,10 @@ type UserRepository interface {
 	// UpdatePasswordIfCurrent replaces a profile password only when the stored
 	// hash still equals currentHash. The bool reports whether one row changed.
 	UpdatePasswordIfCurrent(userID, currentHash, newHash string) (bool, error)
+	// EnableTwoFactor turns the temp secret into the 2FA secret and stores the
+	// backup codes, only while the stored temp secret still equals tempSecret.
+	// The bool reports whether one row changed.
+	EnableTwoFactor(userID, tempSecret string, backupCodes []string) (bool, error)
 	// RemoveBackupCode atomically deletes one single-use 2FA backup code.
 	RemoveBackupCode(userID, code string) error
 	CreateProfile(profile *model.UserProfile) error
@@ -714,6 +718,18 @@ func (r *userRepository) RemoveBackupCode(userID, code string) error {
 		Where(`"userId" = ?`, userID).
 		Update("twoFactorBackupSecret", gorm.Expr(`array_remove("twoFactorBackupSecret", ?)`, code)).
 		Error
+}
+
+func (r *userRepository) EnableTwoFactor(userID, tempSecret string, backupCodes []string) (bool, error) {
+	tx := r.db.Model(&model.UserProfile{}).
+		Where(`"userId" = ? AND "twoFactorTempSecret" = ?`, userID, tempSecret).
+		Updates(map[string]any{
+			"twoFactorSecret":       tempSecret,
+			"twoFactorTempSecret":   nil,
+			"twoFactorEnabled":      true,
+			"twoFactorBackupSecret": model.StringArray(backupCodes),
+		})
+	return tx.RowsAffected == 1, tx.Error
 }
 
 func (r *userRepository) UpdatePasswordIfCurrent(userID, currentHash, newHash string) (bool, error) {

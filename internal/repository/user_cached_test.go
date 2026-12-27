@@ -253,6 +253,32 @@ func TestCachedUserRepository_UpdatePasswordIfCurrentInvalidatesOnlyOnChange(t *
 	assert.Equal(t, int64(2), inner.findProfileByUserIDCalls.Load())
 }
 
+func (c *countingUserRepo) EnableTwoFactor(userID, tempSecret string, _ []string) (bool, error) {
+	if tempSecret == "error" {
+		return false, assert.AnError
+	}
+	return tempSecret == "good", nil
+}
+
+func TestCachedUserRepository_EnableTwoFactorInvalidatesOnlyOnChange(t *testing.T) {
+	inner := newCountingUserRepo()
+	inner.profiles["u1"] = &model.UserProfile{UserID: "u1"}
+	cached := repository.NewCachedUserRepositoryWithTTL(inner, time.Minute)
+	for _, tc := range []struct {
+		secret string
+		want   bool
+		err    error
+		reads  int64
+	}{{"stale", false, nil, 1}, {"error", false, assert.AnError, 1}, {"good", true, nil, 2}} {
+		_, _ = cached.FindProfileByUserID("u1")
+		enabled, err := cached.EnableTwoFactor("u1", tc.secret, nil)
+		assert.ErrorIs(t, err, tc.err)
+		assert.Equal(t, tc.want, enabled)
+		_, _ = cached.FindProfileByUserID("u1")
+		assert.Equal(t, tc.reads, inner.findProfileByUserIDCalls.Load(), tc.secret)
+	}
+}
+
 func TestCachedUserRepository_FindByURIHitsInnerOnce(t *testing.T) {
 	inner := newCountingUserRepo()
 	uri := "https://remote.example/users/alice"
