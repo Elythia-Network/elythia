@@ -37,6 +37,9 @@ type mockSwRepo struct {
 	// pattern) を test するため。
 	findErr   error
 	deleteErr error
+	// excessErr is returned by DeleteExcess; excess records its callers.
+	excessErr error
+	excess    []string
 }
 
 func newMockSwRepo() *mockSwRepo {
@@ -127,6 +130,11 @@ func (m *mockSwRepo) DeleteByUserAndEndpoint(userID, endpoint string) error {
 	return nil
 }
 
+func (m *mockSwRepo) DeleteExcess(userID string) error {
+	m.excess = append(m.excess, userID)
+	return m.excessErr
+}
+
 type mockMetaRepo struct {
 	meta *model.Meta
 }
@@ -162,6 +170,25 @@ func post(handler func(*echo.Context) error, body string, user *model.User) *htt
 }
 
 // --- Register ---
+
+// A new subscription pushes the excess ones out. Failing to delete them does
+// not fail the registration, which is already stored.
+func TestRegister_DeletesExcess(t *testing.T) {
+	for name, excessErr := range map[string]error{"ok": nil, "delete fails": errMock} {
+		t.Run(name, func(t *testing.T) {
+			h, repo := newTestHandler()
+			repo.excessErr = excessErr
+			body := `{"endpoint":"https://push.example/1","auth":"a1","publickey":"pk1"}`
+			rec := post(h.Register, body, &model.User{ID: "u1"})
+			assert.Equal(t, http.StatusOK, rec.Code)
+			assert.Equal(t, []string{"u1"}, repo.excess)
+
+			rec = post(h.Register, body, &model.User{ID: "u1"})
+			assert.Contains(t, rec.Body.String(), "already-subscribed")
+			assert.Len(t, repo.excess, 1, "nothing was added, so nothing to delete")
+		})
+	}
+}
 
 func TestRegister_New(t *testing.T) {
 	h, repo := newTestHandler()

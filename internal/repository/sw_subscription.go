@@ -5,6 +5,10 @@ import (
 	"gorm.io/gorm"
 )
 
+// MaxSwSubscriptionsPerUser is how many push subscriptions one user can have.
+// 通知 1 件がこの数だけの外向きの要求になる。本家と同じ値。
+const MaxSwSubscriptionsPerUser = 32
+
 // SwSubscriptionRepository handles sw_subscription persistence.
 type SwSubscriptionRepository interface {
 	FindByUserAndEndpoint(userID, endpoint string) (*model.SwSubscription, error)
@@ -14,6 +18,8 @@ type SwSubscriptionRepository interface {
 	// existing row, so the handler inserts a fresh subscription with the current
 	// keys (upstream register.ts findOneBy 4-tuple、#1775)。
 	FindByUserEndpointAuthKey(userID, endpoint, auth, publicKey string) (*model.SwSubscription, error)
+	// FindByUserID returns the newest MaxSwSubscriptionsPerUser subscriptions of
+	// userID, newest first.
 	FindByUserID(userID string) ([]*model.SwSubscription, error)
 	Create(sub *model.SwSubscription) error
 	Update(sub *model.SwSubscription) error
@@ -26,6 +32,9 @@ type SwSubscriptionRepository interface {
 	DeleteByUserAndEndpoint(userID, endpoint string) error
 	// DeleteByUserID deletes every subscription of userID.
 	DeleteByUserID(userID string) error
+	// DeleteExcess deletes the subscriptions of userID other than the newest
+	// MaxSwSubscriptionsPerUser.
+	DeleteExcess(userID string) error
 }
 
 type swSubscriptionRepository struct {
@@ -62,7 +71,7 @@ func (r *swSubscriptionRepository) FindByUserEndpointAuthKey(userID, endpoint, a
 
 func (r *swSubscriptionRepository) FindByUserID(userID string) ([]*model.SwSubscription, error) {
 	var subs []*model.SwSubscription
-	if err := r.db.Where(`"userId" = ?`, userID).Find(&subs).Error; err != nil {
+	if err := r.db.Where(`"userId" = ?`, userID).Order(`"id" DESC`).Limit(MaxSwSubscriptionsPerUser).Find(&subs).Error; err != nil {
 		return nil, err
 	}
 	return subs, nil
@@ -105,4 +114,12 @@ func (r *swSubscriptionRepository) DeleteByUserAndEndpoint(userID, endpoint stri
 
 func (r *swSubscriptionRepository) DeleteByUserID(userID string) error {
 	return r.db.Where(`"userId" = ?`, userID).Delete(&model.SwSubscription{}).Error
+}
+
+func (r *swSubscriptionRepository) DeleteExcess(userID string) error {
+	// 残す側を先に決めて消すと、同時に入った新しい購読まで消しうる。消す側
+	// (新しい方から数えて上限より後ろ) を選んで消す。
+	excess := r.db.Model(&model.SwSubscription{}).Select(`"id"`).
+		Where(`"userId" = ?`, userID).Order(`"id" DESC`).Offset(MaxSwSubscriptionsPerUser)
+	return r.db.Where(`"id" IN (?)`, excess).Delete(&model.SwSubscription{}).Error
 }

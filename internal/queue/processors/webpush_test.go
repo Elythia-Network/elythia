@@ -567,3 +567,4 @@ func TestWebPushProcessor_PanicIsContained(t *testing.T) {
 }
 
 func (r *fakeSwRepoForProcessor) DeleteByUserID(_ string) error { return nil }
+func (r *fakeSwRepoForProcessor) DeleteExcess(_ string) error   { return nil }

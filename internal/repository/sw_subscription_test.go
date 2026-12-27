@@ -1,6 +1,7 @@
 package repository
 
 import (
+	"fmt"
 	"sort"
 	"testing"
 
@@ -144,4 +145,44 @@ func TestSwSubscriptionRepository_DeleteByUserID(t *testing.T) {
 	subs, err = repo.FindByUserID(b.ID)
 	require.NoError(t, err)
 	assert.Len(t, subs, 1)
+}
+
+func TestSwSubscriptionRepository_KeepsTheNewest(t *testing.T) {
+	repo := NewSwSubscriptionRepository(testDB)
+	a, b := insertTestUser(t, "u_sw_x1", "swexcess1"), insertTestUser(t, "u_sw_x2", "swexcess2")
+	defer cleanupUser(t, a.ID)
+	defer cleanupUser(t, b.ID)
+	defer testDB.Exec(`DELETE FROM "sw_subscription" WHERE "userId" IN (?, ?)`, a.ID, b.ID)
+	add := func(uid string, n int) {
+		sub := &model.SwSubscription{ID: fmt.Sprintf("%s_%03d", uid, n), UserID: uid, Endpoint: "https://push.example/", Auth: "a", PublicKey: "p"}
+		require.NoError(t, repo.Create(sub))
+	}
+	const over = 3
+	for n := range MaxSwSubscriptionsPerUser + over {
+		add(a.ID, n)
+		add(b.ID, n)
+	}
+	count := func(uid string) (n int64) {
+		require.NoError(t, testDB.Model(&model.SwSubscription{}).Where(`"userId" = ?`, uid).Count(&n).Error)
+		return n
+	}
+
+	listed := func() []string {
+		subs, err := repo.FindByUserID(a.ID)
+		require.NoError(t, err)
+		ids := make([]string, len(subs))
+		for i, s := range subs {
+			ids[i] = s.ID
+		}
+		return ids
+	}
+	before := listed()
+	require.Len(t, before, MaxSwSubscriptionsPerUser)
+	assert.Equal(t, fmt.Sprintf("%s_%03d", a.ID, MaxSwSubscriptionsPerUser+over-1), before[0])
+	assert.Equal(t, fmt.Sprintf("%s_%03d", a.ID, over), before[MaxSwSubscriptionsPerUser-1])
+
+	require.NoError(t, repo.DeleteExcess(a.ID))
+	assert.Equal(t, before, listed())
+	assert.EqualValues(t, MaxSwSubscriptionsPerUser, count(a.ID))
+	assert.EqualValues(t, MaxSwSubscriptionsPerUser+over, count(b.ID), "another user's rows must stay")
 }
