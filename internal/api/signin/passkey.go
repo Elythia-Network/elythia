@@ -235,8 +235,8 @@ func (h *Handler) finishPasskeySignin(c *echo.Context, user *model.User, cred *w
 		return c.JSON(http.StatusForbidden, errBody("652f899f-66d4-490e-993e-6606c8ec04c3"))
 	}
 	// プラグインが管理するアカウント (#3468) は、利用者が居ないのと同じ応答に
-	// する (signin / signin-flow と同じ扱い)。
-	if user.IsPluginManaged() {
+	// する (signin / signin-flow と同じ扱い)。退会したアカウントも同じ。
+	if user.IsPluginManaged() || user.IsDeleted {
 		return c.JSON(http.StatusForbidden, errBody("652f899f-66d4-490e-993e-6606c8ec04c3"))
 	}
 	if user.IsSuspended {
