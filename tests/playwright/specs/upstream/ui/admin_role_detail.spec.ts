@@ -20,6 +20,7 @@ import { callApi } from '../../../fixtures/api';
 import { DEFAULT_TEST_PASSWORD, randomUsername, signupUser } from '../../../fixtures/auth';
 import { type RootFixture, uiSigninAsRoot } from '../../../fixtures/ui_auth';
 import { coversRoutes } from '../../../fixtures/ui_route';
+import { clickMenuItem } from '../../../fixtures/ui_timeline';
 
 interface RoleFixture {
   id: string;
@@ -110,7 +111,7 @@ test.describe('UI: /admin/roles/:id role detail', () => {
       (r) => r.url().includes('/api/admin/roles/unassign') && r.status() < 400,
       { timeout: 20_000 },
     );
-    await page.getByText('Unassign', { exact: true }).first().click();
+    await clickMenuItem(page, 'Unassign');
     await unassigned;
 
     // 画面から消えるだけでなく、実際に権限が外れている。

@@ -17,7 +17,7 @@ import { signinWithState } from '../../../fixtures/settings_table';
 import { clickButtonByText, clickWhenReady } from '../../../fixtures/ui_click';
 import { clickDriveItem, distinctPNG, uploadPNG } from '../../../fixtures/ui_drive';
 import { coversRoutes, gotoRoute } from '../../../fixtures/ui_route';
-import { apiOk, clickMenuItem, freshUser, postNote } from '../../../fixtures/ui_timeline';
+import { apiOk, clickMenuItem, clickOpenedMenuItem, freshUser, postNote } from '../../../fixtures/ui_timeline';
 
 /** A PNG of `width` x `height`, drawn in the page. */
 async function pngOfSize(page: Page, width: number, height: number): Promise<Buffer> {
@@ -74,7 +74,7 @@ test.describe('UI: note menu and drive', () => {
     await gotoRoute(page, baseURL!, '/my/drive');
 
     await page.getByTestId('drive-menu').click();
-    await page.locator('[role="menu"] [role^="menuitem"]').filter({ hasText: /^\s*Edit\s*$/ }).click();
+    await clickOpenedMenuItem(page.locator('[role="menu"] [role^="menuitem"]').filter({ hasText: /^\s*Edit\s*$/ }));
     await page.keyboard.press('Escape');
     await clickDriveItem(page, 'drive-file', 'pw-move-1.png');
     await clickDriveItem(page, 'drive-file', 'pw-move-2.png');

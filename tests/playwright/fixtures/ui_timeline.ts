@@ -14,7 +14,7 @@
 // 返すので、操作の前に呼んで、操作の後に await する。
 
 import { randomBytes } from 'node:crypto';
-import { expect, type APIRequestContext, type Page, type Request } from '@playwright/test';
+import { expect, type APIRequestContext, type Locator, type Page, type Request } from '@playwright/test';
 import { callApi } from './api';
 import { type Principal, randomUsername, signupUser } from './auth';
 import { pageBody } from './route_check';
@@ -138,11 +138,36 @@ export async function clickPageTab(page: Page, testId: string): Promise<void> {
   await tab.click();
 }
 
+/**
+ * Clicks a popup menu item with the mouse, once the menu has finished opening.
+ *
+ * Use this for every mouse click on a menu item that may still be opening.
+ */
+export async function clickOpenedMenuItem(item: Locator): Promise<void> {
+  // 出ていないときに、下の「開き切らない」で落ちて原因を取り違えないようにする
+  await expect(item, 'メニューの項目がちょうど 1 つ出ない').toHaveCount(1, { timeout: 10_000 });
+  // メニューは 0.9 倍から 1 倍へ広がりながら開く (MkModal の modal-popup。右クリックのメニューは
+  // MkContextMenu)。広がり始める前は位置が変わらないので、Playwright は「止まっている」と見て
+  // 押してしまう。広がった後はマウスの下が隣の項目に変わり、子メニューを持つ項目なら隣の
+  // 子メニューに入れ替わる (#4611)。開き切ると transform が外れるので、それを待つ。
+  // 動いている間は 1 倍に近くても none にならない
+  await expect.poll(
+    () => item.evaluate((el) => {
+      for (let node: Element | null = el; node !== null; node = node.parentElement) {
+        if (getComputedStyle(node).transform !== 'none') return false;
+      }
+      return true;
+    }),
+    { message: 'メニューが開き切らない', intervals: [20, 50, 100], timeout: 10_000 },
+  ).toBe(true);
+  await item.click();
+}
+
 /** Clicks the popup menu item whose text is exactly `text` (menus are rendered outside the page body). */
 export async function clickMenuItem(page: Page, text: string): Promise<void> {
   const item = page.locator('[role="menu"] [role="menuitem"]').filter({ hasText: new RegExp(`^\\s*${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*$`) });
   await expect(item, `メニューの「${text}」がちょうど 1 つ出ない`).toHaveCount(1, { timeout: 10_000 });
-  await item.click();
+  await clickOpenedMenuItem(item);
 }
 
 /**

@@ -22,6 +22,7 @@ import { callApi } from '../../../fixtures/api';
 import { DEFAULT_TEST_PASSWORD, randomUsername, signupUser } from '../../../fixtures/auth';
 import { type RootFixture, uiSigninAsRoot } from '../../../fixtures/ui_auth';
 import { coversRoutes } from '../../../fixtures/ui_route';
+import { clickMenuItem } from '../../../fixtures/ui_timeline';
 
 /**
  * Open the collapsed MkFolder whose header label matches exactly.
@@ -98,7 +99,7 @@ test.describe('UI: /settings/mute-block', () => {
       (r) => r.url().includes('/api/blocking/delete') && r.status() === 200,
       { timeout: 20_000 },
     );
-    await page.getByText('Unblock', { exact: true }).first().click();
+    await clickMenuItem(page, 'Unblock');
     await deleted;
 
     // サーバー側でも解除されている (画面だけ消えて実体が残ると誤解を招く)。
