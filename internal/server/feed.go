@@ -16,11 +16,10 @@ import (
 	corenote "github.com/elythia-network/elythia/internal/core/note"
 	"github.com/elythia-network/elythia/internal/core/notedelivery"
 	"github.com/elythia-network/elythia/internal/core/ugcvisibility"
+	"github.com/elythia-network/elythia/internal/misc/emojicode"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/labstack/echo/v5"
-
-	"github.com/elythia-network/mfm"
 )
 
 // feedNoteLimit mirrors upstream FeedService (take: 20).
@@ -286,7 +285,7 @@ type feedHandler struct {
 	// toHTML は note の本文と mentionedRemoteUsers 列から HTML を作る。本家
 	// FeedService も toHtml に列を渡すので、リモートのメンションはその利用者の
 	// url へのリンクになる。
-	toHTML func(text, mentionedRemoteUsers string) string
+	toHTML func(text, mentionedRemoteUsers string, emojis []string) string
 	// now は時間窓の判定に使う現在時刻。nil なら time.Now (テストで固定する)。
 	now func() time.Time
 	// noteDelivery は配送先を絞るプラグイン (#4203)。条件で自分のホストに見せない
@@ -312,7 +311,7 @@ func newFeedHandler(
 	avatarURL func(u *model.User) string,
 	files func(ids []string) ([]*model.DriveFile, error),
 	fileURL func(f *model.DriveFile) string,
-	toHTML func(text, mentionedRemoteUsers string) string,
+	toHTML func(text, mentionedRemoteUsers string, emojis []string) string,
 	noteDelivery *notedelivery.Registry,
 ) *feedHandler {
 	return &feedHandler{
@@ -463,7 +462,7 @@ func (h *feedHandler) build(ctx context.Context, u *model.User) (*feedData, erro
 			e.Summary = *n.CW
 		}
 		if n.Text != nil && *n.Text != "" && h.toHTML != nil {
-			e.Content = h.toHTML(*n.Text, n.MentionedRemoteUsers)
+			e.Content = h.toHTML(*n.Text, n.MentionedRemoteUsers, n.Emojis)
 		}
 		data.Entries = append(data.Entries, e)
 		shown = append(shown, n)
@@ -635,9 +634,10 @@ func feedProfiles(repo repository.UserRepository) func(userID string) (*model.Us
 
 // feedNoteHTML returns the feedHandler.toHTML that renders a note's text with
 // its mentionedRemoteUsers column, like upstream FeedService passes
-// JSON.parse(note.mentionedRemoteUsers) to MfmService.toHtml.
-func feedNoteHTML(host string) func(text, mentionedRemoteUsers string) string {
-	return func(text, mentionedRemoteUsers string) string {
-		return apmfm.ToHTMLWithMentions(mfm.Parse(text), host, apmfm.ParseMentionedRemoteUsers(mentionedRemoteUsers))
+// JSON.parse(note.mentionedRemoteUsers) to MfmService.toHtml. The text is read
+// with the emoji stored in the note, like the federated content (#4604).
+func feedNoteHTML(host string) func(text, mentionedRemoteUsers string, emojis []string) string {
+	return func(text, mentionedRemoteUsers string, emojis []string) string {
+		return apmfm.ToHTMLWithMentions(emojicode.ParserOf(emojis).Parse(text), host, apmfm.ParseMentionedRemoteUsers(mentionedRemoteUsers))
 	}
 }

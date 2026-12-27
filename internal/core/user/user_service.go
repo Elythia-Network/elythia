@@ -4,11 +4,14 @@ package user
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/elythia-network/elythia/internal/entity"
+	"github.com/elythia-network/elythia/internal/misc/emojicode"
 	"github.com/elythia-network/elythia/internal/misc/hashtag"
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/misc/idnhost"
@@ -88,7 +91,9 @@ type RemoteUserResyncer interface {
 
 // Service provides user-related business logic.
 type Service struct {
-	userRepo            repository.UserRepository
+	userRepo repository.UserRepository
+	// emojiFinderはプロフィールの絵文字名を集めるときに使う (#4604)。
+	emojiFinder         emojicode.Finder
 	noteRepo            repository.NoteRepository
 	piningRepo          repository.UserNotePiningRepository
 	idGen               id.Generator
@@ -196,6 +201,13 @@ func (s *Service) SetRemoteUserResolver(r RemoteUserResolver) {
 // a user's profile-derived tags change (#1362).
 func (s *Service) SetUsertagHook(h UsertagHook) {
 	s.usertagHook = h
+}
+
+// SetEmojiFinder attaches the lookup of the local custom emoji, with which an
+// emoji code of the profile directly followed by a letter or digit is
+// collected as an emoji (#4604). nil keeps such a code as text.
+func (s *Service) SetEmojiFinder(f emojicode.Finder) {
+	s.emojiFinder = f
 }
 
 // SetMoveTargetResolver wires the resolver that turns the account-migration
@@ -714,7 +726,11 @@ func (s *Service) UpdateProfile(userID string, in UpdateInput) (*UserWithProfile
 		if *in.Description != nil {
 			desc = **in.Description
 		}
-		newTags = hashtag.ExtractUserTags(desc)
+		parser, err := emojicode.ParserFor(s.emojiFinder, desc)
+		if err != nil {
+			return nil, fmt.Errorf("look up the emoji of a profile: %w", err)
+		}
+		newTags = hashtag.ExtractUserTagsWith(parser, desc)
 		// ExtractUserTags は hashtag が無いと nil を返すが、nil の model.StringArray は
 		// Updates() map 経由で SQL NULL になり user.tags (NOT NULL) 制約に違反する。
 		// その場合 profile 更新全体が atomic に失敗するため空配列に倒して '{}' を書く。
@@ -940,27 +956,47 @@ func (s *Service) profileEmojis(userID string, existing *model.User, in UpdateIn
 	if in.FollowedMessage != nil {
 		followedMessage = *in.FollowedMessage
 	}
-	fields := newFields
+	fields := slices.Clone(newFields)
 	if in.Fields == nil && profile != nil && len(profile.Fields) > 0 {
 		// 読めない保存値は補足情報が無いものとして扱う (本家は jsonb の配列を前提に
 		// している)。
 		_ = json.Unmarshal(profile.Fields, &fields)
 	}
 
-	emojis := []string{}
-	if name != nil {
-		emojis = append(emojis, mfm.ExtractCustomEmojis(mfm.ParseSimple(*name))...)
+	for i, f := range fields {
+		// 上限の前に保存された補足情報は、上限を超える部分を読まない。
+		fields[i] = FieldItem{
+			Name:  strlimit.Runes(f.Name, model.ProfileFieldNameMaxLength),
+			Value: strlimit.Runes(f.Value, model.ProfileFieldValueMaxLength),
+		}
 	}
-	if description != nil {
-		emojis = append(emojis, mfm.ExtractCustomEmojis(mfm.Parse(*description))...)
+	texts := make([]string, 0, 3+2*len(fields))
+	for _, p := range []*string{name, description, followedMessage} {
+		if p != nil {
+			texts = append(texts, *p)
+		}
 	}
 	for _, f := range fields {
-		// 上限の前に保存された補足情報は、上限を超える部分を読まない。
-		emojis = append(emojis, mfm.ExtractCustomEmojis(mfm.ParseSimple(strlimit.Runes(f.Name, model.ProfileFieldNameMaxLength)))...)
-		emojis = append(emojis, mfm.ExtractCustomEmojis(mfm.ParseSimple(strlimit.Runes(f.Value, model.ProfileFieldValueMaxLength)))...)
+		texts = append(texts, f.Name, f.Value)
+	}
+	p, err := emojicode.ParserFor(s.emojiFinder, texts...)
+	if err != nil {
+		return nil, fmt.Errorf("look up the emoji of a profile: %w", err)
+	}
+
+	emojis := []string{}
+	if name != nil {
+		emojis = append(emojis, mfm.ExtractCustomEmojis(p.ParseSimple(*name))...)
+	}
+	if description != nil {
+		emojis = append(emojis, mfm.ExtractCustomEmojis(p.Parse(*description))...)
+	}
+	for _, f := range fields {
+		emojis = append(emojis, mfm.ExtractCustomEmojis(p.ParseSimple(f.Name))...)
+		emojis = append(emojis, mfm.ExtractCustomEmojis(p.ParseSimple(f.Value))...)
 	}
 	if followedMessage != nil {
-		emojis = append(emojis, mfm.ExtractCustomEmojis(mfm.Parse(*followedMessage))...)
+		emojis = append(emojis, mfm.ExtractCustomEmojis(p.Parse(*followedMessage))...)
 	}
 	// この列は Person の tag と、利用者の描画のたびに使う。重複と件数を縛らないと、
 	// 1 人で大量の名前を持てる。

@@ -48,6 +48,10 @@ func TestKeywordCheckURLs(t *testing.T) {
 		{name: "empty-extension label before fullwidth full stop", in: "[x](<https://xn--badword-\uff0eexample/>)", want: []string{"https://xn--badword-.example/", "https://badword.example/"}},
 		{name: "empty-extension label before halfwidth full stop", in: "[x](<https://xn--badword-\uff61example/>)", want: []string{"https://xn--badword-.example/", "https://badword.example/"}},
 		{name: "bare-dash label before ideographic full stop", in: "<https://xn---r8jz45g\u3002jp/>", want: []string{"https://xn---r8jz45g.jp/", "https://\u4f8b\u3048.jp/"}},
+		// 直前が `:name:` の URL は、その名前の絵文字があれば画面でリンクになる (#4604)
+		{name: "after an emoji code", in: ":blob:https://%65xample.com/", contains: "https://example.com/"},
+		{name: "after two emoji codes", in: ":no_:blob:http://%65xample.com/", contains: "http://example.com/"},
+		{name: "after an emoji code in code", in: "`:blob:https://example.com/`", empty: true},
 		{name: "bare-dash punycode label", in: "https://xn---r8jz45g.jp/", want: []string{"https://xn---r8jz45g.jp/", "https://例え.jp/"}},
 	}
 	for _, tc := range tests {

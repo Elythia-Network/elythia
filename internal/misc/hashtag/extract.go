@@ -75,7 +75,11 @@ func cutForParse(parts []string) []string {
 // 挙動)。Empty / whitespace-only inputs return nil. Tags longer than
 // MaxTagLength are dropped.
 func Extract(parts ...string) []string {
-	tags := mfm.CollectHashtags(cutForParse(parts)...)
+	return extract(mfm.Parser{}, parts)
+}
+
+func extract(p mfm.Parser, parts []string) []string {
+	tags := p.CollectHashtags(cutForParse(parts)...)
 	if len(tags) == 0 {
 		return nil
 	}
@@ -109,7 +113,13 @@ func Extract(parts ...string) []string {
 // then `tags.map(normalizeForSearch)` on store, #1948-18). search-by-tag は同じ
 // normalizeForSearch を query に適用するため、stored 値と一致する。
 func ExtractNoteTags(parts ...string) []string {
-	return NormalizeNoteTags(mfm.CollectHashtags(cutForParse(parts)...))
+	return ExtractNoteTagsWith(mfm.Parser{}, parts...)
+}
+
+// ExtractNoteTagsWith is ExtractNoteTags with the parser p, so that the tags
+// match what a client that reads the text with the same options shows (#4604).
+func ExtractNoteTagsWith(p mfm.Parser, parts ...string) []string {
+	return NormalizeNoteTags(p.CollectHashtags(cutForParse(parts)...))
 }
 
 // NormalizeNoteTags applies the note.tags store normalization to a pre-extracted
@@ -194,7 +204,12 @@ func NormalizeNoteTags(tags []string) []string {
 // local の profile description / remote の AP person.tag (Hashtag entry を
 // "#tag" 文字列化したもの) のどちらを渡しても同じ正規化結果になる。
 func ExtractUserTags(parts ...string) []string {
-	raw := Extract(parts...)
+	return ExtractUserTagsWith(mfm.Parser{}, parts...)
+}
+
+// ExtractUserTagsWith is ExtractUserTags with the parser p (#4604).
+func ExtractUserTagsWith(p mfm.Parser, parts ...string) []string {
+	raw := extract(p, parts)
 	if len(raw) == 0 {
 		return nil
 	}

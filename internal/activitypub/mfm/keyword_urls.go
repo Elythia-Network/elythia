@@ -62,6 +62,9 @@ func (f *keywordField) get() string {
 	return f.target
 }
 
+// afterColon separates a URL from the ":" directly before it.
+var afterColon = strings.NewReplacer(":http://", ": http://", ":https://", ": https://")
+
 // KeywordCheckURLs returns, for every MFM url and link node in text, the URL's
 // href and the URL in the form a client displays it: the host converted to
 // Unicode and the path, query and fragment percent-decoded. It mirrors upstream
@@ -89,7 +92,14 @@ func KeywordCheckURLs(text string) []string {
 			walk(n.Children)
 		}
 	}
-	walk(mfmparser.Parse(clipUTF16(text, keywordCheckMaxUTF16)))
+	text = clipUTF16(text, keywordCheckMaxUTF16)
+	walk(mfmparser.Parse(text))
+	// `:name:https://…` は、その名前の絵文字があれば、画面では絵文字と URL になる
+	// (#4604)。ここではどの絵文字があるかを知らず、リモートの文なら相手のサーバーの
+	// 絵文字で決まる。URL の前を区切ってもう一度読み、絵文字の有無によらず拾う。
+	if separated := afterColon.Replace(text); separated != text {
+		walk(mfmparser.Parse(separated))
+	}
 	return urls
 }
 

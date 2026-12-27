@@ -220,12 +220,14 @@ func (s *Server) buildCore(w *wiring, idGen id.Generator, roleService *corerole.
 		s.background, entityPacker, blockingRepo, metaRepo, roleService, driveFileRepo)
 	noteCreateService.SetLocalFederationLocker(localFederationService)
 	noteCreateService.SetLocalFederationObserver(localFederationService)
+	noteCreateService.SetEmojiFinder(emojiRepo)
 	// 投稿後のフックの同時実行の枠を設定の数で作り直す(#3780)。
 	noteCreateService.SetHookConcurrency(s.config.NoteHookConcurrency)
 	noteDeleteService := corenote.NewDeleteService(noteRepo)
 	noteQueryService := corenote.NewQueryService(noteRepo, followingRepo)
 	// 利用者の詳細を包む Packer (#3792)。
 	userService := coreuser.NewService(userRepo, noteRepo, piningRepo, idGen, entityPacker)
+	userService.SetEmojiFinder(emojiRepo)
 	// サイレンスしたホストからのフォローを承認制にする (upstream UserFollowingService の
 	// 4 つ目の OR 条件)。「静かに成立させる」(#3466) で通したフォローを記録する
 	// (following/silent/list が読む)。follow 系の main stream は共有の userpack の Packer で
