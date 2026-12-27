@@ -29,9 +29,9 @@ func TestServerStatsFactory_RequestLogServesHistorical(t *testing.T) {
 			json.RawMessage(`{"cpu":0.6}`),
 		},
 	}
-	factory := NewServerStatsFactory(logger)
+	factory := NewServerStatsFactory(logger, statsRoles)
 
-	ctx := newCtx(nil)
+	ctx := newCtx(statsMod)
 	ch := factory(ctx)
 	require.NoError(t, ch.Init(nil))
 	ch.OnClientMessage("requestLog", json.RawMessage(`{"length":50}`))
@@ -46,7 +46,7 @@ func TestServerStatsFactory_RequestLogServesHistorical(t *testing.T) {
 
 // requestLog 以外は無視
 func TestServerStats_OnClientMessage_NonRequestLog(t *testing.T) {
-	ctx := newCtx(nil)
+	ctx := newCtx(statsMod)
 	ch := factoryWithLogger(t, &stubLogProvider{})(ctx)
 	require.NoError(t, ch.Init(nil))
 	ch.OnClientMessage("noise", json.RawMessage(`{}`))
@@ -56,7 +56,7 @@ func TestServerStats_OnClientMessage_NonRequestLog(t *testing.T) {
 // body 不正 JSON でも panic せず length=0 (publisher default) で処理続行
 func TestServerStats_RequestLog_InvalidBody(t *testing.T) {
 	logger := &stubLogProvider{entries: []json.RawMessage{json.RawMessage(`{"cpu":0.1}`)}}
-	ch := NewServerStatsFactory(logger)(newCtx(nil))
+	ch := NewServerStatsFactory(logger, statsRoles)(newCtx(statsMod))
 	require.NoError(t, ch.Init(nil))
 	ch.OnClientMessage("requestLog", json.RawMessage(`not json`))
 	// length=0 が provider に渡される (== publisher default 適用)
@@ -67,10 +67,10 @@ func TestServerStats_RequestLog_InvalidBody(t *testing.T) {
 // 内部に委譲する想定の sanity check)
 func TestServerStats_FactoryReturnsIndependentChannels(t *testing.T) {
 	logger := &stubLogProvider{}
-	factory := NewServerStatsFactory(logger)
+	factory := NewServerStatsFactory(logger, statsRoles)
 
-	ctxA := newCtx(nil)
-	ctxB := newCtx(nil)
+	ctxA := newCtx(statsMod)
+	ctxB := newCtx(statsMod)
 	chA := factory(ctxA)
 	chB := factory(ctxB)
 	require.NoError(t, chA.Init(nil))
@@ -84,5 +84,5 @@ func TestServerStats_FactoryReturnsIndependentChannels(t *testing.T) {
 // テスト helper: factory 経由 + nil 安全
 func factoryWithLogger(t *testing.T, logger StatsLogProvider) stream.ChannelFactory {
 	t.Helper()
-	return NewServerStatsFactory(logger)
+	return NewServerStatsFactory(logger, statsRoles)
 }

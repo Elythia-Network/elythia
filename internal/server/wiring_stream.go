@@ -147,7 +147,7 @@ type streamChannel struct {
 // factories in a map keyed by name, so a second entry would silently replace
 // the first (and Register would not clear a credentialed flag set earlier).
 //
-// queueStats is the one channel whose factory depends on the server: with a
+// queueStats is the one channel whose dependency may be missing: with a
 // queue inspector it reads the history of the queue stats publisher, without
 // one (tests and tools) it answers with empty data.
 func builtinStreamChannels(d streamChannelDeps) []streamChannel {
@@ -155,11 +155,11 @@ func builtinStreamChannels(d streamChannelDeps) []streamChannel {
 		anyone       = false
 		credentialed = true
 	)
-	// queueInspector が無い起動 (テスト等) では、publisher を作らず fallback の
-	// factory で空配列だけ返す。
-	var queueStats stream.ChannelFactory = channels.NewQueueStats
+	// queueInspector が無い起動 (テスト等) では publisher を作らないので、履歴は空配列だけ
+	// 返す。nil のポインタを interface に入れると nil と比べられなくなるので、分けて渡す
+	var queueLog channels.StatsLogProvider
 	if d.queueStats != nil {
-		queueStats = channels.NewQueueStatsFactory(d.queueStats)
+		queueLog = d.queueStats
 	}
 	return []streamChannel{
 		{"homeTimeline", channels.NewHomeTimeline, credentialed},
@@ -180,8 +180,8 @@ func builtinStreamChannels(d streamChannelDeps) []streamChannel {
 		{"admin", channels.NewAdminFactory(d.roles).New, credentialed},
 		// publisher が ring buffer を持つので、StatsLogProvider として渡して requestLog
 		// 応答に historical 値を返す (#571 item 2)。
-		{"serverStats", channels.NewServerStatsFactory(d.serverStats), anyone},
-		{"queueStats", queueStats, anyone},
+		{"serverStats", channels.NewServerStatsFactory(d.serverStats, d.roles), credentialed},
+		{"queueStats", channels.NewQueueStatsFactory(queueLog, d.roles), credentialed},
 		{"reversiGame", channels.NewReversiGameFactory(d.reversi).New, anyone},
 		{"reversi", channels.NewReversi, credentialed},
 		{"bubbleVersus", channels.NewBubbleVersus, credentialed},

@@ -64,8 +64,8 @@ var wantStreamChannels = map[string]bool{
 	"clip":              false,
 	"roleTimeline":      false,
 	"admin":             true,
-	"serverStats":       false,
-	"queueStats":        false,
+	"serverStats":       true,
+	"queueStats":        true,
 	"reversiGame":       false,
 	"reversi":           true,
 	"bubbleVersus":      true,
@@ -124,8 +124,7 @@ func streamFactoryName(f stream.ChannelFactory) string {
 //
 // 型が同じ stream.ChannelFactory なので、取り違えてもビルドは通る (home と hybrid、
 // local と global、reversi と reversiGame、bubbleVersus と bubbleVersusMatch など)。
-// queueStats は queue の inspector の有無 (publisher が nil かどうか) で factory が
-// 変わるので、両方を見る。
+// queueStats は queue の inspector の有無 (publisher が nil かどうか) の両方を見る。
 func TestBuiltinStreamChannelsBindTheExpectedFactories(t *testing.T) {
 	want := map[string]string{
 		"homeTimeline":      "NewHomeTimeline",
@@ -160,10 +159,9 @@ func TestBuiltinStreamChannelsBindTheExpectedFactories(t *testing.T) {
 	}
 	assert.Equal(t, want, names(allStreamChannelDeps()))
 
-	// queueInspector が無い起動では、publisher を使わない fallback の factory。
+	// queueInspector が無い起動では publisher が無いだけで、factory は同じ。
 	d := allStreamChannelDeps()
 	d.queueStats = nil
-	want["queueStats"] = "NewQueueStats"
 	assert.Equal(t, want, names(d))
 }
 
@@ -365,9 +363,7 @@ func TestSetupRoutesPassesTheCheckedChatRoomFactory(t *testing.T) {
 // unregisteredChannelConstructors lists the exported constructors of
 // internal/stream/channels that the list does not use, with the path by which
 // each is actually used instead.
-var unregisteredChannelConstructors = map[string]string{
-	"NewServerStats": "serverStats は常に publisher を持つ factory (NewServerStatsFactory) で登録する。publisher の無い版は channels のテストだけが使う",
-}
+var unregisteredChannelConstructors = map[string]string{}
 
 // **channels のチャンネルの実装は、どれも一覧から使われていること (#3692)。**
 //

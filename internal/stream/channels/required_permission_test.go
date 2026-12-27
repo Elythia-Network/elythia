@@ -27,6 +27,8 @@ func TestChannels_RequiredPermission(t *testing.T) {
 		{"chatUser", &ChatUserChannel{}, "read:chat"},
 		{"chatRoom", &ChatRoomChannel{}, "read:chat"},
 		{"admin", &AdminChannel{}, "read:admin:stream"},
+		{"serverStats", &ServerStatsChannel{}, "read:admin:server-info"},
+		{"queueStats", &QueueStatsChannel{}, "read:admin:queue"},
 		{"main", &MainChannel{}, "read:account"},
 		{"notifications", &NotificationsChannel{}, "read:account"},
 		{"drive", &DriveChannel{}, "read:account"},
@@ -46,5 +48,5 @@ func TestChannels_RequiredPermission(t *testing.T) {
 
 	// 表の件数も固定する。credentialed なチャンネルを足したときに
 	// ここへ追記し忘れると、その 1 本だけ無検査で通ってしまう。
-	assert.Len(t, cases, 12, "credentialed channel を増減したら表も更新すること")
+	assert.Len(t, cases, 14, "credentialed channel を増減したら表も更新すること")
 }

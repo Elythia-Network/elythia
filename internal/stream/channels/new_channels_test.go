@@ -37,6 +37,12 @@ func newAdminCh(ctx stream.ChannelContext, isMod bool) stream.Channel {
 	return NewAdminFactory(checker).New(ctx)
 }
 
+// statsMod is the moderator the stats channel tests connect as.
+var (
+	statsMod   = &model.User{ID: "mod"}
+	statsRoles = &mockRoleChecker{mods: map[string]bool{"mod": true}}
+)
+
 // mockExplorable is a test double for RoleExplorableChecker. A role streams
 // only when it is in both public and explorable, mirroring role.Service.
 type mockExplorable struct{ public, explorable map[string]bool }
@@ -869,8 +875,8 @@ func TestAdmin_RawPayload(t *testing.T) {
 // --- ServerStats ---
 
 func TestServerStats_Lifecycle(t *testing.T) {
-	ctx := newCtx(nil)
-	ch := NewServerStats(ctx)
+	ctx := newCtx(statsMod)
+	ch := NewServerStatsFactory(nil, statsRoles)(ctx)
 	require.NoError(t, ch.Init(nil))
 	assert.Equal(t, []string{"serverStats"}, ctx.subs)
 
@@ -883,8 +889,8 @@ func TestServerStats_Lifecycle(t *testing.T) {
 }
 
 func TestServerStats_RequestLog(t *testing.T) {
-	ctx := newCtx(nil)
-	ch := NewServerStats(ctx)
+	ctx := newCtx(statsMod)
+	ch := NewServerStatsFactory(nil, statsRoles)(ctx)
 	require.NoError(t, ch.Init(nil))
 	ch.OnClientMessage("requestLog", json.RawMessage(`{"id":"req1","length":50}`))
 	require.Len(t, ctx.sentType, 1)
@@ -892,8 +898,8 @@ func TestServerStats_RequestLog(t *testing.T) {
 }
 
 func TestServerStats_RequestLog_IgnoresOtherTypes(t *testing.T) {
-	ctx := newCtx(nil)
-	ch := NewServerStats(ctx)
+	ctx := newCtx(statsMod)
+	ch := NewServerStatsFactory(nil, statsRoles)(ctx)
 	require.NoError(t, ch.Init(nil))
 	ch.OnClientMessage("other", nil)
 	assert.Empty(t, ctx.sentType)
@@ -902,8 +908,8 @@ func TestServerStats_RequestLog_IgnoresOtherTypes(t *testing.T) {
 // --- QueueStats ---
 
 func TestQueueStats_Lifecycle(t *testing.T) {
-	ctx := newCtx(nil)
-	ch := NewQueueStats(ctx)
+	ctx := newCtx(statsMod)
+	ch := NewQueueStatsFactory(nil, statsRoles)(ctx)
 	require.NoError(t, ch.Init(nil))
 	assert.Equal(t, []string{"queueStats"}, ctx.subs)
 
@@ -916,8 +922,8 @@ func TestQueueStats_Lifecycle(t *testing.T) {
 }
 
 func TestQueueStats_RequestLog(t *testing.T) {
-	ctx := newCtx(nil)
-	ch := NewQueueStats(ctx)
+	ctx := newCtx(statsMod)
+	ch := NewQueueStatsFactory(nil, statsRoles)(ctx)
 	require.NoError(t, ch.Init(nil))
 	ch.OnClientMessage("requestLog", json.RawMessage(`{"id":"req1","length":50}`))
 	require.Len(t, ctx.sentType, 1)
@@ -925,11 +931,43 @@ func TestQueueStats_RequestLog(t *testing.T) {
 }
 
 func TestQueueStats_RequestLog_IgnoresOtherTypes(t *testing.T) {
-	ctx := newCtx(nil)
-	ch := NewQueueStats(ctx)
+	ctx := newCtx(statsMod)
+	ch := NewQueueStatsFactory(nil, statsRoles)(ctx)
 	require.NoError(t, ch.Init(nil))
 	ch.OnClientMessage("other", nil)
 	assert.Empty(t, ctx.sentType)
+}
+
+// 本家 2026.12.1 から、サーバーの負荷とジョブの数を見られるのはモデレーターだけ。
+func TestStatsChannels_RequireModerator(t *testing.T) {
+	for name, build := range map[string]func(AdminRoleChecker) stream.ChannelFactory{
+		"serverStats": func(r AdminRoleChecker) stream.ChannelFactory { return NewServerStatsFactory(nil, r) },
+		"queueStats":  func(r AdminRoleChecker) stream.ChannelFactory { return NewQueueStatsFactory(nil, r) },
+	} {
+		for _, tc := range []struct {
+			name  string
+			ctx   *stubContext
+			roles AdminRoleChecker
+			want  error
+		}{
+			{"moderator", newCtx(statsMod), statsRoles, nil},
+			{"user without the role", newCtx(&model.User{ID: "alice"}), statsRoles, stream.ErrInvalidParams},
+			{"anonymous", newCtx(nil), statsRoles, stream.ErrInvalidParams},
+			{"no role checker", newCtx(statsMod), nil, stream.ErrInvalidParams},
+		} {
+			t.Run(name+"/"+tc.name, func(t *testing.T) {
+				ch := build(tc.roles)(tc.ctx)
+				assert.ErrorIs(t, ch.Init(nil), tc.want)
+				if tc.want != nil {
+					assert.Empty(t, tc.ctx.subs)
+					ch.Dispose()
+					assert.Empty(t, tc.ctx.unsubs)
+				} else {
+					assert.Equal(t, []string{name}, tc.ctx.subs)
+				}
+			})
+		}
+	}
 }
 
 // --- Reversi ---
@@ -970,8 +1008,8 @@ func TestNoOpClientMessages(t *testing.T) {
 		{"userList", newUserListCh(newCtx(&model.User{ID: "u1"}), "u1")},
 		{"roleTimeline", newRoleCh(newCtx(nil), true)},
 		{"admin", newAdminCh(newCtx(&model.User{ID: "u1"}), true)},
-		{"serverStats", NewServerStats(newCtx(nil))},
-		{"queueStats", NewQueueStats(newCtx(nil))},
+		{"serverStats", NewServerStatsFactory(nil, statsRoles)(newCtx(statsMod))},
+		{"queueStats", NewQueueStatsFactory(nil, statsRoles)(newCtx(statsMod))},
 		{"reversi", NewReversi(newCtx(&model.User{ID: "u1"}))},
 	}
 	for _, tc := range cases {

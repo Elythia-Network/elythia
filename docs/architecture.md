@@ -1042,7 +1042,7 @@ setupRoutes()
   publisher を作って `Start` する (server role の条件と shutdown hook はそのまま)。
   publisher は `var queueStatsPub *stream.QueueStatsPublisher` で宣言し、
   `if s.queueInspector != nil {` の中で 1 回だけ代入する。一覧は publisher が nil なら
-  fallback の factory (`NewQueueStats`) を選ぶ。前の `else` の枝は登録だけだったので無くなった
+  履歴の無い factory を作る (#4612 までは別の factory `NewQueueStats` を選んでいた)。前の `else` の枝は登録だけだったので無くなった
   (#3676 の道具で並べた副作用のある文の列は、この `ELSE` の 1 行だけが減り、ほかは同じ)
 
 照合する行が `buildStream()` の中にだけ移ったゲートは、`TestStreamRevokeIsWired` の
@@ -1071,7 +1071,7 @@ registry は `buildStream()` で作り、登録は `setupRoutes()` の別名に�
 別の registry に書き換えると構文木のテストは通ったまま、どの connect も黙って無視される)、
 `internal/stream/channels` の
 チャンネルの実装 (`stream.Channel` / `stream.ChannelFactory` / `*…Factory` を返す exported な
-`New…`) をどれも一覧が使うこと (使わない許可は `NewServerStats` だけで、使われていない項目も
+`New…`) をどれも一覧が使うこと (使わない許可は今は無い。許可に足した項目が使われ始めたときと、消えたときも
 落とす)、`setupRoutes()` が登録を本文の直下の文として 1 回だけ、/streaming の handler を作る
 より前とどの return よりも前で呼び、関数リテラルの中を含めて `Register` /
 `RegisterCredentialed` を直接呼ばないこと、`streamChannelDeps` の欄の値がどれも
