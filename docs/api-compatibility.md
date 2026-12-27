@@ -18,7 +18,7 @@
 ## 概要
 
 - **upstream catch-up**: **2026.12.1 まで追従完了**。2026.3.2 → 2026.5.1 → 2026.5.4 → 2026.6.0 → 2026.7.0 → 2026.9.0 → 2026.9.1 → 2026.10.0 → 2026.10.1 → 2026.11.0 → 2026.11.1 → 2026.12.0 → 2026.12.1 と段階的に追従した (**2026.8.0 に stable は無い**)。各 release 差分は [`docs/update/`](update/) を参照 (`<yyyymm><nn>diff.md`。`nn` は**対象 upstream release の patch 番号**で日付ではない。backend に変更が無い release は doc を作らないので番号は飛ぶ。同じディレクトリに `<yyyymmdd>-<issue>-triage.md` 形式の triage note も同居する)
-- **本家 backend e2e**: Misskey 本家の `test/e2e/**` を本家ソースを正本として Elythia に向けて実行する基盤を整備し、**27 ファイル 1321 テストが全通過**。ローカル連合状態は UserLite の期待DTOだけに追加し、ほかの比較を維持する。PR ごとに CI で回る。『通らないことが正しい』25 件 (`known-divergences.json` の `names` の数) は根拠付きで expected-failure として登録している ([`upstream-backend-e2e.md`](upstream-backend-e2e.md))
+- **本家 backend e2e**: Misskey 本家の `test/e2e/**` を本家ソースを正本として Elythia に向けて実行する基盤を整備し、**27 ファイル 1322 テストが全通過** (CI の 4 shard で通過した数の合計。skip と todo は含まない)。ローカル連合状態は UserLite の期待DTOだけに追加し、ほかの比較を維持する。PR ごとに CI で回る。『通らないことが正しい』25 件 (`known-divergences.json` の `names` の数) は根拠付きで expected-failure として登録している ([`upstream-backend-e2e.md`](upstream-backend-e2e.md))
 - **Playwright e2e**: 397 spec ファイルを PR ごとに実行。Misskey TS backend に対しては upstream 追従時に実行し、spec が Elythia の挙動に引きずられていないかを検証する
 - **drift backlog**: Phase 1-4 の spec 整備中に発見した 40+ 件の drop-in 互換 drift は fix 済
 
@@ -31,7 +31,7 @@
 
 当時の数値は router.go 登録の 448 endpoint のうち 242 endpoint (54.3%)。残りは
 smoke 範囲外 (WebSocket / 複雑 mutation / federation delivery / cron / push server)
-または smoke 化困難な mutation。現在は本家 backend e2e が別軸で 1321 テストを
+または smoke 化困難な mutation。現在は本家 backend e2e が別軸で 1322 テストを
 回しているため、Playwright だけで cover 率を語る意味は薄れている。
 
 | カテゴリ | 主要 endpoint 群 | 状態 |
