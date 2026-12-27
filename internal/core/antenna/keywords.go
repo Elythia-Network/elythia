@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"strings"
+	"unicode/utf8"
 	"unsafe"
 
 	"github.com/elythia-network/elythia/internal/model"
@@ -13,8 +14,8 @@ import (
 // excludeKeywords and users.
 //
 // 照合はノート 1 件ごとに全アンテナへ掛かるので、1 つのアンテナの条件の量に
-// 上限を置く。本家は上限を持たない。64KiB は、5 文字の日本語の語を 1 行に 1 つ
-// 書いて 3,000 行を超える量で、画面で手で書く量よりずっと大きい。
+// 上限を置く。本家は件数と 1 語の長さを縛る (下の定数)。それだけだと合計は
+// 64KiB を超えうるので、合計にも上限を掛ける。
 const MaxConditionBytes = 64 * 1024
 
 // entryOverhead is what one entry (a word, or a row of words) adds to the size
@@ -46,16 +47,57 @@ func UsersSize(users []string) int {
 // 弾くと、上限を置く前に作った (本家から引き継いだ) 大きなアンテナの名前も
 // 変えられず、条件を減らしていくこともできない。
 func exceedsLimit(next, stored int) bool {
-	return next > MaxConditionBytes && next > stored
+	return exceeds(next, stored, MaxConditionBytes)
 }
 
-// storedKeywordsSize is KeywordsSize of a stored value. 読めない値は 0。
-func storedKeywordsSize(raw []byte) int {
+func exceeds(next, stored, limit int) bool {
+	return next > limit && next > stored
+}
+
+// Upstream's caps on the number of conditions of an antenna.
+const (
+	maxKeywordGroups    = 100
+	maxKeywordsPerGroup = 16
+	maxKeywordRunes     = 128
+	maxUsers            = 1000
+)
+
+// keywordShape is what the caps above are compared with.
+type keywordShape struct{ groups, perGroup, runes int }
+
+func shapeOf(groups [][]string) keywordShape {
+	shape := keywordShape{groups: len(groups)}
+	for _, row := range groups {
+		shape.perGroup = max(shape.perGroup, len(row))
+		for _, word := range row {
+			shape.runes = max(shape.runes, utf8.RuneCountInString(word))
+		}
+	}
+	return shape
+}
+
+// KeywordsExceedLimit reports whether next must be refused as the keyword set
+// of an antenna that already stores stored. 保存済みの大きさまでは、項目ごとに通す。
+func KeywordsExceedLimit(next, stored [][]string) bool {
+	n, s := shapeOf(next), shapeOf(stored)
+	return exceedsLimit(KeywordsSize(next), KeywordsSize(stored)) ||
+		exceeds(n.groups, s.groups, maxKeywordGroups) ||
+		exceeds(n.perGroup, s.perGroup, maxKeywordsPerGroup) ||
+		exceeds(n.runes, s.runes, maxKeywordRunes)
+}
+
+// UsersExceedLimit is KeywordsExceedLimit for a user list.
+func UsersExceedLimit(next, stored []string) bool {
+	return exceedsLimit(UsersSize(next), UsersSize(stored)) || exceeds(len(next), len(stored), maxUsers)
+}
+
+// storedKeywords decodes a stored value. 読めない値は、語が無いのと同じに扱う。
+func storedKeywords(raw []byte) [][]string {
 	groups, err := decodeKeywords(raw)
 	if err != nil {
-		return 0
+		return nil
 	}
-	return KeywordsSize(groups)
+	return groups
 }
 
 // compiledKeywords is an antenna's keyword sets ready for matching, with the

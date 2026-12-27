@@ -72,7 +72,7 @@ func (i *Importer) importAntennas(user *model.User, body []byte) (*ImportResult,
 		if users == nil {
 			users = model.StringArray{}
 		}
-		if antenna.UsersSize(users) > antenna.MaxConditionBytes {
+		if antenna.UsersExceedLimit(users, nil) {
 			res.Skipped++
 			slog.Warn("transfer import: antenna skipped: users too large", "userId", user.ID)
 			continue
@@ -132,7 +132,7 @@ func importedKeywords(raw json.RawMessage) ([]byte, bool) {
 		}
 		groups = append(groups, words)
 	}
-	if antenna.KeywordsSize(groups) > antenna.MaxConditionBytes {
+	if antenna.KeywordsExceedLimit(groups, nil) {
 		return nil, false
 	}
 	// Marshal of [][]string never fails.

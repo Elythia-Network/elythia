@@ -43,7 +43,7 @@ var (
 	// caller does not own / does not exist (upstream noSuchUserList、#1544)。
 	ErrNoSuchUserList = errors.New("no such user list")
 	// ErrConditionTooLarge is returned when keywords, excludeKeywords or users
-	// exceed MaxConditionBytes.
+	// exceed MaxConditionBytes or upstream's caps on their number and length.
 	ErrConditionTooLarge = errors.New("antenna condition is too large")
 )
 
@@ -273,8 +273,8 @@ func (s *Service) Create(in CreateInput) (*model.Antenna, error) {
 	if !validSource(in.Src) {
 		return nil, ErrInvalidSource
 	}
-	if exceedsLimit(KeywordsSize(in.Keywords), 0) || exceedsLimit(KeywordsSize(in.ExcludeKeywords), 0) ||
-		exceedsLimit(UsersSize(in.Users), 0) {
+	if KeywordsExceedLimit(in.Keywords, nil) || KeywordsExceedLimit(in.ExcludeKeywords, nil) ||
+		UsersExceedLimit(in.Users, nil) {
 		return nil, ErrConditionTooLarge
 	}
 	// antennaLimit role policy gate (#1029)。policy 経由で取得した上限と
@@ -446,7 +446,7 @@ func (s *Service) Update(ownerID, antennaID string, in UpdateInput) (*model.Ante
 		}
 	}
 	if in.Users != nil {
-		if exceedsLimit(UsersSize(*in.Users), UsersSize(a.Users)) {
+		if UsersExceedLimit(*in.Users, a.Users) {
 			return nil, ErrConditionTooLarge
 		}
 		// model.Antenna.Users は model.StringArray なので plain []string で
@@ -456,7 +456,7 @@ func (s *Service) Update(ownerID, antennaID string, in UpdateInput) (*model.Ante
 		fields["users"] = model.StringArray(*in.Users)
 	}
 	if in.Keywords != nil {
-		if exceedsLimit(KeywordsSize(*in.Keywords), storedKeywordsSize(a.Keywords)) {
+		if KeywordsExceedLimit(*in.Keywords, storedKeywords(a.Keywords)) {
 			return nil, ErrConditionTooLarge
 		}
 		// Marshal of [][]string never fails.
@@ -464,7 +464,7 @@ func (s *Service) Update(ownerID, antennaID string, in UpdateInput) (*model.Ante
 		fields["keywords"] = []byte(raw)
 	}
 	if in.ExcludeKeywords != nil {
-		if exceedsLimit(KeywordsSize(*in.ExcludeKeywords), storedKeywordsSize(a.ExcludeKeywords)) {
+		if KeywordsExceedLimit(*in.ExcludeKeywords, storedKeywords(a.ExcludeKeywords)) {
 			return nil, ErrConditionTooLarge
 		}
 		raw, _ := json.Marshal(*in.ExcludeKeywords)
