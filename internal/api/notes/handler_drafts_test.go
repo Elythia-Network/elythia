@@ -68,6 +68,8 @@ func newMockDraftRepo() *mockDraftRepo {
 	return &mockDraftRepo{drafts: make(map[string]*model.NoteDraft)}
 }
 
+func (m *mockDraftRepo) Unschedule(string, time.Time) (bool, error) { return false, nil }
+
 func (m *mockDraftRepo) Create(d *model.NoteDraft) error {
 	if m.createErr != nil {
 		return m.createErr

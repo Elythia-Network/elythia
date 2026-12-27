@@ -31,6 +31,7 @@ import (
 type ScheduledNoteDraftRepo interface {
 	FindByID(id string) (*model.NoteDraft, error)
 	Delete(id, userID string) (int64, error)
+	Unschedule(id string, scheduledAt time.Time) (bool, error)
 }
 
 // ScheduledNoteLock provides app-level idempotency for scheduled note publish.
@@ -217,6 +218,19 @@ func (p *PostScheduledNoteProcessor) Handle(ctx context.Context, task driver.Tas
 			"noteDraftId", payload.NoteDraftID, "userId", draft.UserID)
 		return nil
 	}
+	if user.IsSuspended || user.MovedToURI != nil {
+		// 投稿できない状態のアカウントからは出さない (本家 2026.12.1 と同じ)。凍結の解除の
+		// 後などに予約し直せるよう、予約だけを外して下書きは残す。同じ job が二重に
+		// 届いても、予約を外せた 1 回だけが知らせる。
+		unscheduled, err := p.drafts.Unschedule(draft.ID, *draft.ScheduledAt)
+		if err != nil {
+			return fmt.Errorf("unschedule draft: %w", err)
+		}
+		if unscheduled {
+			p.notifyFailed(ctx, draft)
+		}
+		return nil
+	}
 	in := note.CreateInput{
 		User:           user,
 		Text:           draft.Text,
@@ -247,11 +261,6 @@ func (p *PostScheduledNoteProcessor) Handle(ctx context.Context, task driver.Tas
 	// 本文と CW の長さも同じく publish 失敗として扱う。drafts/create・update は
 	// 本家と同じ上限で弾くが、それより前に保存された下書きは検査を通っていない。
 	inputErr := scheduledContentErr(draft.Text, draft.CW)
-	if user.IsSuspended {
-		// 凍結中の利用者の予約投稿は出さない (本家は凍結後も出す。意図的な乖離)。
-		// 投稿の失敗と同じく scheduledNotePostFailed を通知し、下書きは残す。
-		inputErr = errScheduledNoteAuthorSuspended
-	}
 	var pollErr error
 	if draft.HasPoll {
 		pollInput := &note.PollInput{
@@ -314,15 +323,7 @@ func (p *PostScheduledNoteProcessor) Handle(ctx context.Context, task driver.Tas
 					"noteDraftId", payload.NoteDraftID, "err", rerr)
 			}
 		}
-		if p.notifier != nil {
-			if _, nerr := p.notifier.Create(ctx, notification.CreateInput{
-				NotifieeID: draft.UserID,
-				Type:       notification.TypeScheduledNotePostFailed,
-				Extra:      map[string]any{"noteDraftId": draft.ID},
-			}); nerr != nil {
-				logNotificationErr("postFailed", payload.NoteDraftID, nerr)
-			}
-		}
+		p.notifyFailed(ctx, draft)
 		return nil
 	}
 	// publish 成功通知 (#1045 Phase 2-B)。upstream は `noteId` を引数で渡し、
@@ -345,6 +346,20 @@ func (p *PostScheduledNoteProcessor) Handle(ctx context.Context, task driver.Tas
 			"noteDraftId", payload.NoteDraftID, "err", err)
 	}
 	return nil
+}
+
+// notifyFailed tells the author that the scheduled draft was not published.
+func (p *PostScheduledNoteProcessor) notifyFailed(ctx context.Context, draft *model.NoteDraft) {
+	if p.notifier == nil {
+		return
+	}
+	if _, err := p.notifier.Create(ctx, notification.CreateInput{
+		NotifieeID: draft.UserID,
+		Type:       notification.TypeScheduledNotePostFailed,
+		Extra:      map[string]any{"noteDraftId": draft.ID},
+	}); err != nil {
+		logNotificationErr("postFailed", draft.ID, err)
+	}
 }
 
 // acquireLocks claims the schedule of draft and then the draft itself. It
@@ -377,10 +392,6 @@ func (p *PostScheduledNoteProcessor) acquireLocks(ctx context.Context, draft *mo
 func scheduledNoteLockKey(draft *model.NoteDraft) string {
 	return draft.ID + ":" + strconv.FormatInt(draft.ScheduledAt.UnixMilli(), 10)
 }
-
-// errScheduledNoteAuthorSuspended is the publish failure for a draft whose
-// author is suspended when the schedule fires.
-var errScheduledNoteAuthorSuspended = errors.New("scheduled note author is suspended")
 
 // Upstream MAX_NOTE_TEXT_LENGTH and the cw limit of notes/create and
 // notes/drafts/create.
