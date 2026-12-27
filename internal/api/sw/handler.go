@@ -119,6 +119,12 @@ func (h *Handler) Register(c *echo.Context) error {
 		}
 		return c.JSON(http.StatusInternalServerError, apierr.Error("INTERNAL_ERROR", "Internal error.", "5d37dbcb-891e-41ca-a3d6-e690c97775ac"))
 	}
+	// 上限を超えた分を古いものから消す。失効した購読は配送に失敗するまで残るので、
+	// 新しい登録を断るのではなく入れ替える。消せなくても登録は済んでいて、配送は
+	// 新しい方から上限までしか読まないので、失敗にしない。
+	if err := h.repo.DeleteExcess(user.ID); err != nil {
+		slog.Warn("sw/register: failed to delete excess subscriptions", "userId", user.ID, "err", err)
+	}
 	// 配送側は購読の一覧を memory 3 分 / Redis 1 時間 cache するので、落とさないと
 	// 新しい購読へ最長 1 時間届かない (本家 register.ts の refreshCache)。
 	h.invalidate(c.Request().Context(), user.ID)

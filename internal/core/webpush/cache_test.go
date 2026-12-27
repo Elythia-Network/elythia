@@ -71,6 +71,7 @@ func (f *fakeSwRepo) FindByEndpointAuthKey(_ *string, _, _, _ string) ([]*model.
 func (f *fakeSwRepo) DeleteByIDs(_ []string) error                     { return nil }
 func (f *fakeSwRepo) DeleteByUserAndEndpoint(_ string, _ string) error { return nil }
 func (f *fakeSwRepo) DeleteByUserID(_ string) error                    { return nil }
+func (f *fakeSwRepo) DeleteExcess(_ string) error                      { return nil }
 
 func TestCache_GetFetchesFromRepo(t *testing.T) {
 	repo := &fakeSwRepo{data: map[string][]*model.SwSubscription{
@@ -160,7 +161,7 @@ func TestCache_WithRedis_Invalidate(t *testing.T) {
 	_, _ = cache.Get(context.Background(), "u1")
 	cache.Invalidate(context.Background(), "u1")
 	// Redis key is deleted
-	n, err := testRedis.Client.Exists(context.Background(), "userSwSubscriptions:u1").Result()
+	n, err := testRedis.Client.Exists(context.Background(), "userSwSubscriptions:v2:u1").Result()
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), n)
 }
@@ -171,7 +172,7 @@ func TestCache_WithRedis_CorruptValueFallsThroughToRepo(t *testing.T) {
 		"u1": {{ID: "s1"}},
 	}}
 	// 直接Redisに壊れたJSONを書き込む
-	err := testRedis.Client.Set(context.Background(), "userSwSubscriptions:u1", "not-json", 0).Err()
+	err := testRedis.Client.Set(context.Background(), "userSwSubscriptions:v2:u1", "not-json", 0).Err()
 	require.NoError(t, err)
 
 	cache := webpush.NewSubscriptionCache(repo, testRedis.Client)
@@ -194,7 +195,7 @@ func TestCache_DropLocal_DropsMemoryOnly(t *testing.T) {
 		_, err := cache.Get(context.Background(), u)
 		require.NoError(t, err)
 	}
-	require.NoError(t, testRedis.Client.Del(context.Background(), "userSwSubscriptions:u2").Err())
+	require.NoError(t, testRedis.Client.Del(context.Background(), "userSwSubscriptions:v2:u2").Err())
 
 	cache.DropLocal()
 	_, err := cache.Get(context.Background(), "u1")
@@ -218,7 +219,7 @@ func TestCache_DropLocal_DuringReadIsNotStored(t *testing.T) {
 	require.NoError(t, err)
 	assert.Len(t, got, 1, "the caller still gets what it read")
 
-	n, err := testRedis.Client.Exists(context.Background(), "userSwSubscriptions:u1").Result()
+	n, err := testRedis.Client.Exists(context.Background(), "userSwSubscriptions:v2:u1").Result()
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), n, "the rows read before the drop are not written to Redis")
 	_, err = cache.Get(context.Background(), "u1")
@@ -280,7 +281,7 @@ func TestCache_InvalidateDuringDBReadIsNotStored(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, got, 1, "前提: 割り込まれた Get は無効化の前の一覧を返す")
 
-	n, err := testRedis.Client.Exists(ctx, "userSwSubscriptions:u1").Result()
+	n, err := testRedis.Client.Exists(ctx, "userSwSubscriptions:v2:u1").Result()
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), n, "the list read before the invalidation is not written to Redis")
 
@@ -299,7 +300,7 @@ func TestCache_InvalidateDuringRedisReadIsNotStored(t *testing.T) {
 	// 別のプロセスが積んだ古い一覧が Redis にある。
 	raw, err := json.Marshal(repo.data["u1"])
 	require.NoError(t, err)
-	require.NoError(t, testRedis.Client.Set(ctx, "userSwSubscriptions:u1", raw, time.Hour).Err())
+	require.NoError(t, testRedis.Client.Set(ctx, "userSwSubscriptions:v2:u1", raw, time.Hour).Err())
 
 	var cache *webpush.SubscriptionCache
 	hook := &onCmdHook{name: "get", after: true, fn: func() {
@@ -339,7 +340,7 @@ func TestCache_InvalidateBeforeRedisWriteIsNotLeftInRedis(t *testing.T) {
 	require.True(t, hook.fired.Load(), "前提: Redis へ書く直前に無効化が入る")
 	require.Len(t, got, 1)
 
-	n, err := testRedis.Client.Exists(ctx, "userSwSubscriptions:u1").Result()
+	n, err := testRedis.Client.Exists(ctx, "userSwSubscriptions:v2:u1").Result()
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), n, "the list read before the invalidation is left in Redis")
 
@@ -399,7 +400,7 @@ func TestCache_ReadBeforeInvalidateDelIsNotKept(t *testing.T) {
 	// 別のプロセスが積んだ古い一覧が Redis にある。
 	raw, err := json.Marshal([]*model.SwSubscription{{ID: "old"}})
 	require.NoError(t, err)
-	require.NoError(t, testRedis.Client.Set(ctx, "userSwSubscriptions:u1", raw, time.Hour).Err())
+	require.NoError(t, testRedis.Client.Set(ctx, "userSwSubscriptions:v2:u1", raw, time.Hour).Err())
 
 	var cache *webpush.SubscriptionCache
 	var between []*model.SwSubscription
@@ -445,7 +446,7 @@ func TestCache_OvertakenSetIsDeletedAfterCancel(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, cancelAfterSet.fired.Load())
 
-	n, err := testRedis.Client.Exists(context.Background(), "userSwSubscriptions:u1").Result()
+	n, err := testRedis.Client.Exists(context.Background(), "userSwSubscriptions:v2:u1").Result()
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), n, "the overtaken Set is left in Redis when the caller's context ended")
 }
@@ -458,14 +459,14 @@ func TestCache_InvalidateDeletesAfterCancel(t *testing.T) {
 	cache := webpush.NewSubscriptionCache(repo, testRedis.Client)
 	_, err := cache.Get(context.Background(), "u1")
 	require.NoError(t, err)
-	n, err := testRedis.Client.Exists(context.Background(), "userSwSubscriptions:u1").Result()
+	n, err := testRedis.Client.Exists(context.Background(), "userSwSubscriptions:v2:u1").Result()
 	require.NoError(t, err)
 	require.Equal(t, int64(1), n, "前提: Redis に積まれている")
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	cache.Invalidate(ctx, "u1")
-	n, err = testRedis.Client.Exists(context.Background(), "userSwSubscriptions:u1").Result()
+	n, err = testRedis.Client.Exists(context.Background(), "userSwSubscriptions:v2:u1").Result()
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), n, "the entry is left in Redis when the caller's context ended")
 }
@@ -514,7 +515,7 @@ func TestCache_InvalidateAdvancesGenerationBeforeDel(t *testing.T) {
 		t.Fatal("Invalidate did not return")
 	}
 
-	n, err := testRedis.Client.Exists(ctx, "userSwSubscriptions:u1").Result()
+	n, err := testRedis.Client.Exists(ctx, "userSwSubscriptions:v2:u1").Result()
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), n, "the list read before the invalidation is left in Redis")
 }

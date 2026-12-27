@@ -16,7 +16,8 @@ import (
 const (
 	cacheMemoryTTL = 3 * time.Minute
 	cacheRedisTTL  = 1 * time.Hour
-	cacheKeyPrefix = "userSwSubscriptions:"
+	// 本家 2026.12.1 と同じキー。件数を絞る前に積まれた一覧を使わないよう `v2` を付ける。
+	cacheKeyPrefix = "userSwSubscriptions:v2:"
 	// cacheDelTimeout bounds the Del of Invalidate and the Del that Get sends
 	// after it finds its Set overtaken by an invalidation.
 	cacheDelTimeout = 5 * time.Second
@@ -26,7 +27,7 @@ const (
 // (in-memory + Redis) strategy. Reads prefer memory, then Redis, finally the
 // repository. Writes update both layers. Invalidation removes both layers.
 //
-// 本家Misskey互換: キー `userSwSubscriptions:{userId}` / memory 3min / Redis 1h。
+// 本家Misskey互換: キー `userSwSubscriptions:v2:{userId}` / memory 3min / Redis 1h。
 type SubscriptionCache struct {
 	repo  repository.SwSubscriptionRepository
 	redis *redis.Client

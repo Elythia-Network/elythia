@@ -179,7 +179,7 @@ chat などの、上の表に無い retained content は残し、公開停止を
 webhook / push 登録は資格情報の cleanup で削除するが、既に送信中の処理や別キューの
 payload を取り消すものではない。worker の cleanup が完了するまでは登録が残りうる。
 push 登録を消したときは、Web Push の配送が読む購読キャッシュ (Redis の
-`userSwSubscriptions:{userId}` と、削除を実行したプロセスのメモリ上の層) も破棄
+`userSwSubscriptions:v2:{userId}` と、削除を実行したプロセスのメモリ上の層) も破棄
 する。物理削除で `sw_subscription` が FK cascade で消える場合も同じく破棄する。
 他のプロセスのメモリ上の層は、TTL (3 分) が切れるまで残りうる。
 保持したノートやドライブファイルを、利用者が取り戻せる機能でもない。また、物理削除する場合も再登録防止用の

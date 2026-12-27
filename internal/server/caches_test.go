@@ -752,7 +752,7 @@ func TestCaches_NotesLine(t *testing.T) {
 	require.Equal(t, before, timeline(), "前提: 捨てるまでは cache が返る")
 	// push 購読の Redis の層はプロセスの間で共有していて、DropLocal は触らない。
 	// DB を戻したときと同じく、Redis の層は先に消しておく (CleanRedisAfterRestore)。
-	require.NoError(t, h.rdb.Del(context.Background(), "userSwSubscriptions:"+userID).Err())
+	require.NoError(t, h.rdb.Del(context.Background(), "userSwSubscriptions:v2:"+userID).Err())
 	require.Zero(t, subscriptions(), "前提: 捨てるまではメモリの層が返る")
 
 	published := watchInternal(t, h)

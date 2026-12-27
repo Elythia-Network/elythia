@@ -164,6 +164,7 @@ var DefaultEndpointLimits = map[string]*EndpointLimit{
 	"notifications/test-notification": {Duration: time.Minute, Max: 10},
 
 	// ── Push notifications ─────────────────────────────
+	"sw/register": {Duration: time.Minute, Max: 10},
 	// 本家 2026.10.0 の sw/unregister と同じ 1 時間 30 回。credential 無しでも
 	// 叩けるので、未認証は IP bucket に載る。
 	"sw/unregister": {Duration: time.Hour, Max: 30},

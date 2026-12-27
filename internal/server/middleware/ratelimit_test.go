@@ -739,6 +739,11 @@ func TestDefaultEndpointLimits_SwUnregister(t *testing.T) {
 	assert.Zero(t, limit.MinInterval)
 }
 
+// sw/register carries upstream 2026.12.1's limit (10 per minute).
+func TestDefaultEndpointLimits_SwRegister(t *testing.T) {
+	assert.Equal(t, &EndpointLimit{Duration: time.Minute, Max: 10}, DefaultEndpointLimits["sw/register"])
+}
+
 // TestDefaultEndpointLimits_UnauthenticatedEntryPoints guards the endpoints a
 // stranger can reach without any credential.
 //
