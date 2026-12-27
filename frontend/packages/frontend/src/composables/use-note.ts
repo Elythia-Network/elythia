@@ -28,6 +28,7 @@ import { showMovedDialog } from '@/utility/show-moved-dialog.js';
 import { shouldBlockRemoteFederationAction } from '@/utility/account-federation.js';
 import { getAppearNote } from '@/utility/get-appear-note.js';
 import { prefer } from '@/preferences.js';
+import { hasCustomEmoji } from '@/custom-emojis.js';
 import { getPluginHandlers } from '@/plugin.js';
 import { $i } from '@/i.js';
 import { i18n } from '@/i18n.js';
@@ -166,7 +167,9 @@ export function useNote(
 	// rawNote / appearNote / $i.id / prefer.s は変化しないので一度だけ計算する
 	const isMyRenote = $i != null && ($i.id === rawNote.userId);
 	// Elythia: 本文・CW・添付は編集で変わるので、$appearNote から導出し直す (#4321)
-	const parsed = computed(() => $appearNote.text ? mfm.parse($appearNote.text) : null);
+	const parsed = computed(() => $appearNote.text ? mfm.parse($appearNote.text, {
+		hasEmoji: mfm.emojiLookup(appearNote.user.host, appearNote.emojis, hasCustomEmoji),
+	}) : null);
 	const urls = computed(() => parsed.value ? extractUrlFromMfm(parsed.value).filter((url) => appearNote.renote?.url !== url && appearNote.renote?.uri !== url) : null);
 	const isLong = computed(() => shouldCollapsed({ ...appearNote, text: $appearNote.text, cw: $appearNote.cw, files: $appearNote.files }, urls.value ?? []));
 	// isLong は CW があれば false なので、CW の条件は要らない (一覧から外して戻したときは、預けた編集後の CW で決まる)

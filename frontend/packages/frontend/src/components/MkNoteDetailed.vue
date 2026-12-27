@@ -85,6 +85,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 						v-if="$appearNote.cw != ''"
 						:text="$appearNote.cw"
 						:author="appearNote.user"
+						:emojiUrls="appearNote.emojis"
 						:nyaize="'respect'"
 						:enableEmojiMenu="true"
 						:enableEmojiMenuReaction="true"

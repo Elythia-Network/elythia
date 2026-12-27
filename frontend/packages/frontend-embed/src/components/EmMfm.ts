@@ -11,6 +11,7 @@ import EmMention from '@/components/EmMention.vue';
 import EmEmoji from '@/components/EmEmoji.vue';
 import EmCustomEmoji from '@/components/EmCustomEmoji.vue';
 import EmA from '@/components/EmA.vue';
+import { hasCustomEmoji } from '@/custom-emojis.js';
 
 // eslint-disable-next-line import/no-default-export
 export default createMfmRenderer({
@@ -23,4 +24,5 @@ export default createMfmRenderer({
 		Emoji: EmEmoji,
 		CustomEmoji: EmCustomEmoji,
 	}),
+	hasCustomEmoji,
 });

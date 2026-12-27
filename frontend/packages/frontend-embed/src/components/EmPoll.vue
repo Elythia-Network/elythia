@@ -10,7 +10,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 			<div :class="$style.bg" :style="{ 'width': `${choice.votes / total * 100}%` }"></div>
 			<span :class="$style.fg">
 				<template v-if="choice.isVoted"><i class="ti ti-check" style="margin-right: 4px; color: var(--MI_THEME-accent);"></i></template>
-				<EmMfm :text="choice.text" :plain="true"/>
+				<EmMfm :text="choice.text" :plain="true" :author="author" :emojiUrls="emojiUrls"/>
 				<span style="margin-left: 4px; opacity: 0.7;">({{ i18n.tsx._poll.votesCount({ n: choice.votes }) }})</span>
 			</span>
 		</li>
@@ -34,6 +34,9 @@ function sum(xs: number[]): number {
 const props = defineProps<{
 	noteId: string;
 	poll: NonNullable<Misskey.entities.Note['poll']>;
+	// Elythia (#4604): 選択肢の絵文字を、本文と同じく投稿者のサーバーの絵文字で読む
+	author?: Misskey.entities.UserLite;
+	emojiUrls?: Record<string, string>;
 }>();
 
 const total = computed(() => sum(props.poll.choices.map(x => x.votes)));

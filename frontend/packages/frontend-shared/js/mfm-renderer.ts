@@ -73,6 +73,11 @@ export type MfmRendererConfig = {
 		/** 省略時は sparkle を無視して子要素のみ描画する */
 		Sparkle?: Component;
 	};
+	/**
+	 * Elythia (#4604): このサーバーにその名前のカスタム絵文字があるか。直後が英数字の
+	 * `:name:` を絵文字にしてよいかを決めるときだけ呼ばれる
+	 */
+	hasCustomEmoji?: (name: string) => boolean;
 	/** 描画のたびに呼ばれる (設定の変更をリアクティブに反映するため) 。省略時はすべて有効 */
 	getOptions?: () => {
 		advancedMfm: boolean;
@@ -105,7 +110,9 @@ export function createMfmRenderer<P extends MfmBaseProps = MfmBaseProps>(config:
 		// eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
 		if (props.text == null || props.text === '') return;
 
-		const rootAst = props.parsedNodes ?? (props.plain ? mfm.parseSimple : mfm.parse)(props.text);
+		const rootAst = props.parsedNodes ?? (props.plain ? mfm.parseSimple : mfm.parse)(props.text, {
+			hasEmoji: mfm.emojiLookup(props.author?.host, props.emojiUrls ?? props.author?.emojis, config.hasCustomEmoji),
+		});
 
 		const validTime = (t: string | boolean | null | undefined) => {
 			if (t == null) return null;

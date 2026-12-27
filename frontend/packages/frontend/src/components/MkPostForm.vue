@@ -127,6 +127,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 <script lang="ts" setup>
 import { watch, nextTick, onMounted, defineAsyncComponent, provide, shallowRef, ref, computed, useTemplateRef, onUnmounted, onBeforeUnmount, markRaw } from 'vue';
 import * as mfm from '@/utility/mfm.js';
+import { hasCustomEmoji } from '@/custom-emojis.js';
 import * as Misskey from 'misskey-js';
 import insertTextAtCursor from 'insert-text-at-cursor';
 import { toASCII } from 'punycode.js';
@@ -249,7 +250,7 @@ let rememberedPluginOptionsReplaced = false;
 const draghover = ref(false);
 const quoteId = ref<string | null>(null);
 const hasNotSpecifiedMentions = ref(false);
-const hasRemoteMention = computed(() => extractMentions(mfm.parse(text.value)).some(mention => mention.host != null && mention.host !== host));
+const hasRemoteMention = computed(() => extractMentions(mfm.parse(text.value, { hasEmoji: hasCustomEmoji })).some(mention => mention.host != null && mention.host !== host));
 const recentHashtags = ref(JSON.parse(miLocalStorage.getItem('hashtags') ?? '[]'));
 const imeText = ref('');
 const showingOptions = ref(false);
@@ -402,7 +403,9 @@ if (replyTargetNote.value && (replyTargetNote.value.user.username !== $i.usernam
 }
 
 if (replyTargetNote.value && replyTargetNote.value.text != null) {
-	const ast = mfm.parse(replyTargetNote.value.text);
+	const ast = mfm.parse(replyTargetNote.value.text, {
+		hasEmoji: mfm.emojiLookup(replyTargetNote.value.user.host, replyTargetNote.value.emojis, hasCustomEmoji),
+	});
 	const otherHost = replyTargetNote.value.user.host;
 
 	for (const x of extractMentions(ast)) {
@@ -483,7 +486,7 @@ function watchForDraft() {
 
 function checkMissingMention() {
 	if (visibility.value === 'specified') {
-		const ast = mfm.parse(text.value);
+		const ast = mfm.parse(text.value, { hasEmoji: hasCustomEmoji });
 
 		for (const x of extractMentions(ast)) {
 			if (!visibleUsers.value.some(u => (u.username === x.username) && ((u.host === x.host) || (x.host === host && u.host == null)))) {
@@ -496,7 +499,7 @@ function checkMissingMention() {
 }
 
 function addMissingMention() {
-	const ast = mfm.parse(text.value);
+	const ast = mfm.parse(text.value, { hasEmoji: hasCustomEmoji });
 
 	for (const x of extractMentions(ast)) {
 		if (!visibleUsers.value.some(u => (u.username === x.username) && (u.host === x.host))) {
@@ -1260,7 +1263,7 @@ async function post(ev?: PointerEvent) {
 			deleteDraft();
 			emit('posted');
 			if (postData.text && postData.text !== '') {
-				const hashtags_ = mfm.parse(postData.text).map(x => x.type === 'hashtag' && x.props.hashtag).filter(x => x) as string[];
+				const hashtags_ = mfm.parse(postData.text, { hasEmoji: hasCustomEmoji }).map(x => x.type === 'hashtag' && x.props.hashtag).filter(x => x) as string[];
 				const history = JSON.parse(miLocalStorage.getItem('hashtags') ?? '[]') as string[];
 				miLocalStorage.setItem('hashtags', JSON.stringify(unique(hashtags_.concat(history))));
 			}

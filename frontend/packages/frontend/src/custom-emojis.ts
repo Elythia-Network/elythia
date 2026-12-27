@@ -28,6 +28,17 @@ watch(customEmojis, emojis => {
 	}
 }, { immediate: true });
 
+const customEmojiNames = computed(() => new Set(customEmojis.value.map(emoji => emoji.name)));
+
+/**
+ * Reports whether this server has the custom emoji.
+ */
+export function hasCustomEmoji(name: string): boolean {
+	// Elythia (#4604): customEmojisMap は変更を追えないので、描画から呼ぶとあとから
+	// 届いた一覧が反映されない。computed を通し、呼んだ描画だけを描き直させる。
+	return customEmojiNames.value.has(name);
+}
+
 // Elythia (#4586): 絵文字のイベントは 1 件ずつ届く。そのたびに一覧の全体を IndexedDB へ書くと、
 // まとめて追加したときに同じ書き込みが件数ぶん走る。最初の 1 件はすぐ書き、続いたぶんは
 // 少し待って最後の一覧だけを書く。最初から待つと、その間にページを読み込み直したときに
