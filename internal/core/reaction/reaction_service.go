@@ -4,6 +4,7 @@ package reaction
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"math/rand"
 	"regexp"
 	"slices"
@@ -209,6 +210,17 @@ func (s *Service) SetCountWriter(w ReactionCountWriter) {
 	s.countWriter = w
 }
 
+// addCount adds delta to the count of a reaction whose row has been written.
+//
+// 行は書けているので、数に反映できなくてもリアクションは成功のまま扱う。直せるように、
+// 失った増減をログに残す (#4621)。
+func (s *Service) addCount(noteID, reaction string, delta int) {
+	if err := s.countWriter.Increment(noteID, reaction, delta); err != nil {
+		slog.Error("reaction: could not update the count; the note may show a wrong number",
+			"note", noteID, "reaction", reaction, "delta", delta, "error", err)
+	}
+}
+
 // CountWriter returns the active ReactionCountWriter (for read merge).
 func (s *Service) CountWriter() ReactionCountWriter {
 	return s.countWriter
@@ -396,7 +408,7 @@ func (s *Service) Create(user *model.User, noteID, rawReaction string) (string, 
 			return "", ErrAlreadyReacted
 		}
 		// 集計列も古いリアクションを-1
-		_ = s.countWriter.Increment(target.ID, existing.Reaction, -1)
+		s.addCount(target.ID, existing.Reaction, -1)
 		// 連合先には古いリアクションを Undo Like で送る
 		if s.federationHook != nil {
 			s.federationHook.OnReactionRemoved(user, target, existing)
@@ -440,7 +452,7 @@ func (s *Service) Create(user *model.User, noteID, rawReaction string) (string, 
 		}
 		return "", err
 	}
-	_ = s.countWriter.Increment(target.ID, reaction, 1)
+	s.addCount(target.ID, reaction, 1)
 
 	// 通知発行 (自分自身へのリアクションは内部で抑制される)
 	if s.notificationHook != nil && target.UserID != user.ID {
@@ -562,7 +574,7 @@ func (s *Service) Delete(user *model.User, noteID string) error {
 	if affected == 0 {
 		return ErrReactionNotFound
 	}
-	_ = s.countWriter.Increment(target.ID, existing.Reaction, -1)
+	s.addCount(target.ID, existing.Reaction, -1)
 	if s.federationHook != nil {
 		s.federationHook.OnReactionRemoved(user, target, existing)
 	}

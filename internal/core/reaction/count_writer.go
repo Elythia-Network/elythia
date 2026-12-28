@@ -2,10 +2,12 @@ package reaction
 
 import (
 	"context"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"sync/atomic"
 	"time"
 
@@ -76,8 +78,51 @@ func NewBufferedWriter(rdb *redis.Client, noteRepo repository.NoteRepository) Re
 }
 
 func (w *bufferedWriter) Increment(noteID, reaction string, delta int) error {
-	key := bufferKeyPrefix + noteID
-	return w.rdb.HIncrBy(context.Background(), key, reaction, int64(delta)).Err()
+	ctx := context.Background()
+	return w.rdb.Process(ctx, onceCmd{redis.NewIntCmd(ctx, "hincrby", bufferKeyPrefix+noteID, reaction, delta)})
+}
+
+// onceCmd is a command the client sends at most once.
+//
+// 既定では、応答が届かなかった HINCRBY も client が送り直す。1 回目が当たっていると
+// 二重に数えるうえ、最後の失敗だけを見ても、書かれていないとは言い切れない
+// (notBuffered)。
+type onceCmd struct{ *redis.IntCmd }
+
+// NoRetry implements redis.Cmder.
+func (onceCmd) NoRetry() bool { return true }
+
+// notBuffered reports whether err shows that a bufferedWriter.Increment did not
+// reach the buffer: no connection was made, or Redis refused the command.
+func notBuffered(err error) bool {
+	var dial *net.OpError
+	var refused redis.Error
+	return errors.As(err, &dial) && dial.Op == "dial" ||
+		errors.Is(err, redis.ErrPoolTimeout) || errors.Is(err, redis.ErrClosed) ||
+		errors.As(err, &refused)
+}
+
+// notWritten reports whether err shows that the DB did not take a count, for a
+// reason that is expected to go away.
+//
+// **許可する側で並べる。** 値や権限の失敗 (22 / 23 / 42) は試し直しても同じ結果になり、
+// Redis に残り続ける。08 と 40003 は、書かれた後でも返りうる。
+func notWritten(err error) bool {
+	var connect *pgconn.ConnectError
+	if errors.As(err, &connect) || errors.Is(err, driver.ErrBadConn) || pgconn.SafeToRetry(err) {
+		return true
+	}
+	var refused *pgconn.PgError
+	if !errors.As(err, &refused) || len(refused.Code) != 5 {
+		return false
+	}
+	switch refused.Code[:2] {
+	case "40": // 直列化の失敗・デッドロック
+		return refused.Code != "40003"
+	case "53", "55", "57": // 資源の不足、ロック、停止・時間切れ
+		return true
+	}
+	return refused.Code == "25006" // 読み取り専用 (主DBの切り替え中)
 }
 
 // Flush reads all buffered keys, applies them to DB, and deletes the keys.
@@ -335,7 +380,8 @@ const BufferDrainWindow = repository.MetaCacheTTL + 3*FlushInterval
 //
 // 切り替えの途中の扱い:
 //   - 1 回の Increment は、そのときの設定に従ってどちらか一方へだけ書く。
-//     DB と Redis の両方へは書かないので、二重に足すことはない
+//     もう一方へ書くのは、書かれていないことが確かなときだけなので、二重に
+//     足すことはない
 //   - 有効 → 無効: Redis に溜まった分は消さない。無効にしてから
 //     BufferDrainWindow の間は、読みも溜まった分を足し、queue の役割の
 //     ticker も flush を積み続ける (NeedsFlush)
@@ -367,6 +413,8 @@ type SwitchableWriter struct {
 	buffering atomic.Bool
 	// drainUntil は、溜まった分を読みに足し flush を積み続ける期限 (UnixNano)。
 	drainUntil atomic.Int64
+	// leftUntil は、無効の間に Redis へ足した分を知らせる期限 (UnixNano、HasLeftCounts)。
+	leftUntil atomic.Int64
 	// former は、以前の版がバッファを書いていた Redis (DrainFormerBuffer)。
 	// 接続先が同じなら nil。formerUntil は flush がそこも見る期限 (UnixNano)。
 	former      *bufferedWriter
@@ -456,12 +504,23 @@ func (w *SwitchableWriter) NeedsFlush() bool {
 	return w.buffering.Load() || w.now().UnixNano() < w.drainUntil.Load()
 }
 
-// Increment writes to the writer of the current mode only. While draining, it
-// first moves the note's buffered counts to the DB so that the DB sees the
-// increments in order.
+// Increment writes to the writer of the current mode. While draining, it first
+// moves the note's buffered counts to the DB so that the DB sees the increments
+// in order. When the write certainly did not happen it goes to the other writer
+// (#4621); when that is not known the error is returned, because writing again
+// could count twice.
 func (w *SwitchableWriter) Increment(noteID, reaction string, delta int) error {
 	if w.buffering.Load() {
-		return w.buffered.Increment(noteID, reaction, delta)
+		err := w.buffered.Increment(noteID, reaction, delta)
+		if err == nil || !notBuffered(err) {
+			return err
+		}
+		// Redis に残っている +1 より先に取り消しの -1 が当たると、その -1 は消える。
+		// 確かめる先の Redis に書けないので避けられず、増減を失うよりはよい (#4621)。
+		if directErr := w.direct.Increment(noteID, reaction, delta); directErr != nil {
+			return errors.Join(err, directErr)
+		}
+		return nil
 	}
 	if w.drainsFormer() && !w.moveBeforeDirectWrite(w.former, noteID) {
 		w.extendFormer()
@@ -470,7 +529,39 @@ func (w *SwitchableWriter) Increment(noteID, reaction string, delta int) error {
 	if w.NeedsFlush() && !w.moveBeforeDirectWrite(w.buffered, noteID) {
 		return w.incrementAfterKept(noteID, reaction, delta)
 	}
-	return w.direct.Increment(noteID, reaction, delta)
+	err := w.direct.Increment(noteID, reaction, delta)
+	if err == nil || !notWritten(err) {
+		return err
+	}
+	bufferErr := w.buffered.Increment(noteID, reaction, delta)
+	if bufferErr == nil || !notBuffered(bufferErr) {
+		// 書けたときだけ窓を延ばす。繋がらない Redis で延ばすと、窓の間、ノートを返す
+		// たびに接続を待つ (SkipStartupDrain)。
+		w.extendDrain()
+		w.markLeftCounts()
+	}
+	if bufferErr != nil {
+		return errors.Join(err, bufferErr)
+	}
+	return nil
+}
+
+// leftCountsWindow is how long HasLeftCounts reports counts, a few ticks of the
+// flush loop.
+const leftCountsWindow = 2 * time.Minute
+
+// HasLeftCounts reports whether this process put counts in Redis recently while
+// buffering was off.
+//
+// flush を積むのは queue の役割だけで、そのプロセスは自分の窓しか見ない。web だけの
+// プロセスが溜めた分は、知らせないと誰も移さない (#4621)。**1 回で済ませない。** 積んだ
+// flush が重複として捨てられるか失敗すると、溜めた分を見つけた人がいないまま終わる。
+func (w *SwitchableWriter) HasLeftCounts() bool {
+	return w.now().UnixNano() < w.leftUntil.Load()
+}
+
+func (w *SwitchableWriter) markLeftCounts() {
+	w.leftUntil.Store(w.now().Add(leftCountsWindow).UnixNano())
 }
 
 // incrementAfterKept adds the delta to the buffer although buffering is off,
@@ -481,6 +572,7 @@ func (w *SwitchableWriter) Increment(noteID, reaction string, delta int) error {
 // 以前の接続先を先に移すので、付けた順のまま当たる。
 func (w *SwitchableWriter) incrementAfterKept(noteID, reaction string, delta int) error {
 	w.extendDrain()
+	w.markLeftCounts()
 	return w.buffered.Increment(noteID, reaction, delta)
 }
 
