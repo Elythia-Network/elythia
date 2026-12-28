@@ -129,8 +129,9 @@ func TestRenderer_RenderChatRoomMessage(t *testing.T) {
 	txt := "hello room"
 	msg := &model.ChatMessage{ID: "m1", Text: &txt}
 	members := []string{"https://example.com/users/alice", "https://remote.example/users/bob"}
-	c := r.RenderChatRoomMessage(msg, "https://example.com/users/alice", members,
+	c, err := r.RenderChatRoomMessage(msg, "https://example.com/users/alice", members,
 		"https://example.com/chat/rooms/room1", "2026-05-24T00:00:00Z")
+	require.NoError(t, err)
 	assert.Equal(t, "Create", c.Type.String())
 	assert.Equal(t, members, c.To)
 	note, ok := c.Object.(*Note)
@@ -889,8 +890,9 @@ func TestRenderer_RenderChatMessage_EscapesHTML(t *testing.T) {
 	r := newRenderer()
 	txt := "<script>alert(1)</script><img src=x onerror=alert(2)>"
 	msg := &model.ChatMessage{ID: "m1", Text: &txt}
-	c := r.RenderChatMessage(msg, "https://example.com/users/alice",
+	c, err := r.RenderChatMessage(msg, "https://example.com/users/alice",
 		"https://remote.example/users/bob", "2026-05-24T00:00:00Z")
+	require.NoError(t, err)
 	note, ok := c.Object.(*Note)
 	require.True(t, ok)
 	assert.Equal(t,
@@ -904,9 +906,10 @@ func TestRenderer_RenderChatRoomMessage_EscapesHTML(t *testing.T) {
 	r := newRenderer()
 	txt := "<script>alert(1)</script>"
 	msg := &model.ChatMessage{ID: "m1", Text: &txt}
-	c := r.RenderChatRoomMessage(msg, "https://example.com/users/alice",
+	c, err := r.RenderChatRoomMessage(msg, "https://example.com/users/alice",
 		[]string{"https://remote.example/users/bob"},
 		"https://example.com/chat/rooms/room1", "2026-05-24T00:00:00Z")
+	require.NoError(t, err)
 	note, ok := c.Object.(*Note)
 	require.True(t, ok)
 	assert.Equal(t, "&lt;script&gt;alert(1)&lt;/script&gt;", note.Content)
@@ -919,8 +922,9 @@ func TestRenderer_RenderChatMessage_MFMAndSource(t *testing.T) {
 	r := newRenderer()
 	txt := "**bold** <b>"
 	msg := &model.ChatMessage{ID: "m1", Text: &txt}
-	c := r.RenderChatMessage(msg, "https://example.com/users/alice",
+	c, err := r.RenderChatMessage(msg, "https://example.com/users/alice",
 		"https://remote.example/users/bob", "2026-05-24T00:00:00Z")
+	require.NoError(t, err)
 	note := c.Object.(*Note)
 	assert.Equal(t, "<b>bold</b> &lt;b&gt;", note.Content)
 	require.NotNil(t, note.Source)
@@ -934,8 +938,9 @@ func TestRenderer_RenderChatMessage_PlainTextUnchanged(t *testing.T) {
 	r := newRenderer()
 	txt := "hello room"
 	msg := &model.ChatMessage{ID: "m1", Text: &txt}
-	c := r.RenderChatMessage(msg, "https://example.com/users/alice",
+	c, err := r.RenderChatMessage(msg, "https://example.com/users/alice",
 		"https://remote.example/users/bob", "2026-05-24T00:00:00Z")
+	require.NoError(t, err)
 	note := c.Object.(*Note)
 	assert.Equal(t, "hello room", note.Content)
 	// **chat は source を常に出す (レビュー M1)。** `IsSimple` はカスタム絵文字を
@@ -947,8 +952,9 @@ func TestRenderer_RenderChatMessage_PlainTextUnchanged(t *testing.T) {
 	assert.Equal(t, "hello room", note.MisskeyContent.String())
 
 	// Text が nil でも panic せず content は空。
-	c2 := r.RenderChatMessage(&model.ChatMessage{ID: "m2"}, "https://example.com/users/alice",
+	c2, err := r.RenderChatMessage(&model.ChatMessage{ID: "m2"}, "https://example.com/users/alice",
 		"https://remote.example/users/bob", "2026-05-24T00:00:00Z")
+	require.NoError(t, err)
 	assert.Empty(t, c2.Object.(*Note).Content)
 	assert.Nil(t, c2.Object.(*Note).Source, "本文が無いのに source を出している")
 }
@@ -961,8 +967,9 @@ func TestRenderer_RenderChatMessage_EmojiRoundTrip(t *testing.T) {
 	for _, txt := range []string{":smile:", ":smile: text", "plain #tag and :e: mix"} {
 		t.Run(txt, func(t *testing.T) {
 			msg := &model.ChatMessage{ID: "m1", Text: &txt}
-			c := r.RenderChatMessage(msg, "https://example.com/users/alice",
+			c, err := r.RenderChatMessage(msg, "https://example.com/users/alice",
 				"https://remote.example/users/bob", "2026-05-24T00:00:00Z")
+			require.NoError(t, err)
 			note := c.Object.(*Note)
 			require.NotNil(t, note.Source, "絵文字を含む本文で source を省いている")
 			assert.Equal(t, txt, note.Source.Content, "原文が source に入っていない")

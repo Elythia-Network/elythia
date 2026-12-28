@@ -241,7 +241,7 @@ func TestAPRoomMessage_StreamHasFromUser(t *testing.T) {
 	require.NoError(t, repo.CreateRoom(room))
 	repo.Memberships["alice:"+room.ID] = &model.ChatRoomMembership{UserID: "alice", RoomID: room.ID}
 
-	require.NoError(t, svc.CreateRoomMessageViaAP("https://remote.example/chat/messages/m1", remote, remoteRoomURI("room1"), "<p>hi</p>", ""))
+	require.NoError(t, svc.CreateRoomMessageViaAP("https://remote.example/chat/messages/m1", remote, remoteRoomURI("room1"), "<p>hi</p>", "", nil))
 	require.Len(t, pub.roomCalls, 1)
 	requireStreamUserLite(t, jsonObject3438(t, pub.roomCalls[0].body)["fromUser"], "rmt")
 	require.Len(t, main.calls, 1, "the local member receives newChatMessage")
@@ -286,7 +286,7 @@ func TestAPDirectMessage_NewChatMessageAndStream(t *testing.T) {
 	host := "remote.example"
 	remote := &model.User{ID: "rmt", Username: "rmt", Host: &host}
 
-	_, err := svc.CreateMessageViaAP(context.Background(), "https://remote.example/m/1", remote, "bob", "<p>hi</p>", "")
+	_, err := svc.CreateMessageViaAP(context.Background(), "https://remote.example/m/1", remote, "bob", "<p>hi</p>", "", nil)
 	require.NoError(t, err)
 
 	require.Len(t, pub.userCalls, 1)

@@ -693,9 +693,11 @@ func (r *driveFileRepository) ListOrphans(limit int) ([]*model.DriveFile, error)
 // note 以外から `drive_file` を指すのは `note_draft.fileIds` /
 // `gallery_post.fileIds` / `chat_message.fileId` と、`user.avatarId` /
 // `user.bannerId` (この 2 本だけが実 FK。ON DELETE SET NULL)。**どれも
-// 見ていないが、いずれも呼び出しユーザー所有の file しか受け付けない**ので
+// 見ていないが、いずれも書いた本人の所有する file しか受け付けない**ので
 // owner 無しのリモート添付が載る経路が無い (drafts / gallery は
-// `ownedFileIDs`、chat は所有チェック、avatar / banner は `/api/i/update` の
+// `ownedFileIDs`、chat は所有チェック。連合で届いた chat の添付は送り手の
+// 行で、送り手の user 行が消えればメッセージも cascade で消える。
+// avatar / banner は `/api/i/update` の
 // 所有者検証を通る。リモートのアバターは `avatarUrl` で持ち drive_file を
 // 作らない)。
 //

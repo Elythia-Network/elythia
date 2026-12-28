@@ -100,7 +100,7 @@ func TestChatPush_BodyFitsTheWebPushLimitAtMaximumSize(t *testing.T) {
 				_, err := chat.CreateMessageToRoom(context.Background(), sender.ID, roomID, tc.text, "")
 				require.NoError(t, err)
 			} else {
-				_, err := chat.CreateMessageViaAP(context.Background(), "https://remote.example/m/1", sender, recipient.ID, tc.text, tc.text)
+				_, err := chat.CreateMessageViaAP(context.Background(), "https://remote.example/m/1", sender, recipient.ID, tc.text, tc.text, nil)
 				require.NoError(t, err)
 			}
 

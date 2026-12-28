@@ -28,7 +28,8 @@ type ChatRoomReceiver interface {
 	RemoveMemberViaAP(roomURI, userID string) error
 	// mfmSource は相手が併記した MFM の原文 (`source` / `_misskey_content`)。
 	// 空なら text (HTML) から戻す。
-	CreateRoomMessageViaAP(uri string, sender *model.User, roomURI, text, mfmSource string) error
+	// attachment はメッセージを受け取ると決まってから呼ばれる。添付が無ければ nil。
+	CreateRoomMessageViaAP(uri string, sender *model.User, roomURI, text, mfmSource string, attachment corechat.RemoteAttachment) error
 }
 
 // SetChatRoomReceiver wires the chat room federation receiver for inbound
@@ -297,7 +298,7 @@ func chatRoomURIFromContext(raw json.RawMessage) (roomURI string, isRoom bool) {
 // locally-known room. The room must exist locally and the remote sender must
 // be a member (enforced by the chat service): unknown room or non-member is a
 // permanent condition, so it is reported as ErrUnsupportedActivity (no retry).
-func (p *Processor) handleChatRoomMessageCreate(sender *model.User, noteURI, content, mfmSource, roomURI string) error {
+func (p *Processor) handleChatRoomMessageCreate(sender *model.User, noteURI, content, mfmSource, roomURI string, attachment corechat.RemoteAttachment) error {
 	// roomURI が空 = `@context` は room URI だが `chat_room.uri` に収まらない
 	// (chatRoomURIFromContext)。retry では解決しないので drop する (#2726)。
 	if roomURI == "" {
@@ -318,7 +319,7 @@ func (p *Processor) handleChatRoomMessageCreate(sender *model.User, noteURI, con
 	if p.chatRoomReceiver == nil {
 		return ErrUnsupportedActivity
 	}
-	if err := p.chatRoomReceiver.CreateRoomMessageViaAP(noteURI, sender, roomURI, content, mfmSource); err != nil {
+	if err := p.chatRoomReceiver.CreateRoomMessageViaAP(noteURI, sender, roomURI, content, mfmSource, attachment); err != nil {
 		// 未関与の room / 非メンバー送信、および列に収まらない uri は retry しても
 		// 解決しないので drop (後者は ErrInvalidTarget、#2726)。
 		if errors.Is(err, corechat.ErrNotFound) ||

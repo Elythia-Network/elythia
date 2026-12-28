@@ -78,7 +78,7 @@ func TestChatService_DBFailureIsNotNotFound(t *testing.T) {
 		}},
 		{"CreateRoomMessageViaAP", func(s *corechat.Service) error {
 			return s.CreateRoomMessageViaAP("https://remote.example/m/1",
-				&model.User{ID: "u1"}, "https://remote.example/chat/rooms/r1", "hi", "")
+				&model.User{ID: "u1"}, "https://remote.example/chat/rooms/r1", "hi", "", nil)
 		}},
 		{"React", func(s *corechat.Service) error {
 			return s.React(ctx, "m1", &model.User{ID: "u1"}, "👍")
@@ -121,7 +121,7 @@ func TestChatService_MembershipLookupFailureIsNotForbidden(t *testing.T) {
 		run  func(*corechat.Service) error
 	}{
 		{"CreateRoomMessageViaAP", func(s *corechat.Service) error {
-			return s.CreateRoomMessageViaAP("https://remote.example/m/1", &model.User{ID: "u1"}, roomURI, "hi", "")
+			return s.CreateRoomMessageViaAP("https://remote.example/m/1", &model.User{ID: "u1"}, roomURI, "hi", "", nil)
 		}},
 		{"CreateMessageToRoom", func(s *corechat.Service) error {
 			_, err := s.CreateMessageToRoom(ctx, "u1", "r1", "hi", "")
@@ -150,7 +150,7 @@ func TestChatService_MembershipLookupFailureIsNotForbidden(t *testing.T) {
 	})
 	t.Run("not a member stays forbidden", func(t *testing.T) {
 		svc, _ := newService()
-		err := svc.CreateRoomMessageViaAP("https://remote.example/m/1", &model.User{ID: "u1"}, roomURI, "hi", "")
+		err := svc.CreateRoomMessageViaAP("https://remote.example/m/1", &model.User{ID: "u1"}, roomURI, "hi", "", nil)
 		assert.ErrorIs(t, err, corechat.ErrForbidden)
 	})
 }

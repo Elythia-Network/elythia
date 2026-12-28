@@ -10,6 +10,7 @@ import (
 	"github.com/elythia-network/elythia/internal/activitypub"
 	"github.com/elythia-network/elythia/internal/activitypub/mfm"
 	corechat "github.com/elythia-network/elythia/internal/core/chat"
+	"github.com/elythia-network/elythia/internal/misc/remoteurl"
 	"github.com/elythia-network/elythia/internal/model"
 )
 
@@ -25,7 +26,7 @@ import (
 // Create の入口 (`chatRoomURIFromContext`) が先に振り分け、
 // `handleChatRoomMessageCreate` → `CreateRoomMessageViaAP` が room のメンバー
 // 全員に配る。ここに複数 recipient が来ることはない。
-func (p *Processor) handleChatCreate(sender *model.User, noteURI, content, mfmSource string, toRaw json.RawMessage, sourceHost string) error {
+func (p *Processor) handleChatCreate(sender *model.User, noteURI, content, mfmSource string, toRaw json.RawMessage, sourceHost string, attachment corechat.RemoteAttachment) error {
 	if p.chatService == nil {
 		return ErrUnsupportedActivity
 	}
@@ -58,7 +59,7 @@ func (p *Processor) handleChatCreate(sender *model.User, noteURI, content, mfmSo
 	if err := p.resolver.RequireInboundLocalUser(recipient, sourceHost); err != nil {
 		return err
 	}
-	_, err = p.chatService.CreateMessageViaAP(context.Background(), noteURI, sender, recipient.ID, content, mfmSource)
+	_, err = p.chatService.CreateMessageViaAP(context.Background(), noteURI, sender, recipient.ID, content, mfmSource, attachment)
 	// 列に収まらない uri は retry しても解決しないので drop する (#2726)。
 	// 受信者がロールでチャットを使えないときも、送り直されても結果は変わらない。
 	if errors.Is(err, corechat.ErrInvalidTarget) || errors.Is(err, corechat.ErrRecipientChatUnavailable) {
@@ -113,6 +114,42 @@ func chatMFMWithHashtags(content string, rawTag json.RawMessage) string {
 	return mfm.FromHTML(content, names...)
 }
 
+// chatAttachment returns the loader that stores the first usable attachment of
+// a chat message by sender, or nil when the message has none. noteSensitive is
+// the `sensitive` of the message itself.
+//
+// chat_message は添付を 1 件しか持てないので、先頭の 1 件だけを使う。添付の形の検査・
+// 行の再利用・メディアサイレンスはノートと同じ。連合のルールは投稿に対する設定で、
+// チャットは本文にも当てていないので、添付にも当てない。
+func (r *Resolver) chatAttachment(sender *model.User, raw json.RawMessage, noteSensitive bool) corechat.RemoteAttachment {
+	var list activitypub.APObjectList
+	if len(raw) == 0 || json.Unmarshal(raw, &list) != nil {
+		return nil
+	}
+	docs := extractAttachments(list, noteSensitive)
+	if len(docs) == 0 {
+		return nil
+	}
+	return func() (string, error) {
+		ids := r.upsertAttachments(docs[:1], &sender.ID, sender.Host, false)
+		if len(ids) == 0 {
+			if media, ok := remoteurl.Media(docs[0].URL); r.driveFileRepo == nil || !ok || !fitsColumn(media, driveFileURLMaxRunes) {
+				return "", nil
+			}
+			// 保存できる添付なのに行が無いのは、DB の障害。添付を落としたまま受け取ると、
+			// 送り直しは重複として捨てられ、添付が戻らない。
+			return "", fmt.Errorf("cannot store the attachment")
+		}
+		// ノートは印を付けられない添付があると投稿ごと畳むが、
+		// チャットには畳む先 (CW) が無い。ここで使うのは送り手自身の行だけで、付けられない
+		// のは DB の障害かレプリカの遅れなので、そのまま見せずに受け取り直す。
+		if !r.markMediaSilencedFiles(ids, sender.ID, sender.Host) {
+			return "", fmt.Errorf("cannot mark the file %s of a media-silenced host sensitive", ids[0])
+		}
+		return ids[0], nil
+	}
+}
+
 // handleChatMessage processes an inbound Misskey:ChatMessage activity
 // (CherryPick v12 federation). The activity itself IS the message object
 // (not wrapped in Create), so act.ID is the message URI.
@@ -130,8 +167,10 @@ func (p *Processor) handleChatMessage(act genericActivity) error {
 			Content   string `json:"content"`
 			MediaType string `json:"mediaType"`
 		} `json:"source"`
-		MisskeyContent string          `json:"_misskey_content"`
-		Tag            json.RawMessage `json:"tag"`
+		MisskeyContent string                   `json:"_misskey_content"`
+		Tag            json.RawMessage          `json:"tag"`
+		Attachment     json.RawMessage          `json:"attachment"`
+		Sensitive      activitypub.APTruthyBool `json:"sensitive"`
 	}
 	if err := json.Unmarshal(act.raw, &raw); err != nil {
 		return fmt.Errorf("chat message: unmarshal: %w", err)
@@ -184,7 +223,8 @@ func (p *Processor) handleChatMessage(act genericActivity) error {
 	if mfmSource == "" {
 		mfmSource = chatMFMWithHashtags(raw.Content, raw.Tag)
 	}
-	_, err = p.chatService.CreateMessageViaAP(context.Background(), act.ID, sender, recipient.ID, raw.Content, mfmSource)
+	_, err = p.chatService.CreateMessageViaAP(context.Background(), act.ID, sender, recipient.ID, raw.Content, mfmSource,
+		p.resolver.chatAttachment(sender, raw.Attachment, raw.Sensitive.Bool()))
 	// handleChatCreate と同じ理由で non-retry に落とす (#2726)。
 	// 受信者がロールでチャットを使えないときも、送り直されても結果は変わらない。
 	if errors.Is(err, corechat.ErrInvalidTarget) || errors.Is(err, corechat.ErrRecipientChatUnavailable) {

@@ -1099,39 +1099,44 @@ func (r *Renderer) addAttachments(out *Note, n *model.Note) error {
 		if !ok {
 			continue
 		}
-		// upstream renderDocument は mediaType: file.webpublicType ?? file.type、
-		// url: getPublicUrl(file) (= file.webpublicUrl ?? file.url) で web 最適化
-		// variant を優先する。連合先に転送する帯域/形式を抑えるため mk-go も揃える
-		// (original URL も有効なので最適化目的、#1779)。
-		mediaType := f.Type
-		if f.WebpublicType != nil && *f.WebpublicType != "" {
-			mediaType = *f.WebpublicType
-		}
-		fileURL := f.URL
-		if f.WebpublicURL != nil && *f.WebpublicURL != "" {
-			fileURL = *f.WebpublicURL
-		}
-		doc := Document{
-			Type:      "Document",
-			MediaType: mediaType,
-			URL:       fileURL,
-			Name:      stringValue(f.Comment),
-			Sensitive: f.IsSensitive,
-		}
-		// upstream renderDocument は file.properties?.width / height を Document に
-		// 載せる (画像の寸法メタデータ、upstream #17563)。drive_file.properties は
-		// `{"width":..,"height":..}` jsonb。非画像は width/height を持たず omitempty で
-		// 出ない。
-		if w, h := driveImageDimensions([]byte(f.Properties)); w > 0 || h > 0 {
-			doc.Width = w
-			doc.Height = h
-		}
-		out.Attachment = append(out.Attachment, doc)
-		if f.IsSensitive {
-			out.Sensitive = true
-		}
+		appendDocument(out, f)
 	}
 	return nil
+}
+
+// appendDocument adds the Document of a drive file to the note.
+func appendDocument(out *Note, f *model.DriveFile) {
+	// upstream renderDocument は mediaType: file.webpublicType ?? file.type、
+	// url: getPublicUrl(file) (= file.webpublicUrl ?? file.url) で web 最適化
+	// variant を優先する。連合先に転送する帯域/形式を抑えるため mk-go も揃える
+	// (original URL も有効なので最適化目的、#1779)。
+	mediaType := f.Type
+	if f.WebpublicType != nil && *f.WebpublicType != "" {
+		mediaType = *f.WebpublicType
+	}
+	fileURL := f.URL
+	if f.WebpublicURL != nil && *f.WebpublicURL != "" {
+		fileURL = *f.WebpublicURL
+	}
+	doc := Document{
+		Type:      "Document",
+		MediaType: mediaType,
+		URL:       fileURL,
+		Name:      stringValue(f.Comment),
+		Sensitive: f.IsSensitive,
+	}
+	// upstream renderDocument は file.properties?.width / height を Document に
+	// 載せる (画像の寸法メタデータ、upstream #17563)。drive_file.properties は
+	// `{"width":..,"height":..}` jsonb。非画像は width/height を持たず omitempty で
+	// 出ない。
+	if w, h := driveImageDimensions([]byte(f.Properties)); w > 0 || h > 0 {
+		doc.Width = w
+		doc.Height = h
+	}
+	out.Attachment = append(out.Attachment, doc)
+	if f.IsSensitive {
+		out.Sensitive = true
+	}
 }
 
 // driveImageDimensions extracts width/height from a drive_file.properties jsonb
@@ -2188,9 +2193,11 @@ func (r *Renderer) RenderMove(src *model.User, dstURI string) *Move {
 // 戻すしかなく、**絵文字 1 個につきゼロ幅スペースが 2 文字混入した本文が
 // 保存される**。この PR より前は `content` が MFM 原文だったので混入しなかった
 // ので、省略したままだと chat がノートの既知の欠陥を新しく引き継ぐことになる。
-func (r *Renderer) setChatMessageContent(note *Note, text *string) {
+//
+// It returns the custom emoji names the text uses.
+func (r *Renderer) setChatMessageContent(note *Note, text *string) []string {
 	if text == nil || *text == "" {
-		return
+		return nil
 	}
 	nodes := mfm.Parse(*text)
 	note.Content = apmfm.ToHTML(nodes, r.host)
@@ -2199,6 +2206,43 @@ func (r *Renderer) setChatMessageContent(note *Note, text *string) {
 		Content:   *text,
 		MediaType: "text/x.misskeymarkdown",
 	}
+	return mfm.ExtractCustomEmojis(nodes)
+}
+
+// ErrChatAttachmentGone reports a chat message that has nothing but an
+// attachment whose drive file no longer exists.
+var ErrChatAttachmentGone = errors.New("chat message: the attached file no longer exists")
+
+// setChatMessageBody fills the text, the attachment and the custom emoji tags
+// of a chat message note.
+//
+// 添付か絵文字を読めなかったらエラーにする。欠けたまま送ると、相手はそれを正しい中身と
+// して保存する。行が消えていた添付は待っても戻らないので、本文があれば本文だけを送る。
+// 本文も無ければ送るものが無いので、空のメッセージは送らずにエラーにする。
+func (r *Renderer) setChatMessageBody(note *Note, msg *model.ChatMessage) error {
+	emojis := r.setChatMessageContent(note, msg.Text)
+	if msg.FileID != nil {
+		if err := r.addChatAttachment(note, msg); err != nil {
+			return fmt.Errorf("render chat message: attachment: %w", err)
+		}
+		if len(note.Attachment) == 0 && note.Source == nil {
+			return ErrChatAttachmentGone
+		}
+	}
+	if err := r.addEmojiTags(&note.Tag, emojis, nil, 0); err != nil {
+		return fmt.Errorf("render chat message: emojis: %w", err)
+	}
+	return nil
+}
+
+// addChatAttachment adds the Document of the attachment of msg, reusing the
+// file loaded with it. It adds nothing when the file no longer exists.
+func (r *Renderer) addChatAttachment(note *Note, msg *model.ChatMessage) error {
+	if msg.File != nil && msg.File.ID == *msg.FileID {
+		appendDocument(note, msg.File)
+		return nil
+	}
+	return r.addAttachments(note, &model.Note{FileIDs: model.StringArray{*msg.FileID}})
 }
 
 // RenderChatMessage returns a CherryPick-compatible Create activity wrapping
@@ -2210,7 +2254,10 @@ func (r *Renderer) setChatMessageContent(note *Note, text *string) {
 // chat_messages テーブルに保存する。chat 専用 type ではなく標準 Note を
 // 使う設計なので、未対応の受信実装でも単なる note の Create として黙殺
 // (致命的なエラーは起きない) のが利点。
-func (r *Renderer) RenderChatMessage(msg *model.ChatMessage, senderURI, recipientURI string, published string) *Create {
+//
+// It returns an error when the attachment or the emoji cannot be read, or
+// ErrChatAttachmentGone when nothing is left to send.
+func (r *Renderer) RenderChatMessage(msg *model.ChatMessage, senderURI, recipientURI string, published string) (*Create, error) {
 	noteURI := r.urls.ChatMessageURI(msg.ID)
 	note := &Note{
 		Object: Object{
@@ -2222,7 +2269,9 @@ func (r *Renderer) RenderChatMessage(msg *model.ChatMessage, senderURI, recipien
 		To:           []string{recipientURI},
 		MisskeyTalk:  true,
 	}
-	r.setChatMessageContent(note, msg.Text)
+	if err := r.setChatMessageBody(note, msg); err != nil {
+		return nil, err
+	}
 	c := &Create{
 		Activity: Activity{
 			Object: Object{
@@ -2239,7 +2288,7 @@ func (r *Renderer) RenderChatMessage(msg *model.ChatMessage, senderURI, recipien
 		Object: note,
 	}
 	AddContext(c)
-	return c
+	return c, nil
 }
 
 // RenderChatRoomMessage renders a group chat (room) message as a Create
@@ -2247,7 +2296,8 @@ func (r *Renderer) RenderChatMessage(msg *model.ChatMessage, senderURI, recipien
 // The note's `@context` is set to the room URI: CherryPick receivers extract
 // the room id from it to route the message into the room. AddContext only sets
 // the top-level Create context, so the note-level room `@context` survives.
-func (r *Renderer) RenderChatRoomMessage(msg *model.ChatMessage, senderURI string, memberURIs []string, roomURI, published string) *Create {
+// The errors are those of RenderChatMessage.
+func (r *Renderer) RenderChatRoomMessage(msg *model.ChatMessage, senderURI string, memberURIs []string, roomURI, published string) (*Create, error) {
 	noteURI := r.urls.ChatMessageURI(msg.ID)
 	note := &Note{
 		Object: Object{
@@ -2260,7 +2310,9 @@ func (r *Renderer) RenderChatRoomMessage(msg *model.ChatMessage, senderURI strin
 		To:           memberURIs,
 		MisskeyTalk:  true,
 	}
-	r.setChatMessageContent(note, msg.Text)
+	if err := r.setChatMessageBody(note, msg); err != nil {
+		return nil, err
+	}
 	c := &Create{
 		Activity: Activity{
 			Object: Object{
@@ -2274,7 +2326,7 @@ func (r *Renderer) RenderChatRoomMessage(msg *model.ChatMessage, senderURI strin
 		Object: note,
 	}
 	AddContext(c)
-	return c
+	return c, nil
 }
 
 // addressing computes to/cc lists for a note based on visibility. resolveUser
