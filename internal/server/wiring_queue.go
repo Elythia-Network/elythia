@@ -97,8 +97,7 @@ func (s *Server) buildQueue(w *wiring, coreSvcs core, idGen id.Generator) queueP
 		}
 	}
 	// 期限の ID は、設定の ID の方式で作る (cutoffIDFuncFor)。下の owner 無しの
-	// 添付の掃除も同じ。generator は processor ごとに作る (ulid の生成器は
-	// 並行に使えない)。
+	// 添付の掃除も同じ。generator は採番と共有しない。
 	cleanProcessor := processors.NewCleanRemoteNotesProcessor(noteRepo, cutoffIDFuncFor(s.config.ID), cleanCfgFn)
 
 	// リレー由来の孤児リモートユーザーの掃除 (#2340)。転送活動の LD-Signature
@@ -315,8 +314,7 @@ func (s *Server) registerQueueHandlers(hs []queueHandler) {
 // cutoffIDFuncFor returns the function the cleaning jobs use to make the id
 // of a moment in the past, under the given id method.
 //
-// generator は**呼ぶたびに専用に作る**。`ulid` の monotonic reader は並行に
-// 使えないので、processor の間でも共有しない。また過去時刻で呼ぶと
+// generator は**呼ぶたびに専用に作る**。`ulid` の生成器は過去時刻で呼ぶと
 // 内部の基準時刻を巻き戻すので、採番と共有すると直後の単調性が 1 回崩れる。
 // 方式の決め方は主 idGen (setupRoutes の先頭) と同じ newIDGenerator に任せる —
 // **採番と cutoff で別の方式に分かれると**、「常に対象外」か「年齢を無視して対象」の
