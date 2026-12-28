@@ -1392,3 +1392,137 @@ func TestInbox_AsyncMode_RejectsSignatureOverHeaderLimits(t *testing.T) {
 	assert.Equal(t, http.StatusUnauthorized, rec.Code)
 	assert.Empty(t, enq.calls, "積みきれない署名をキューに積んでいる")
 }
+
+// 本文のほかに worker へ運ぶもの (送り先と、決め打ちの一覧のヘッダー) は、合計で
+// 縛る。上限ちょうどは通し、1 バイトでも超えたら積まない。
+func TestCaptureSignatureHeaders_BoundsTheWholeRequest(t *testing.T) {
+	const sig = `keyId="k",headers="date",signature="c2ln"`
+	build := func(pad func(req *http.Request, n int), n int) *http.Request {
+		req := httptest.NewRequest(http.MethodPost, "/inbox?q=", nil)
+		req.Host = "example.com"
+		req.Header.Set("Signature", sig)
+		req.Header.Set("Date", "d")
+		pad(req, n)
+		return req
+	}
+	// 署名の引用符は、JSON では 1 つにつき 1 バイト増える。
+	base := len("/inbox?q=") + len("example.com") + len(sig) + strings.Count(sig, `"`) + len("d")
+	room := maxCapturedRequestBytes - base
+
+	header := func(name string) func(*http.Request, int) {
+		return func(req *http.Request, n int) { req.Header.Set(name, strings.Repeat("a", n)) }
+	}
+	for name, pad := range map[string]func(*http.Request, int){
+		"Digest":         header("Digest"),
+		"Content-Type":   header("Content-Type"),
+		"Content-Length": header("Content-Length"),
+		"X-Date":         header("X-Date"),
+		"Accept":         header("Accept"),
+		"Host":           func(req *http.Request, n int) { req.Host += strings.Repeat("a", n) },
+		"query":          func(req *http.Request, n int) { req.URL.RawQuery += strings.Repeat("a", n) },
+		"escaped path": func(req *http.Request, n int) {
+			req.URL.Path = "/inbox/" + strings.Repeat(" ", (n-1)/3)
+			req.URL.RawQuery += strings.Repeat("a", (n-1)%3)
+		},
+		"several": func(req *http.Request, n int) {
+			req.Header.Set("Accept", strings.Repeat("a", n/2))
+			req.Header.Set("Digest", strings.Repeat("a", n-n/2))
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			got, complete := captureSignatureHeaders(build(pad, room))
+			assert.True(t, complete, "上限ちょうどを断っている")
+			assert.Equal(t, "d", got["Date"])
+
+			got, complete = captureSignatureHeaders(build(pad, room+1))
+			assert.False(t, complete, "上限を超えても積んでいる")
+			assert.Empty(t, got)
+		})
+	}
+}
+
+// 上限を超えた要求は、正しく署名されていても受付で 401 にし、キューに積まない。
+func TestInbox_AsyncMode_RejectsAnOversizedRequest(t *testing.T) {
+	priv, pub, err := activitypub.GenerateRSAKeypair()
+	require.NoError(t, err)
+	key, err := activitypub.NewPrivateKey("https://remote.example/users/alice#main-key", priv)
+	require.NoError(t, err)
+	body := []byte(`{"type":"Follow","actor":"https://remote.example/users/alice","object":"https://example.com/users/bob"}`)
+
+	for name, tc := range map[string]struct {
+		pad  func(req *http.Request)
+		want int
+	}{
+		"plain":        {func(*http.Request) {}, http.StatusAccepted},
+		"large header": {func(req *http.Request) { req.Header.Set("Accept", strings.Repeat("a", maxCapturedRequestBytes)) }, http.StatusUnauthorized},
+		"long query":   {func(req *http.Request) { req.URL.RawQuery = strings.Repeat("a", maxCapturedRequestBytes) }, http.StatusUnauthorized},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, _, _ := newHandler(t, pub)
+			enq := &recordingEnqueuer{}
+			h.enqueuer = enq
+			c, rec := newPost(t, body)
+			req := c.Request()
+			tc.pad(req)
+			require.NoError(t, activitypub.SignRequest(req, key, activitypub.SHA256Digest(body),
+				[]string{"(request-target)", "date", "host", "digest"}))
+			req.Host = "example.com"
+
+			require.NoError(t, h.Inbox(c))
+			assert.Equal(t, tc.want, rec.Code)
+			if tc.want == http.StatusAccepted {
+				assert.Len(t, enq.calls, 1)
+			} else {
+				assert.Empty(t, enq.calls, "上限を超えた要求をキューに積んでいる")
+			}
+		})
+	}
+}
+
+// キューに積む大きさは、JSON のエスケープの後の長さで数える。
+func TestCaptureSignatureHeaders_CountsTheEscapedSize(t *testing.T) {
+	capture := func(change func(*http.Request)) bool {
+		req := httptest.NewRequest(http.MethodPost, "/inbox", nil)
+		req.Header.Set("Signature", `keyId="k",headers="date x-extra",signature="c2ln"`)
+		req.Header.Set("Date", "d")
+		change(req)
+		_, complete := captureSignatureHeaders(req)
+		return complete
+	}
+	for name, tt := range map[string]struct {
+		unit string
+		size int
+	}{"ampersand": {"&", 6}, "quote": {`"`, 2}, "plain": {"a", 1}} {
+		t.Run(name, func(t *testing.T) {
+			for _, over := range []bool{false, true} {
+				// 決め打ちのほかの値の分として 1KiB を空ける。
+				n := (maxCapturedRequestBytes - 1<<10) / tt.size
+				if over {
+					n = maxCapturedRequestBytes/tt.size + 1
+				}
+				value := strings.Repeat(tt.unit, n)
+				assert.Equal(t, !over, capture(func(r *http.Request) { r.Header.Set("Accept", value) }), "header")
+				if tt.unit != `"` {
+					assert.Equal(t, !over, capture(func(r *http.Request) { r.URL.RawQuery = value }), "query")
+				}
+				m := maxSignedExtraHeaderBytes / tt.size
+				if over {
+					m++
+				}
+				assert.Equal(t, !over, capture(func(r *http.Request) { r.Header.Set("X-Extra", strings.Repeat(tt.unit, m)) }), "extra header")
+			}
+		})
+	}
+}
+
+// 上限の値そのものを確かめる。長い keyId と RSA-4096 の署名と長い送り先でも、普通の配送は通る。
+func TestCaptureSignatureHeaders_AcceptsALargeLegitimateDelivery(t *testing.T) {
+	req := httptest.NewRequest(http.MethodPost, "/users/"+strings.Repeat("a", 500)+"/inbox?"+strings.Repeat("b=1&", 100), nil)
+	req.Header.Set("Signature", `keyId="https://remote.example/users/`+strings.Repeat("k", 2000)+`#main-key",headers="(request-target) host date digest",signature="`+strings.Repeat("A", 684)+`"`)
+	req.Header.Set("Date", "Mon, 28 Dec 2026 00:00:00 GMT")
+	req.Header.Set("Digest", "SHA-256="+strings.Repeat("A", 44))
+	req.Header.Set("Accept", strings.Repeat("application/activity+json, ", 40))
+	_, complete := captureSignatureHeaders(req)
+	assert.True(t, complete)
+	assert.Equal(t, 32<<10, maxCapturedRequestBytes)
+}
