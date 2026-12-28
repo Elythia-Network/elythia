@@ -38,6 +38,10 @@ func (f failingResolver) FindManyByNamesAndHost([]string, *string) ([]*model.Emo
 	return nil, f.err
 }
 
+func (f failingResolver) FindManyByKeys([]model.EmojiKey) ([]*model.Emoji, error) {
+	return nil, f.err
+}
+
 // A read that fails while a note is rendered fails the rendering. The peer
 // would otherwise store the incomplete note as the real one.
 func TestRenderNote_FailedReadIsAnError(t *testing.T) {

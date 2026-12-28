@@ -23,6 +23,7 @@ type chatAttachmentEnv struct {
 	users     *testutil.MockUserRepository
 	chats     *testutil.MockChatRepository
 	files     *testutil.MockDriveFileRepository
+	emojis    *testutil.MockEmojiRepository
 }
 
 // newChatAttachmentEnv wires the processor to the real chat service. bob is a
@@ -41,6 +42,8 @@ func newChatAttachmentEnv(t *testing.T) *chatAttachmentEnv {
 	resolver := federation.NewResolverNilDeps(users, notes, urls, &stubFetcher{body: []byte(aliceActor)}, idGen)
 	files := testutil.NewMockDriveFileRepository()
 	resolver.SetDriveFileRepo(files)
+	emojis := testutil.NewMockEmojiRepository()
+	resolver.SetEmojiRepo(emojis)
 
 	chats := testutil.NewMockChatRepository()
 	require.NoError(t, chats.CreateRoom(&model.ChatRoom{ID: "room1", Name: "R", OwnerID: "bob"}))
@@ -52,7 +55,7 @@ func newChatAttachmentEnv(t *testing.T) *chatAttachmentEnv {
 	p := federation.NewProcessorNilDeps(resolver, nil, nil, nil, users, notes)
 	p.SetChatService(svc)
 	p.SetChatRoomReceiver(svc)
-	return &chatAttachmentEnv{processor: p, resolver: resolver, users: users, chats: chats, files: files}
+	return &chatAttachmentEnv{processor: p, resolver: resolver, users: users, chats: chats, files: files, emojis: emojis}
 }
 
 // chatBodies are the forms a chat message arrives in. fields are extra JSON
@@ -245,5 +248,57 @@ func TestProcess_Chat_KeepsAnAttachmentThatCannotBeFetched(t *testing.T) {
 				assert.Equal(t, srv.URL+path, env.files.Files[*msg.FileID].URL)
 			})
 		}
+	}
+}
+
+const chatEmoji = `,"content":"hi :blob:","tag":[{"type":"Emoji","name":":blob:","icon":{"type":"Image","url":"https://remote.example/blob.png"}}]`
+
+// #4638: the custom emoji that came with a message are stored for the host of
+// the sender.
+func TestProcess_Chat_StoresTheEmoji(t *testing.T) {
+	single := `,"content":"hi :blob:","tag":{"type":"Emoji","name":":blob:","icon":{"type":"Image","url":"https://remote.example/blob.png"}}`
+	for form, body := range chatBodies {
+		for name, fields := range map[string]string{"list": chatEmoji, "single object": single, "with an attachment": chatEmoji + chatImage} {
+			t.Run(form+"/"+name, func(t *testing.T) {
+				env := newChatAttachmentEnv(t)
+				require.NoError(t, env.processor.Process(body(fields)))
+				require.Contains(t, env.emojis.Emojis, "blob@remote.example")
+				assert.Equal(t, "https://remote.example/blob.png", env.emojis.Emojis["blob@remote.example"].OriginalURL)
+				msg := env.message(t)
+				assert.Equal(t, "hi :blob:", *msg.Text)
+				assert.Equal(t, name == "with an attachment", msg.FileID != nil)
+			})
+		}
+	}
+}
+
+func TestProcess_Chat_EmojiNotStored(t *testing.T) {
+	for form, body := range chatBodies {
+		t.Run(form+"/refused", func(t *testing.T) {
+			env := newChatAttachmentEnv(t)
+			env.users.Users["bob"].ChatScope = "none"
+			clear(env.chats.Memberships)
+			require.Error(t, env.processor.Process(body(chatEmoji)))
+			assert.Empty(t, env.emojis.Emojis)
+		})
+		// 絵文字を保存できなくても、メッセージは受け取る。
+		t.Run(form+"/unwritable", func(t *testing.T) {
+			env := newChatAttachmentEnv(t)
+			env.emojis.CreateErr = assert.AnError
+			require.NoError(t, env.processor.Process(body(chatEmoji)))
+			assert.Equal(t, "hi :blob:", *env.message(t).Text)
+		})
+		t.Run(form+"/malformed tag", func(t *testing.T) {
+			env := newChatAttachmentEnv(t)
+			require.NoError(t, env.processor.Process(body(`,"content":"hi","tag":"x"`+chatImage)))
+			assert.Empty(t, env.emojis.Emojis)
+			assert.NotNil(t, env.message(t).FileID)
+		})
+		t.Run(form+"/attachment received again", func(t *testing.T) {
+			env := newChatAttachmentEnv(t)
+			env.resolver.SetDriveFileRepo(failingCreateDriveFiles{env.files})
+			require.Error(t, env.processor.Process(body(chatEmoji+chatImage)))
+			assert.Empty(t, env.emojis.Emojis)
+		})
 	}
 }

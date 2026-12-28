@@ -1390,6 +1390,16 @@ func (s *stubEmojiResolver) FindManyByNamesAndHost(names []string, _ *string) ([
 	return out, nil
 }
 
+func (s *stubEmojiResolver) FindManyByKeys(keys []model.EmojiKey) ([]*model.Emoji, error) {
+	var out []*model.Emoji
+	for _, key := range keys {
+		if e, ok := s.emojis[key.Name]; ok && key.Host == "" {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
 func TestRenderer_RenderNote_EmojiTag(t *testing.T) {
 	r := newRenderer()
 	emojiURI := "https://example.com/emojis/blobcat"

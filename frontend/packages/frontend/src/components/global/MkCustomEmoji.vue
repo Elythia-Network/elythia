@@ -209,8 +209,8 @@ function onClick(ev: PointerEvent) {
 					},
 				});
 				// 取り込んだ絵文字でそのままリアクションする (#3187)。リアクションできる
-				// 場所 (menuReaction と react の注入がある = ノートの本文と CW) でだけ出す。
-				// チャットの本文は投稿者を MkMfm に渡さないのでリモートの分岐に来ない。
+				// 場所 (menuReaction と react の注入がある = ノートの本文と CW、チャットの本文)
+				// でだけ出す。
 				if (props.menuReaction && react) {
 					menuItems.push({
 						text: i18n.ts._mkgoEmoji.importAndReact,

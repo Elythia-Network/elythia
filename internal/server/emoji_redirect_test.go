@@ -455,3 +455,24 @@ func TestEmojiRedirectHandler_LocalURLIsNotChecked(t *testing.T) {
 	assert.Equal(t, http.StatusFound, rec.Code)
 	assert.Equal(t, "/files/smile.png", rec.Header().Get(echo.HeaderLocation))
 }
+
+// #4638: a missing emoji may be stored later, so its absence is not cached.
+func TestEmojiRedirectHandler_MissingIsNotCached(t *testing.T) {
+	unusable := map[string]*model.Emoji{"blob|remote.example": {Name: "blob", PublicURL: "not a url"}}
+	for _, query := range []string{"", "fallback"} {
+		for name, emojis := range map[string]map[string]*model.Emoji{"no row": nil, "unusable URL": unusable} {
+			c, rec := newEmojiTestContext(t, "blob@remote.example.webp", query)
+			require.NoError(t, emojiRedirectHandler(nil, &stubEmojiLookup{emojis: emojis})(c))
+			assert.Equal(t, "no-store", rec.Header().Get(echo.HeaderCacheControl), "%s %q", name, query)
+		}
+	}
+}
+
+func TestEmojiRedirectHandler_NameWithPlus(t *testing.T) {
+	remote := "https://remote.example/c.png"
+	c, rec := newEmojiTestContext(t, "c++@remote.example.webp", "")
+	require.NoError(t, emojiRedirectHandler(nil, &stubEmojiLookup{emojis: map[string]*model.Emoji{
+		"c++|remote.example": {Name: "c++", PublicURL: remote},
+	}})(c))
+	assert.Equal(t, http.StatusFound, rec.Code)
+}
