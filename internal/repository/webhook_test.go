@@ -56,8 +56,9 @@ func TestWebhookRepository_Full(t *testing.T) {
 	assert.Equal(t, int64(1), count)
 
 	// Update
-	found.Name = "Updated Hook"
-	require.NoError(t, repo.Update(found))
+	ok, err := repo.UpdateFields("wh_1", user.ID, map[string]any{"name": "Updated Hook"})
+	require.NoError(t, err)
+	assert.True(t, ok)
 	updated, err := repo.FindByID("wh_1")
 	require.NoError(t, err)
 	assert.Equal(t, "Updated Hook", updated.Name)
@@ -116,4 +117,47 @@ func TestWebhookRepository_UpdateLatestStatus(t *testing.T) {
 	require.NotNil(t, got.LatestSentAt)
 	// Name etc. unchanged
 	assert.Equal(t, "Status Hook", got.Name)
+}
+
+// #4620: an update writes only the given columns, never another user's row, and
+// does not bring back a deleted row.
+func TestWebhookRepository_UpdateFields(t *testing.T) {
+	repo := NewWebhookRepository(testDB)
+	user := insertTestUser(t, "u_wh_uf", "ufuser")
+	defer cleanupUser(t, user.ID)
+	require.NoError(t, repo.Create(&model.Webhook{
+		ID: "wh_uf_1", UserID: user.ID, Name: "before", URL: "https://a", Secret: "s",
+		On: model.StringArray{"note"}, Active: true,
+	}))
+	defer testDB.Exec(`DELETE FROM "webhook" WHERE "userId" = ?`, user.ID)
+	now := time.Now().UTC().Truncate(time.Second)
+	require.NoError(t, repo.UpdateLatestStatus("wh_uf_1", now, 410))
+
+	ok, err := repo.UpdateFields("wh_uf_1", user.ID, map[string]any{
+		"active": false, "secret": "", "on": model.StringArray{},
+	})
+	require.NoError(t, err)
+	assert.True(t, ok)
+	got, err := repo.FindByID("wh_uf_1")
+	require.NoError(t, err)
+	assert.False(t, got.Active)
+	assert.Empty(t, got.Secret)
+	assert.Empty(t, got.On)
+	assert.Equal(t, "before", got.Name)
+	assert.Equal(t, "https://a", got.URL)
+	require.NotNil(t, got.LatestStatus)
+	assert.Equal(t, 410, *got.LatestStatus)
+	require.NotNil(t, got.LatestSentAt)
+
+	ok, err = repo.UpdateFields("wh_uf_1", "someone-else", map[string]any{"name": "x"})
+	require.NoError(t, err)
+	assert.False(t, ok)
+
+	require.NoError(t, repo.Delete("wh_uf_1", user.ID))
+	ok, err = repo.UpdateFields("wh_uf_1", user.ID, map[string]any{"name": "x"})
+	require.NoError(t, err)
+	assert.False(t, ok)
+	n, err := repo.CountByUserID(user.ID)
+	require.NoError(t, err)
+	assert.Zero(t, n)
 }

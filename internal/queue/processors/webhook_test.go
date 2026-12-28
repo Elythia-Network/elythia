@@ -87,7 +87,9 @@ func (r *stubUserWebhookRepo) CountByUserID(_ string) (int64, error)           {
 func (r *stubUserWebhookRepo) ListActiveByUserID(_ string) ([]*model.Webhook, error) {
 	return nil, nil
 }
-func (r *stubUserWebhookRepo) Update(_ *model.Webhook) error { return nil }
+func (r *stubUserWebhookRepo) UpdateFields(_, _ string, _ map[string]any) (bool, error) {
+	return true, nil
+}
 func (r *stubUserWebhookRepo) UpdateLatestStatus(id string, _ time.Time, status int) error {
 	if r.statusCalled == nil {
 		r.statusCalled = make(map[string]int)

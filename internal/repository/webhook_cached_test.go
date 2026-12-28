@@ -65,8 +65,9 @@ func TestCachedWebhookRepository_ServesActiveFromCache(t *testing.T) {
 	assert.Equal(t, 1, changes)
 
 	// 更新 (無効にする) で捨てる。
-	created.Active = false
-	require.NoError(t, repo.Update(created))
+	found, err := repo.UpdateFields(created.ID, user.ID, map[string]any{"active": false})
+	require.NoError(t, err)
+	assert.True(t, found)
 	got, err = repo.ListActiveByUserID(user.ID)
 	require.NoError(t, err)
 	assert.ElementsMatch(t, []string{"whc_active", "whc_direct"}, webhookIDs(got))

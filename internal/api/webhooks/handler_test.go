@@ -34,6 +34,10 @@ type mockWebhookRepo struct {
 	createErr error
 	updateErr error
 	deleteErr error
+	// updated は UpdateFields に渡った列。deletedBeforeUpdate は、読んだ後に行が
+	// 消された状態を作る。
+	updated             []map[string]any
+	deletedBeforeUpdate bool
 }
 
 func newMockRepo() *mockWebhookRepo {
@@ -92,12 +96,32 @@ func (m *mockWebhookRepo) CountByUserID(userID string) (int64, error) {
 	return count, nil
 }
 
-func (m *mockWebhookRepo) Update(w *model.Webhook) error {
+func (m *mockWebhookRepo) UpdateFields(id, userID string, fields map[string]any) (bool, error) {
 	if m.updateErr != nil {
-		return m.updateErr
+		return false, m.updateErr
 	}
-	m.webhooks[w.ID] = w
-	return nil
+	w, ok := m.webhooks[id]
+	if !ok || w.UserID != userID || m.deletedBeforeUpdate {
+		return false, nil
+	}
+	m.updated = append(m.updated, fields)
+	for k, v := range fields {
+		switch k {
+		case "name":
+			w.Name = v.(string)
+		case "url":
+			w.URL = v.(string)
+		case "secret":
+			w.Secret = v.(string)
+		case "on":
+			w.On = v.(model.StringArray)
+		case "active":
+			w.Active = v.(bool)
+		default:
+			return false, errors.New("unexpected column " + k)
+		}
+	}
+	return true, nil
 }
 
 func (m *mockWebhookRepo) UpdateLatestStatus(id string, sentAt time.Time, status int) error {
@@ -363,6 +387,36 @@ func TestUpdate_SecretNullAbsentValue(t *testing.T) {
 	assert.Equal(t, "v", repo.webhooks["w1"].Secret)
 }
 
+// #4620: only the columns in the request are written.
+func TestUpdate_WritesOnlyRequestedColumns(t *testing.T) {
+	for _, tt := range []struct {
+		body string
+		want []map[string]any
+	}{
+		{`{"webhookId":"w1"}`, nil},
+		{`{"webhookId":"w1","name":"n"}`, []map[string]any{{"name": "n"}}},
+		{`{"webhookId":"w1","url":"https://u"}`, []map[string]any{{"url": "https://u"}}},
+		{`{"webhookId":"w1","secret":null}`, []map[string]any{{"secret": ""}}},
+		{`{"webhookId":"w1","on":[],"active":false}`, []map[string]any{{"on": model.StringArray{}, "active": false}}},
+	} {
+		h, repo := newTestHandler()
+		repo.webhooks["w1"] = &model.Webhook{ID: "w1", UserID: "u1", Active: true}
+		rec := post(h.Update, tt.body, &model.User{ID: "u1"})
+		assert.Equal(t, http.StatusNoContent, rec.Code, tt.body)
+		assert.Equal(t, tt.want, repo.updated, tt.body)
+	}
+}
+
+// #4620: a webhook deleted while it is being updated is not brought back.
+func TestUpdate_DeletedMeanwhile(t *testing.T) {
+	h, repo := newTestHandler()
+	repo.webhooks["w1"] = &model.Webhook{ID: "w1", UserID: "u1"}
+	repo.deletedBeforeUpdate = true
+	rec := post(h.Update, `{"webhookId":"w1","name":"n"}`, &model.User{ID: "u1"})
+	assert.Equal(t, http.StatusBadRequest, rec.Code)
+	assert.Contains(t, rec.Body.String(), "fb0fea69-da18-45b1-828d-bd4fd1612518")
+}
+
 func TestUpdate_NotFound(t *testing.T) {
 	h, _ := newTestHandler()
 	rec := post(h.Update, `{"webhookId":"ghost"}`, &model.User{ID: "u1"})
@@ -387,7 +441,7 @@ func TestUpdate_Error(t *testing.T) {
 	h, repo := newTestHandler()
 	repo.webhooks["w1"] = &model.Webhook{ID: "w1", UserID: "u1", On: model.StringArray{}}
 	repo.updateErr = errBoom
-	rec := post(h.Update, `{"webhookId":"w1"}`, &model.User{ID: "u1"})
+	rec := post(h.Update, `{"webhookId":"w1","name":"n"}`, &model.User{ID: "u1"})
 	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 }
 

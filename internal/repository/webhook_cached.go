@@ -153,13 +153,14 @@ func (c *CachedWebhookRepository) Create(webhook *model.Webhook) error {
 	return nil
 }
 
-// Update saves a webhook and drops the cache.
-func (c *CachedWebhookRepository) Update(webhook *model.Webhook) error {
-	if err := c.inner.Update(webhook); err != nil {
-		return err
+// UpdateFields updates columns of a webhook and drops the cache.
+func (c *CachedWebhookRepository) UpdateFields(id, userID string, fields map[string]any) (bool, error) {
+	found, err := c.inner.UpdateFields(id, userID, fields)
+	if err != nil {
+		return false, err
 	}
 	c.afterWrite()
-	return nil
+	return found, nil
 }
 
 // Delete deletes a webhook and drops the cache.
