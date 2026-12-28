@@ -88,3 +88,33 @@ func TestCopyMutings_ExistingMuteOfDestination(t *testing.T) {
 		})
 	}
 }
+
+// 移行先の本人が移行元をミュートしていても、自分へのミュートは作らない。
+func TestCopyMutings_SkipsTheDestinationItself(t *testing.T) {
+	muter := &recordingMutings{rows: []*model.Muting{
+		{ID: "m1", MuterID: "dst", MuteeID: "src"},
+		{ID: "m2", MuterID: "alice", MuteeID: "src"},
+	}}
+	idGen, err := id.NewGenerator("aidx")
+	require.NoError(t, err)
+	reloads := &recordingReloads{}
+	s := NewService(nil, nil, nil, nil, nil, nil, nil, muter, nil, idGen, reloads)
+	s.copyMutings(&model.User{ID: "src"}, &model.User{ID: "dst"})
+
+	require.Len(t, muter.written, 1)
+	assert.Equal(t, "alice", muter.written[0].MuterID)
+	assert.Equal(t, "dst", muter.written[0].MuteeID)
+	assert.Equal(t, []string{"alice"}, reloads.users)
+}
+
+type recordingMutings struct {
+	repository.MutingRepository
+	rows, written []*model.Muting
+}
+
+func (r *recordingMutings) ListByMutee(string) ([]*model.Muting, error) { return r.rows, nil }
+
+func (r *recordingMutings) CreateOrExtend(m *model.Muting, _ time.Time) (bool, error) {
+	r.written = append(r.written, m)
+	return true, nil
+}
