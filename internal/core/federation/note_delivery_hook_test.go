@@ -470,7 +470,7 @@ func TestNoteDeliveryHook_PureRenoteRemote_DeliversToRenotedAuthor(t *testing.T)
 			host, in, sh := "remote.example", inbox, shared
 			userRepo.Users["bob"] = &model.User{ID: "bob", Username: "bob", UsernameLower: "bob", Host: &host, Inbox: &in, SharedInbox: &sh}
 			uri := "https://remote.example/notes/bobnote"
-			noteRepo.Notes["bobnote"] = &model.Note{ID: "bobnote", UserID: "bob", URI: &uri}
+			noteRepo.Notes["bobnote"] = &model.Note{ID: "bobnote", UserID: "bob", UserHost: &host, URI: &uri}
 
 			renoteID := "bobnote"
 			note := makeNote(author.ID, model.NoteVisibilityPublic)
