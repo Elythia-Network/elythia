@@ -140,7 +140,9 @@ func TestDMRead_UsesUnreadIndex(t *testing.T) {
 	// 普段の状態に合わせ、u2からu1への1通を残してすべて既読にする。
 	require.NoError(t, db.Exec(`UPDATE "chat_message" SET "reads" = ARRAY["toUserId"]
 		WHERE "toUserId" IS NOT NULL AND id <> 'm00001'`).Error)
-	require.NoError(t, db.Exec(`VACUUM "chat_message"`).Error)
+	// VACUUM では、ほかの接続が古いスナップショットを持つ間は索引の統計が更新されず、
+	// 部分索引が選ばれない。ANALYZE は、その間でも更新する。
+	require.NoError(t, db.Exec(`ANALYZE "chat_message"`).Error)
 	require.EqualValues(t, "u2", func() (from string) {
 		require.NoError(t, db.Raw(`SELECT "fromUserId" FROM "chat_message" WHERE id = 'm00001' AND "toUserId" = 'u1'`).Scan(&from).Error)
 		return from
