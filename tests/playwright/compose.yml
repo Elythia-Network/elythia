@@ -84,7 +84,8 @@ services:
       MINIO_ROOT_USER: minioadmin
       MINIO_ROOT_PASSWORD: minioadmin-secret
     healthcheck:
-      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/minio/health/ready"]
+      # ready は、保存先の準備が終わる前にも 200 を返す
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:9000/minio/health/cluster"]
       interval: 3s
       timeout: 3s
       retries: 20

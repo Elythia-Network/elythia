@@ -54,7 +54,8 @@ func startMinio(t *testing.T) (string, *s3.Client) {
 			Cmd:          []string{"server", "/data"},
 			Env:          map[string]string{"MINIO_ROOT_USER": minioUser, "MINIO_ROOT_PASSWORD": minioSecret},
 			ExposedPorts: []string{"9000/tcp"},
-			WaitingFor:   wait.ForHTTP("/minio/health/ready").WithPort("9000/tcp").WithStartupTimeout(60 * time.Second),
+			// live と ready は、保存先の準備が終わる前にも 200 を返す。
+			WaitingFor: wait.ForHTTP("/minio/health/cluster").WithPort("9000/tcp").WithStartupTimeout(60 * time.Second),
 		},
 		Started: true,
 	})
