@@ -1,6 +1,7 @@
 package federation
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -285,8 +286,11 @@ func (r *Resolver) UpdateRemoteNote(body []byte, actorURI string, inboundSourceH
 	// UpdateRemoteQuestion 側の担当なのでここでは渡さない (選択肢の文言自体は
 	// Update(Question) でも変わらない — 変わるのは投票数だけ)。
 	effectiveText := existing.Text
+	textCleared := newText == "" && clearsNoteText(body, &apNote, existing)
 	if newText != "" {
 		effectiveText = &newText
+	} else if textCleared {
+		effectiveText = nil
 	}
 	// **CW は受け取った Update を正とする** (#3090)。Update は投稿全体を送り直す
 	// ものなので、summary が無ければ CW は外れている。以前は「変えない」として
@@ -379,6 +383,9 @@ func (r *Resolver) UpdateRemoteNote(body []byte, actorURI string, inboundSourceH
 			fields["text"] = &storedText
 			existing.Text = &storedText
 		}
+	} else if textCleared && existing.Text != nil {
+		fields["text"] = nil
+		existing.Text = nil
 	}
 	if !slices.Equal([]string(existing.Mentions), []string(mentions)) {
 		fields["mentions"] = mentions
@@ -407,7 +414,7 @@ func (r *Resolver) UpdateRemoteNote(body []byte, actorURI string, inboundSourceH
 	// 差分があれば更新 (#679)。IngestNote と同じ規則。
 	//
 	// 本文がある Update は全文 (`newText`、保存するのは切った `storedText`) から、
-	// 本文の無い Update は保存済みの `existing.Text` (切った後) から拾う。後者は
+	// 本文の無い Update (本文を消した編集を除く) は保存済みの `existing.Text` (切った後) から拾う。後者は
 	// 8192 単位を超えていた投稿では末尾のタグを拾わない (本文の無い Update は
 	// まれなので、保存済みの値で足りるとした。禁止語と連合のルールの判定も同じ)。
 	// CW は更新後の `existing.CW` を読むので、CW の更新より後ろに置く。将来 text 更新ロジックを別関数に切り出す等の refactor が
@@ -518,6 +525,29 @@ func (r *Resolver) UpdateRemoteNote(body []byte, actorURI string, inboundSourceH
 		r.hashtagHook.OnNoteCreated(existing, author)
 	}
 	return existing, nil
+}
+
+// clearsNoteText reports whether an inbound Update without a readable text is an
+// edit that removed the text, rather than a broken one. The caller has already
+// found no text in any of the source, `_misskey_content` and content.
+//
+// 本文を消した編集は、`content` を空の文字列か空の段落で送ってくる (#4622)。
+// `content` が無い・文字列でない・本文のほかに何も無い Update は、投稿として
+// 成り立たないので、本文を失わないよう消さない。読まない `mediaType` の `source` に
+// 中身があるときも、本文があるのに読めていないだけかもしれないので消さない。引用だけが
+// 残るときは消す (取り込みで本文の無い引用が届いたときと同じ形になる)。
+func clearsNoteText(body []byte, apNote *activitypub.Note, existing *model.Note) bool {
+	if apNote.Source != nil && apNote.Source.Content != "" {
+		return false
+	}
+	var raw struct {
+		Content json.RawMessage `json:"content"`
+	}
+	if err := json.Unmarshal(body, &raw); err != nil || !bytes.HasPrefix(raw.Content, []byte(`"`)) {
+		return false
+	}
+	return existing.HasPoll || existing.RenoteID != nil || apNote.Summary != "" ||
+		len(extractAttachments(apNote.Attachment, apNote.Sensitive.Bool())) > 0
 }
 
 // ApplyQuestionEdit applies the text, CW and attachments of an inbound
