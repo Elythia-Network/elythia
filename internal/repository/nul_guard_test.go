@@ -331,6 +331,17 @@ func TestReachableListPathsRejectUnstorableValues(t *testing.T) {
 		require.NoError(t, err, "host を SELECT に載せている")
 		assert.Empty(t, rows)
 	})
+	// 一致するファイルはありえないので、admin/federation/delete-all-files は何も消さずに 204 を返す。
+	t.Run("admin/federation/delete-all-files list", func(t *testing.T) {
+		files, err := NewDriveFileRepository(db).ListByHost(bad, "", 10)
+		require.NoError(t, err, "host を SELECT に載せている")
+		assert.Empty(t, files)
+	})
+	t.Run("admin/federation/delete-all-files delete", func(t *testing.T) {
+		n, err := NewDriveFileRepository(db).DeleteByHost(bad)
+		require.NoError(t, err, "host を DELETE に載せている")
+		assert.Zero(t, n)
+	})
 }
 
 // **「無い」を `(nil, nil)` で表す lookup は、guard もそれに合わせる
