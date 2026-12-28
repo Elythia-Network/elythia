@@ -1316,7 +1316,7 @@ _federationErrors:
     digest_invalid: "The Digest header is unreadable"
     digest_mismatch: "The Digest does not match the body"
     date_skew: "The signed date is off"
-    signed_headers_too_large: "Too many or too large signed headers"
+    signed_headers_too_large: "The headers or the request target are too large"
     no_actor: "The activity has no actor"
     key_fetch_failed: "Could not fetch the remote public key"
     keyid_host_mismatch: "The key id and the actor are on different hosts"

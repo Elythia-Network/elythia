@@ -56,8 +56,9 @@ const (
 	// ReasonDateSkew: the signed Date, or a signed (created), is too far from
 	// our clock, or a signed (expires) has passed (#4438).
 	ReasonDateSkew = "date_skew"
-	// ReasonSignedHeadersTooLarge: the signature names more or larger headers
-	// than the inbox carries to the worker.
+	// ReasonSignedHeadersTooLarge: the headers needed to check the signature, or
+	// the request target, are more or larger than the inbox carries to the
+	// worker.
 	ReasonSignedHeadersTooLarge = "signed_headers_too_large"
 	// ReasonNoActor: the activity has no actor.
 	ReasonNoActor = "no_actor"

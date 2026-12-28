@@ -1309,7 +1309,7 @@ _federationErrors:
     digest_invalid: "Digestのヘッダーが読めない"
     digest_mismatch: "Digestが本文と一致しない"
     date_skew: "署名の日時がずれている"
-    signed_headers_too_large: "署名したヘッダーが多すぎるか、大きすぎる"
+    signed_headers_too_large: "ヘッダーか送り先が大きすぎる"
     no_actor: "activityにactorが無い"
     key_fetch_failed: "相手の公開鍵を取得できない"
     keyid_host_mismatch: "鍵のidとactorのホストが違う"

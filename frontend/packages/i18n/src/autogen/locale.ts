@@ -18419,7 +18419,7 @@ export interface Locale extends ILocale {
              */
             "date_skew": string;
             /**
-             * 署名したヘッダーが多すぎるか、大きすぎる
+             * ヘッダーか送り先が大きすぎる
              */
             "signed_headers_too_large": string;
             /**

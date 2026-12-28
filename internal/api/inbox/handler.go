@@ -3,6 +3,7 @@ package inbox
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -211,14 +212,28 @@ var signatureRelevantHeaders = []string{
 	"Accept",
 }
 
-// Limits on the signed headers captured beyond signatureRelevantHeaders.
+// Limits on what is carried to the worker besides the body.
 const (
+	// maxCapturedRequestBytes caps the total size (queuedLen) of the request
+	// target (path and query) and the values of signatureRelevantHeaders. A
+	// legitimate delivery needs a small fraction of it.
+	maxCapturedRequestBytes = 32 << 10
 	// maxSignedExtraHeaders is how many extra headers named in the
 	// Signature's headers= list are carried to the worker.
 	maxSignedExtraHeaders = 16
-	// maxSignedExtraHeaderBytes caps the total size of their values.
+	// maxSignedExtraHeaderBytes caps the total size (queuedLen) of their
+	// values.
 	maxSignedExtraHeaderBytes = 8 << 10
 )
+
+// queuedLen returns the length of v in the queue payload, which is JSON.
+// 引用符や`&`などはエスケープで長くなる(最大6倍)ので、元の長さで数えると、上限より
+// 大きなものがキューに載る。
+func queuedLen(v string) int {
+	// 文字列の Marshal は失敗しない (不正な UTF-8 は置き換わる)。
+	b, _ := json.Marshal(v)
+	return len(b) - len(`""`)
+}
 
 // captureSignatureHeaders extracts the headers needed to re-verify the
 // HTTP signature in the inbox worker: the allowlist above, plus every header
@@ -236,8 +251,9 @@ const (
 // 届かなかった (#3037 の `X-Date` も同じ形だった)。
 //
 // 上限はキューの payload を相手の申告で膨らませないためのもの。正規の送り手が
-// そこまで多くのヘッダーを署名することは無い。署名に挙がったヘッダーを上限で
-// 積みきれなかったときは complete が false になる。呼び出し側はそれを受付で
+// そこまで多くのヘッダーを署名することは無い。決め打ちの一覧の値と、一緒に積む
+// 送り先 (path + query) も合計で縛る。上限で積みきれなかったときは complete が
+// false になる。呼び出し側はそれを受付で
 // 401 にする (積まずに 202 を返すと、worker で黙って捨てることになり、相手には
 // 成功に見える)。
 func captureSignatureHeaders(req *http.Request) (headers map[string]string, complete bool) {
@@ -249,6 +265,13 @@ func captureSignatureHeaders(req *http.Request) (headers map[string]string, comp
 	}
 	if out["Host"] == "" && req.Host != "" {
 		out["Host"] = req.Host
+	}
+	captured := queuedLen(req.URL.RequestURI())
+	for _, v := range out {
+		captured += queuedLen(v)
+	}
+	if captured > maxCapturedRequestBytes {
+		return nil, false
 	}
 	parsed, err := activitypub.ParseSignatureHeader(out["Signature"])
 	if err != nil {
@@ -269,12 +292,13 @@ func captureSignatureHeaders(req *http.Request) (headers map[string]string, comp
 		if v == "" {
 			continue
 		}
-		if extra >= maxSignedExtraHeaders || size+len(v) > maxSignedExtraHeaderBytes {
+		n := queuedLen(v)
+		if extra >= maxSignedExtraHeaders || size+n > maxSignedExtraHeaderBytes {
 			return out, false
 		}
 		out[key] = v
 		extra++
-		size += len(v)
+		size += n
 	}
 	return out, true
 }
@@ -411,10 +435,10 @@ func (h *Handler) Inbox(c *echo.Context) error {
 		// worker 側でだけ合わなくなる。
 		headers, complete := captureSignatureHeaders(c.Request())
 		if !complete {
-			// 署名に挙がったヘッダーを積みきれないと worker が必ず検証に失敗する。
+			// 署名の確認に要るものを積みきれないと、worker が必ず検証に失敗する。
 			// 202 で受けて黙って捨てるより、ここで 401 にして相手に失敗を見せる (#3498)。
 			// 捨てる経路なので相手を出す (#2725)。
-			slog.Warn("inbox: rejecting a signature over too many or too large headers",
+			slog.Warn("inbox: rejecting a request with too many or too large headers or a too long target",
 				"host", signerHostOf(parsed), "keyId", signerKeyIDOf(parsed))
 			h.recordRejected(c, parsed, federrlog.ReasonSignedHeadersTooLarge, nil)
 			return c.NoContent(http.StatusUnauthorized)

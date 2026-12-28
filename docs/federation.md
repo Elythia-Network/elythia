@@ -76,6 +76,8 @@ Signature: keyId="https://example.com/users/abc#main-key",
 **受信の検証で、断るもの:**
 - `Signature` ヘッダーの `headers=` が、同じ名前を 2 回挙げている (大文字小文字は区別しない) か、32 個を超える名前を挙げている。受付で 401 にする
 - 署名の対象 (`headers=` の名前ごとの行をつないだ文字列) が 64KiB を超える。検証の失敗として扱う
+- inbox で、送り先 (path と query) と、`Signature`・`Date`・`X-Date`・`Host`・`Digest`・`Content-Type`・`Content-Length`・`Accept` の値が、合わせて 32KiB を超える。署名に挙がっていないものも数え、大きさはキューに積む形 (JSON のエスケープの後) で見る。受付で 401 にする
+- inbox で、`headers=` に挙がったそれ以外のヘッダーが 16 個を超えるか、値が合わせて 8KiB (数え方は上と同じ) を超える。受付で 401 にする
 
 **RFC 9421 (HTTP Message Signatures) は確かめない。** `Signature-Input` だけで署名した受信は、今までどおり受付で 401 にする。そのうえで、`Signature-Input` の `keyid` から読んだホスト (確かめていない申告) で、連合の失敗の記録に理由 `http_message_signature` で残す。どれだけの相手がこの形で送ってくるかを、対応するかを決める材料として見るため。`Signature` ヘッダーを Cavage の形でも付けてくる相手は、今までどおりそちらで確かめて通す
 
