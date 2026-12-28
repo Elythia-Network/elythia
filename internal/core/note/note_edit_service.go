@@ -203,14 +203,7 @@ func (s *CreateService) Edit(in EditInput) (*model.Note, error) {
 		tags = model.StringArray{}
 	}
 
-	var text, cw string
-	if in.Text != nil {
-		text = *in.Text
-	}
-	if in.CW != nil {
-		cw = *in.CW
-	}
-	emojis := model.StringArray(parser.CollectEmojiCodes(text, cw))
+	emojis := model.StringArray(collectNoteEmojis(parser, in.Text, in.CW, pollChoices))
 	if emojis == nil {
 		emojis = model.StringArray{}
 	}

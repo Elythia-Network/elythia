@@ -382,6 +382,19 @@ func (s *CreateService) noteParser(text, cw *string, choices []string) (mfm.Pars
 	return p, nil
 }
 
+// collectNoteEmojis returns the custom emoji names in the text, CW and poll
+// choices of a note.
+func collectNoteEmojis(parser mfm.Parser, text, cw *string, choices []string) []string {
+	texts := make([]string, 0, 2+len(choices))
+	if text != nil {
+		texts = append(texts, *text)
+	}
+	if cw != nil {
+		texts = append(texts, *cw)
+	}
+	return parser.CollectEmojiCodes(append(texts, choices...)...)
+}
+
 // SetLocalHost sets this instance's own host (`config.url` authority) so a
 // mention such as `@alice@<this host>` resolves to the local user, as upstream
 // RemoteUserResolveService.resolveUser does.
@@ -855,11 +868,11 @@ func (s *CreateService) Create(in CreateInput) (*model.Note, error) {
 	}
 
 	// プロhibited wordsチェック (meta.prohibitedWordsマッチ)。#2106 N12: poll choices も検査。
-	var prohibitedPollChoices []string
+	var pollChoices []string
 	if in.Poll != nil {
-		prohibitedPollChoices = in.Poll.Choices
+		pollChoices = in.Poll.Choices
 	}
-	if err := checkProhibitedWords(meta, keywordFields, prohibitedPollChoices); err != nil {
+	if err := checkProhibitedWords(meta, keywordFields, pollChoices); err != nil {
 		return nil, err
 	}
 
@@ -874,7 +887,7 @@ func (s *CreateService) Create(in CreateInput) (*model.Note, error) {
 		in.VisibleUserIDs = existing
 	}
 
-	parser, err := s.noteParser(in.Text, in.CW, prohibitedPollChoices)
+	parser, err := s.noteParser(in.Text, in.CW, pollChoices)
 	if err != nil {
 		return nil, err
 	}
@@ -1061,19 +1074,12 @@ func (s *CreateService) Create(in CreateInput) (*model.Note, error) {
 		}
 	}
 
-	// Custom emoji 名抽出: text + cw を MFM parse して :code: トークンを集める
-	// (#629)。連合配信時に renderer.addEmojiTags が note.Emojis を walk して
-	// AP Note.tag に Emoji エントリを足すので、ここで埋めないと連合先で
+	// Custom emoji 名抽出: 本文・CW・投票の選択肢を MFM parse して :code: トークンを
+	// 集める (#629、#4625)。連合配信時に renderer.addEmojiTags が note.Emojis を walk
+	// して AP Note.tag に Emoji エントリを足すので、ここで埋めないと連合先で
 	// custom emoji が画像化されず文字列のまま表示される。
 	if !in.NoExtractEmojis {
-		var text, cw string
-		if in.Text != nil {
-			text = *in.Text
-		}
-		if in.CW != nil {
-			cw = *in.CW
-		}
-		if names := parser.CollectEmojiCodes(text, cw); len(names) > 0 {
+		if names := collectNoteEmojis(parser, in.Text, in.CW, pollChoices); len(names) > 0 {
 			note.Emojis = names
 		}
 	}
