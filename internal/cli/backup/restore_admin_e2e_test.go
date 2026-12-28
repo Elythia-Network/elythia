@@ -598,7 +598,8 @@ func setupRestoreE2E(t *testing.T) *restoreE2E {
 			ExposedPorts: []string{"9000/tcp"},
 			Env:          map[string]string{"MINIO_ROOT_USER": "minioadmin", "MINIO_ROOT_PASSWORD": "minioadmin-secret"},
 			Cmd:          []string{"server", "/data"},
-			WaitingFor:   wait.ForHTTP("/minio/health/ready").WithPort("9000/tcp").WithStartupTimeout(60 * time.Second),
+			// live と ready は、保存先の準備が終わる前にも 200 を返す。
+			WaitingFor: wait.ForHTTP("/minio/health/cluster").WithPort("9000/tcp").WithStartupTimeout(60 * time.Second),
 		},
 		Started: true,
 	})

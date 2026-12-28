@@ -229,7 +229,8 @@ func startMinIO(t *testing.T) string {
 				ExposedPorts: []string{"9000/tcp"},
 				Env:          map[string]string{"MINIO_ROOT_USER": minioUser, "MINIO_ROOT_PASSWORD": minioSecret},
 				Cmd:          []string{"server", "/data"},
-				WaitingFor:   wait.ForHTTP("/minio/health/live").WithPort("9000/tcp").WithStartupTimeout(60 * time.Second),
+				// live と ready は、保存先の準備が終わる前にも 200 を返す。
+				WaitingFor: wait.ForHTTP("/minio/health/cluster").WithPort("9000/tcp").WithStartupTimeout(60 * time.Second),
 			},
 			Started: true,
 		})
