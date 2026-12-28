@@ -25,14 +25,35 @@ export const KNOWN_PAGE_ERRORS: RegExp[] = [
   /^Failed to register a ServiceWorker for scope .*An SSL certificate error occurred when fetching the script\.$/,
 ];
 
+/** The page error of a service worker whose script failed to load for a reason Chromium does not tell. */
+const SW_UNKNOWN_ERROR = /^Failed to register a ServiceWorker for scope .*An unknown error occurred when fetching the script\.$/;
+
+/**
+ * Whether the page error is known to every page. swFailure is the network
+ * error of /sw.js seen before it, if any.
+ *
+ * Chromium は同じ証明書のエラーを、まれに理由の無い文言で出す (#4635)。sw.js が別の理由で
+ * 壊れたときも同じ文言なので、文言だけでは除かず、取得が証明書で失敗したことも見る。
+ */
+export function isKnownPageError(message: string, swFailure: string | undefined): boolean {
+  if (KNOWN_PAGE_ERRORS.some((re) => re.test(message))) return true;
+  return SW_UNKNOWN_ERROR.test(message) && swFailure !== undefined && swFailure.startsWith('net::ERR_CERT_');
+}
+
 /** The width of a narrow viewport, below which /settings and /admin show their own menu. */
 export const NARROW_VIEWPORT = { width: 500, height: 900 };
 
 /** Collects the page errors that are not known to every page. */
 export function collectPageErrors(page: Page): string[] {
   const errors: string[] = [];
+  let swFailure: string | undefined;
+  // Service Worker の script の取得は page ではなく context のイベントに出る。登録の
+  // 失敗より先に届く前提で見る (手元で起こした分はすべてこの順。Playwright は順序を約束しない)
+  page.context().on('requestfailed', (r) => {
+    if (new URL(r.url()).pathname === '/sw.js') swFailure = r.failure()?.errorText;
+  });
   page.on('pageerror', (e) => {
-    if (!KNOWN_PAGE_ERRORS.some((re) => re.test(e.message))) errors.push(e.message);
+    if (!isKnownPageError(e.message, swFailure)) errors.push(e.message);
   });
   return errors;
 }
