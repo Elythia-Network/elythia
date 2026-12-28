@@ -9,6 +9,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/activitypub"
 	"github.com/elythia-network/elythia/internal/bgwork"
+	corechat "github.com/elythia-network/elythia/internal/core/chat"
 	corenote "github.com/elythia-network/elythia/internal/core/note"
 	"github.com/elythia-network/elythia/internal/model"
 )
@@ -197,6 +198,10 @@ func (p *Processor) handleCreate(act genericActivity, signer *model.User) error 
 			MisskeyTalk    bool            `json:"_misskey_talk"`
 			To             json.RawMessage `json:"to"`
 			Context        json.RawMessage `json:"@context"`
+			// **型を決めずに受ける。** ここで読めない形だと、メッセージ全体が
+			// chat として扱われなくなる。
+			Attachment json.RawMessage          `json:"attachment"`
+			Sensitive  activitypub.APTruthyBool `json:"sensitive"`
 		}
 		if err := json.Unmarshal(act.Object, &probe); err == nil && probe.MisskeyTalk && probe.Type == "Note" {
 			mfmSource := ""
@@ -235,12 +240,19 @@ func (p *Processor) handleCreate(act genericActivity, signer *model.User) error 
 				// retry では解決しないので ack して drop する。
 				return ErrUnsupportedActivity
 			}
+			// リレーが転送した投稿の著者は利用者の行を持たないことがあり、その
+			// メッセージは保存できない。添付だけが持ち主の無い行として残らない
+			// ように、読まない (チャットは公開の投稿ではないので、リレーには流れない)。
+			var attachment corechat.RemoteAttachment
+			if !viaRelay {
+				attachment = p.resolver.chatAttachment(actor, probe.Attachment, probe.Sensitive.Bool())
+			}
 			// note の @context が room URI なら group chat message (#1209)。
 			// それ以外は従来の 1-on-1 DM。
 			if roomURI, isRoom := chatRoomURIFromContext(probe.Context); isRoom {
-				return p.handleChatRoomMessageCreate(actor, probe.ID, probe.Content, mfmSource, roomURI)
+				return p.handleChatRoomMessageCreate(actor, probe.ID, probe.Content, mfmSource, roomURI, attachment)
 			}
-			return p.handleChatCreate(actor, probe.ID, probe.Content, mfmSource, probe.To, inboundActorHost(act.Actor))
+			return p.handleChatCreate(actor, probe.ID, probe.Content, mfmSource, probe.To, inboundActorHost(act.Actor), attachment)
 		}
 	}
 	// 本家 ApInboxService.create は resolve 前に activity.to/cc を Note object の

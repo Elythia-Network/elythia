@@ -6,6 +6,7 @@ import (
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/pgarray"
 	"gorm.io/gorm"
+	"gorm.io/plugin/dbresolver"
 )
 
 // ChatRepository handles chat-related persistence.
@@ -392,7 +393,8 @@ func (r *chatRepository) FindMessageByURI(uri string) (*model.ChatMessage, error
 		return nil, ErrNotFound
 	}
 	var msg model.ChatMessage
-	if err := r.db.Preload("FromUser").Preload("File").Where(`"uri" = ?`, uri).First(&msg).Error; err != nil {
+	// 受信の重複を確かめるのに使うので、書いた直後の行も見えるよう主 DB から読む。
+	if err := r.db.Clauses(dbresolver.Write).Preload("FromUser").Preload("File").Where(`"uri" = ?`, uri).First(&msg).Error; err != nil {
 		return nil, err
 	}
 	return &msg, nil

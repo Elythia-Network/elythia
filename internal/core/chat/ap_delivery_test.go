@@ -90,7 +90,7 @@ func TestCreateMessageViaAP(t *testing.T) {
 	svc := corechat.NewService(chatRepo, idGen, nil, nil, nil)
 	sender := &model.User{ID: "remote1", Username: "remote1"}
 
-	msg, err := svc.CreateMessageViaAP(context.Background(), "https://remote.example/chat-messages/1", sender, "local1", "hello from remote", "")
+	msg, err := svc.CreateMessageViaAP(context.Background(), "https://remote.example/chat-messages/1", sender, "local1", "hello from remote", "", nil)
 	require.NoError(t, err)
 	require.NotNil(t, msg)
 	assert.Equal(t, "remote1", msg.FromUserID)
@@ -105,10 +105,10 @@ func TestCreateMessageViaAP_InvalidTarget(t *testing.T) {
 	idGen, _ := id.NewGenerator("aidx")
 	svc := corechat.NewService(chatRepo, idGen, nil, nil, nil)
 
-	_, err := svc.CreateMessageViaAP(context.Background(), "", nil, "local1", "hi", "")
+	_, err := svc.CreateMessageViaAP(context.Background(), "", nil, "local1", "hi", "", nil)
 	assert.Error(t, err)
 
-	_, err = svc.CreateMessageViaAP(context.Background(), "", &model.User{ID: "x"}, "", "hi", "")
+	_, err = svc.CreateMessageViaAP(context.Background(), "", &model.User{ID: "x"}, "", "hi", "", nil)
 	assert.Error(t, err)
 }
 
@@ -238,7 +238,7 @@ func TestCreateMessageViaAP_ScopeEnforced(t *testing.T) {
 	userRepo.Users["bob"] = &model.User{ID: "bob", Username: "bob", ChatScope: "none"}
 	sender := &model.User{ID: "remote-alice", Username: "alice"}
 
-	_, err := svc.CreateMessageViaAP(context.Background(), "https://remote.example/cm/1", sender, "bob", "x", "")
+	_, err := svc.CreateMessageViaAP(context.Background(), "https://remote.example/cm/1", sender, "bob", "x", "", nil)
 	require.ErrorIs(t, err, corechat.ErrChatScopeViolation)
 }
 
@@ -512,7 +512,7 @@ func TestCreateMessageViaAP_RecipientRoleWithoutChat(t *testing.T) {
 			svc.SetApprovalRepo(approvals)
 			svc.SetPolicyResolver(tt.policies)
 			uri := "https://remote.example/chat-messages/1"
-			msg, err := svc.CreateMessageViaAP(context.Background(), uri, &model.User{ID: "remote1"}, "local1", "hi", "")
+			msg, err := svc.CreateMessageViaAP(context.Background(), uri, &model.User{ID: "remote1"}, "local1", "hi", "", nil)
 			if tt.want == nil {
 				require.NoError(t, err)
 				assert.NotNil(t, msg)

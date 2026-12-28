@@ -34,7 +34,7 @@ func TestCreateMessageViaAP_DecodesHTMLContentToMFM(t *testing.T) {
 	sender := &model.User{ID: "alice"}
 
 	uri := "https://remote.example/chat/messages/m1"
-	_, err := svc.CreateMessageViaAP(context.Background(), uri, sender, "bob", "<p>a &lt; b &amp; c</p>", "")
+	_, err := svc.CreateMessageViaAP(context.Background(), uri, sender, "bob", "<p>a &lt; b &amp; c</p>", "", nil)
 	require.NoError(t, err)
 
 	stored, ferr := repo.FindMessageByURI(uri)
@@ -52,7 +52,7 @@ func TestCreateRoomMessageViaAP_DecodesHTMLContentToMFM(t *testing.T) {
 	sender := &model.User{ID: "rmt"}
 
 	uri := "https://remote.example/chat/messages/m1"
-	require.NoError(t, svc.CreateRoomMessageViaAP(uri, sender, remoteRoomURI("room1"), "<p>a &lt; b &amp; c</p>", ""))
+	require.NoError(t, svc.CreateRoomMessageViaAP(uri, sender, remoteRoomURI("room1"), "<p>a &lt; b &amp; c</p>", "", nil))
 
 	stored, ferr := repo.FindMessageByURI(uri)
 	require.NoError(t, ferr)
@@ -76,7 +76,7 @@ func TestCreateMessageViaAP_RoundTripsRenderedText(t *testing.T) {
 		sender := &model.User{ID: "alice"}
 		uri := "https://remote.example/chat/messages/rt" + string(rune('a'+i))
 
-		_, err := svc.CreateMessageViaAP(context.Background(), uri, sender, "bob", renderChatContent(text), "")
+		_, err := svc.CreateMessageViaAP(context.Background(), uri, sender, "bob", renderChatContent(text), "", nil)
 		require.NoError(t, err)
 
 		stored, ferr := repo.FindMessageByURI(uri)
@@ -94,7 +94,7 @@ func TestCreateRoomMessageViaAP_RoundTripsRenderedText(t *testing.T) {
 	text := "<script>alert(1)</script> & 5 > 3"
 	uri := "https://remote.example/chat/messages/m2"
 
-	require.NoError(t, svc.CreateRoomMessageViaAP(uri, sender, remoteRoomURI("room1"), renderChatContent(text), ""))
+	require.NoError(t, svc.CreateRoomMessageViaAP(uri, sender, remoteRoomURI("room1"), renderChatContent(text), "", nil))
 
 	stored, ferr := repo.FindMessageByURI(uri)
 	require.NoError(t, ferr)
@@ -110,7 +110,7 @@ func TestCreateMessageViaAP_ConvertsBeforeTruncating(t *testing.T) {
 	body := strings.Repeat("a", testChatMessageTextMaxRunes+500)
 	uri := "https://remote.example/chat/messages/long"
 
-	_, err := svc.CreateMessageViaAP(context.Background(), uri, sender, "bob", "<p>"+body+"</p>", "")
+	_, err := svc.CreateMessageViaAP(context.Background(), uri, sender, "bob", "<p>"+body+"</p>", "", nil)
 	require.NoError(t, err)
 
 	stored, ferr := repo.FindMessageByURI(uri)
@@ -127,7 +127,7 @@ func TestCreateMessageViaAP_EmptyAfterConversionKeepsNullText(t *testing.T) {
 	sender := &model.User{ID: "alice"}
 	uri := "https://remote.example/chat/messages/empty"
 
-	_, err := svc.CreateMessageViaAP(context.Background(), uri, sender, "bob", "<p></p>", "")
+	_, err := svc.CreateMessageViaAP(context.Background(), uri, sender, "bob", "<p></p>", "", nil)
 	require.NoError(t, err)
 
 	stored, ferr := repo.FindMessageByURI(uri)
@@ -178,7 +178,7 @@ func TestCreateMessageViaAP_PrefersMFMSource(t *testing.T) {
 
 			// content は HTML 化されたもの、mfmSource は原文。
 			_, err := svc.CreateMessageViaAP(context.Background(), uri, sender, "bob",
-				renderChatContent(text), text)
+				renderChatContent(text), text, nil)
 			require.NoError(t, err)
 
 			stored, ferr := repo.FindMessageByURI(uri)
@@ -197,7 +197,7 @@ func TestCreateRoomMessageViaAP_PrefersMFMSource(t *testing.T) {
 
 	const text = "$[shake ゆれる]"
 	uri := "https://remote.example/chat/messages/m-src"
-	require.NoError(t, svc.CreateRoomMessageViaAP(uri, sender, remoteRoomURI("room1"), renderChatContent(text), text))
+	require.NoError(t, svc.CreateRoomMessageViaAP(uri, sender, remoteRoomURI("room1"), renderChatContent(text), text, nil))
 
 	stored, ferr := repo.FindMessageByURI(uri)
 	require.NoError(t, ferr)
@@ -214,7 +214,7 @@ func TestCreateMessageViaAP_MFMSourceIsTruncatedAndSanitized(t *testing.T) {
 	t.Run("長さ", func(t *testing.T) {
 		uri := "https://remote.example/chat/messages/long-src"
 		long := strings.Repeat("あ", testChatMessageTextMaxRunes+100)
-		_, err := svc.CreateMessageViaAP(context.Background(), uri, sender, "bob", "<p>x</p>", long)
+		_, err := svc.CreateMessageViaAP(context.Background(), uri, sender, "bob", "<p>x</p>", long, nil)
 		require.NoError(t, err)
 
 		stored, ferr := repo.FindMessageByURI(uri)
@@ -226,7 +226,7 @@ func TestCreateMessageViaAP_MFMSourceIsTruncatedAndSanitized(t *testing.T) {
 
 	t.Run("NUL", func(t *testing.T) {
 		uri := "https://remote.example/chat/messages/nul-src"
-		_, err := svc.CreateMessageViaAP(context.Background(), uri, sender, "bob", "<p>x</p>", "a\x00b")
+		_, err := svc.CreateMessageViaAP(context.Background(), uri, sender, "bob", "<p>x</p>", "a\x00b", nil)
 		require.NoError(t, err)
 
 		stored, ferr := repo.FindMessageByURI(uri)

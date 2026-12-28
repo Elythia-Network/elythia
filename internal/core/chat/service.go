@@ -715,7 +715,12 @@ func (s *Service) tryDeliverToRemoteUser(msg *model.ChatMessage, fromUserID, toU
 	if t, err := s.idGen.ParseTime(msg.ID); err == nil {
 		published = t.UTC().Format(time.RFC3339)
 	}
-	cm := s.renderer.RenderChatMessage(msg, senderURI, recipientURI, published)
+	cm, err := s.renderer.RenderChatMessage(msg, senderURI, recipientURI, published)
+	if err != nil {
+		_ = s.repo.UpdateDeliveryStatus(msg.ID, false, true)
+		slog.Warn("chat: failed to render ChatMessage activity", "msgID", msg.ID, "err", err)
+		return
+	}
 	body, err := json.Marshal(cm)
 	if err != nil {
 		_ = s.repo.UpdateDeliveryStatus(msg.ID, false, true)
@@ -1248,6 +1253,44 @@ func remoteNoNUL(s string) string {
 	return strings.ReplaceAll(s, "\x00", "")
 }
 
+// RemoteAttachment stores the attachment of an inbound message and returns the
+// id of its drive file, or "" when there is nothing that can be stored. An
+// error means that the message should be received again later.
+//
+// 保存は相手のサーバーへの取得を伴うので、値ではなく関数で受け、メッセージを受け取ると
+// 決めてから呼ぶ。先に済ませると、断るメッセージでも取得が走り、行が残る。
+type RemoteAttachment func() (fileID string, err error)
+
+// storeRemoteAttachment runs attachment and sets the file of msg. It returns
+// the message already stored for uri when the same activity was received again
+// in the meantime.
+//
+// 添付の取得には数秒かかることがある。ルームのメッセージは同じものが宛先の人数だけ並行に
+// 届くので、取得の前の重複の確認だけでは、どれも通って二重に保存される。並行に取得した分の
+// リンクだけの行は、使われないまま残ることがある。
+func (s *Service) storeRemoteAttachment(msg *model.ChatMessage, uri string, attachment RemoteAttachment) (*model.ChatMessage, error) {
+	if attachment == nil {
+		return nil, nil
+	}
+	fileID, err := attachment()
+	if err != nil {
+		return nil, fmt.Errorf("chat attachment: %w", err)
+	}
+	if fileID != "" {
+		msg.FileID = &fileID
+	}
+	if uri != "" {
+		existing, err := s.repo.FindMessageByURI(uri)
+		if err == nil {
+			return existing, nil
+		}
+		if !repository.IsNotFound(err) {
+			return nil, fmt.Errorf("chat attachment: look for the same message: %w", err)
+		}
+	}
+	return nil, nil
+}
+
 // CreateMessageViaAP persists a chat message received via ActivityPub from a
 // remote user. The uri parameter is the activity's canonical ID. AP retries
 // are common so URI-based dedup is performed (IngestNote と同じパターン).
@@ -1255,7 +1298,9 @@ func remoteNoNUL(s string) string {
 // recipient の chatScope を必ず強制する (#692)。連合受信時は AP retry でこの
 // path が複数回踏まれるが、scope 違反は最初の試行で拒絶し、retry でも同じ
 // 結果になるので peer 側は dead letter で処理する。
-func (s *Service) CreateMessageViaAP(ctx context.Context, uri string, fromUser *model.User, toUserID, text, mfmSource string) (*model.ChatMessage, error) {
+//
+// attachment is called only once the message is accepted; nil means none.
+func (s *Service) CreateMessageViaAP(ctx context.Context, uri string, fromUser *model.User, toUserID, text, mfmSource string, attachment RemoteAttachment) (*model.ChatMessage, error) {
 	if fromUser == nil || toUserID == "" {
 		return nil, ErrInvalidTarget
 	}
@@ -1266,8 +1311,12 @@ func (s *Service) CreateMessageViaAP(ctx context.Context, uri string, fromUser *
 	}
 	// AP retry による重複メッセージ作成を防ぐ
 	if uri != "" {
-		if existing, err := s.repo.FindMessageByURI(uri); err == nil {
+		existing, err := s.repo.FindMessageByURI(uri)
+		if err == nil {
 			return existing, nil
+		}
+		if !repository.IsNotFound(err) {
+			return nil, fmt.Errorf("chat: look for the same message: %w", err)
 		}
 	}
 	// 受信者がロールでチャットを使えないなら受け取らない。API から送る経路
@@ -1326,9 +1375,13 @@ func (s *Service) CreateMessageViaAP(ctx context.Context, uri string, fromUser *
 	if uri != "" {
 		msg.URI = &uri
 	}
+	if existing, err := s.storeRemoteAttachment(msg, uri, attachment); err != nil || existing != nil {
+		return existing, err
+	}
 	if err := s.repo.CreateMessage(msg); err != nil {
 		return nil, fmt.Errorf("create AP message: %w", err)
 	}
+	s.attachMessageFile(msg)
 	// inbound 受信後、remote sender -> local recipient の approval を記録する
 	// (= 以降 local recipient は scope に依らず remote sender へ返信できる、#1748)。
 	s.recordChatApproval(fromUser.ID, toUserID)
@@ -1571,7 +1624,12 @@ func (s *Service) tryDeliverRoomMessage(msg *model.ChatMessage, room *model.Chat
 	if t, terr := s.idGen.ParseTime(msg.ID); terr == nil {
 		published = t.UTC().Format(time.RFC3339)
 	}
-	body, err := json.Marshal(s.renderer.RenderChatRoomMessage(msg, s.urls.UserURI(sender.ID), memberURIs, roomURI, published))
+	create, err := s.renderer.RenderChatRoomMessage(msg, s.urls.UserURI(sender.ID), memberURIs, roomURI, published)
+	if err != nil {
+		slog.Warn("chat: room message federation: render failed", "msgID", msg.ID, "err", err)
+		return
+	}
+	body, err := json.Marshal(create)
 	if err != nil {
 		slog.Warn("chat: room message federation: marshal failed", "msgID", msg.ID, "err", err)
 		return
@@ -1694,7 +1752,8 @@ func (s *Service) RemoveMemberViaAP(roomURI, userID string) error {
 // actor that is not part of the room. URI-based dedup handles AP retries.
 // Returns ErrNotFound when the room is unknown locally and ErrForbidden when
 // the sender is not a member, both of which the caller treats as permanent.
-func (s *Service) CreateRoomMessageViaAP(uri string, sender *model.User, roomURI, text, mfmSource string) error {
+// attachment is called only once the message is accepted; nil means none.
+func (s *Service) CreateRoomMessageViaAP(uri string, sender *model.User, roomURI, text, mfmSource string, attachment RemoteAttachment) error {
 	if sender == nil || roomURI == "" {
 		return ErrInvalidTarget
 	}
@@ -1705,8 +1764,12 @@ func (s *Service) CreateRoomMessageViaAP(uri string, sender *model.User, roomURI
 		return ErrInvalidTarget
 	}
 	if uri != "" {
-		if existing, err := s.repo.FindMessageByURI(uri); err == nil && existing != nil {
+		_, err := s.repo.FindMessageByURI(uri)
+		if err == nil {
 			return nil
+		}
+		if !repository.IsNotFound(err) {
+			return fmt.Errorf("chat: look for the same message: %w", err)
 		}
 	}
 	room, err := s.resolveRoomByAPURI(roomURI)
@@ -1734,9 +1797,13 @@ func (s *Service) CreateRoomMessageViaAP(uri string, sender *model.User, roomURI
 	if uri != "" {
 		msg.URI = &uri
 	}
+	if existing, err := s.storeRemoteAttachment(msg, uri, attachment); err != nil || existing != nil {
+		return err
+	}
 	if err := s.repo.CreateMessage(msg); err != nil {
 		return fmt.Errorf("create AP room message: %w", err)
 	}
+	s.attachMessageFile(msg)
 	// room の message は fromUser が必須 (本家 ChatMessageLiteForRoom、#3438)。
 	msg.FromUser = sender
 	if s.publisher != nil {

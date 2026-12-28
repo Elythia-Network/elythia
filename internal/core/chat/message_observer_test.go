@@ -31,7 +31,7 @@ func TestMessageObserver_SeesStoredDirectMessages(t *testing.T) {
 	local, err := svc.CreateMessageToUser(context.Background(), "alice", "bob", "hi", "")
 	require.NoError(t, err)
 	remote, err := svc.CreateMessageViaAP(context.Background(), "https://remote.example/chat/1",
-		&model.User{ID: "carol"}, "bob", "hello", "")
+		&model.User{ID: "carol"}, "bob", "hello", "", nil)
 	require.NoError(t, err)
 
 	require.Len(t, obs.seen, 2)
@@ -45,7 +45,7 @@ func TestMessageObserver_SeesStoredDirectMessages(t *testing.T) {
 
 	// AP の再送で既存のものを返したときは、もう一度は渡さない。
 	again, err := svc.CreateMessageViaAP(context.Background(), "https://remote.example/chat/1",
-		&model.User{ID: "carol"}, "bob", "hello", "")
+		&model.User{ID: "carol"}, "bob", "hello", "", nil)
 	require.NoError(t, err)
 	assert.Equal(t, remote.ID, again.ID)
 	assert.Len(t, obs.seen, 2, "再送は observer へ渡さない")
@@ -63,7 +63,7 @@ func TestMessageObserver_NotCalledForRejectedMessages(t *testing.T) {
 	_, err := svc.CreateMessageToUser(context.Background(), "alice", "bob", "hi", "")
 	require.Error(t, err)
 	_, err = svc.CreateMessageViaAP(context.Background(), "https://remote.example/chat/2",
-		&model.User{ID: "alice"}, "bob", "hi", "")
+		&model.User{ID: "alice"}, "bob", "hi", "", nil)
 	require.Error(t, err)
 	assert.Empty(t, obs.seen)
 }

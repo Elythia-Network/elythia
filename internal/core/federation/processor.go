@@ -13,6 +13,7 @@ import (
 	"github.com/elythia-network/elythia/internal/activitypub"
 	"github.com/elythia-network/elythia/internal/bgwork"
 	coreblocking "github.com/elythia-network/elythia/internal/core/blocking"
+	corechat "github.com/elythia-network/elythia/internal/core/chat"
 	corefollowing "github.com/elythia-network/elythia/internal/core/following"
 	corenote "github.com/elythia-network/elythia/internal/core/note"
 	corereaction "github.com/elythia-network/elythia/internal/core/reaction"
@@ -333,7 +334,8 @@ func (p *Processor) userFromAPID(uri string, sourceHost ...string) (*model.User,
 type ChatMessageReceiver interface {
 	// mfmSource は相手が併記した MFM の原文 (`source` / `_misskey_content`)。
 	// 空なら text (HTML) から戻す。
-	CreateMessageViaAP(ctx context.Context, uri string, fromUser *model.User, toUserID, text, mfmSource string) (*model.ChatMessage, error)
+	// attachment はメッセージを受け取ると決まってから呼ばれる。添付が無ければ nil。
+	CreateMessageViaAP(ctx context.Context, uri string, fromUser *model.User, toUserID, text, mfmSource string, attachment corechat.RemoteAttachment) (*model.ChatMessage, error)
 }
 
 // Hook mutation contract (TimelineFanoutHook / NotificationHook / NoteChartHook):

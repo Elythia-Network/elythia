@@ -2143,7 +2143,7 @@ type stubChatReceiver struct {
 	returnErr error
 }
 
-func (s *stubChatReceiver) CreateMessageViaAP(_ context.Context, uri string, fromUser *model.User, toUserID, text, mfmSource string) (*model.ChatMessage, error) {
+func (s *stubChatReceiver) CreateMessageViaAP(_ context.Context, uri string, fromUser *model.User, toUserID, text, mfmSource string, _ corechat.RemoteAttachment) (*model.ChatMessage, error) {
 	s.called++
 	s.lastURI = uri
 	s.lastFrom = fromUser

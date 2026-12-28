@@ -425,7 +425,7 @@ func TestCreateRoomMessageViaAP_PersistsForMember(t *testing.T) {
 	sender := &model.User{ID: "rmt", Username: "rmt"}
 
 	uri := "https://remote.example/chat/messages/m1"
-	err := svc.CreateRoomMessageViaAP(uri, sender, remoteRoomURI("room1"), "hi room", "")
+	err := svc.CreateRoomMessageViaAP(uri, sender, remoteRoomURI("room1"), "hi room", "", nil)
 	require.NoError(t, err)
 	stored, ferr := repo.FindMessageByURI(uri)
 	require.NoError(t, ferr)
@@ -439,9 +439,9 @@ func TestCreateRoomMessageViaAP_DedupByURI(t *testing.T) {
 	require.NoError(t, repo.CreateRoom(remoteRoomRow("room1", "General", "rmt")))
 	sender := &model.User{ID: "rmt", Username: "rmt"}
 	uri := "https://remote.example/chat/messages/m1"
-	require.NoError(t, svc.CreateRoomMessageViaAP(uri, sender, remoteRoomURI("room1"), "hi", ""))
+	require.NoError(t, svc.CreateRoomMessageViaAP(uri, sender, remoteRoomURI("room1"), "hi", "", nil))
 	// 同一 URI の再送は重複作成しない (AP retry 対策)。
-	require.NoError(t, svc.CreateRoomMessageViaAP(uri, sender, remoteRoomURI("room1"), "hi", ""))
+	require.NoError(t, svc.CreateRoomMessageViaAP(uri, sender, remoteRoomURI("room1"), "hi", "", nil))
 	assert.Len(t, repo.Messages, 1)
 }
 
@@ -449,13 +449,13 @@ func TestCreateRoomMessageViaAP_UnknownRoom(t *testing.T) {
 	svc, _ := newRoomFedService(t)
 	sender := &model.User{ID: "rmt", Username: "rmt"}
 	err := svc.CreateRoomMessageViaAP("https://remote.example/chat/messages/m1", sender,
-		remoteRoomURI("ghost"), "hi", "")
+		remoteRoomURI("ghost"), "hi", "", nil)
 	assert.ErrorIs(t, err, corechat.ErrNotFound)
 
 	// **host を持たない URI は room の身元にならない。** id だけでローカル room に
 	// 届いてしまう形なので、not-found ではなく不正な指定として弾く。
 	err = svc.CreateRoomMessageViaAP("https://remote.example/chat/messages/m2", sender,
-		"/chat/rooms/ghost", "hi", "")
+		"/chat/rooms/ghost", "hi", "", nil)
 	assert.ErrorIs(t, err, corechat.ErrInvalidTarget)
 }
 
@@ -464,7 +464,7 @@ func TestCreateRoomMessageViaAP_NonMemberForbidden(t *testing.T) {
 	// owner = localOwner、sender rmt は member でない。
 	require.NoError(t, repo.CreateRoom(remoteRoomRow("room1", "General", "localOwner")))
 	sender := &model.User{ID: "rmt", Username: "rmt"}
-	err := svc.CreateRoomMessageViaAP("https://remote.example/chat/messages/m1", sender, remoteRoomURI("room1"), "hi", "")
+	err := svc.CreateRoomMessageViaAP("https://remote.example/chat/messages/m1", sender, remoteRoomURI("room1"), "hi", "", nil)
 	assert.ErrorIs(t, err, corechat.ErrForbidden)
 }
 
