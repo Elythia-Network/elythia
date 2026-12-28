@@ -1500,12 +1500,14 @@ cherrypick-down: ## CherryPick からの移行の検査のスタックを撤去 
 ##@ e2e: /api.json から入力を作る検査
 # schemathesis で、/api.json の宣言から入力を作って全エンドポイントへ送る (#4118)。
 # Elythia はホストで go build したものを動かし、DB と Redis だけを compose で立てる。
-# 外すエンドポイントは tests/schemathesis/exclude.tsv。結果は tests/schemathesis/out/
+# 外すエンドポイントは tests/schemathesis/exclude.tsv、失敗になっても直さない差は
+# tests/schemathesis/known.tsv。結果は tests/schemathesis/out/
 SCHEMATHESIS_COMPOSE=tests/schemathesis/compose.yml
 
 # DB と Redis は毎回作り直す (run.sh)。SCHEMATHESIS_MAX_EXAMPLES は 1 つの口に送る入力の
-# 数 (既定 20)、SCHEMATHESIS_ARGS は schemathesis に素通しする追加引数。まとめは
-# python3 tests/schemathesis/summarize.py
+# 数 (既定 20)、SCHEMATHESIS_ARGS は schemathesis に素通しする追加引数。口を絞るときは、
+# 叩いた口の下限 SCHEMATHESIS_MIN_OPERATIONS も下げる。最後に summarize.py が判定し、known.tsv に
+# 無い失敗があれば落ちる
 schemathesis-test: build ## /api.json から入力を作って全エンドポイントへ送る (schemathesis。DB は毎回作り直す)
 	tests/schemathesis/run.sh
 

@@ -7,9 +7,11 @@ name: API fuzz (schemathesis)
 #   起動して schemathesis (tests/schemathesis/compose.yml、digest で固定) を流す。
 #   frontend は要らない
 # - 外すエンドポイントは tests/schemathesis/exclude.tsv
+# - 本家と同じ応答や記録済みの差は tests/schemathesis/known.tsv にあり、失敗にならない (#4626)。
+#   一覧に無い失敗が 1 つでもあれば落ちる。判定は summarize.py がする
 # - 失敗は Summary (summarize.py) と artifact (NDJSON と JUnit) に出す
 # - **必須にしない。** 入力は乱数で作るので、見つかるかは実行しだいで、PR の変更と
-#   関係なく落ちる (#3369)。見つかったものが直るまでは赤のままになる
+#   関係なく落ちる (#3369)。落ちたら、直すか、直さない理由を known.tsv に書く
 # - pull_request: この workflow か tests/schemathesis/ を変えたときだけ回し、仕組みが
 #   動くことを確かめる
 
@@ -50,8 +52,8 @@ jobs:
       - name: Run schemathesis
         run: make schemathesis-test
 
-      # 失敗したときも、何を叩いて何が落ちたかを出す。叩いた口が下限に届かなければ、
-      # ここも落ちる (起動や抽出が壊れたのを、失敗の無い実行と取り違えないため)
+      # 失敗したときも、何を叩いて何が落ちたかを出す。上の手順の最後と同じ判定なので、一覧に
+      # 無い失敗があるか、検査が最後まで動いていなければ、ここも落ちる
       - name: Summarize
         if: ${{ !cancelled() }}
         run: python3 tests/schemathesis/summarize.py >> "$GITHUB_STEP_SUMMARY"
@@ -63,6 +65,8 @@ jobs:
           name: schemathesis-report
           path: |
             tests/schemathesis/out/report/
+            tests/schemathesis/out/api.json
+            tests/schemathesis/out/exit-code
             tests/schemathesis/out/mkgo.log
           if-no-files-found: ignore
           retention-days: 14

@@ -471,36 +471,42 @@ CherryPick 4.18.0-beta.1のimageで作ったDBを、今のコードで運営者�
 
 - **`make schemathesis-test`で回す。** `tests/schemathesis/run.sh`が、DBとRedis(`compose.yml`)を作り直し、`go build`したElythiaをホストで起動し、最初の利用者として管理者を作って、そのtokenで送る。frontendは要らない。片付けは`make schemathesis-down`
 - **外すエンドポイントは`tests/schemathesis/exclude.tsv`。** 検査に使う管理者やtokenを壊すもの、インスタンスの設定を変えるもの、渡したURLや相手を外へ取りに行くことが目的のもの。理由には叩くと何が起きるかを書く。どのpathにも当たらない行があると`run.sh`が落ちる
-  - IDやhostを引数に持つだけの口は外さない。webhookの作成のように、作られた値で外への通信を試みる口は残っている。作られる値(`"0"`など)では、実際にインターネットへ出ることはまず無い
+  - IDやhostを引数に持つだけの口は外さない。webhookの作成のように、作られた値で外への通信を試みる口は残っている。作られる値(`"0"`など)では、実際にインターネットへ出ることはまず無い。例外は`admin/captcha/save`で、hCaptchaやTurnstileの検証先へ、作られた値を実際に送ることがある
 - **宣言どおりの入力だけを送る(`--mode positive`)。** 壊れたJSONや型の違う入力も送ると、本家と同じFastifyの形の400(`FST_ERR_CTP_INVALID_JSON_BODY`など)が宣言のエラーの形と合わず、ほぼ全部の口で食い違いが出て、ほかの失敗が埋もれる。同じ理由で、文字列はUTF-8で表せるものだけにする(`--generation-codec utf-8`。対になっていないサロゲートはJSONの本文にならない)
 - **IDの書式(`misskey:id`)は`tests/schemathesis/hooks.py`で教える。** schemathesisはこの書式を知らず、教えないと半分以上の入力が引数の検証で弾かれる
 - **Elythia自身は全てのインターフェースで待ち受ける**(設定で待ち受けのアドレスを選べない)。rate limitを切っているので、手元では同じLANから見えないホストで回す。tokenは`docker compose run`の引数に載るので、共有のホストでは`ps`から見える(報告のファイルでは伏せられる)
 - **入力は乱数で作るので、見つかるものは実行ごとに変わる。** 2026-11-10の実行では、約500の口に約14,000件を送り、2xxまで届いた口が275、失敗のある口と検査の組が82だった(5xx 18、宣言に無いstatus 43、宣言の型に合わない応答 21)。IDの書式を教える前の試走では、流し直すたびに新しい失敗が14〜22件出た。schemathesisの既知の失敗の一覧(`--baseline`)は収束しないので使わない。見つかったものは原因ごとにissueへ切り出して直す
-- **2026-11-10の実行で出た5xxのうち、本家と同じなので残しているものが4つある(#4120)。** 毎週の結果に出続けるが、直すものではない。ほかの5xxが出たら、#4120と同じく原因を見て直す
+- **直さない差は`tests/schemathesis/known.tsv`に載せる(#4626)。** エンドポイント・検査・status・内容・理由の5列で、一覧に無い失敗が1つでもあれば落とす。内容は、応答のエラーコード(無ければschemathesisの失敗の文の1行目)で、同じ口が同じstatusで別のエラーを返し始めたのを見逃さないために書く
+  - エンドポイントがどのpathにも当たらない行と、列の足りない行でも落ちる。今回当たらなかった行は、入力が乱数なので落とさず、Summaryに出す
+  - 500の`INTERNAL_ERROR`は、応答からは原因を区別できない。載せてある口で別の原因の500が出ても、一覧にある失敗として数える。`meta`の型の食い違いも、宣言の`oneOf`の全体に対して報告されるので、`clientOptions`以外の食い違いは見分けられない
+  - 落ちたら、原因を見て直す。直さないと決めたものだけを、下の項目と`known.tsv`の両方に理由を書いて足す
+- **2026-11-10の実行で出た5xxのうち、本家と同じなので残しているものが4つある(#4120)。** `known.tsv`に載せてある。その後に見つかった、同じ性質のものも下に足してある。ほかの5xxが出たら、#4120と同じく原因を見て直す
   - `chat/rooms/join`: 招待が無いとき。本家の`findOneByOrFail`と同じ500
   - `admin/federation/refresh-remote-instance-metadata`: 登録の無いホストのとき。本家の`instance not found`と同じ500
   - `users/show`: リモートの利用者を解決できないとき。本家の`FAILED_TO_RESOLVE_REMOTE_USER`は種類が`server`なので500
   - `admin/announcements/create`: 存在しない`userId`のとき。本家と同じく外部キーの違反で500
-- **本家と同じ応答で、本家の宣言(`/api.json`)のほうが合っていない食い違いがある(#4121)。** 毎週の結果に出続けるが、Elythiaの応答は本家に揃えてあるので直さない
+  - `admin/abuse-report/notification-recipient/create`と`update`: 存在しない`systemWebhookId`のとき。本家と同じく外部キーの違反で500 (#4626で足した)
+  - `admin/captcha/save`: captchaの検証先につながらないか、応答を読めないとき(mCaptchaは200以外でも)。本家の`REQUEST_FAILED`も500 (#4626で足した)
+- **本家と同じ応答で、本家の宣言(`/api.json`)のほうが合っていない食い違いがある(#4121)。** Elythiaの応答は本家に揃えてあるので直さず、`known.tsv`に載せてある
   - `__proto__`のキーを含む本文に、本家のFastifyと同じ形の400(`FST_ERR_CTP_INVALID_JSON_BODY`。`statusCode`・`code`・`error`・`message`)を返す。宣言のエラーの形(`error`がobject)と合わない。schemathesisは宣言が許す余分なキーとして`__proto__`を作るので、多くの口で出る
   - `meta`の`clientOptions`: 本家はDBの値(列の既定は`'{}'`)をそのまま返すので、新しいサーバーでは`{}`になり、宣言が必須とする`entrancePageStyle`などが無い
   - ロールの`condFormula`: 本家の`paramDef`は`{type:'object'}`だけで、送られた値をそのまま保存して返すので、`{}`のような宣言の`oneOf`のどれにも当たらない値も返る
-  - ロールの`policies`: 宣言は値を数値か真偽値に限るが、`chatAvailability`は文字列(`available`など)
+  - ロールの`policies`: 宣言は値を数値か真偽値に限るが、`chatAvailability`は文字列(`available`など)。送られた`policies`も、`condFormula`と同じくそのまま保存して返す
   - `users`・`admin/show-users`などの`UserDetailed`: 宣言の`oneOf`の2つ以上に当たる(本家の宣言のあいまいさ)
   - `pages/create`のブロックの中身: 利用者が送った形をそのまま返すので、宣言の`PageBlock`の`oneOf`に当たらないことがある
   - `drive/files/create`の本文の無い400: 本家と同じく、fileの無い・読めないmultipartに返す。schemathesisはJSONでない応答として報告する。schemathesisが作るpartのheaderの制御文字は、本家は通しElythiaは読めないとして断る([approximations.md](divergence/approximations.md))
-- **`/api.json`に出ないstatusがある(#4122)。** 本家の`/api.json`の組み立て(`gen-spec.ts`)は、エラーを全部400の例として載せ、400以外の個別のstatus(404・409・413・422・503など)の応答を載せない。Elythiaの`/api.json`も同じ組み立て(`internal/api/openapi/spec.go`)なので、次のstatusはschemathesisが「宣言に無い」と報告し続けるが、直すものではない
+- **`/api.json`に出ないstatusがある(#4122)。** 本家の`/api.json`の組み立て(`gen-spec.ts`)は、エラーを全部400の例として載せ、400以外の個別のstatus(404・409・413・422・503など)の応答を載せない。Elythiaの`/api.json`も同じ組み立て(`internal/api/openapi/spec.go`)なので、次のstatusはschemathesisが「宣言に無い」と報告するが、直すものではない。実際に出るものを`known.tsv`に載せてある
   - 本家も同じstatusを返すもの: `users/show`と通報の3つの口(`admin/forward-abuse-user-report`など)、`admin/system-webhook/show`、`admin/abuse-report/notification-recipient/show`の404、`drive/files/create`の413、`i/update`の422、`fetch-rss`の422・503
   - 本家にある口で、Elythiaが一時的に応じられないときに返す503: `charts/*`の`CHART_UNAVAILABLE`、WebAuthnが設定されていないときの`i/2fa`とpasskeyのログイン、パスワードの照合の枠が取れないときの`i/change-password`とログインの口(#2849)など
   - 本家は500か204で、Elythiaが4xxにしているもの([approximations.md](divergence/approximations.md)と[security.md](divergence/security.md)に記録): 存在しない行への404(`admin/show-user`、`admin/queue/show-job`、`users/achievements`など)、`admin/accounts/create`の使われているusernameと`admin/roles/assign`の付いているロールへの409
   - Elythia独自の口の404・503(申請、バブルゲームの対戦、チャットの招待、分割アップロードの中止、承認制の登録が無効のときの503など)。宣言(`elythia_apidoc.json`)にエラーを足しても、組み立ては400の例にしか載せないので、宣言では直らない
-- **結果は`tests/schemathesis/out/`に残る。** `python3 tests/schemathesis/summarize.py`が、検査と口ごとの表を出す。叩いた口が400に届かなければ落とす(起動や読み込みが壊れたのを、失敗の無い実行と取り違えないため)
-- **毎週の`schemathesis` workflowで回す**([ci.md](ci.md#schedule-で回る-workflow))。必須ではなく、見つかったものが直るまでは赤のままになる
+- **結果は`tests/schemathesis/out/`に残る。** `make schemathesis-test`の最後に`tests/schemathesis/summarize.py`が、一覧に無い失敗を先に、一覧にある失敗を後に、検査と口ごとの表にして出し、通すか落とすかを決める。schemathesisが途中で止まった・サーバーにつながらなくなった・報告が途中で切れている・叩いた口(応答が1つでも返った口)が400に届かない・2xxを返した口が200に届かない(tokenが効かず全部401でも、宣言どおりなので失敗は出ない)ときも落とす(起動や読み込みが壊れたのを、失敗の無い実行と取り違えないため)
+- **毎週の`schemathesis` workflowで回す**([ci.md](ci.md#schedule-で回る-workflow))。必須ではない。入力が乱数なので、PRの変更と関係のない失敗が見つかることがある
 
 ```bash
 make schemathesis-test                                  # 1 つの口に 20 件ずつ
-make schemathesis-test SCHEMATHESIS_MAX_EXAMPLES=5 SCHEMATHESIS_ARGS='--include-path-regex ^/notes/'
-SCHEMATHESIS_MIN_OPERATIONS=1 python3 tests/schemathesis/summarize.py   # 口を絞ったときは下限を下げる
+make schemathesis-test SCHEMATHESIS_MAX_EXAMPLES=5 SCHEMATHESIS_ARGS='--include-path-regex ^/notes/' SCHEMATHESIS_MIN_OPERATIONS=1   # 口を絞ったときは下限を下げる
+python3 tests/schemathesis/summarize.py                 # 最後の実行のまとめと判定だけをもう一度出す
 make schemathesis-down
 ```
 
