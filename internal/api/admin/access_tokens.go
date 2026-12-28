@@ -122,7 +122,7 @@ func (h *Handler) AccessTokensAdminScoped(c *echo.Context) error {
 		return apierr.JSONInvalidParam(c)
 	}
 	// 列に入らないカーソルは 400 (#3025)。
-	_, untilID, cursorOK := id.NormalizeCursor("", req.UntilID, nil, nil)
+	_, untilID, cursorOK := id.NormalizeCursor(nil, "", req.UntilID, nil, nil)
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}

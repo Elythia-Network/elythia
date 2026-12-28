@@ -422,12 +422,12 @@ func (h *Handler) serveTimeline(
 		}
 	}
 
-	// sinceDate / untilDate を aidx prefix に正規化 (#1166)。旧実装は
+	// sinceDate / untilDate を ID のカーソルに正規化 (#1166)。旧実装は
 	// idGen.Generate(time) で完全 ID (= time prefix + random nodeID + counter)
 	// を生成していたが、SQL `id > Generate(time)` 比較では同 msec の早期 ID
-	// を取りこぼすバグがあった。AidxCutoffPrefix (= time prefix + "00000000")
+	// を取りこぼすバグがあった。Generator.MinID (= time prefix + 0 で揃えた残り)
 	// で deterministic + 同 msec 内全 ID を含む正しい cutoff に修正。
-	cursorSince, cursorUntil, cursorOK := normalizeCursor(req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
+	cursorSince, cursorUntil, cursorOK := normalizeCursor(h.idGen, req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}

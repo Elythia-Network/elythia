@@ -113,7 +113,7 @@ func newUGCFixture(t *testing.T) *ugcFixture {
 	querySvc := corenote.NewQueryService(repo, nil)
 	tl := coretimeline.NewService(nil, repo, testutil.NewMockFollowingRepository())
 	tl.SetFanoutToggle(fttOff{})
-	provider := &countingProvider{Provider: search.NewSQLLikeProvider(repo, nil)}
+	provider := &countingProvider{Provider: search.NewSQLLikeProvider(repo, nil, testutil.AidxGenerator())}
 	h := newHandlerNilDeps(repo, createSvc, deleteSvc, querySvc, tl, nil, nil, search.NewService(provider), idGen)
 
 	f := &ugcFixture{h: h, repo: repo, provider: provider, policy: ugcvisibility.All}

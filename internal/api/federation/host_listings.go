@@ -26,7 +26,7 @@ type hostPageRequest struct {
 	// host / limit は parseHostPage が埋める値。
 	host  string
 	limit int
-	// sinceID / untilID は parseHostPage が sinceDate/untilDate を aidx prefix に
+	// sinceID / untilID は parseHostPage が sinceDate/untilDate を ID のカーソルに
 	// 正規化して埋める cursor 値 (#1732、upstream makePaginationQuery 互換)。
 	sinceID string
 	untilID string
@@ -37,7 +37,7 @@ type hostPageRequest struct {
 // 指定リモートホストに属するユーザーが、このインスタンスのローカルユーザーを
 // フォローしている関係の一覧を返す。Misskey 本家互換。
 func (h *Handler) Followers(c *echo.Context) error {
-	req, ok := parseHostPage(c)
+	req, ok := h.parseHostPage(c)
 	if !ok {
 		return apierr.JSONInvalidParam(c)
 	}
@@ -57,7 +57,7 @@ func (h *Handler) Followers(c *echo.Context) error {
 // このインスタンスのローカルユーザーが、指定リモートホストに属するユーザーを
 // フォローしている関係の一覧を返す。
 func (h *Handler) Following(c *echo.Context) error {
-	req, ok := parseHostPage(c)
+	req, ok := h.parseHostPage(c)
 	if !ok {
 		return apierr.JSONInvalidParam(c)
 	}
@@ -76,7 +76,7 @@ func (h *Handler) Following(c *echo.Context) error {
 //
 // 指定リモートホストに属するユーザーの一覧を返す。
 func (h *Handler) Users(c *echo.Context) error {
-	req, ok := parseHostPage(c)
+	req, ok := h.parseHostPage(c)
 	if !ok {
 		return apierr.JSONInvalidParam(c)
 	}
@@ -198,7 +198,7 @@ func (h *Handler) userProfiles(users []*model.User) map[string]*model.UserProfil
 // parseHostPage parses + validates the common per-host page request. Returns
 // (req, true) on success; on failure the caller must write the 400 response
 // itself to avoid double-writing the body.
-func parseHostPage(c *echo.Context) (hostPageRequest, bool) {
+func (h *Handler) parseHostPage(c *echo.Context) (hostPageRequest, bool) {
 	var req hostPageRequest
 	// 空の host は本家と同じく受け、0 件を返す (#3770)。欠けだけを拒否する。
 	if err := c.Bind(&req); err != nil || req.Host == nil {
@@ -210,10 +210,10 @@ func parseHostPage(c *echo.Context) (hostPageRequest, bool) {
 		return req, false
 	}
 	req.limit = limit
-	// sinceDate / untilDate を aidx prefix に正規化して cursor 値に落とす
+	// sinceDate / untilDate を ID のカーソルに正規化して cursor 値に落とす
 	// (#1732、upstream makePaginationQuery 互換)。
 	// **列に入らないカーソルもここで ok=false にする (#3025)。**
-	cursorSince, cursorUntil, cursorOK := id.NormalizeCursorIDFirst(req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
+	cursorSince, cursorUntil, cursorOK := id.NormalizeCursorIDFirst(h.idGen, req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
 	if !cursorOK {
 		return req, false
 	}

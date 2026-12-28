@@ -85,7 +85,7 @@ type NoteSearchFilter struct {
 	UntilID   string
 	SinceID   string
 	// RangeStartID / RangeEndID は投稿日時範囲検索 (upstream #16119、#2069) の id
-	// 境界。rangeStartAt/rangeEndAt (epoch ms) を aidx prefix に変換したもので、
+	// 境界。rangeStartAt/rangeEndAt (epoch ms) をその時刻の ID に変換したもので、
 	// sinceID/untilID cursor とは独立に AND される (空なら無視)。
 	RangeStartID string
 	RangeEndID   string

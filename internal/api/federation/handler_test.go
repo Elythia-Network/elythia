@@ -35,7 +35,9 @@ func newHandlerWithMeta(t *testing.T) (*Handler, *testutil.MockInstanceRepositor
 	metaRepo.Meta = &model.Meta{}
 	idGen, _ := id.NewGenerator("aidx")
 	svc := coreinstance.NewService(repo, metaRepo, idGen)
-	return NewHandler(svc, nil, nil), repo, metaRepo
+	h := NewHandler(svc, nil, nil)
+	h.SetIDGen(testutil.AidxGenerator())
+	return h, repo, metaRepo
 }
 
 func newReq(t *testing.T, body string) (*echo.Context, *httptest.ResponseRecorder) {

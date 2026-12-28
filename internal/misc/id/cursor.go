@@ -17,7 +17,7 @@ import (
 // silent ignore されていた。
 //
 // 本 helper は handler から呼ばれて: sinceID 空 + sinceDate 非 nil の場合に
-// `AidxCutoffPrefix(time.UnixMilli(*sinceDate))` で aidx ID 形式 prefix に
+// `gen.MinID(time.UnixMilli(*sinceDate))` でその時刻の最小の ID に
 // 変換し、repository 層には従来通り (sinceID, untilID) を渡す形を維持する。
 // repository 側の signature 変更を全面的に避けるための adapter 層として
 // 機能する。
@@ -29,7 +29,7 @@ import (
 //
 // drop-in 仕様:
 //   - sinceID が指定されていれば優先、sinceDate は無視 (= upstream 同様)
-//   - sinceDate のみなら ms → aidx prefix に変換して sinceID とする
+//   - sinceDate のみなら、その時刻の最小の ID に変換して sinceID とする
 //   - untilID / untilDate も同パターン
 //   - sinceDate / untilDate の 0 は指定なしと同じ (= upstream 同様)
 //
@@ -39,11 +39,10 @@ import (
 // どちらも偽なので、どちらの書き方でも条件を付けない。カーソルにすると
 // `untilDate: 0` は空の一覧、`sinceDate: 0` は昇順の全件になって、本家と分かれる。
 //
-// mk-go の id 生成の既定は aidx (CLAUDE.md Section 6 / `MK_ID=aidx`) なので、
-// aidx 以外の generator (meid / meidg / objectid / ulid。aid は時刻の部分が
-// 同じなので効く) で動かしている operator
-// では本 helper は意図通り機能しない。それらの generator は drop-in 主流路で
-// 使われない既知の制限。
+// **gen には、行の ID を採番するのと同じ生成器を渡す (#4643)。** 日付は ID との
+// 文字列の比較で絞るので、方式が違うと日付と無関係な結果になる。日付を受け取らない
+// endpoint は nil を渡してよい。日付があるのに nil だと panic する (aidx で代えると、
+// 配線の漏れが、方式の違うサーバーでだけ黙って間違った一覧になる)。
 //
 // **ok=false は列に入らないカーソルで、呼び出し側は 400 を返すこと (#3025)。**
 // `pagination.ResolveLimit` と同じ形。NUL を含むカーソルは `id < ?` の bind
@@ -55,12 +54,12 @@ import (
 // 意味なので、利用者が指定した位置と無関係なページを正しい応答として返して
 // しまう。ok=false のときに返す `""` は「無視しても DB に NUL を渡さない」ための
 // 値で、**ページを返してよいという意味ではない**。
-func NormalizeCursor(sinceID, untilID string, sinceDate, untilDate *int64) (string, string, bool) {
+func NormalizeCursor(gen Generator, sinceID, untilID string, sinceDate, untilDate *int64) (string, string, bool) {
 	if sinceID == "" && sinceDate != nil && *sinceDate != 0 {
-		sinceID = AidxCutoffPrefix(time.UnixMilli(*sinceDate))
+		sinceID = gen.MinID(time.UnixMilli(*sinceDate))
 	}
 	if untilID == "" && untilDate != nil && *untilDate != 0 {
-		untilID = AidxCutoffPrefix(time.UnixMilli(*untilDate))
+		untilID = gen.MinID(time.UnixMilli(*untilDate))
 	}
 	if !colfit.Storable(sinceID) || !colfit.Storable(untilID) {
 		return "", "", false
@@ -71,7 +70,7 @@ func NormalizeCursor(sinceID, untilID string, sinceDate, untilDate *int64) (stri
 // CursorNormalizer is the signature of NormalizeCursor and
 // NormalizeCursorIDFirst, for a handler shared by endpoints of both forms to
 // take the one its endpoint needs.
-type CursorNormalizer func(sinceID, untilID string, sinceDate, untilDate *int64) (string, string, bool)
+type CursorNormalizer func(gen Generator, sinceID, untilID string, sinceDate, untilDate *int64) (string, string, bool)
 
 // NormalizeCursorIDFirst is NormalizeCursor for the endpoints whose upstream
 // passes the dates to QueryService.makePaginationQuery: when sinceID or
@@ -88,9 +87,9 @@ type CursorNormalizer func(sinceID, untilID string, sinceDate, untilDate *int64)
 // 並びの向き (sinceIDだけなら昇順) はrepositoryが見るので、日付を捨てれば本家と
 // 同じ向きになる。日付の0と、列に入らないカーソル (ok=false) の扱いは
 // NormalizeCursorと同じ。
-func NormalizeCursorIDFirst(sinceID, untilID string, sinceDate, untilDate *int64) (string, string, bool) {
+func NormalizeCursorIDFirst(gen Generator, sinceID, untilID string, sinceDate, untilDate *int64) (string, string, bool) {
 	if sinceID != "" || untilID != "" {
 		sinceDate, untilDate = nil, nil
 	}
-	return NormalizeCursor(sinceID, untilID, sinceDate, untilDate)
+	return NormalizeCursor(gen, sinceID, untilID, sinceDate, untilDate)
 }

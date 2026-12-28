@@ -1140,3 +1140,51 @@ func (h *Handler) UnrelatedQuery(c *echo.Context) error {
 	assert.Contains(t, violations[0].fn+violations[1].fn, "RawCursor")
 	assert.Contains(t, violations[0].fn+violations[1].fn, "RawSnakeCase")
 }
+
+// A call that passes the date cursors must pass a generator: nil panics on the
+// first request with a date (#4643). A call without dates passes nil, so that
+// the generator argument tells whether the endpoint takes dates.
+func TestDateCursorsComeWithAGenerator(t *testing.T) {
+	fset := token.NewFileSet()
+	isNil := func(e ast.Expr) bool {
+		ident, ok := e.(*ast.Ident)
+		return ok && ident.Name == "nil"
+	}
+	withDate, withoutDate, wrapped := 0, 0, 0
+	err := filepath.WalkDir("../api", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return err
+		}
+		f, err := parser.ParseFile(fset, path, nil, 0)
+		if err != nil {
+			return err
+		}
+		ast.Inspect(f, func(n ast.Node) bool {
+			call, ok := n.(*ast.CallExpr)
+			// 生成器を引数で受ける wrapper (chatPageParams.cursor / listRequest.resolve)。
+			if ok && len(call.Args) == 1 && (callName(call) == "cursor" || callName(call) == "resolve") {
+				wrapped++
+				assert.False(t, isNil(call.Args[0]), "%s: 生成器を渡す", fset.Position(call.Pos()))
+				return true
+			}
+			// 直接の呼び出しと、id.CursorNormalizer の引数を通した呼び出し。
+			if !ok || len(call.Args) != 5 || !strings.HasPrefix(strings.ToLower(callName(call)), "normalizecursor") {
+				return true
+			}
+			dates := !isNil(call.Args[3]) || !isNil(call.Args[4])
+			if dates {
+				withDate++
+			} else {
+				withoutDate++
+			}
+			assert.Equal(t, dates, !isNil(call.Args[0]), "%s: 日付を渡す呼び出しだけが生成器を渡す", fset.Position(call.Pos()))
+			return true
+		})
+		return nil
+	})
+	require.NoError(t, err)
+	// 抽出が空振りしても緑にならないための下限。
+	assert.GreaterOrEqual(t, withDate, 60)
+	assert.GreaterOrEqual(t, withoutDate, 10)
+	assert.GreaterOrEqual(t, wrapped, 9)
+}

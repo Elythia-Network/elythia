@@ -23,7 +23,7 @@ import (
 //
 // ok=false は bind の失敗か列に入らないカーソルで、呼び出し側は 400 を返すこと
 // (#3025 / #3330)。
-func paginationFromRequest(c *echo.Context) (limit int, sinceID, untilID string, ok bool) {
+func (h *Handler) paginationFromRequest(c *echo.Context) (limit int, sinceID, untilID string, ok bool) {
 	var req struct {
 		Limit     *jsnum.Int `json:"limit"`
 		SinceID   string     `json:"sinceId"`
@@ -45,8 +45,8 @@ func paginationFromRequest(c *echo.Context) (limit int, sinceID, untilID string,
 	if limit > 100 {
 		limit = 100
 	}
-	// sinceDate / untilDate を aidx prefix に正規化 (#1166)。
-	cursorSince, cursorUntil, cursorOK := id.NormalizeCursorIDFirst(req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
+	// sinceDate / untilDate を ID のカーソルに正規化 (#1166)。
+	cursorSince, cursorUntil, cursorOK := id.NormalizeCursorIDFirst(h.idGen, req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
 	if !cursorOK {
 		return 0, "", "", false
 	}
@@ -66,7 +66,7 @@ func (h *Handler) GalleryLikes(c *echo.Context) error {
 		return c.JSON(http.StatusOK, []any{})
 	}
 	u := middleware.GetUser(c)
-	limit, sinceID, untilID, cursorOK := paginationFromRequest(c)
+	limit, sinceID, untilID, cursorOK := h.paginationFromRequest(c)
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}
@@ -224,7 +224,7 @@ func (h *Handler) GalleryPosts(c *echo.Context) error {
 		return c.JSON(http.StatusOK, []any{})
 	}
 	u := middleware.GetUser(c)
-	limit, sinceID, untilID, cursorOK := paginationFromRequest(c)
+	limit, sinceID, untilID, cursorOK := h.paginationFromRequest(c)
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}

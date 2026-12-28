@@ -104,7 +104,7 @@ func newRefillFixture(t *testing.T, meili bool, hidden []bool) *refillFixture {
 			f.meili.hits = append(f.meili.hits, search.IndexSearchHit{ID: nid, CreatedAt: at.UnixMilli()})
 		}
 	}
-	var provider search.Provider = search.NewSQLLikeProvider(repo, nil)
+	var provider search.Provider = search.NewSQLLikeProvider(repo, nil, testutil.AidxGenerator())
 	if meili {
 		provider = search.NewMeilisearchProvider(f.meili, repo, nil, gen, search.IndexScopeGlobal)
 	}

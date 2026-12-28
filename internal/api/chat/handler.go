@@ -39,16 +39,16 @@ type chatPageParams struct {
 }
 
 // cursor normalizes the 4 cursor params to (sinceID, untilID) via
-// id.NormalizeCursor (sinceDate/untilDate を aidx prefix へ変換)。
+// id.NormalizeCursor (sinceDate/untilDate をその時刻の最小の ID へ変換)。
 //
 // ok=false は列に入らないカーソルか範囲外の limit で、呼び出し側は 400 を
 // 返すこと (#3025)。本家の paramDef は limit を minimum:1 / maximum:100 とし、
 // 範囲外は丸めずに拒否する。検証器が飛ばす入力でも同じに見る (#3841)。
-func (p chatPageParams) cursor() (string, string, bool) {
+func (p chatPageParams) cursor(gen id.Generator) (string, string, bool) {
 	if p.Limit != nil && (*p.Limit < 1 || *p.Limit > 100) {
 		return "", "", false
 	}
-	return id.NormalizeCursor(p.SinceID, p.UntilID, p.SinceDate.Int64Ptr(), p.UntilDate.Int64Ptr())
+	return id.NormalizeCursor(gen, p.SinceID, p.UntilID, p.SinceDate.Int64Ptr(), p.UntilDate.Int64Ptr())
 }
 
 // limitOr resolves an omitted limit to def. The range is checked by
@@ -730,7 +730,7 @@ func (h *Handler) AttachedChatMessages(c *echo.Context) error {
 	if !isMod && (file.UserID == nil || *file.UserID != user.ID) {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_FILE", "No such file.", "485ce26d-f5d2-4313-9783-e689d131eafb"))
 	}
-	sinceID, untilID, cursorOK := id.NormalizeCursorIDFirst(req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
+	sinceID, untilID, cursorOK := id.NormalizeCursorIDFirst(h.idGen, req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}
@@ -896,7 +896,7 @@ func (h *Handler) RoomsOwned(c *echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return apierr.JSONInvalidParam(c)
 	}
-	sinceID, untilID, cursorOK := req.cursor()
+	sinceID, untilID, cursorOK := req.cursor(h.idGen)
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}
@@ -920,7 +920,7 @@ func (h *Handler) RoomsJoined(c *echo.Context) error {
 	}
 	// limit は宣言 (elythia_paramdefs.json) どおり 1〜100 で、範囲の外は丸めずに
 	// 拒否する (#3872。以前は 0 以下を既定の 30、101 以上を 100 に丸めていた)。
-	sinceID, untilID, cursorOK := req.cursor()
+	sinceID, untilID, cursorOK := req.cursor(h.idGen)
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}
@@ -1997,7 +1997,7 @@ func (h *Handler) UserTimeline(c *echo.Context) error {
 			return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_USER", "No such user.", "11795c64-40ea-4198-b06e-3c873ed9039d"))
 		}
 	}
-	sinceID, untilID, cursorOK := req.cursor()
+	sinceID, untilID, cursorOK := req.cursor(h.idGen)
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}
@@ -2042,7 +2042,7 @@ func (h *Handler) RoomTimeline(c *echo.Context) error {
 	if !member && !h.isModerator(user.ID) {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_ROOM", "No such room.", "c4d9f88c-9270-4632-b032-6ed8cee36f7f"))
 	}
-	sinceID, untilID, cursorOK := req.cursor()
+	sinceID, untilID, cursorOK := req.cursor(h.idGen)
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}
@@ -2096,7 +2096,7 @@ func (h *Handler) InvitationsInbox(c *echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return apierr.JSONInvalidParam(c)
 	}
-	sinceID, untilID, cursorOK := req.cursor()
+	sinceID, untilID, cursorOK := req.cursor(h.idGen)
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}
@@ -2135,7 +2135,7 @@ func (h *Handler) InvitationsOutbox(c *echo.Context) error {
 	if err != nil || room.OwnerID != user.ID {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_ROOM", "No such room.", "a3c6b309-9717-4316-ae94-a69b53437237"))
 	}
-	sinceID, untilID, cursorOK := req.cursor()
+	sinceID, untilID, cursorOK := req.cursor(h.idGen)
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}
@@ -2245,7 +2245,7 @@ func (h *Handler) RoomsJoining(c *echo.Context) error {
 	if err := c.Bind(&req); err != nil {
 		return apierr.JSONInvalidParam(c)
 	}
-	sinceID, untilID, cursorOK := req.cursor()
+	sinceID, untilID, cursorOK := req.cursor(h.idGen)
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}
@@ -2288,7 +2288,7 @@ func (h *Handler) RoomsMembers(c *echo.Context) error {
 	if !member {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_ROOM", "No such room.", "7b9fe84c-eafc-4d21-bf89-485458ed2c18"))
 	}
-	sinceID, untilID, cursorOK := req.cursor()
+	sinceID, untilID, cursorOK := req.cursor(h.idGen)
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}
@@ -2338,7 +2338,7 @@ func (h *Handler) History(c *echo.Context) error {
 	}
 	// 列に入らない値 (NUL) を bind parameter に載せると PostgreSQL がクエリごと
 	// 落とす (#3025)。
-	_, untilID, cursorOK := id.NormalizeCursor("", req.UntilID, nil, nil)
+	_, untilID, cursorOK := id.NormalizeCursor(nil, "", req.UntilID, nil, nil)
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}

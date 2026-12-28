@@ -10,6 +10,7 @@ import (
 
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/model"
+	"github.com/elythia-network/elythia/internal/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"gorm.io/datatypes"
@@ -4034,7 +4035,7 @@ func TestNoteRepository_ListPublicByUserID(t *testing.T) {
 }
 
 // #2069 (upstream #16119): SearchByFilter は RangeStartID/RangeEndID (投稿日時範囲を
-// aidx prefix に変換した境界) で cursor とは独立に絞り込む。
+// ID に変換した境界) で cursor とは独立に絞り込む。
 func TestNoteRepository_SearchByFilter_DateRange(t *testing.T) {
 	repo := NewNoteRepository(testDB)
 	u := insertTestUser(t, "u_dr_1", "drangeuser")
@@ -4055,8 +4056,8 @@ func TestNoteRepository_SearchByFilter_DateRange(t *testing.T) {
 	id2023 := mk(time.Date(2023, 6, 1, 0, 0, 0, 0, time.UTC))
 
 	// 2022 年のみを範囲指定 (start 2022-01-01 / end 2022-12-31)。
-	rangeStart := id.AidxCutoffPrefix(time.Date(2022, 1, 1, 0, 0, 0, 0, time.UTC))
-	rangeEnd := id.AidxCutoffPrefix(time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC))
+	rangeStart := testutil.AidxMinID(time.Date(2022, 1, 1, 0, 0, 0, 0, time.UTC))
+	rangeEnd := testutil.AidxMinID(time.Date(2023, 1, 1, 0, 0, 0, 0, time.UTC))
 	out, err := repo.SearchByFilter(model.NoteSearchFilter{
 		Query: "drangesearchabletoken", RangeStartID: rangeStart, RangeEndID: rangeEnd, Limit: 50,
 	})

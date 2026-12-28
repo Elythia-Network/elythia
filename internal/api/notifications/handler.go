@@ -528,15 +528,15 @@ func (h *Handler) bindListRequest(c *echo.Context) (ListRequest, bool) {
 	if !validNotificationTypes(req.IncludeTypes) || !validNotificationTypes(req.ExcludeTypes) {
 		return req, false
 	}
-	// sinceDate / untilDate を aidx prefix に正規化 (#1174)。Notification.ID
-	// は notification_service.go で `idGen.Generate(now)` で aidx 形式で発番
-	// されるため、aidx 比較 (= 後段の post-fetch filter `n.ID <= sinceID` /
+	// sinceDate / untilDate を ID のカーソルに正規化 (#1174)。Notification.ID
+	// は notification_service.go で `idGen.Generate(now)` で発番
+	// されるため、同じ方式の ID の比較 (= 後段の post-fetch filter `n.ID <= sinceID` /
 	// `n.ID >= untilID`) で sinceDate / untilDate も正しく効く。Redis Stream
-	// native ID と aidx ID は別物だが、本 endpoint の cursor は notification.ID
-	// (= aidx) で判定する設計なので adapter pattern で完結する。
+	// native ID とは別物だが、本 endpoint の cursor は notification.ID
+	// で判定する設計なので adapter pattern で完結する。
 	// **列に入らないカーソルもここで ok=false にする (#3025)。** そのまま渡すと
 	// `id < ?` の bind parameter で落ちて 500 になる。
-	cursorSince, cursorUntil, cursorOK := id.NormalizeCursor(req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
+	cursorSince, cursorUntil, cursorOK := id.NormalizeCursor(h.idGen, req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
 	if !cursorOK {
 		return req, false
 	}

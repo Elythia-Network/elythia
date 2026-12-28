@@ -3,7 +3,7 @@ package repository
 import (
 	"time"
 
-	"github.com/elythia-network/elythia/internal/misc/id"
+	"github.com/elythia-network/elythia/internal/testutil"
 )
 
 // aidxCutoffID returns the smallest aidx id at t.
@@ -11,7 +11,7 @@ import (
 // このパッケージのテストの fixture は、aidx の形の ID (先頭 8 文字が時刻) を
 // 手で書いている。
 func aidxCutoffID(t time.Time) string {
-	return id.AidxCutoffPrefix(t)
+	return testutil.AidxMinID(t)
 }
 
 // remoteNotesCutoffDaysAgo is the aidx cutoff for notes older than days.

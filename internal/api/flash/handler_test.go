@@ -29,7 +29,7 @@ func newHandler(t *testing.T) (*Handler, *testutil.MockFlashRepository, *testuti
 	likeRepo := testutil.NewMockFlashLikeRepository()
 	idGen, _ := id.NewGenerator("aidx")
 	svc := coreflash.NewService(repo, likeRepo, idGen)
-	return NewHandler(svc, nil, nil, nil), repo, likeRepo
+	return NewHandler(svc, nil, idGen, nil), repo, likeRepo
 }
 
 func newReq(t *testing.T, body string) (*echo.Context, *httptest.ResponseRecorder) {

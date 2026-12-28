@@ -10,7 +10,7 @@ import (
 // NewVersusHandler は受け取った依存を handler に持たせる (#3823)。
 func TestNewVersusHandlerKeepsDependencies(t *testing.T) {
 	packer := entity.NewPacker(nil, entity.PackerDeps{})
-	h := NewVersusHandler(nil, nil, packer)
+	h := NewVersusHandler(nil, nil, nil, packer)
 	assert.Same(t, packer, h.entityPacker)
 }
 

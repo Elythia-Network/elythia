@@ -506,6 +506,7 @@ type fixedIDGen struct{}
 
 func (fixedIDGen) Generate(_ time.Time) string           { return "test-id" }
 func (fixedIDGen) ParseTime(_ string) (time.Time, error) { return time.Time{}, nil }
+func (fixedIDGen) MinID(_ time.Time) string              { return "" }
 
 func TestRecordSignin_RepoError(t *testing.T) {
 	h := &Handler{signinRepo: errSigninRepo{}, idGen: fixedIDGen{}}

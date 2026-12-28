@@ -138,7 +138,7 @@ func (h *Handler) AvatarDecorationsList(c *echo.Context) error {
 	// `misskey:id` (`^[a-zA-Z0-9]+$`) なので ajv が 400 で弾く。ここだけ 200 を
 	// 返すと「カーソルは 400」という規則の例外になり、`untilId` を bind する
 	// handler が正規化を通っているかを機械的に見られなくなる。
-	if _, _, cursorOK := id.NormalizeCursor(req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr()); !cursorOK {
+	if _, _, cursorOK := id.NormalizeCursor(h.idGen, req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr()); !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}
 	if h.avatarDecoRepo == nil {

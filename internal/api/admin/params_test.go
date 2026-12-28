@@ -149,7 +149,7 @@ func TestInviteCreate_AcceptsDateParseForms(t *testing.T) {
 func TestAdminDriveEmojiLists_IntegerParamsAcceptFractionForms(t *testing.T) {
 	// sinceDate (2e3) より前の id と、後の id を 2 件ずつ置く。limit (1.0) と
 	// sinceDate を読めば、後の 1 件だけが返る。
-	cut := id.AidxCutoffPrefix(time.UnixMilli(2000))
+	cut := testutil.AidxMinID(time.UnixMilli(2000))
 	ids := []string{"0", "00", cut + "a", cut + "b"}
 	const body = `{"limit":1.0,"sinceDate":2e3}`
 	check := func(t *testing.T, h func() *httptest.ResponseRecorder, hc *httptest.ResponseRecorder) {
@@ -344,7 +344,7 @@ func TestEmojiUpdate_LogsRawNonStringID(t *testing.T) {
 func TestRolesAbuseLists_IntegerParamsAcceptFractionForms(t *testing.T) {
 	// sinceDate (2e3) より前の id と、後の id を 2 件ずつ置く。limit (1.0) と
 	// sinceDate を読めば、後の 1 件だけが返る。
-	cut := id.AidxCutoffPrefix(time.UnixMilli(2000))
+	cut := testutil.AidxMinID(time.UnixMilli(2000))
 	ids := []string{"0", "00", cut + "a", cut + "b"}
 	const body = `{"limit":1.0,"sinceDate":2e3}`
 	check := func(t *testing.T, rec *httptest.ResponseRecorder) {

@@ -13,6 +13,7 @@ import (
 	"github.com/elythia-network/elythia/internal/api/jsnum"
 	"github.com/elythia-network/elythia/internal/core/bubbleversus"
 	"github.com/elythia-network/elythia/internal/entity"
+	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/elythia-network/elythia/internal/server/middleware"
@@ -33,13 +34,15 @@ type VersusHandler struct {
 	// entityPacker は利用者を包むときの依存 (role 由来の値、メディアのプロキシ等) を
 	// 持つ (#3794)。組み立てで渡す。
 	entityPacker *entity.Packer
+	// idGen は対戦履歴の untilDate を ID に直す (#4643)。
+	idGen id.Generator
 }
 
 // NewVersusHandler constructs a VersusHandler. entityPacker is the Packer this
 // VersusHandler packs entities with (#3794); 無いとメディアの URL を生のまま返すので、
 // 構築子の必須の引数で受ける (#3823)。
-func NewVersusHandler(svc *bubbleversus.Service, users UserFinder, entityPacker *entity.Packer) *VersusHandler {
-	return &VersusHandler{svc: svc, users: users, entityPacker: entityPacker}
+func NewVersusHandler(svc *bubbleversus.Service, users UserFinder, idGen id.Generator, entityPacker *entity.Packer) *VersusHandler {
+	return &VersusHandler{svc: svc, users: users, entityPacker: entityPacker, idGen: idGen}
 }
 
 // 対戦 ID は id.Generator の出力 (英数字。ulid は大文字を使う)。Redis のキーに

@@ -101,7 +101,7 @@ func (h *Handler) FederationErrors(c *echo.Context) error {
 		return apierr.JSONInvalidParam(c)
 	}
 	// 列に入らないカーソルは 400 (#3025)。
-	sinceID, untilID, cursorOK := id.NormalizeCursor(req.SinceID, req.UntilID, nil, nil)
+	sinceID, untilID, cursorOK := id.NormalizeCursor(nil, req.SinceID, req.UntilID, nil, nil)
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}

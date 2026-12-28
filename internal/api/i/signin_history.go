@@ -49,9 +49,9 @@ func (h *Handler) SigninHistory(c *echo.Context) error {
 	if req.UntilID != nil {
 		untilID = *req.UntilID
 	}
-	// sinceDate / untilDate を aidx prefix に正規化 (#1166)。unwrap 後の
+	// sinceDate / untilDate を ID のカーソルに正規化 (#1166)。unwrap 後の
 	// string 値を渡す。
-	cursorSince, cursorUntil, cursorOK := id.NormalizeCursorIDFirst(sinceID, untilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
+	cursorSince, cursorUntil, cursorOK := id.NormalizeCursorIDFirst(h.idGen, sinceID, untilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}

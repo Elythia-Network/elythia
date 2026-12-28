@@ -232,7 +232,7 @@ func (h *Handler) ListMine(c *echo.Context) error {
 	// **列に入らないカーソルは 400 (#3025)。** `untilId` はそのまま
 	// `"id" < ?` の bind parameter に載るので、NUL を含むとクエリごと落ちて
 	// 500 になる。他のページングと同じく `id.NormalizeCursor` を通す。
-	_, untilID, cursorOK := id.NormalizeCursor("", req.UntilID, nil, nil)
+	_, untilID, cursorOK := id.NormalizeCursor(nil, "", req.UntilID, nil, nil)
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}

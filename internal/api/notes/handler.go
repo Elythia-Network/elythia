@@ -980,17 +980,17 @@ type listRequest struct {
 
 // resolve validates limit and resolves the date cursors. ok=false は
 // limit が upstream paramDef の範囲外で、呼び出し側は 400 を返す。
-func (r *listRequest) resolve() bool {
+func (r *listRequest) resolve(gen id.Generator) bool {
 	limit, ok := pagination.ResolveLimit(r.Limit.IntPtr(), 10, 100)
 	if !ok {
 		return false
 	}
 	v := jsnum.Int(limit)
 	r.Limit = &v
-	// sinceDate / untilDate を aidx prefix に正規化 (#1166)。serveList から
+	// sinceDate / untilDate を ID のカーソルに正規化 (#1166)。serveList から
 	// 呼ばれて Renotes / Replies / Children の 3 handler で一括適用される。
 	// **列に入らないカーソルもここで ok=false にする (#3025)。**
-	cursorSince, cursorUntil, cursorOK := id.NormalizeCursorIDFirst(r.SinceID, r.UntilID, r.SinceDate.Int64Ptr(), r.UntilDate.Int64Ptr())
+	cursorSince, cursorUntil, cursorOK := id.NormalizeCursorIDFirst(gen, r.SinceID, r.UntilID, r.SinceDate.Int64Ptr(), r.UntilDate.Int64Ptr())
 	if !cursorOK {
 		return false
 	}
@@ -1024,7 +1024,7 @@ func (h *Handler) serveList(c *echo.Context, noSuchNoteID string, fn func(*model
 	if err := c.Bind(&req); err != nil || req.NoteID == "" {
 		return apierr.JSONInvalidParam(c)
 	}
-	if !req.resolve() {
+	if !req.resolve(h.idGen) {
 		return apierr.JSONInvalidParam(c)
 	}
 
@@ -1227,8 +1227,8 @@ func (h *Handler) Search(c *echo.Context) error {
 		return apierr.JSONInvalidParam(c)
 	}
 
-	// sinceDate / untilDate を aidx prefix に正規化 (#1166)。
-	sinceID, untilID, cursorOK := id.NormalizeCursor(req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
+	// sinceDate / untilDate を ID のカーソルに正規化 (#1166)。
+	sinceID, untilID, cursorOK := id.NormalizeCursor(h.idGen, req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}
@@ -1548,7 +1548,7 @@ func (h *Handler) BulkShow(c *echo.Context) error {
 	if !limitOK {
 		return apierr.JSONInvalidParam(c)
 	}
-	sinceID, untilID, cursorOK := id.NormalizeCursorIDFirst(req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
+	sinceID, untilID, cursorOK := id.NormalizeCursorIDFirst(h.idGen, req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}

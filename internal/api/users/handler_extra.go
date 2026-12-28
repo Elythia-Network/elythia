@@ -305,8 +305,8 @@ func (h *Handler) Reactions(c *echo.Context) error {
 	if err := c.Bind(&req); err != nil || req.UserID == "" {
 		return c.JSON(http.StatusBadRequest, apierr.Error("INVALID_PARAM", "userId is required.", "3d81ceae-475f-4600-b2a8-2bc116157532"))
 	}
-	// sinceDate / untilDate を aidx prefix に正規化 (#1166)。
-	cursorSince, cursorUntil, cursorOK := id.NormalizeCursorIDFirst(req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
+	// sinceDate / untilDate を ID のカーソルに正規化 (#1166)。
+	cursorSince, cursorUntil, cursorOK := id.NormalizeCursorIDFirst(h.idGen, req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}
@@ -519,7 +519,7 @@ func (h *Handler) FeaturedNotes(c *echo.Context) error {
 		return apierr.JSONInvalidParam(c)
 	}
 	// 他のページングと同じく `id.NormalizeCursor` を通す (#3025)。
-	_, untilID, cursorOK := id.NormalizeCursor("", req.UntilID, nil, nil)
+	_, untilID, cursorOK := id.NormalizeCursor(nil, "", req.UntilID, nil, nil)
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}

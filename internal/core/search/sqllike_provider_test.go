@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/testutil"
 	"github.com/stretchr/testify/assert"
@@ -13,7 +14,7 @@ import (
 
 func newSQLLikeProviderForTest() (*SQLLikeProvider, *testutil.MockNoteRepository) {
 	repo := testutil.NewMockNoteRepository()
-	return NewSQLLikeProvider(repo, nil), repo
+	return NewSQLLikeProvider(repo, nil, testutil.AidxGenerator()), repo
 }
 
 func TestSQLLikeProvider_IndexAndUnindexAreNoOps(t *testing.T) {
@@ -81,7 +82,7 @@ func (s *stubFailingNoteRepo) SearchByFilter(_ model.NoteSearchFilter) ([]*model
 
 func TestSQLLikeProvider_RepoErrorPropagated(t *testing.T) {
 	repo := &stubFailingNoteRepo{MockNoteRepository: testutil.NewMockNoteRepository()}
-	p := NewSQLLikeProvider(repo, nil)
+	p := NewSQLLikeProvider(repo, nil, testutil.AidxGenerator())
 	_, err := p.SearchNote(nil, "hello", SearchOpts{}, Pagination{Limit: 10})
 	require.Error(t, err)
 }
@@ -101,7 +102,7 @@ func (s *stubFilterCapturingNoteRepo) SearchByFilter(f model.NoteSearchFilter) (
 
 func TestSQLPgroongaProvider_PropagatesPgroongaFlag(t *testing.T) {
 	repo := &stubFilterCapturingNoteRepo{MockNoteRepository: testutil.NewMockNoteRepository()}
-	p := NewSQLPgroongaProvider(repo, nil)
+	p := NewSQLPgroongaProvider(repo, nil, testutil.AidxGenerator())
 	_, err := p.SearchNote(nil, "hello", SearchOpts{}, Pagination{Limit: 10})
 	require.NoError(t, err)
 	assert.True(t, p.pgroonga, "constructor should mark provider as pgroonga")
@@ -110,7 +111,7 @@ func TestSQLPgroongaProvider_PropagatesPgroongaFlag(t *testing.T) {
 
 func TestSQLLikeProvider_DoesNotSetPgroongaFlag(t *testing.T) {
 	repo := &stubFilterCapturingNoteRepo{MockNoteRepository: testutil.NewMockNoteRepository()}
-	p := NewSQLLikeProvider(repo, nil)
+	p := NewSQLLikeProvider(repo, nil, testutil.AidxGenerator())
 	_, err := p.SearchNote(nil, "hello", SearchOpts{}, Pagination{Limit: 10})
 	require.NoError(t, err)
 	assert.False(t, repo.lastFilter.Pgroonga)
@@ -132,16 +133,30 @@ func TestSQLLikeProvider_VisibilityFilterDropsHidden(t *testing.T) {
 	assert.Len(t, out, 1)
 }
 
-// #2069 (upstream #16119): rangeStartID/rangeEndID は epoch ms → aidx prefix 境界。
-// nil は空文字 (制限なし)、非 nil は AidxCutoffPrefix の値。
+// #2069 (upstream #16119): the posting-date range becomes an ID range of the
+// configured id method, both ends included (#4643). nil は空文字 (制限なし)。
 func TestRangeBoundConversion(t *testing.T) {
-	assert.Equal(t, "", rangeStartID(nil))
-	assert.Equal(t, "", rangeEndID(nil))
-	at := time.Date(2022, 6, 1, 0, 0, 0, 0, time.UTC).UnixMilli()
-	assert.NotEmpty(t, rangeStartID(&at))
-	assert.NotEmpty(t, rangeEndID(&at))
-	// end は start より後ろの境界 (rangeEndAt+1 > rangeStartAt-1 で prefix も大)。
-	assert.Greater(t, rangeEndID(&at), rangeStartID(&at))
+	at := time.Date(2022, 6, 1, 0, 0, 0, 0, time.UTC)
+	ms := at.UnixMilli()
+	for _, method := range []string{"aid", "aidx", "meid", "meidg", "ulid", "objectid"} {
+		t.Run(method, func(t *testing.T) {
+			gen, err := id.NewGenerator(method)
+			require.NoError(t, err)
+			for _, p := range []*SQLLikeProvider{NewSQLLikeProvider(nil, nil, gen), NewSQLPgroongaProvider(nil, nil, gen)} {
+				assert.Empty(t, p.rangeStartID(nil))
+				assert.Empty(t, p.rangeEndID(nil))
+				start, end := p.rangeStartID(&ms), p.rangeEndID(&ms)
+				assert.Greater(t, gen.Generate(at), start, "the start is included")
+				assert.Less(t, gen.Generate(at.Add(-2*time.Second)), start)
+				assert.Greater(t, gen.Generate(at.Add(2*time.Second)), end)
+				assert.Less(t, gen.Generate(at.Add(-time.Second)), end)
+				// objectid は時刻が秒単位なので、終わりの時刻と同じ秒は入らない。
+				if method != "objectid" {
+					assert.Less(t, gen.Generate(at), end, "the end is included")
+				}
+			}
+		})
+	}
 }
 
 // LocalUsersOnly is passed down to the repository so that remote authors are

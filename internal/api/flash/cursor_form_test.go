@@ -41,14 +41,14 @@ func (r *cursorRecordingLikeRepo) ListByUserSearch(userID, search, sinceID, unti
 // 残す (#3369)。
 func TestCursorForm_MyAndAliases(t *testing.T) {
 	const untilDate = int64(1779744000000)
-	datePrefix := id.AidxCutoffPrefix(time.UnixMilli(untilDate))
+	datePrefix := testutil.AidxMinID(time.UnixMilli(untilDate))
 	body := `{"sinceId":"a1","untilDate":1779744000000}`
 
 	repo := &cursorRecordingRepo{MockFlashRepository: testutil.NewMockFlashRepository()}
 	likeRepo := &cursorRecordingLikeRepo{MockFlashLikeRepository: testutil.NewMockFlashLikeRepository()}
 	idGen, err := id.NewGenerator("aidx")
 	require.NoError(t, err)
-	h := NewHandler(coreflash.NewService(repo, likeRepo, idGen), nil, nil, nil)
+	h := NewHandler(coreflash.NewService(repo, likeRepo, idGen), nil, idGen, nil)
 
 	tests := []struct {
 		name    string

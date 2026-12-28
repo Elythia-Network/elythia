@@ -28,7 +28,7 @@ func (h *Handler) PageLikes(c *echo.Context) error {
 		return c.JSON(http.StatusOK, []any{})
 	}
 	u := middleware.GetUser(c)
-	limit, sinceID, untilID, cursorOK := paginationFromRequest(c)
+	limit, sinceID, untilID, cursorOK := h.paginationFromRequest(c)
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}
