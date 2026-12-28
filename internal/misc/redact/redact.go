@@ -84,12 +84,27 @@ func Query(rawQuery string) (redacted string, ok bool) {
 // 入れない。引き換えに appSecret も要るので、これだけでは使えない。
 var sensitivePathSegment = regexp.MustCompile(`(/(?:reset-password|signup-complete|verify-email|miauth)/)[^/#]+`)
 
+// miauthGenToken matches the one fixed route under /miauth/. It takes no session
+// in the path, so there is nothing to redact.
+//
+// 伏せると `/api/miauth/REDACTED` になり、アクセスログから通ったエンドポイントを数える
+// 検査 (docs/ci.md の api-coverage) が、叩いたのに通っていないと読む。パス全体が一致した
+// ときだけ外す。frontend の `/miauth/gen-token` や `/api/miauth/gen-token/check` では、
+// この区切りがセッション ID になるので伏せる。Go の正規表現に先読みが無いので、
+// sensitivePathSegment には混ぜずに先に見る。
+//
+// nginx の map には入れていない。検査が読むのは Elythia のログだけで、nginx の側は
+// 伏せすぎるだけで済む。
+var miauthGenToken = regexp.MustCompile(`^(?:https?://[^/?#]*)?/api/miauth/gen-token$`)
+
 // URI returns rawURI with one-time credentials in the path and the values of
 // sensitive query parameters replaced.
 // When the query cannot be parsed only the path is returned.
 func URI(rawURI string) string {
 	path, query, found := strings.Cut(rawURI, "?")
-	path = sensitivePathSegment.ReplaceAllString(path, "${1}"+Placeholder)
+	if !miauthGenToken.MatchString(path) {
+		path = sensitivePathSegment.ReplaceAllString(path, "${1}"+Placeholder)
+	}
 	if !found {
 		return path
 	}
