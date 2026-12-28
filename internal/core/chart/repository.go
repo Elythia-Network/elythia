@@ -12,6 +12,8 @@ import (
 	"sync"
 
 	"gorm.io/gorm"
+
+	"github.com/elythia-network/elythia/internal/misc/colfit"
 )
 
 // ErrRowNotFound is returned by Repository helpers when a lookup did not
@@ -222,6 +224,9 @@ func (r *gormRepository) FindCurrent(ctx context.Context, span Span, group strin
 
 func (r *gormRepository) FindLatest(ctx context.Context, span Span, group string) (*Row, error) {
 	if r.schema.Grouped {
+		if !colfit.Storable(group) {
+			return nil, ErrRowNotFound
+		}
 		return r.findOne(ctx, span, r.valueColumns(), `"group" = ?`, []any{group}, `"date" DESC`)
 	}
 	return r.findOne(ctx, span, r.valueColumns(), `1 = 1`, nil, `"date" DESC`)
@@ -229,6 +234,9 @@ func (r *gormRepository) FindLatest(ctx context.Context, span Span, group string
 
 func (r *gormRepository) FindBefore(ctx context.Context, span Span, group string, ts int64) (*Row, error) {
 	if r.schema.Grouped {
+		if !colfit.Storable(group) {
+			return nil, ErrRowNotFound
+		}
 		return r.findOne(ctx, span, r.valueColumns(), `"date" < ? AND "group" = ?`, []any{ts, group}, `"date" DESC`)
 	}
 	return r.findOne(ctx, span, r.valueColumns(), `"date" < ?`, []any{ts}, `"date" DESC`)
@@ -241,6 +249,11 @@ func (r *gormRepository) FindRange(ctx context.Context, span Span, group string,
 		args []any
 	)
 	if r.schema.Grouped {
+		// charts/instance の host のように、要求の値がそのまま届く。保存できない値の行は無い
+		// ので、SQL に載せて 22021 にせず、空のグラフにする。
+		if !colfit.Storable(group) {
+			return nil, nil
+		}
 		q = fmt.Sprintf(`SELECT %s FROM "%s" WHERE "date" BETWEEN ? AND ? AND "group" = ? ORDER BY "date" DESC`, r.valueColumns(), table)
 		args = []any{gt, lt, group}
 	} else {
