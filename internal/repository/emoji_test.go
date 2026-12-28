@@ -555,6 +555,29 @@ func TestEmojiRepository_ListV2_Basic(t *testing.T) {
 }
 
 // 桁あふれする page は、1ページ目でなく空の一覧を返す (#3369)。
+// #4626: any of the given roles matches, however many there are.
+func TestEmojiRepository_ListV2_Roles(t *testing.T) {
+	repo := NewEmojiRepository(testDB)
+	for id, roles := range map[string]model.StringArray{"v2role1": {"r1"}, "v2role2": {"r2", "rx"}, "v2role3": {"r3"}, "v2role4": {}} {
+		e := &model.Emoji{ID: id, Name: id, OriginalURL: "https://x", RoleIDsThatCanBeUsedThisEmojiAsReaction: roles}
+		require.NoError(t, repo.Create(e))
+		defer cleanupEmoji(t, id)
+	}
+	for want, roles := range map[string][]string{"v2role1": {"r1"}, "v2role2 v2role1": {"r1", "r2"}, "v2role3 v2role2 v2role1": {"r1", "r2", "r3", "r4"}} {
+		filter := model.EmojiV2Filter{Limit: 10, Query: &model.EmojiV2Query{RoleIDs: roles}}
+		rows, err := repo.ListV2(filter)
+		require.NoError(t, err)
+		var got []string
+		for _, e := range rows {
+			got = append(got, e.ID)
+		}
+		assert.Equal(t, want, strings.Join(got, " "))
+		count, err := repo.CountV2(filter)
+		require.NoError(t, err)
+		assert.EqualValues(t, len(got), count)
+	}
+}
+
 func TestEmojiRepository_ListV2_HugePageIsEmpty(t *testing.T) {
 	repo := NewEmojiRepository(testDB)
 	e1 := &model.Emoji{ID: "ev_hp1", Name: "v2hugepage", OriginalURL: "https://x"}
