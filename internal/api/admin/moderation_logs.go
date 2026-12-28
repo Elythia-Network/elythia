@@ -38,9 +38,9 @@ func (h *Handler) ShowModerationLogs(c *echo.Context) error {
 	if !limitOK {
 		return apierr.JSONInvalidParam(c)
 	}
-	// sinceDate/untilDate を aidx prefix に正規化し、type/userId/search で絞る
+	// sinceDate/untilDate を ID のカーソルに正規化し、type/userId/search で絞る
 	// (upstream show-moderation-logs.ts, #1539)。
-	sinceID, untilID, cursorOK := id.NormalizeCursorIDFirst(req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
+	sinceID, untilID, cursorOK := id.NormalizeCursorIDFirst(h.idGen, req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}

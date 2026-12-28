@@ -26,21 +26,6 @@ const (
 	ulidMaxTimeMillis     int64 = (1 << 48) - 1
 )
 
-// AidxCutoffPrefix builds the smallest aidx-style ID at the given time
-// for use as a `WHERE id > ?` cutoff in note range scans (mk-go の note
-// は created_at 列を持たず aidx ID 先頭 8 文字に ms timestamp を埋め込
-// んでいる)。後続 8 文字 (nodeID + counter) は最小値 "00000000" で揃え、
-// その時刻における最小 ID を作る。
-//
-// 呼び出し側は \`db.Where("id > ?", id.AidxCutoffPrefix(t))\` のように
-// 使い、aidx 規約と齟齬が出ないよう time2000 / base36 padding は本
-// パッケージの実装と必ず一致させる。
-func AidxCutoffPrefix(t time.Time) string {
-	ms := clampUnixMillis(t, time2000, aidMaxTimeMillis) - time2000
-	timePart := fmt.Sprintf("%08s", strconv.FormatInt(ms, 36))
-	return timePart + "00000000"
-}
-
 // Generator defines the interface for ID generation. The generators of
 // NewGenerator are safe for concurrent use.
 type Generator interface {
@@ -48,6 +33,14 @@ type Generator interface {
 	Generate(t time.Time) string
 	// ParseTime extracts the timestamp from an ID.
 	ParseTime(id string) (time.Time, error)
+	// MinID returns the smallest ID of the method at t, for `id > ?` and
+	// `id < ?` range scans. It does not touch the state Generate uses.
+	//
+	// 多くの表は作成時刻の列を持たず、時刻は ID の先頭にしか無い。後ろの桁を 0 で
+	// 揃えるので、同じ時刻の ID より後ろには並ばない (aid だけは、接尾辞が 00 の ID と
+	// 等しくなりうる)。objectid は時刻が秒単位なので、
+	// t を含む秒の始まりになる。
+	MinID(t time.Time) string
 }
 
 // methods lists the supported method names, for the error of NewGenerator.
@@ -89,8 +82,7 @@ func newAID() *aidGen {
 }
 
 func (g *aidGen) Generate(t time.Time) string {
-	ms := clampUnixMillis(t, time2000, aidMaxTimeMillis) - time2000
-	timePart := padLeft(strconv.FormatInt(ms, 36), 8, '0')
+	timePart := aidTimePart(t)
 
 	g.mu.Lock()
 	g.counter++
@@ -101,6 +93,10 @@ func (g *aidGen) Generate(t time.Time) string {
 	counterPart = counterPart[len(counterPart)-2:]
 
 	return timePart + counterPart
+}
+
+func (g *aidGen) MinID(t time.Time) string {
+	return aidTimePart(t) + "00"
 }
 
 func (g *aidGen) ParseTime(id string) (time.Time, error) {
@@ -129,8 +125,7 @@ func newAIDX() *aidxGen {
 }
 
 func (g *aidxGen) Generate(t time.Time) string {
-	ms := clampUnixMillis(t, time2000, aidMaxTimeMillis) - time2000
-	timePart := padLeft(strconv.FormatInt(ms, 36), 8, '0')
+	timePart := aidTimePart(t)
 
 	g.mu.Lock()
 	g.counter++
@@ -141,6 +136,10 @@ func (g *aidxGen) Generate(t time.Time) string {
 	counterPart = counterPart[len(counterPart)-4:]
 
 	return timePart + g.nodeID + counterPart
+}
+
+func (g *aidxGen) MinID(t time.Time) string {
+	return aidTimePart(t) + "00000000"
 }
 
 func (g *aidxGen) ParseTime(id string) (time.Time, error) {
@@ -166,9 +165,11 @@ func newMEID() *meidGen { return &meidGen{} }
 const meidOffset int64 = 0x800000000000
 
 func (g *meidGen) Generate(t time.Time) string {
-	ms := clampUnixMillis(t, meidMinTimeMillis, meidMaxTimeMillis)
-	timePart := padLeft(strconv.FormatInt(ms+meidOffset, 16), 12, '0')
-	return timePart + randomHex(12)
+	return meidTimePart(t) + randomHex(12)
+}
+
+func (g *meidGen) MinID(t time.Time) string {
+	return meidTimePart(t) + strings.Repeat("0", 12)
 }
 
 func (g *meidGen) ParseTime(id string) (time.Time, error) {
@@ -193,8 +194,11 @@ func newMEIDG() *meidgGen { return &meidgGen{} }
 // ときだけ時刻を1桁で書いて長さが変わるが、桁を揃えないと並び順で比べられない
 // ので、Elythiaは11桁のままにする (時刻0のIDは実際には作られない)。
 func (g *meidgGen) Generate(t time.Time) string {
-	ms := clampUnixMillis(t, 0, meidgMaxTimeMillis)
-	return "g" + padLeft(strconv.FormatInt(ms, 16), 11, '0') + randomHex(12)
+	return meidgTimePart(t) + randomHex(12)
+}
+
+func (g *meidgGen) MinID(t time.Time) string {
+	return meidgTimePart(t) + strings.Repeat("0", 12)
 }
 
 func (g *meidgGen) ParseTime(id string) (time.Time, error) {
@@ -215,9 +219,11 @@ type objectIDGen struct{}
 func newObjectID() *objectIDGen { return &objectIDGen{} }
 
 func (g *objectIDGen) Generate(t time.Time) string {
-	sec := clampUnixSeconds(t, 0, objectIDMaxTimeSecond)
-	timePart := padLeft(strconv.FormatInt(sec, 16), 8, '0')
-	return timePart + randomHex(16)
+	return objectIDTimePart(t) + randomHex(16)
+}
+
+func (g *objectIDGen) MinID(t time.Time) string {
+	return objectIDTimePart(t) + strings.Repeat("0", 16)
 }
 
 func (g *objectIDGen) ParseTime(id string) (time.Time, error) {
@@ -260,6 +266,13 @@ func (g *ulidGen) Generate(t time.Time) string {
 	return ulid.MustNew(uint64(ms), g.entropy).String()
 }
 
+func (g *ulidGen) MinID(t time.Time) string {
+	var u ulid.ULID // 乱数の部分は 0
+	// 時刻は上限に収めてあるので、SetTime は失敗しない。
+	_ = u.SetTime(uint64(clampUnixMillis(t, 0, ulidMaxTimeMillis)))
+	return u.String()
+}
+
 func (g *ulidGen) ParseTime(id string) (time.Time, error) {
 	// ParseStrictはCrockford base32の厳格validationを行う。Parseだと
 	// 不正な文字が silentにmapされてしまい TestParseTime_InvalidChars の
@@ -272,6 +285,29 @@ func (g *ulidGen) ParseTime(id string) (time.Time, error) {
 }
 
 // --- Helpers ---
+
+// Each method writes the time at the head of its IDs. Generate and MinID share
+// these, so the two cannot drift apart.
+
+func aidTimePart(t time.Time) string {
+	ms := clampUnixMillis(t, time2000, aidMaxTimeMillis) - time2000
+	return padLeft(strconv.FormatInt(ms, 36), 8, '0')
+}
+
+func meidTimePart(t time.Time) string {
+	ms := clampUnixMillis(t, meidMinTimeMillis, meidMaxTimeMillis)
+	return padLeft(strconv.FormatInt(ms+meidOffset, 16), 12, '0')
+}
+
+func meidgTimePart(t time.Time) string {
+	ms := clampUnixMillis(t, 0, meidgMaxTimeMillis)
+	return "g" + padLeft(strconv.FormatInt(ms, 16), 11, '0')
+}
+
+func objectIDTimePart(t time.Time) string {
+	sec := clampUnixSeconds(t, 0, objectIDMaxTimeSecond)
+	return padLeft(strconv.FormatInt(sec, 16), 8, '0')
+}
 
 // 極端なtime.TimeでUnixMilli/Unixを先に呼ぶとint64 overflowでclamp方向を
 // 判定できないため、変換前のtime.Time同士で表現可能範囲を比較する。

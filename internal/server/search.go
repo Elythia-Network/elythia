@@ -47,7 +47,7 @@ func buildSearchProvider(
 		return mp
 	}
 	if provider == "sqlpgroonga" {
-		return coresearch.NewSQLPgroongaProvider(noteRepo, followingRepo)
+		return coresearch.NewSQLPgroongaProvider(noteRepo, followingRepo, idGen)
 	}
 	// "none" は upstream TS strict-mode (= notes/search を 400 UNAVAILABLE
 	// で reject、#877)。SQL LIKE fallback を持たない deployment ですら
@@ -57,7 +57,7 @@ func buildSearchProvider(
 	}
 	// fulltextSearch.provider が "sqlLike" / 未設定 / 不明な値の場合は
 	// SQL ILIKE フォールバック (mk-go 既定)。
-	return coresearch.NewSQLLikeProvider(noteRepo, followingRepo)
+	return coresearch.NewSQLLikeProvider(noteRepo, followingRepo, idGen)
 }
 
 // buildMeilisearchHost composes the http(s)://host:port URL Meilisearch

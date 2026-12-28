@@ -41,7 +41,7 @@ func (h *Handler) DraftsList(c *echo.Context) error {
 	}
 	// upstream drafts/list.ts は limit(default30/max100) + sinceId/untilId +
 	// sinceDate/untilDate + scheduled(boolean) を受ける (#1538)。NoteDraft.id は
-	// aidx で時刻を内包するので、sinceDate/untilDate は id cursor に正規化して
+	// 時刻を内包するので、sinceDate/untilDate は id cursor に正規化して
 	// keyset pagination に乗せる (#1948-19)。
 	var req struct {
 		Limit     *jsnum.Int `json:"limit"`
@@ -58,7 +58,7 @@ func (h *Handler) DraftsList(c *echo.Context) error {
 	if !limitOK {
 		return apierr.JSONInvalidParam(c)
 	}
-	sinceID, untilID, cursorOK := id.NormalizeCursorIDFirst(req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
+	sinceID, untilID, cursorOK := id.NormalizeCursorIDFirst(h.idGen, req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}

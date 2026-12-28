@@ -87,24 +87,3 @@ func TestQueueWiring_CleaningJobsGetTheConfiguredCutoffID(t *testing.T) {
 		assert.Equal(t, "cutoffIDFuncFor(s.config.ID)", found[name], name)
 	}
 }
-
-// hashtags/trend is handed the cutoff id function of the configured id method.
-func TestRouterWiring_TrendGetsTheConfiguredCutoffID(t *testing.T) {
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, "router.go", nil, 0)
-	require.NoError(t, err)
-	found := ""
-	ast.Inspect(file, func(n ast.Node) bool {
-		call, ok := n.(*ast.CallExpr)
-		if !ok {
-			return true
-		}
-		if sel, ok := call.Fun.(*ast.SelectorExpr); ok && sel.Sel.Name == "SetTrendCutoffID" {
-			var b strings.Builder
-			require.NoError(t, printer.Fprint(&b, fset, call.Args[0]))
-			found = b.String()
-		}
-		return true
-	})
-	assert.Contains(t, found, "return cutoffIDFuncFor(s.config.ID)(t)")
-}

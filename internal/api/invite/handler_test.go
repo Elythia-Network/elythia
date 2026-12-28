@@ -57,6 +57,8 @@ func (g *recordingIDGenerator) ParseTime(string) (time.Time, error) {
 	return time.Time{}, errors.New("not parsed")
 }
 
+func (g *recordingIDGenerator) MinID(time.Time) string { return "min" }
+
 func newTestHandler(t *testing.T) (*Handler, *testutil.MockRegistrationTicketRepository) {
 	t.Helper()
 	repo := testutil.NewMockRegistrationTicketRepository()

@@ -2307,7 +2307,7 @@ func TestAttachedChatMessages_IDCursorDropsDateCursor(t *testing.T) {
 	owner := u1.ID
 	fileRepo.Files["f1"] = &model.DriveFile{ID: "f1", UserID: &owner}
 	at := func(year int) time.Time { return time.Date(year, 1, 1, 0, 0, 0, 0, time.UTC) }
-	msgID := func(year int) string { return id.AidxCutoffPrefix(at(year))[:8] + "msg00001" }
+	msgID := func(year int) string { return testutil.AidxMinID(at(year))[:8] + "msg00001" }
 	for _, year := range []int{2020, 2021, 2022} {
 		seedFileMsg(repo, msgID(year), "f1")
 	}

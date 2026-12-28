@@ -2111,11 +2111,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// route override 経由で active 実装を蹴る悪影響があった。#1031 で削除済。
 
 	// Hashtags endpoints (Phase 6)
-	hashtagsHandler.SetIDGen(idGen) // #2106 L25: 設定済 ID generator を共有 (毎回 aidx 生成を廃止)
-	hashtagsHandler.SetTrendCutoffID(func(t time.Time) string {
-		// 採番の generator とは共有しない (cutoffIDFuncFor を参照)。
-		return cutoffIDFuncFor(s.config.ID)(t)
-	})
+	hashtagsHandler.SetIDGen(idGen)                     // #2106 L25: 設定済 ID generator を共有 (毎回 aidx 生成を廃止)
 	hashtagsHandler.SetRelationRepos(listRelationRepos) // #1957-a: hashtags/users の embed user に relation
 
 	// Gallery endpoints (Phase 6)
@@ -2697,7 +2693,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	reversiService.SetBaseURL(s.config.URL)
 
 	// bubble-game/versus/* — 1:1 の対戦 (mk-go 独自、#3230)
-	bubbleVersusHandler := apibubblegame.NewVersusHandler(bubbleVersusService, userRepo, entityPacker)
+	bubbleVersusHandler := apibubblegame.NewVersusHandler(bubbleVersusService, userRepo, idGen, entityPacker)
 	// 対戦の記録 (#3232)。見せる範囲は handler の canView が決める。
 	bubbleVersusHandler.SetRecords(bubbleVersusRecordRepo, repository.NewBlockingAnchorFilter(s.db))
 

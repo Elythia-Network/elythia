@@ -829,6 +829,17 @@ func TestUsers_EmptyTagReturnsEmpty(t *testing.T) {
 	assert.Equal(t, []string{}, decodeUserIDs(t, rec))
 }
 
+// minIDRecorder keeps the last ID MinID returned.
+type minIDRecorder struct {
+	id.Generator
+	last string
+}
+
+func (g *minIDRecorder) MinID(at time.Time) string {
+	g.last = g.Generator.MinID(at)
+	return g.last
+}
+
 // The start of the trend window is compared in the configured id method. With
 // an aidx cutoff, the ids of meid and ulid always sort before it and the trend
 // is empty, while those of meidg always sort after it.
@@ -843,14 +854,8 @@ func TestTrend_WindowFollowsTheIDMethod(t *testing.T) {
 			insertNote(t, gen, "tu_1", model.StringArray{"new_tag"}, time.Now().Add(-time.Minute))
 
 			h := newHandler()
-			h.SetIDGen(gen)
-			var cutoffID string
-			h.SetTrendCutoffID(func(at time.Time) string {
-				g, err := id.NewGenerator(method)
-				require.NoError(t, err)
-				cutoffID = g.Generate(at)
-				return cutoffID
-			})
+			cutoff := &minIDRecorder{Generator: gen}
+			h.SetIDGen(cutoff)
 			rec := doPost(h.Trend, `{}`)
 			require.Equal(t, http.StatusOK, rec.Code)
 			assert.Contains(t, rec.Body.String(), `"new_tag"`)
@@ -858,7 +863,7 @@ func TestTrend_WindowFollowsTheIDMethod(t *testing.T) {
 
 			// 結果は時刻でも絞られるので、読む行も期限で減ることを別に見る。
 			var read int64
-			require.NoError(t, testDB.Raw(`SELECT count(*) FROM "note" WHERE "id" > ? AND "tags" <> ARRAY[]::varchar[]`, cutoffID).Scan(&read).Error)
+			require.NoError(t, testDB.Raw(`SELECT count(*) FROM "note" WHERE "id" > ? AND "tags" <> ARRAY[]::varchar[]`, cutoff.last).Scan(&read).Error)
 			assert.EqualValues(t, 1, read)
 		})
 	}

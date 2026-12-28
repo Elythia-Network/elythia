@@ -181,7 +181,7 @@ func (h *VersusHandler) History(c *echo.Context) error {
 	if !limitOK {
 		return c.JSON(http.StatusBadRequest, errVersusInvalidP)
 	}
-	_, untilID, cursorOK := id.NormalizeCursor("", req.UntilID, nil, req.UntilDate.Int64Ptr())
+	_, untilID, cursorOK := id.NormalizeCursor(h.idGen, "", req.UntilID, nil, req.UntilDate.Int64Ptr())
 	if !cursorOK {
 		return c.JSON(http.StatusBadRequest, errVersusInvalidP)
 	}

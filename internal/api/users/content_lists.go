@@ -42,8 +42,8 @@ func (h *Handler) Clips(c *echo.Context) error {
 	if h.clipRepo == nil {
 		return c.JSON(http.StatusOK, []any{})
 	}
-	// sinceDate / untilDate を aidx prefix に正規化 (#1166)。
-	cursorSince, cursorUntil, cursorOK := id.NormalizeCursorIDFirst(req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
+	// sinceDate / untilDate を ID のカーソルに正規化 (#1166)。
+	cursorSince, cursorUntil, cursorOK := id.NormalizeCursorIDFirst(h.idGen, req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}
@@ -98,8 +98,8 @@ func (h *Handler) Flashs(c *echo.Context) error {
 	if h.flashRepo == nil {
 		return c.JSON(http.StatusOK, []any{})
 	}
-	// sinceDate / untilDate を aidx prefix に正規化 (#1166)。
-	cursorSince, cursorUntil, cursorOK := id.NormalizeCursorIDFirst(req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
+	// sinceDate / untilDate を ID のカーソルに正規化 (#1166)。
+	cursorSince, cursorUntil, cursorOK := id.NormalizeCursorIDFirst(h.idGen, req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}
@@ -166,8 +166,8 @@ func (h *Handler) GalleryPosts(c *echo.Context) error {
 	if h.galleryRepo == nil {
 		return c.JSON(http.StatusOK, []any{})
 	}
-	// sinceDate / untilDate を aidx prefix に正規化 (#1166)。
-	cursorSince, cursorUntil, cursorOK := id.NormalizeCursorIDFirst(req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
+	// sinceDate / untilDate を ID のカーソルに正規化 (#1166)。
+	cursorSince, cursorUntil, cursorOK := id.NormalizeCursorIDFirst(h.idGen, req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}
@@ -313,8 +313,8 @@ func (h *Handler) Pages(c *echo.Context) error {
 	if h.pageRepo == nil {
 		return c.JSON(http.StatusOK, []any{})
 	}
-	// sinceDate / untilDate を aidx prefix に正規化 (#1166)。
-	cursorSince, cursorUntil, cursorOK := id.NormalizeCursorIDFirst(req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
+	// sinceDate / untilDate を ID のカーソルに正規化 (#1166)。
+	cursorSince, cursorUntil, cursorOK := id.NormalizeCursorIDFirst(h.idGen, req.SinceID, req.UntilID, req.SinceDate.Int64Ptr(), req.UntilDate.Int64Ptr())
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}

@@ -11,11 +11,12 @@ import (
 
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/queue/driver"
+	"github.com/elythia-network/elythia/internal/testutil"
 )
 
 // testNoteCutoffID is the cutoff id function of the default id method.
 func testNoteCutoffID(t time.Time) string {
-	return id.AidxCutoffPrefix(t)
+	return testutil.AidxMinID(t)
 }
 
 // The id notes expire at is made by the configured id method, for the moment

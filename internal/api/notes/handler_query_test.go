@@ -29,7 +29,7 @@ func newQueryHandler(t *testing.T) (*Handler, *testutil.MockNoteRepository) {
 	createSvc := corenote.NewCreateService(noteRepo, pollRepo, idGen, nil, nil, nil, nil, nil, nil, nil)
 	deleteSvc := corenote.NewDeleteService(noteRepo)
 	querySvc := corenote.NewQueryService(noteRepo, nil)
-	searchSvc := search.NewService(search.NewSQLLikeProvider(noteRepo, nil))
+	searchSvc := search.NewService(search.NewSQLLikeProvider(noteRepo, nil, testutil.AidxGenerator()))
 	h := newHandlerNilDeps(noteRepo, createSvc, deleteSvc, querySvc, nil, nil, nil, searchSvc, idGen)
 	return h, noteRepo
 }
@@ -702,7 +702,7 @@ func newFailingQueryHandler(t *testing.T) *Handler {
 	createSvc := corenote.NewCreateService(repo, pollRepo, idGen, nil, nil, nil, nil, nil, nil, nil)
 	deleteSvc := corenote.NewDeleteService(repo)
 	querySvc := corenote.NewQueryService(repo, nil)
-	searchSvc := search.NewService(search.NewSQLLikeProvider(repo, nil))
+	searchSvc := search.NewService(search.NewSQLLikeProvider(repo, nil, testutil.AidxGenerator()))
 	return newHandlerNilDeps(repo, createSvc, deleteSvc, querySvc, nil, nil, nil, searchSvc, idGen)
 }
 

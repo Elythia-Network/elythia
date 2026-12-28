@@ -66,7 +66,9 @@ func newHandlerWithFailingCounters(t *testing.T) (*Handler, *testutil.MockUserRe
 	idGen, _ := id.NewGenerator("aidx")
 	fSvc := corefollowing.NewService(userRepo, fRepo, frRepo, idGen, nil, nil, nil, nil)
 	uSvc := coreuser.NewService(userRepo, nil, nil, nil, nil)
-	return NewHandler(fSvc, uSvc, nil, nil), mockUR, fRepo, frRepo
+	h := NewHandler(fSvc, uSvc, nil, nil)
+	h.SetIDGen(testutil.AidxGenerator())
+	return h, mockUR, fRepo, frRepo
 }
 
 // newHandlerWithFailingRequestDelete builds a handler whose FollowRequest Delete fails.
@@ -79,7 +81,9 @@ func newHandlerWithFailingRequestDelete(t *testing.T) (*Handler, *testutil.MockU
 	idGen, _ := id.NewGenerator("aidx")
 	fSvc := corefollowing.NewService(userRepo, fRepo, frRepo, idGen, nil, nil, nil, nil)
 	uSvc := coreuser.NewService(userRepo, nil, nil, nil, nil)
-	return NewHandler(fSvc, uSvc, nil, nil), userRepo, mockFRR
+	h := NewHandler(fSvc, uSvc, nil, nil)
+	h.SetIDGen(testutil.AidxGenerator())
+	return h, userRepo, mockFRR
 }
 
 // newHandlerWithFailingListReceived builds a handler whose ListReceived fails.
@@ -92,7 +96,9 @@ func newHandlerWithFailingListReceived(t *testing.T) (*Handler, *testutil.MockUs
 	idGen, _ := id.NewGenerator("aidx")
 	fSvc := corefollowing.NewService(userRepo, fRepo, frRepo, idGen, nil, nil, nil, nil)
 	uSvc := coreuser.NewService(userRepo, nil, nil, nil, nil)
-	return NewHandler(fSvc, uSvc, nil, nil), userRepo
+	h := NewHandler(fSvc, uSvc, nil, nil)
+	h.SetIDGen(testutil.AidxGenerator())
+	return h, userRepo
 }
 
 func newTestHandler(t *testing.T) (*Handler, *testutil.MockUserRepository) {
@@ -110,7 +116,9 @@ func newTestHandlerWithSilentFollows(t *testing.T, silent repository.SilentFollo
 	idGen, _ := id.NewGenerator("aidx")
 	fSvc := corefollowing.NewService(userRepo, fRepo, frRepo, idGen, nil, nil, silent, nil)
 	uSvc := coreuser.NewService(userRepo, nil, nil, nil, nil)
-	return NewHandler(fSvc, uSvc, nil, nil), userRepo
+	h := NewHandler(fSvc, uSvc, nil, nil)
+	h.SetIDGen(testutil.AidxGenerator())
+	return h, userRepo
 }
 
 func addUser(repo *testutil.MockUserRepository, id string, locked bool) *model.User {
@@ -195,7 +203,9 @@ func newTestHandlerWithRepos(t *testing.T) (*Handler, *testutil.MockUserReposito
 	idGen, _ := id.NewGenerator("aidx")
 	fSvc := corefollowing.NewService(userRepo, fRepo, frRepo, idGen, nil, nil, nil, nil)
 	uSvc := coreuser.NewService(userRepo, nil, nil, nil, nil)
-	return NewHandler(fSvc, uSvc, nil, nil), userRepo, fRepo, frRepo
+	h := NewHandler(fSvc, uSvc, nil, nil)
+	h.SetIDGen(testutil.AidxGenerator())
+	return h, userRepo, fRepo, frRepo
 }
 
 // #1056: POST /api/following/create with withReplies=true should persist

@@ -2,6 +2,7 @@ package server
 
 import (
 	"testing"
+	"time"
 
 	"github.com/elythia-network/elythia/internal/config"
 	coresearch "github.com/elythia-network/elythia/internal/core/search"
@@ -62,6 +63,25 @@ func TestBuildSearchProvider_Pgroonga(t *testing.T) {
 	_, err := p.SearchNote(nil, "hello", coresearch.SearchOpts{}, coresearch.Pagination{Limit: 10})
 	require.NoError(t, err)
 	assert.True(t, repo.lastFilter.Pgroonga, "Pgroonga flag must be set when provider is sqlPgroonga")
+}
+
+// The posting-date range is made with the generator the server is given
+// (#4643), not with a fixed method.
+func TestBuildSearchProvider_DateRangeFollowsTheIDMethod(t *testing.T) {
+	gen, err := id.NewGenerator("ulid")
+	require.NoError(t, err)
+	at := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC).UnixMilli()
+	for _, provider := range []string{"sqlLike", "sqlPgroonga"} {
+		t.Run(provider, func(t *testing.T) {
+			repo, _ := newRepoAndIDGen(t)
+			cfg := &config.Config{FulltextSearch: &config.FulltextSearchOptions{Provider: provider}}
+			p := buildSearchProvider(cfg, repo, nil, gen)
+			_, err := p.SearchNote(nil, "hello", coresearch.SearchOpts{RangeStartAt: &at, RangeEndAt: &at}, coresearch.Pagination{Limit: 10})
+			require.NoError(t, err)
+			assert.Equal(t, gen.MinID(time.UnixMilli(at-1)), repo.lastFilter.RangeStartID)
+			assert.Equal(t, gen.MinID(time.UnixMilli(at+1)), repo.lastFilter.RangeEndID)
+		})
+	}
 }
 
 func TestBuildSearchProvider_PgroongaCaseInsensitive(t *testing.T) {

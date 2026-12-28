@@ -1632,7 +1632,7 @@ func (h *Handler) serveFollowCollection(c *echo.Context, followers bool) error {
 	// 渡す。**空に倒して 200 を返さない** — 空文字は「カーソル無し = 先頭から」の
 	// 意味なので、利用者が指定した位置と無関係なページを正しい応答として返して
 	// しまう。
-	_, cursor, cursorOK := id.NormalizeCursor("", c.QueryParam("cursor"), nil, nil)
+	_, cursor, cursorOK := id.NormalizeCursor(nil, "", c.QueryParam("cursor"), nil, nil)
 	if !cursorOK {
 		return c.NoContent(http.StatusBadRequest)
 	}
@@ -1770,7 +1770,7 @@ func (h *Handler) Outbox(c *echo.Context) error {
 	// **カーソルは列に入る値だけ通す (#3025 と同じ判断)。** outbox も未認証で
 	// 叩けるので、`?until_id=%00` をそのまま `id < ?` へ載せると PostgreSQL が
 	// クエリごと落として 500 になる。詳細は Followers 側のコメント。
-	sinceID, untilID, cursorOK := id.NormalizeCursor(c.QueryParam("since_id"), c.QueryParam("until_id"), nil, nil)
+	sinceID, untilID, cursorOK := id.NormalizeCursor(nil, c.QueryParam("since_id"), c.QueryParam("until_id"), nil, nil)
 	if !cursorOK {
 		return c.NoContent(http.StatusBadRequest)
 	}
