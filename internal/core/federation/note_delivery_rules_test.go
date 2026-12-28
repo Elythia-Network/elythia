@@ -287,8 +287,8 @@ func TestNoteDeliveryHook_Rules_FiltersAnnounce(t *testing.T) {
 func TestNoteDeliveryHook_Rules_AnnounceSkipsExcludedRenotedAuthor(t *testing.T) {
 	hook, enq, userRepo, _, keypairRepo, noteRepo, rules := newRuledNoteDeliveryHook(t)
 	author := makeLocalAuthor(t, userRepo, keypairRepo)
-	remoteUser(userRepo, "bob", "b.example")
-	noteRepo.Notes["bobnote"] = &model.Note{ID: "bobnote", UserID: "bob"}
+	bob := remoteUser(userRepo, "bob", "b.example")
+	noteRepo.Notes["bobnote"] = &model.Note{ID: "bobnote", UserID: "bob", UserHost: bob.Host}
 
 	renote := makeNote(author.ID, model.NoteVisibilityPublic)
 	target := "bobnote"
@@ -311,8 +311,8 @@ func TestNoteDeliveryHook_Rules_SendNoteUpdate(t *testing.T) {
 	hook, enq, userRepo, followingRepo, keypairRepo, noteRepo, rules := newRuledNoteDeliveryHook(t)
 	author := makeLocalAuthor(t, userRepo, keypairRepo)
 	followingRepo.RemoteInboxes[author.ID] = []string{"https://a.example/inbox", "https://b.example/inbox"}
-	remoteUser(userRepo, "bob", "b.example")
-	noteRepo.Notes["bobnote"] = &model.Note{ID: "bobnote", UserID: "bob"}
+	bob := remoteUser(userRepo, "bob", "b.example")
+	noteRepo.Notes["bobnote"] = &model.Note{ID: "bobnote", UserID: "bob", UserHost: bob.Host}
 	relay := &fakeRelayBroadcaster{}
 	hook.SetRelayBroadcaster(relay)
 

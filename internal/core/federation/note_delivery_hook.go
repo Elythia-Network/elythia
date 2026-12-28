@@ -52,8 +52,9 @@ type NoteDeliveryHook struct {
 // note for delivery. hookの枠を握ったまま待つので、短い瞬断を越えられる長さに留める。
 var defaultRenderRetryDelays = []time.Duration{500 * time.Millisecond, 2 * time.Second}
 
-// renderForDelivery renders an activity of a local note, trying again after a
-// failed read. It reports false when there is nothing to deliver.
+// renderForDelivery renders an activity of a local note (or reads what one
+// needs), trying again after a failed read. It reports false when there is
+// nothing to deliver.
 //
 // **描画に失敗したら、欠けたまま配らずにやり直す。** 添付や返信先の抜けたノートを
 // 配ると、相手はそれを正しい中身として保存する。このhookには再試行の仕組みが無い
@@ -69,7 +70,7 @@ func renderForDelivery[T any](h *NoteDeliveryHook, note *model.Note, render func
 		return activity, note, true
 	}
 	for _, delay := range h.renderRetryDelays {
-		slog.Warn("note delivery: rendering failed; retrying", "noteId", note.ID, "delay", delay, "err", err)
+		slog.Warn("note delivery: preparing the activity failed; retrying", "noteId", note.ID, "delay", delay, "err", err)
 		time.Sleep(delay)
 		// **待つ間に消されたか編集されたかを、主DBで見直す。** 消されていたら配らない。
 		// Deleteを先に受け取った相手に、消したノートが後から届いて残ってしまう。編集されて
@@ -89,8 +90,17 @@ func renderForDelivery[T any](h *NoteDeliveryHook, note *model.Note, render func
 			return activity, note, true
 		}
 	}
-	slog.Error("note delivery: rendering failed; not federating the note", "noteId", note.ID, "err", err)
+	slog.Error("note delivery: preparing the activity failed; giving up", "noteId", note.ID, "err", err)
 	return zero, nil, false
+}
+
+// foundOrNil turns the error of a missing row into a nil row, so that
+// renderForDelivery only tries again after a failed read.
+func foundOrNil[T any](row *T, err error) (*T, error) {
+	if repository.IsNotFound(err) {
+		return nil, nil
+	}
+	return row, err
 }
 
 // currentNote reads a note with its relations, on the primary when the
@@ -447,10 +457,22 @@ func (h *NoteDeliveryHook) deliverAnnounce(note *model.Note, author *model.User,
 	if note.Visibility == model.NoteVisibilitySpecified {
 		return
 	}
-	target, err := h.noteRepo.FindByID(*note.RenoteID)
-	if err != nil {
-		slog.Warn("note delivery: renote target not found",
-			"noteId", note.ID, "renoteId", *note.RenoteID, "err", err)
+	// 読めないだけなら、Create と同じくやり直す。hook に再試行の仕組みが無いので、ここで
+	// 諦めるとリノートがどこにも届かない (#4623)。
+	// note.Renote は使わない。枠を待つ間に元のノートが消えていたら配らない。
+	target, _, ok := renderForDelivery(h, note, func(*model.Note) (*model.Note, error) {
+		target, err := h.noteRepo.FindByID(*note.RenoteID)
+		if repository.IsNotFound(err) {
+			// 取り込んだばかりのノートは、レプリカにまだ無いことがある。
+			return foundOrNil(currentNote(h.noteRepo, *note.RenoteID))
+		}
+		return target, err
+	})
+	if !ok {
+		return
+	}
+	if target == nil {
+		slog.Warn("note delivery: renote target not found", "noteId", note.ID, "renoteId", *note.RenoteID)
 		return
 	}
 	targetURI := h.urls.NoteURI(target.ID)
@@ -467,13 +489,22 @@ func (h *NoteDeliveryHook) deliverAnnounce(note *model.Note, author *model.User,
 	// リノート元の作者がリモートなら、フォロワーでなくても直接配る。本家の
 	// NoteCreateService も、本文の有無を問わず renote 元の作者を direct recipe に足す。
 	// 配らないと、相手のサーバーにリノートの通知が出ず、リノート数も増えない。
-	renoted, err := h.userRepo.FindByID(target.UserID)
-	if err != nil {
-		slog.Warn("note delivery: renoted author not found",
-			"noteId", note.ID, "renoteId", target.ID, "authorId", target.UserID, "err", err)
+	// フォロワーへは先に配ったので、作者を読めなくてもリノートは届いている。
+	if target.UserHost == nil || !rule.Allows(*target.UserHost) {
 		return
 	}
-	if renoted.IsLocal() || !rule.Allows(hostOf(renoted)) || coveredByInboxes(renoted, followerInboxes) {
+	renoted, _, ok := renderForDelivery(h, note, func(*model.Note) (*model.User, error) {
+		return foundOrNil(h.userRepo.FindByID(target.UserID))
+	})
+	if !ok {
+		return
+	}
+	if renoted == nil {
+		slog.Warn("note delivery: renoted author not found",
+			"noteId", note.ID, "renoteId", target.ID, "authorId", target.UserID)
+		return
+	}
+	if renoted.IsLocal() || coveredByInboxes(renoted, followerInboxes) {
 		return
 	}
 	if err := h.deliver.DeliverToUser(author.ID, renoted, body); err != nil {
