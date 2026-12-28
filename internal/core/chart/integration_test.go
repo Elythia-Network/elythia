@@ -696,6 +696,23 @@ func TestIntegration_GormRepository_FindRangeGrouped(t *testing.T) {
 	require.Len(t, got, 2)
 }
 
+// #4626: charts/instance takes any host, and no row can have one that the
+// database cannot store.
+func TestIntegration_GormRepository_UnstorableGroupHasNoRows(t *testing.T) {
+	requirePostgres(t)
+	repo := NewRepository(testDB, perUserIntegrationSchema)
+	ctx := context.Background()
+	for _, group := range []string{"a\x00b", "\xff"} {
+		rows, err := repo.FindRange(ctx, SpanHour, group, 0, 4000)
+		require.NoError(t, err)
+		assert.Empty(t, rows)
+		_, err = repo.FindLatest(ctx, SpanHour, group)
+		require.ErrorIs(t, err, ErrRowNotFound)
+		_, err = repo.FindBefore(ctx, SpanHour, group, 4000)
+		require.ErrorIs(t, err, ErrRowNotFound)
+	}
+}
+
 func TestIntegration_GormRepository_InsertGroupedSchemaSkipsUnknown(t *testing.T) {
 	// 既存テーブルへ unknown 列を渡しても黙って無視される (列順安定の
 	// ループ内 default 分岐) のを踏む。
