@@ -405,6 +405,75 @@ func TestEdit_FederatesTheStoredNote(t *testing.T) {
 	}
 }
 
+// failingUserReads and failingPrimaryReads fail the first reads with err, after
+// skipping the ones the edit itself makes.
+type failingUserReads struct {
+	*testutil.MockUserRepository
+	failures, reads int
+	err             error
+}
+
+func (r *failingUserReads) FindByID(id string) (*model.User, error) {
+	if r.reads++; r.reads <= r.failures {
+		return nil, r.err
+	}
+	return r.MockUserRepository.FindByID(id)
+}
+
+type failingPrimaryReads struct {
+	*testutil.MockNoteRepository
+	skip, failures, reads int
+	err                   error
+}
+
+func (r *failingPrimaryReads) FindByIDWithUserOnPrimary(id string) (*model.Note, error) {
+	if r.reads++; r.reads > r.skip && r.reads <= r.skip+r.failures {
+		return nil, r.err
+	}
+	return r.MockNoteRepository.FindByIDWithUserOnPrimary(id)
+}
+
+// #4637: an edit is federated although the first reads before the delivery
+// fail. A missing row is not read again.
+func TestEdit_RetriesTheReadsBeforeFederating(t *testing.T) {
+	t.Cleanup(note.SetEditReadRetryDelays(time.Millisecond, time.Millisecond))
+	for _, tc := range []struct {
+		name                         string
+		userFailures, noteFailures   int
+		err                          error
+		federated                    bool
+		wantUserReads, wantNoteReads int
+	}{
+		{"works", 0, 0, assert.AnError, true, 1, 3},
+		{"author recovers", 2, 0, assert.AnError, true, 3, 3},
+		{"author keeps failing", 3, 0, assert.AnError, false, 3, 2},
+		{"author is gone", 1, 0, repository.ErrNotFound, false, 1, 2},
+		{"note recovers", 0, 2, assert.AnError, true, 1, 5},
+		{"note keeps failing", 0, 3, assert.AnError, false, 1, 5},
+		{"note is gone", 0, 1, repository.ErrNotFound, false, 1, 3},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			// 最初の 2 回は、編集そのものがノートを読む (対象と、書いた後の編集日時)。
+			notes := &failingPrimaryReads{MockNoteRepository: testutil.NewMockNoteRepository(), skip: 2, failures: tc.noteFailures, err: tc.err}
+			users := &failingUserReads{MockUserRepository: testutil.NewMockUserRepository(), failures: tc.userFailures, err: tc.err}
+			users.Users["alice"] = alice
+			plantNote(t, notes.MockNoteRepository, &model.Note{Text: strp("x")})
+			svc := newEditServiceWithRepo(t, notes)
+			svc.SetUserRepo(users)
+			bg := bgwork.New()
+			svc.SetBackgroundForTest(bg)
+			fed := &editFederationRecorder{}
+			svc.SetEditFederationHook(fed)
+			_, err := svc.Edit(note.EditInput{User: alice, NoteID: "n-edit", Text: strp("y")})
+			require.NoError(t, err)
+			waitBackground(t, bg)
+			assert.Equal(t, tc.federated, len(fed.texts) == 1)
+			assert.Equal(t, tc.wantUserReads, users.reads)
+			assert.Equal(t, tc.wantNoteReads, notes.reads)
+		})
+	}
+}
+
 // #4320: the federation status is read from the database at delivery time,
 // not from the request, like notes/create reads the locked row.
 func TestEdit_FederationStatusFromDatabase(t *testing.T) {

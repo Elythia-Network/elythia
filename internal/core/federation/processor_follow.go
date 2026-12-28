@@ -423,8 +423,9 @@ func (p *Processor) renoteToUndo(announceID string, announcer *model.User, targe
 //     当てにできない (inbox は enqueue した時点で 202 を返す)。
 //  2. **fire-and-forget な hook は ack のまま。** 配送 hook は `safeGo` で
 //     投げっぱなしに呼ばれ、戻り値も retry の仕組みも無いので、error を返しても
-//     行き先が無い。**理由を書いて残す** (`note_delivery_hook.go` の
-//     `findNoteAuthor` に書いてある。他はそこを参照する)。
+//     行き先が無い。**理由を書いて残す** (`poll_delivery_hook.go` の
+//     `remoteInboxesForUserIDs` に書いてある。他はそこを参照する)。投稿の配送だけは、
+//     hook の中で短い間隔でやり直す (`deliverRetrying`、#4637)。
 //  3. **#534 の idempotency invariant と混同しない。** あれは「retry しても結果が
 //     変わらないもの」の話で、`ErrRequestNotFound` / `ErrBlocking` / `ErrBlocked` が
 //     それに該当する。**retry すれば成功しうる障害はそこに入らない。**

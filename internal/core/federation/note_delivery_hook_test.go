@@ -36,6 +36,7 @@ func newNoteDeliveryHook(t *testing.T) (
 	renderer := activitypub.NewRenderer(urls)
 	idGen, _ := id.NewGenerator("aidx")
 	hook := federation.NewNoteDeliveryHook(deliver, renderer, urls, idGen, userRepo, noteRepo, nil)
+	hook.SetRenderRetryDelays(time.Millisecond, time.Millisecond)
 	return hook, enq, userRepo, followingRepo, keypairRepo, noteRepo
 }
 
