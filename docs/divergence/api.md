@@ -298,6 +298,8 @@ Elythiaは、`canPurgeAccount`がfalseのロールの利用者が退会すると
 
 Elythiaは1人ずつ書き、移行先への行が既にある人では、2つのミュートのうち長い方の期限(無期限が最も長い)にする。期限切れの行は新しい行に置き換える。
 
+移行先の本人が移行元をミュートしているときは、その行を引き継がない (#4619)。本家は除かないので、自分から自分へのミュートができ、APIからは解除できない。Elythiaが以前作った行は`000226`が消す。
+
 ## 削除したアカウントのトークンで、認証が要るエンドポイントを呼んだとき (#4208)
 
 認証が要るエンドポイント(`RequireAuth` / `RequireSecure` / `RequireAdmin` / `RequireModerator` / `RequireRolePolicy`)に、削除したアカウントのトークンを付けて来たら、401の`AUTHENTICATION_FAILED`を返す。トークンが無効なときと同じ応答。それまでは401の`CREDENTIAL_REQUIRED`を返していた。認証が要らないエンドポイントでは、これまでどおり匿名として扱う。これらのgateを通らずに認証を確かめるエンドポイント(`i/revoke-token`など)は変えておらず、`CREDENTIAL_REQUIRED`のまま。

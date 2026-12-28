@@ -806,13 +806,15 @@ func TestMove_CopiesBlocking(t *testing.T) {
 		fx.blockingRepo.Blockings["b2"] = &model.Blocking{ID: "b2", BlockerID: "bob", BlockeeID: "src"}
 		// bob は既に dst をブロック済み → 重複させない
 		fx.blockingRepo.Blockings["b3"] = &model.Blocking{ID: "b3", BlockerID: "bob", BlockeeID: "dst"}
+		// 移行先の本人のブロックは、自分へのブロックになるので写さない。
+		fx.blockingRepo.Blockings["b4"] = &model.Blocking{ID: "b4", BlockerID: "dst", BlockeeID: "src"}
 	})
 
 	require.Len(t, fx.blockQueue.payloads, 1)
 	assert.Equal(t, "alice", fx.blockQueue.payloads[0].BlockerID)
 	assert.Equal(t, "dst", fx.blockQueue.payloads[0].BlockeeID)
 	// 旧アカウントへのブロックは残る。
-	assert.Len(t, fx.blockingRepo.Blockings, 3, "blocks against the old account are kept")
+	assert.Len(t, fx.blockingRepo.Blockings, 4, "blocks against the old account are kept")
 }
 
 // 有効なミュートを dst にも張る。expiresAt はそのまま引き継ぐ。dst を無期限

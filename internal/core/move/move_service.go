@@ -638,6 +638,10 @@ func (s *Service) copyBlocking(src, dst *model.User) {
 	}
 	payloads := make([]queue.BlockPayload, 0, len(srcBlockers))
 	for _, blockerID := range srcBlockers {
+		// 移行先の本人が移行元をブロックしていても、自分へのブロックは作らない。
+		if blockerID == dst.ID {
+			continue
+		}
 		if _, dup := already[blockerID]; dup {
 			continue
 		}
@@ -670,6 +674,11 @@ func (s *Service) copyMutings(src, dst *model.User) {
 	}
 	now := time.Now()
 	for _, m := range oldMutings {
+		// 移行先の本人が移行元をミュートしていることがある。写すと自分へのミュートに
+		// なり、APIは自分へのミュートを断るので、本人は解除できない。upstreamは除かない。
+		if m.MuterID == dst.ID {
+			continue
+		}
 		changed, err := s.mutingRepo.CreateOrExtend(&model.Muting{
 			ID:        s.idGen.Generate(now),
 			MuterID:   m.MuterID,
