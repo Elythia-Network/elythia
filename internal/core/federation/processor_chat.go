@@ -114,6 +114,35 @@ func chatMFMWithHashtags(content string, rawTag json.RawMessage) string {
 	return mfm.FromHTML(content, names...)
 }
 
+// chatExtras returns the loader that stores what came with a chat message by
+// sender: the first usable attachment and the custom emoji of its tag. It is
+// nil when the message has neither.
+//
+// 絵文字を保存できなくても、メッセージは受け取る。名前が文字のまま見えるだけで、本文は
+// 失われない。添付を保存できずに受け取り直すときは、絵文字も次に回す。
+func (r *Resolver) chatExtras(sender *model.User, attachment, tag json.RawMessage, noteSensitive bool) corechat.RemoteAttachment {
+	storeFile := r.chatAttachment(sender, attachment, noteSensitive)
+	var tags activitypub.APObjectList
+	if len(tag) == 0 || json.Unmarshal(tag, &tags) != nil {
+		return storeFile
+	}
+	emojis := extractEmojiTags(tags)
+	if len(emojis) == 0 || sender.Host == nil {
+		return storeFile
+	}
+	return func() (string, error) {
+		fileID := ""
+		if storeFile != nil {
+			var err error
+			if fileID, err = storeFile(); err != nil {
+				return "", err
+			}
+		}
+		r.upsertEmojis(emojis, *sender.Host)
+		return fileID, nil
+	}
+}
+
 // chatAttachment returns the loader that stores the first usable attachment of
 // a chat message by sender, or nil when the message has none. noteSensitive is
 // the `sensitive` of the message itself.
@@ -224,7 +253,7 @@ func (p *Processor) handleChatMessage(act genericActivity) error {
 		mfmSource = chatMFMWithHashtags(raw.Content, raw.Tag)
 	}
 	_, err = p.chatService.CreateMessageViaAP(context.Background(), act.ID, sender, recipient.ID, raw.Content, mfmSource,
-		p.resolver.chatAttachment(sender, raw.Attachment, raw.Sensitive.Bool()))
+		p.resolver.chatExtras(sender, raw.Attachment, raw.Tag, raw.Sensitive.Bool()))
 	// handleChatCreate と同じ理由で non-retry に落とす (#2726)。
 	// 受信者がロールでチャットを使えないときも、送り直されても結果は変わらない。
 	if errors.Is(err, corechat.ErrInvalidTarget) || errors.Is(err, corechat.ErrRecipientChatUnavailable) {

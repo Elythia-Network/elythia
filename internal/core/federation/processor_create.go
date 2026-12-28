@@ -245,7 +245,7 @@ func (p *Processor) handleCreate(act genericActivity, signer *model.User) error 
 			// ように、読まない (チャットは公開の投稿ではないので、リレーには流れない)。
 			var attachment corechat.RemoteAttachment
 			if !viaRelay {
-				attachment = p.resolver.chatAttachment(actor, probe.Attachment, probe.Sensitive.Bool())
+				attachment = p.resolver.chatExtras(actor, probe.Attachment, probe.Tag, probe.Sensitive.Bool())
 			}
 			// note の @context が room URI なら group chat message (#1209)。
 			// それ以外は従来の 1-on-1 DM。

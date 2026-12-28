@@ -127,3 +127,34 @@ func TestRenderChat_CustomEmojiTags(t *testing.T) {
 		})
 	}
 }
+
+type failingEmojiKeys struct{ stubEmojiResolver }
+
+func (*failingEmojiKeys) FindManyByKeys([]model.EmojiKey) ([]*model.Emoji, error) {
+	return nil, errors.New("db down")
+}
+
+// #4638: a registered emoji directly followed by a letter or digit is sent as
+// an emoji. A name that is not registered stays text.
+func TestRenderChat_EmojiBeforeAlphanumerics(t *testing.T) {
+	text := "hi :blobcat:abc :unknown:1"
+	for name, render := range chatRenders {
+		t.Run(name, func(t *testing.T) {
+			r := newRenderer()
+			r.SetEmojiResolver(&stubEmojiResolver{emojis: map[string]*model.Emoji{
+				"blobcat": {Name: "blobcat", PublicURL: "https://example.com/blobcat.png"},
+			}})
+			c, err := render(r, &model.ChatMessage{ID: "m1", Text: &text})
+			require.NoError(t, err)
+			note := c.Object.(*Note)
+			require.Len(t, note.Tag, 1)
+			assert.Equal(t, ":blobcat:", note.Tag[0].(EmojiTag).Name)
+			assert.Equal(t, "hi \u200b:blobcat:\u200babc :unknown:1", note.Content)
+			assert.Equal(t, text, note.Source.Content)
+
+			r.SetEmojiResolver(&failingEmojiKeys{})
+			_, err = render(r, &model.ChatMessage{ID: "m1", Text: &text})
+			require.Error(t, err)
+		})
+	}
+}

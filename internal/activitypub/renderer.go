@@ -331,6 +331,7 @@ type FileResolver interface {
 type EmojiResolver interface {
 	FindByNameAndHost(name string, host *string) (*model.Emoji, error)
 	FindManyByNamesAndHost(names []string, host *string) ([]*model.Emoji, error)
+	emojicode.Finder
 }
 
 // NoteResolver resolves a note by ID (for quote renote URI lookup).
@@ -2194,19 +2195,28 @@ func (r *Renderer) RenderMove(src *model.User, dstURI string) *Move {
 // 保存される**。この PR より前は `content` が MFM 原文だったので混入しなかった
 // ので、省略したままだと chat がノートの既知の欠陥を新しく引き継ぐことになる。
 //
-// It returns the custom emoji names the text uses.
-func (r *Renderer) setChatMessageContent(note *Note, text *string) []string {
+// It returns the custom emoji names the text uses. chat_message の emojis 列は書いて
+// いないので、直後に英数字が続く絵文字は、ここで登録済みかを引いて読む (#4638)。
+func (r *Renderer) setChatMessageContent(note *Note, text *string) ([]string, error) {
 	if text == nil || *text == "" {
-		return nil
+		return nil, nil
 	}
-	nodes := mfm.Parse(*text)
+	var finder emojicode.Finder
+	if r.emojiResolver != nil {
+		finder = r.emojiResolver
+	}
+	parser, err := emojicode.ParserFor(finder, *text)
+	if err != nil {
+		return nil, err
+	}
+	nodes := parser.Parse(*text)
 	note.Content = apmfm.ToHTML(nodes, r.host)
 	note.MisskeyContent = APLenientString(*text)
 	note.Source = &Source{
 		Content:   *text,
 		MediaType: "text/x.misskeymarkdown",
 	}
-	return mfm.ExtractCustomEmojis(nodes)
+	return mfm.ExtractCustomEmojis(nodes), nil
 }
 
 // ErrChatAttachmentGone reports a chat message that has nothing but an
@@ -2220,7 +2230,10 @@ var ErrChatAttachmentGone = errors.New("chat message: the attached file no longe
 // して保存する。行が消えていた添付は待っても戻らないので、本文があれば本文だけを送る。
 // 本文も無ければ送るものが無いので、空のメッセージは送らずにエラーにする。
 func (r *Renderer) setChatMessageBody(note *Note, msg *model.ChatMessage) error {
-	emojis := r.setChatMessageContent(note, msg.Text)
+	emojis, err := r.setChatMessageContent(note, msg.Text)
+	if err != nil {
+		return fmt.Errorf("render chat message: emojis: %w", err)
+	}
 	if msg.FileID != nil {
 		if err := r.addChatAttachment(note, msg); err != nil {
 			return fmt.Errorf("render chat message: attachment: %w", err)

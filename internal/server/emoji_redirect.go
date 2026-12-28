@@ -27,14 +27,28 @@ const emojiRedirectFallback = "/static-assets/emoji-unknown.png"
 // emojiPathRegexp validates the URL component the frontend uses to
 // reference custom emoji (`<name>[@<host>].webp`). Mirrors upstream's
 // regex (`/^[a-zA-Z0-9\-_@\.]+?\.webp$/`) so requests for unrelated
-// or attacker-crafted paths are rejected before hitting the DB.
-var emojiPathRegexp = regexp.MustCompile(`^[a-zA-Z0-9\-_@\.]+?\.webp$`)
+// or attacker-crafted paths are rejected before hitting the DB. `+` も通す。
+// 絵文字の名前に使える文字で、チャットのリモートの絵文字はこの経路だけで表示する (#4638)。
+var emojiPathRegexp = regexp.MustCompile(`^[a-zA-Z0-9+\-_@\.]+?\.webp$`)
 
 // emojiLookup is the minimal interface used by the redirect handler.
 // Keeping the surface narrow lets handler tests stub without standing
 // up the full EmojiRepository.
 type emojiLookup interface {
 	FindByNameAndHost(name string, host *string) (*model.Emoji, error)
+}
+
+// emojiNotFound answers for an emoji that cannot be shown.
+//
+// **無いことをキャッシュさせない (#4638)。** リモートの絵文字は、後から届いた
+// メッセージや投稿で取り込まれ、URL も直る。覚えさせると、その後も最長 1 日、
+// 文字のまま表示される。
+func emojiNotFound(c *echo.Context) error {
+	c.Response().Header().Set(echo.HeaderCacheControl, "no-store")
+	if _, hasFallback := c.QueryParams()["fallback"]; hasFallback {
+		return c.Redirect(http.StatusFound, emojiRedirectFallback)
+	}
+	return c.NoContent(http.StatusNotFound)
 }
 
 // emojiRedirectHandler implements `GET /emoji/:path(.*)` (#468). The
@@ -53,7 +67,8 @@ type emojiLookup interface {
 //     when the `fallback` query string is present
 //
 // Cache-Control header mirrors upstream so the browser stops
-// re-fetching reaction images on every notification render.
+// re-fetching reaction images on every notification render. A missing emoji is
+// not cached, since it may be stored later.
 func emojiRedirectHandler(pk *entity.Packer, repo emojiLookup) echo.HandlerFunc {
 	return func(c *echo.Context) error {
 		path := c.Param("path")
@@ -95,10 +110,7 @@ func emojiRedirectHandler(pk *entity.Packer, repo emojiLookup) echo.HandlerFunc 
 			return echo.NewHTTPError(http.StatusInternalServerError, http.StatusText(http.StatusInternalServerError))
 		}
 		if err != nil || emoji == nil {
-			if _, hasFallback := c.QueryParams()["fallback"]; hasFallback {
-				return c.Redirect(http.StatusFound, emojiRedirectFallback)
-			}
-			return c.NoContent(http.StatusNotFound)
+			return emojiNotFound(c)
 		}
 
 		// publicUrl が空の場合 originalUrl にフォールバック (upstream の
@@ -115,10 +127,7 @@ func emojiRedirectHandler(pk *entity.Packer, repo emojiLookup) echo.HandlerFunc 
 			target, _ = remoteurl.Media(target)
 		}
 		if target == "" {
-			if _, hasFallback := c.QueryParams()["fallback"]; hasFallback {
-				return c.Redirect(http.StatusFound, emojiRedirectFallback)
-			}
-			return c.NoContent(http.StatusNotFound)
+			return emojiNotFound(c)
 		}
 		// **`?badge=1` は badge モードへ回す (#2909)。** Service Worker の
 		// `create-notification.ts` がリアクションのプッシュ通知で

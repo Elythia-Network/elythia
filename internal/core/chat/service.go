@@ -1253,8 +1253,9 @@ func remoteNoNUL(s string) string {
 	return strings.ReplaceAll(s, "\x00", "")
 }
 
-// RemoteAttachment stores the attachment of an inbound message and returns the
-// id of its drive file, or "" when there is nothing that can be stored. An
+// RemoteAttachment stores what came with an inbound message (the attachment
+// and the custom emoji) and returns the id of the drive file of the
+// attachment, or "" when there is none that can be stored. An
 // error means that the message should be received again later.
 //
 // 保存は相手のサーバーへの取得を伴うので、値ではなく関数で受け、メッセージを受け取ると
