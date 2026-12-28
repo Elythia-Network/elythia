@@ -447,7 +447,9 @@ frontend の全ルートを、表 (`fixtures/route_table.ts`) 1 つで次の 2 �
   今は `/registry` (3 つ)・`/invite`・`/reversi` が、未ログインでもログインの要る API を呼んで失敗を
   受けない (本家から来たページ)
 - page error のうち、どのページでも起きるもの (stack の自己署名の証明書で Service Worker の登録が
-  失敗する) は `fixtures/route_check.ts` の `KNOWN_PAGE_ERRORS` で除く
+  失敗する) は `fixtures/route_check.ts` の `isKnownPageError` で除く。Chromium は同じ失敗を、まれに
+  理由の無い文言 (`An unknown error occurred when fetching the script.`) で出す。この文言は、`sw.js` の
+  取得が証明書のエラー (`net::ERR_CERT_*`) で失敗したときだけ除く (#4635)
 
 ## 見た目の差分 (#4054)
 

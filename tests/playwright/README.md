@@ -90,10 +90,11 @@ endpoint 自体が無い。`ui/profile_avatar_lightbox.spec.ts` (#3124) は fork
 **純正のアイコンは押せない素の画像**なので公式 image では何も開かない。
 `ui/embed_iframe_id.spec.ts` (#3892) は埋め込みページが親ウィンドウ以外から届いた
 `iframeId` を受けないことを見るが、**純正は送り元を確かめない**ので公式 image では落ちる。
-残る 2 件は Elythia の機能ではなく、spec の helper そのもののガードで、
+残る 3 件は Elythia の機能ではなく、spec の helper そのもののガードで、
 `ui/route_not_found_guard.spec.ts` (#4025) は `gotoRoute` / `expectRoutedPage` が
 not-found のページを落とすことを、`ui/signin_state_guard.spec.ts` (#4026) はサインインの
-helper が本当にその利用者になることを見る。helper は backend に依らないので、1 つの
+helper が本当にその利用者になることを、`ui/known_page_errors.spec.ts` (#4635) は
+全ルートの表の spec が除く page error の判定を見る。helper は backend に依らないので、1 つの
 backend で見れば足りる。**`make playwright-ts-test` は `specs/upstream` に絞ってある**
 ので、TS backend 実行がこれらで落ちることはない。
 
