@@ -16,6 +16,7 @@ import (
 	"github.com/elythia-network/elythia/internal/config"
 	"github.com/elythia-network/elythia/internal/core/cache"
 	"github.com/elythia-network/elythia/internal/model"
+	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/elythia-network/elythia/internal/testutil"
 )
 
@@ -51,6 +52,9 @@ func TestDeleteMigrated_ThroughTheBuiltServer(t *testing.T) {
 	}
 	// パッケージの schema の meta は連合しない設定 (none) のことがあり、そのままだと配送先が
 	// すべて除外される。組み立てる前に all にし、終わったら戻す (meta はプロセスの中で覚える)。
+	// 行は先に作る。このテストがパッケージの最初に走ると、まだ無い (#4621)。
+	_, err = repository.NewMetaRepository(db).Fetch()
+	require.NoError(t, err)
 	var federation []string
 	require.NoError(t, db.Raw(`SELECT federation FROM meta`).Scan(&federation).Error)
 	require.Len(t, federation, 1)
