@@ -18,7 +18,12 @@ type WebhookRepository interface {
 	// webhookLimit policy gate (#1029 PR-1 follow-up).
 	CountByUserID(userID string) (int64, error)
 	ListActiveByUserID(userID string) ([]*model.Webhook, error)
-	Update(webhook *model.Webhook) error
+	// UpdateFields updates the given columns of userID's webhook id and reports
+	// whether the row exists. fields must not be empty.
+	//
+	// 行の全体は書き戻さない。読んでから書くまでに記録された配送結果や、連携の
+	// 解除による無効化を古い値に戻し、同時に消された行を作り直してしまう (#4620)。
+	UpdateFields(id, userID string, fields map[string]any) (bool, error)
 	UpdateLatestStatus(id string, sentAt time.Time, status int) error
 	Delete(id, userID string) error
 	// DeactivateByAccessToken turns off the webhooks userID created with the
@@ -102,8 +107,11 @@ func (r *webhookRepository) ListAllActive() ([]*model.Webhook, error) {
 	return webhooks, nil
 }
 
-func (r *webhookRepository) Update(webhook *model.Webhook) error {
-	return r.db.Save(webhook).Error
+func (r *webhookRepository) UpdateFields(id, userID string, fields map[string]any) (bool, error) {
+	res := r.db.Model(&model.Webhook{}).
+		Where(`"id" = ? AND "userId" = ?`, id, userID).
+		Updates(fields)
+	return res.RowsAffected > 0, res.Error
 }
 
 // UpdateLatestStatus updates latestSentAt/latestStatus atomically for a single

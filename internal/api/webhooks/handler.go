@@ -217,39 +217,44 @@ func (h *Handler) Update(c *echo.Context) error {
 		return apierr.JSONInvalidParam(c)
 	}
 
-	w, err := h.repo.FindByIDAndUserID(req.WebhookID, user.ID)
-	if err != nil && !repository.IsNotFound(err) {
-		// **DB 障害を not-found に丸めない** (#2792)。
-		return apierr.JSONInternalError(c)
-	}
-	if err != nil {
-		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_WEBHOOK", "No such webhook.", "fb0fea69-da18-45b1-828d-bd4fd1612518"))
+	noSuchWebhook := apierr.Error("NO_SUCH_WEBHOOK", "No such webhook.", "fb0fea69-da18-45b1-828d-bd4fd1612518")
+	if _, err := h.repo.FindByIDAndUserID(req.WebhookID, user.ID); err != nil {
+		if !repository.IsNotFound(err) {
+			// **DB 障害を not-found に丸めない** (#2792)。
+			return apierr.JSONInternalError(c)
+		}
+		return c.JSON(http.StatusBadRequest, noSuchWebhook)
 	}
 
+	// 要求にある列だけを書く。本家の webhooksRepository.update も undefined の列を
+	// 書かない。
+	fields := map[string]any{}
 	if req.Name != "" {
-		w.Name = req.Name
+		fields["name"] = req.Name
 	}
 	if req.URL != "" {
-		w.URL = req.URL
+		fields["url"] = req.URL
 	}
 	// upstream i/webhooks/update.ts: secret===null ? '' : secret。absent は維持、
 	// explicit null は空文字 reset、値は設定 (#1948-15)。
 	if req.Secret.Present {
-		if req.Secret.Value == nil {
-			w.Secret = ""
-		} else {
-			w.Secret = *req.Secret.Value
-		}
+		fields["secret"] = secret
 	}
 	if req.On != nil {
-		w.On = req.On
+		fields["on"] = model.StringArray(req.On)
 	}
 	if req.Active != nil {
-		w.Active = *req.Active
+		fields["active"] = *req.Active
 	}
-
-	if err := h.repo.Update(w); err != nil {
-		return c.JSON(http.StatusInternalServerError, apierr.Error("INTERNAL_ERROR", "Internal error.", "5d37dbcb-891e-41ca-a3d6-e690c97775ac"))
+	if len(fields) > 0 {
+		found, err := h.repo.UpdateFields(req.WebhookID, user.ID, fields)
+		if err != nil {
+			return apierr.JSONInternalError(c)
+		}
+		if !found {
+			// 上で読んだ後に消された。
+			return c.JSON(http.StatusBadRequest, noSuchWebhook)
+		}
 	}
 
 	// upstream Misskey TS の i/webhooks/update は handler 内で値を return しない

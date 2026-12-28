@@ -79,7 +79,9 @@ func (r *fakeWebhookRepo) ListActiveByUserID(userID string) ([]*model.Webhook, e
 	}
 	return out, nil
 }
-func (r *fakeWebhookRepo) Update(_ *model.Webhook) error { return nil }
+func (r *fakeWebhookRepo) UpdateFields(_, _ string, _ map[string]any) (bool, error) {
+	return true, nil
+}
 func (r *fakeWebhookRepo) UpdateLatestStatus(_ string, _ time.Time, _ int) error {
 	return nil
 }
