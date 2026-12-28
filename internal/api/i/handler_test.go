@@ -1443,7 +1443,12 @@ func TestUpdate_MakeNotesBeforeAcceptsIntegerForms(t *testing.T) {
 	require.NotNil(t, repo.Users["user1"].MakeNotesHiddenBefore)
 	assert.Equal(t, 1700000000, *repo.Users["user1"].MakeNotesHiddenBefore)
 
-	for _, body := range []string{`{"makeNotesFollowersOnlyBefore":1.5}`, `{"makeNotesHiddenBefore":"1"}`} {
+	rec = post(h.Update, `{"makeNotesFollowersOnlyBefore":-2147483648,"makeNotesHiddenBefore":2147483647}`, user)
+	assert.Equal(t, http.StatusOK, rec.Code)
+	for _, body := range []string{
+		`{"makeNotesFollowersOnlyBefore":1.5}`, `{"makeNotesHiddenBefore":"1"}`,
+		`{"makeNotesFollowersOnlyBefore":-2147483649}`, `{"makeNotesHiddenBefore":2147483648}`,
+	} {
 		rec := post(h.Update, body, user)
 		assert.Equal(t, http.StatusBadRequest, rec.Code, body)
 	}

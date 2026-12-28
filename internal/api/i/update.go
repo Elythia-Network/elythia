@@ -268,7 +268,8 @@ func containsProhibitedWord(name string, words []string) bool {
 // (&(*int)(nil),true) clear; integer value → (&&v,true) set. Integral numbers
 // written with a fraction or an exponent (10.0, 1e1) are integers, as
 // upstream's ajv `type: integer` judges them (#3886). A fraction (1.5) or a
-// non-number is a bind error.
+// non-number is a bind error, and so is a number outside int4: the columns
+// cannot hold it, and pgx would refuse to send it (#4626).
 func parseNullableInt(raw json.RawMessage) (**int, bool, error) {
 	if len(raw) == 0 {
 		return nil, false, nil
@@ -281,10 +282,17 @@ func parseNullableInt(raw json.RawMessage) (**int, bool, error) {
 	if err := json.Unmarshal(raw, &n); err != nil {
 		return nil, false, err
 	}
+	if n < math.MinInt32 || n > math.MaxInt32 {
+		return nil, false, errOutOfInt4
+	}
 	v := int(n)
 	p := &v
 	return &p, true, nil
 }
+
+// errOutOfInt4 is returned by parseNullableInt for a number that an int4
+// column cannot hold.
+var errOutOfInt4 = errors.New("number out of the range of int4")
 
 // errInvalidSeconds is returned by parseNullableSeconds for a value outside
 // the accepted range or with a fractional part.
