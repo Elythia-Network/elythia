@@ -41,7 +41,8 @@ func AidxCutoffPrefix(t time.Time) string {
 	return timePart + "00000000"
 }
 
-// Generator defines the interface for ID generation.
+// Generator defines the interface for ID generation. The generators of
+// NewGenerator are safe for concurrent use.
 type Generator interface {
 	// Generate creates a new ID for the given timestamp.
 	Generate(t time.Time) string
@@ -241,11 +242,14 @@ type ulidGen struct {
 }
 
 func newULID() *ulidGen {
-	// ulid.Monotonic は同一 ms 内で返す entropy を単調増加させる。
-	// 内部で mutex を持つので外側での排他制御は不要。inc=0 を渡すと
+	// ulid.Monotonic は同一 ms 内で返す entropy を単調増加させる。inc=0 を渡すと
 	// default (uint32範囲でのrandom increment) を使う。
+	//
+	// **ulid.Monotonic だけでは並行に使えない (#4642)。** 内部の読み込みバッファが
+	// 壊れると、その後の Generate がすべて panic する。生成器は全 handler と worker で
+	// 共有するので、LockedMonotonicReader で包む。
 	return &ulidGen{
-		entropy: ulid.Monotonic(rand.Reader, 0),
+		entropy: &ulid.LockedMonotonicReader{MonotonicReader: ulid.Monotonic(rand.Reader, 0)},
 	}
 }
 

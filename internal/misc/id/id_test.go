@@ -1,6 +1,8 @@
 package id
 
 import (
+	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -221,6 +223,47 @@ func TestULID_MonotonicStress(t *testing.T) {
 		cur := g.Generate(now)
 		require.Greater(t, cur, prev, "monotonic broken at iteration %d: prev=%s cur=%s", i, prev, cur)
 		prev = cur
+	}
+}
+
+// One generator is shared by every handler and worker, so concurrent Generate
+// calls must neither panic nor return the same ID (#4642).
+//
+// 全 worker で同じ時刻の列を使うのは、ulid では同じ ms の経路 (直前の値に乱数の
+// 増分を足す) と、新しい ms の経路 (80bit を読み直す) の両方を並行に通すため。aid は 1ms に 1296 通りしか無く、
+// この量では時刻が同じだと必ず重なるので、重複は見ない。
+func TestGenerators_ConcurrentUse(t *testing.T) {
+	const workers, perWorker = 16, 2000
+	base := time.Date(2026, 12, 28, 0, 0, 0, 0, time.UTC)
+	for _, method := range []string{"aid", "aidx", "meid", "meidg", "ulid", "objectid"} {
+		t.Run(method, func(t *testing.T) {
+			g, err := NewGenerator(method)
+			require.NoError(t, err)
+			ids := make([][]string, workers)
+			panics := make([]any, workers)
+			var wg sync.WaitGroup
+			for w := range workers {
+				wg.Go(func() {
+					defer func() { panics[w] = recover() }()
+					for i := range perWorker {
+						ids[w] = append(ids[w], g.Generate(base.Add(time.Duration(i/100)*time.Millisecond)))
+					}
+				})
+			}
+			wg.Wait()
+			for _, p := range panics {
+				require.Nil(t, p, "Generate must not panic")
+			}
+			all := slices.Concat(ids...)
+			require.Len(t, all, workers*perWorker)
+			// 壊れた生成器は、並行の呼び出しが終わった後も戻らない。
+			require.NotPanics(t, func() { g.Generate(base.Add(time.Hour)) })
+			if method == "aid" {
+				return
+			}
+			slices.Sort(all)
+			assert.Len(t, slices.Compact(all), workers*perWorker, "IDs must be unique")
+		})
 	}
 }
 

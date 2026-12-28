@@ -2112,7 +2112,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	// Hashtags endpoints (Phase 6)
 	hashtagsHandler.SetIDGen(idGen) // #2106 L25: 設定済 ID generator を共有 (毎回 aidx 生成を廃止)
 	hashtagsHandler.SetTrendCutoffID(func(t time.Time) string {
-		// 並行に呼ばれうるので、generator は呼ぶたびに作る (cutoffIDFuncFor を参照)。
+		// 採番の generator とは共有しない (cutoffIDFuncFor を参照)。
 		return cutoffIDFuncFor(s.config.ID)(t)
 	})
 	hashtagsHandler.SetRelationRepos(listRelationRepos) // #1957-a: hashtags/users の embed user に relation
