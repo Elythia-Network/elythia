@@ -519,7 +519,8 @@ func (r *emojiRepository) buildV2Query(filter model.EmojiV2Filter) *gorm.DB {
 			q = q.Where(`CAST("updatedAt" AS DATE) <= ?`, fq.UpdatedAtTo)
 		}
 		if len(roleIDs) > 0 {
-			q = q.Where(`"roleIdsThatCanBeUsedThisEmojiAsReaction" && ARRAY[?]::varchar[]`, roleIDs)
+			// `ARRAY[?]` に slice を渡さない。2 つ以上だと `ARRAY[($1,$2)]` (行) になって落ちる。
+			q = q.Where(`"roleIdsThatCanBeUsedThisEmojiAsReaction" && ?::varchar[]`, model.StringArray(roleIDs))
 		}
 	}
 	if filter.SinceID != "" {
