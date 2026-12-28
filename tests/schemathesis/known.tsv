@@ -1,0 +1,55 @@
+# /api.json から入力を作る検査 (#4118) で、失敗になっても直さない差 (#4626)。summarize.py は、ここに
+# 無い失敗が 1 つでもあれば落とす。列はタブ区切りで `<エンドポイント>\t<検査>\t<status>\t<内容>\t<理由>`、
+# どれも空にできない。
+#
+# - エンドポイント: /api の後ろの path。exclude.tsv と同じく正規表現として完全一致で読み、選択肢は
+#   `(a|b)` のように括弧で囲む (入れ子にはしない)。どの path にも当たらない行と選択肢があれば落ちる
+# - 検査: not_a_server_error (5xx) / status_code_conformance (宣言に無い status) /
+#   response_schema_conformance (応答が宣言の型に合わない)
+# - 内容: 応答のエラーコード。エラーコードの無い応答では、schemathesis の失敗の文の 1 行目
+#   (型の食い違いなら `<合わなかった schema の場所>: ` が前に付く)。正規表現として完全一致で読む。
+#   同じ口が同じ status で別のエラーを返し始めたのを見逃さないために書く
+# - 理由: なぜこの応答になるか。直すものはここに載せず、issue にして直す
+#
+# 入力は乱数なので、当たらない行があっても落ちない (Summary に出る)。直して要らなくなった行は消す。
+# 詳しい説明は docs/testing.md の「/api.json から入力を作る検査」にある。
+.*	response_schema_conformance	400	FST_ERR_CTP_INVALID_JSON_BODY	`__proto__`のキーを含む本文に、本家のFastifyと同じ形の400を返す。宣言のエラーの形はerrorがobjectなので合わない
+
+admin/abuse-report/notification-recipient/(create|update)	not_a_server_error	500	INTERNAL_ERROR	存在しないsystemWebhookIdで外部キーの違反になる。本家も同じ500
+admin/announcements/create	not_a_server_error	500	INTERNAL_ERROR	存在しないuserIdで外部キーの違反になる。本家も同じ500
+admin/federation/refresh-remote-instance-metadata	not_a_server_error	500	INTERNAL_ERROR	登録の無いホスト。本家の`instance not found`と同じ500
+chat/rooms/join	not_a_server_error	500	INTERNAL_ERROR	招待が無いとき。本家のfindOneByOrFailと同じ500
+users/show	not_a_server_error	500	FAILED_TO_RESOLVE_REMOTE_USER	リモートの利用者を解決できないとき。本家のエラーの種類がserverなので500
+admin/captcha/save	not_a_server_error	500	REQUEST_FAILED	captchaの検証先につながらないか、応答を読めないとき (mCaptchaは200以外でも)。本家のrequestFailedも500 (mCaptchaにつながらないときの本家は500のUNKNOWN)
+signup-application/(apply|register|status)	not_a_server_error	503	UNAVAILABLE	Elythia独自の口。承認制の登録が無効のときに503を返す
+signup-application/(apply|register|status)	status_code_conformance	503	UNAVAILABLE	同上。/api.jsonの組み立ては400以外の個別のstatusを載せない
+
+users/show	status_code_conformance	404	NO_SUCH_USER	本家も同じ404を返す。本家の/api.jsonの組み立ては400以外の個別のstatusを載せない
+admin/(forward-abuse-user-report|resolve-abuse-user-report|update-abuse-user-report)	status_code_conformance	404	NO_SUCH_ABUSE_REPORT	本家も同じ404を返す。本家の/api.jsonの組み立ては400以外の個別のstatusを載せない
+admin/system-webhook/show	status_code_conformance	404	NO_SUCH_SYSTEM_WEBHOOK	本家も同じ404を返す。本家の/api.jsonの組み立ては400以外の個別のstatusを載せない
+admin/abuse-report/notification-recipient/show	status_code_conformance	404	NO_SUCH_RECIPIENT	本家も同じ404を返す。本家の/api.jsonの組み立ては400以外の個別のstatusを載せない
+drive/files/create	status_code_conformance	413	(?:Received: 413|MAX_FILE_SIZE_EXCEEDED)	本家も同じ413を返す。本家の/api.jsonの組み立ては400以外の個別のstatusを載せない
+
+admin/system-webhook/(update|delete)	status_code_conformance	404	NO_SUCH_SYSTEM_WEBHOOK	本家は存在しない行に500を返し、Elythiaは404にしている
+admin/abuse-report/notification-recipient/update	status_code_conformance	404	NO_SUCH_RECIPIENT	本家は存在しない行に500を返し、Elythiaは404にしている
+admin/(show-user|unsuspend-user)	status_code_conformance	404	NO_SUCH_USER	本家は存在しない行に500を返し、Elythiaは404にしている
+users/achievements	status_code_conformance	404	NO_SUCH_USER	本家は存在しない行に500を返し、Elythiaは404にしている
+admin/avatar-decorations/update	status_code_conformance	404	NOT_FOUND	本家は存在しない行に500を返し、Elythiaは404にしている
+admin/federation/update-instance	status_code_conformance	404	NOT_FOUND	本家は存在しない行に500を返し、Elythiaは404にしている
+admin/queue/show-job	status_code_conformance	404	NOT_FOUND	本家は存在しない行に500を返し、Elythiaは404にしている
+admin/accounts/create	status_code_conformance	409	USERNAME_ALREADY_EXISTS	使われているusername。本家は500を返し、Elythiaは409にしている
+
+(admin/emoji-application/approve|admin/emoji-application/reject|admin/emoji-application/related|emoji-application/cancel)	status_code_conformance	404	NO_SUCH_APPLICATION	Elythia独自の口。見つからないときに404を返し、/api.jsonの組み立ては400以外の個別のstatusを載せない
+admin/signup-application/(approve|reject)	status_code_conformance	404	NO_SUCH_APPLICATION	Elythia独自の口。見つからないときに404を返し、/api.jsonの組み立ては400以外の個別のstatusを載せない
+(admin/emoji-application/reset-user-quota|admin/ip/related-accounts|bubble-game/versus/history)	status_code_conformance	404	NO_SUCH_USER	Elythia独自の口。見つからないときに404を返し、/api.jsonの組み立ては400以外の個別のstatusを載せない
+bubble-game/versus/(accept|cancel|decline|record|set-public|show)	status_code_conformance	404	NO_SUCH_MATCH	Elythia独自の口。見つからないときに404を返し、/api.jsonの組み立ては400以外の個別のstatusを載せない
+chat/rooms/invitations/(accept|delete|reject)	status_code_conformance	404	NO_SUCH_INVITATION	Elythia独自の口。見つからないときに404を返し、/api.jsonの組み立ては400以外の個別のstatusを載せない
+chat/rooms/members/update-membership	status_code_conformance	404	NO_SUCH_MEMBER	Elythia独自の口。見つからないときに404を返し、/api.jsonの組み立ては400以外の個別のstatusを載せない
+drive/files/create-chunked/abort	status_code_conformance	404	NO_SUCH_UPLOAD_SESSION	Elythia独自の口。見つからないときに404を返し、/api.jsonの組み立ては400以外の個別のstatusを載せない
+
+drive/files/create	response_schema_conformance	400	(?:The following media types are documented in the schema:|Response must be valid JSON with .*)	fileの無い・読めないmultipartに、本家と同じ本文の無い400を返す
+meta	response_schema_conformance	200	.* is not valid under any of the schemas listed in the 'oneOf' keyword	本家と同じくclientOptionsのDBの値をそのまま返すので、新しいサーバーでは`{}`になり、必須のフィールドが無い
+.*	response_schema_conformance	200	/components/schemas/RoleCondFormulaValue: .* is not valid under any of the schemas listed in the 'oneOf' keyword	本家と同じく、管理者が送ったロールのcondFormulaを、形を見ずに保存して返す
+.*	response_schema_conformance	200	/components/schemas/Role/allOf/1/properties/policies/additionalProperties: .* is not valid under any of the schemas listed in the 'anyOf' keyword	宣言はロールのポリシーの値を数値か真偽値に限るが、本家と同じく、chatAvailabilityは文字列で、管理者が送った値も形を見ずに保存して返す
+.*	response_schema_conformance	200	/components/schemas/(?:User|UserDetailed): .* is valid under more than one of the schemas listed in the 'oneOf' keyword	本家の宣言があいまいで、正しい値がoneOfの2つ以上に当たる
+.*	response_schema_conformance	200	/components/schemas/PageBlock: .* is not valid under any of the schemas listed in the 'oneOf' keyword	本家と同じく、利用者が送ったページのブロックの中身をそのまま返す
