@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/alicebob/miniredis/v2"
+	"github.com/jackc/pgx/v5/pgconn"
 	redis "github.com/redis/go-redis/v9"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -30,12 +31,12 @@ func TestReactionFlushTick_RereadsBufferingFromMeta(t *testing.T) {
 	enqueued := 0
 	enqueue := func() error { enqueued++; return nil }
 
-	require.NoError(t, reactionFlushTick(metaRepo, w, enqueue))
+	require.NoError(t, reactionFlushTick(metaRepo, w, true, enqueue))
 	assert.True(t, w.Buffering(), "a missed enable must be picked up on the next tick")
 	assert.Equal(t, 1, enqueued)
 
 	metaRepo.Meta.EnableReactionsBuffering = false
-	require.NoError(t, reactionFlushTick(metaRepo, w, enqueue))
+	require.NoError(t, reactionFlushTick(metaRepo, w, true, enqueue))
 	assert.False(t, w.Buffering(), "a missed disable must be picked up on the next tick")
 	assert.Equal(t, 2, enqueued, "the leftover buffer is still flushed after turning off")
 }
@@ -46,7 +47,7 @@ func TestReactionFlushTick_KeepsModeWhenMetaUnavailable(t *testing.T) {
 	metaRepo.FetchErr = errors.New("db down")
 	w := newTickWriter(t, true)
 	enqueueErr := errors.New("queue down")
-	err := reactionFlushTick(metaRepo, w, func() error { return enqueueErr })
+	err := reactionFlushTick(metaRepo, w, true, func() error { return enqueueErr })
 	assert.ErrorIs(t, err, enqueueErr)
 	assert.True(t, w.Buffering())
 }
@@ -59,15 +60,51 @@ func TestReactionFlushTick_DoesNotEnqueueOutsideTheWindow(t *testing.T) {
 	w := newTickWriter(t, false)
 	w.SetClock(func() time.Time { return time.Now().Add(corereaction.BufferDrainWindow + time.Minute) })
 	enqueued := 0
-	require.NoError(t, reactionFlushTick(metaRepo, w, func() error { enqueued++; return nil }))
+	require.NoError(t, reactionFlushTick(metaRepo, w, true, func() error { enqueued++; return nil }))
 	assert.Zero(t, enqueued)
 }
 
-// queue の役割でないプロセス (enqueue が nil) も、tick で設定を読み直す。
+// queue の役割でないプロセスも、tick で設定を読み直す。flush は積まない。
 func TestReactionFlushTick_ReloadsWithoutQueueRole(t *testing.T) {
 	metaRepo := testutil.NewMockMetaRepository()
 	metaRepo.Meta = &model.Meta{ID: "x", EnableReactionsBuffering: true}
 	w := newTickWriter(t, false)
-	require.NoError(t, reactionFlushTick(metaRepo, w, nil))
+	enqueued := 0
+	require.NoError(t, reactionFlushTick(metaRepo, w, false, func() error { enqueued++; return nil }))
 	assert.True(t, w.Buffering())
+	assert.Zero(t, enqueued)
+}
+
+// #4621: a web-only process that put counts in Redis while buffering is off
+// enqueues flushes for a while, so that the queue role notices them.
+func TestReactionFlushTick_WebRoleReportsTheCountsItLeft(t *testing.T) {
+	metaRepo := testutil.NewMockMetaRepository()
+	metaRepo.Meta = &model.Meta{ID: "x"}
+	rdb := redis.NewClient(&redis.Options{Addr: miniredis.RunT(t).Addr()})
+	t.Cleanup(func() { _ = rdb.Close() })
+	w := corereaction.NewSwitchableWriter(rdb, refusingNotes{testutil.NewMockNoteRepository()}, false)
+	now := time.Now()
+	w.SetClock(func() time.Time { return now })
+	enqueued := 0
+	enqueue := func() error { enqueued++; return nil }
+
+	require.NoError(t, reactionFlushTick(metaRepo, w, false, enqueue))
+	assert.Zero(t, enqueued)
+	require.NoError(t, w.Increment("n1", "a", 1))
+	require.NoError(t, reactionFlushTick(metaRepo, w, false, enqueue))
+	now = now.Add(time.Minute)
+	require.NoError(t, reactionFlushTick(metaRepo, w, false, enqueue))
+	assert.Equal(t, 2, enqueued, "one lost flush does not leave the counts behind")
+	now = now.Add(5 * time.Minute)
+	require.NoError(t, reactionFlushTick(metaRepo, w, false, enqueue))
+	assert.Equal(t, 2, enqueued)
+}
+
+// refusingNotes is a DB that refuses reaction counts for now.
+type refusingNotes struct {
+	*testutil.MockNoteRepository
+}
+
+func (refusingNotes) IncrementReaction(string, string, int) error {
+	return &pgconn.PgError{Code: "53300"}
 }

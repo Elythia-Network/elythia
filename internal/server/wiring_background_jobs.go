@@ -155,16 +155,13 @@ func (s *Server) wireBackgroundJobs(d backgroundJobsDeps) (*processors.ReactionF
 	// (reactionFlushTick)。止め方は他の構築時の worker と同じ
 	// (addWorker の停止の hook)。
 	//
-	// **flush を積むのは queue role だけ** (#2459)。`EnqueueReactionFlush` の
+	// **決まった間隔で flush を積むのは queue role だけ** (#2459)。`EnqueueReactionFlush` の
 	// `WithUnique` TTL は 25s で ticker 間隔 30s より短いため、複数ノードが
-	// 別タイミングで打つと重複排除をすり抜けて二重に積まれる。
-	var enqueueReactionFlush func() error
-	if s.role.RunsQueue() {
-		enqueueReactionFlush = s.queueClient.EnqueueReactionFlush
-	}
+	// 別タイミングで打つと重複排除をすり抜けて二重に積まれる。ほかの役割は、無効の
+	// 間に自分が Redis へ足したときだけ積む (#4621)。
 	s.addWorker("reactionFlushWorker", func(ctx context.Context) {
 		s.reactionFlushWorker(ctx, func() error {
-			return reactionFlushTick(cachedMeta, reactionCountWriter, enqueueReactionFlush)
+			return reactionFlushTick(cachedMeta, reactionCountWriter, s.role.RunsQueue(), s.queueClient.EnqueueReactionFlush)
 		})
 	})
 	// 外向きの要求の件数を、用途ごとに 1 時間に 1 行ログへ出す (#4303)。

@@ -305,7 +305,8 @@ func TestSwitchableWriter_DirectWriteWaitsForTheKeptCounts(t *testing.T) {
 		require.NoError(t, w.Increment("n1", "a", -1))
 		assert.Equal(t, 0, repo.count("n1", "a"))
 
-		// 足した分を取り残さないよう、窓を延ばす。
+		// 足した分を取り残さないよう、queue の役割へ知らせ、窓を延ばす。
+		assert.True(t, w.HasLeftCounts())
 		clock.advance(BufferDrainWindow - time.Second)
 		require.True(t, w.NeedsFlush())
 		require.NoError(t, w.Flush(ctx))
