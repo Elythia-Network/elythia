@@ -29,8 +29,8 @@ func TestStreamRevokeIsWired(t *testing.T) {
 	// 照合する (呼び出しは buildHandlers の直前)。
 	assertWired(t, serverPkg, "streamSvcs := buildStream(streamPubSub, idGen, entityPacker, "+
 		"&hardMuteLookupAdapter{userRepo: userRepo}, "+
-		"&muteBlockSnapshotAdapter{muting: mutingRepo, blocking: blockingRepo, renoteMuting: renoteMutingRepo, "+
-		"channelMuting: channelMutingRepo, userRepo: userRepo}, "+
+		"&muteBlockSnapshotAdapter{muting: streamRelations.muting, blocking: streamRelations.blocking, "+
+		"renoteMuting: streamRelations.renoteMuting, channelMuting: streamRelations.channelMuting, userRepo: userRepo}, "+
 		"roleService, func() string { return metaUGCVisibility(metaRepo) })",
 		"setupRoutes が buildStream の stream の部品を使っていない。")
 	assertWired(t, serverPkg, "w.stream = streamSvcs",
@@ -45,4 +45,16 @@ func TestStreamRevokeIsWired(t *testing.T) {
 		"tokenCache を捨てた利用者が他のプロセスへ伝わらず、そのプロセスでは TTL の間古いまま (#3664)")
 	assertWired(t, serverPkg, "streamManager.SetRevokeRecheckDelay(middleware.AuthCacheTTL + 5*time.Second)",
 		"2 回目の閉じ処理が tokenCache の TTL より前に走り、無効化を追い越して積まれた entry で張り直した接続が残る")
+}
+
+// The relation lists a streaming connection holds are read from the primary
+// (#4644). The snapshot test builds the adapters itself, so this pins that the
+// server hands those repositories to the manager.
+//
+// 普通の repository に戻しても、レプリカの無い構成とほかのテストでは動きが変わらない。
+func TestStreamRelationListsReadThePrimary(t *testing.T) {
+	assertWired(t, serverPkg, "streamManager.SetFollowingSnapshotLookup(&followingSnapshotAdapter{repo: streamRelations.following})",
+		"フォローの一覧がレプリカを読み、変更前のまま接続に残りうる")
+	assertWired(t, serverPkg, "streamRelations: newStreamRelationRepos(s.db, s.relationCache)",
+		"接続が持つ関係の一覧を、主のDBから読むrepositoryで作っていない")
 }

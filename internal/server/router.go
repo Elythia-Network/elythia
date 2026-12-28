@@ -187,6 +187,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	chatRepo := w.repos.chat
 	channelFavoriteRepo := w.repos.channelFavorite
 	channelMutingRepo := w.repos.channelMuting
+	streamRelations := w.repos.streamRelations
 	clipFavoriteRepo := w.repos.clipFavorite
 	userListFavoriteRepo := w.repos.userListFavorite
 	retentionRepo := w.repos.retention
@@ -1959,10 +1960,10 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	streamSvcs := buildStream(streamPubSub, idGen, entityPacker,
 		&hardMuteLookupAdapter{userRepo: userRepo},
 		&muteBlockSnapshotAdapter{
-			muting:        mutingRepo,
-			blocking:      blockingRepo,
-			renoteMuting:  renoteMutingRepo,
-			channelMuting: channelMutingRepo,
+			muting:        streamRelations.muting,
+			blocking:      streamRelations.blocking,
+			renoteMuting:  streamRelations.renoteMuting,
+			channelMuting: streamRelations.channelMuting,
 			userRepo:      userRepo,
 		},
 		roleService,
@@ -2396,6 +2397,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 		noteRepo:                     noteRepo,
 		serverStatsPub:               serverStatsPub,
 		followingRepo:                followingRepo,
+		streamRelations:              streamRelations,
 		piningRepo:                   piningRepo,
 		reactionRepo:                 reactionRepo,
 		emojiRepo:                    emojiRepo,

@@ -1,6 +1,10 @@
 package server
 
-import "github.com/elythia-network/elythia/internal/repository"
+import (
+	"gorm.io/gorm"
+
+	"github.com/elythia-network/elythia/internal/repository"
+)
 
 // repos holds the repositories setupRoutes uses (#3684).
 //
@@ -102,8 +106,36 @@ type repos struct {
 	gallery              repository.GalleryRepository
 	accessToken          repository.AccessTokenRepository
 	publickeyExtra       repository.UserPublickeyExtraRepository
+	// streamRelations はストリーミングの接続が持つ関係の一覧を読む (#4644)。
+	streamRelations streamRelationRepos
 	// ad は有効な広告をプロセスに持つ (#4276)。無効化の hook と購読はこの値に繋ぐ。
 	ad *repository.CachedAdRepository
+}
+
+// streamRelationRepos are the repositories a streaming connection reads its
+// relation snapshots through (#4644). They read the primary.
+//
+// 接続中の一覧は、関係が変わった直後の通知 (stream.RelationReloadTopic) でだけ
+// 読み直す。その読み直しが遅れたレプリカへ行くと、変更前の一覧が、次に関係が
+// 変わるか接続し直すまで残る。要求ごとに読む API は、古いのが複製の遅れの間だけ
+// なので、レプリカのままにする。
+type streamRelationRepos struct {
+	following     repository.FollowingRepository
+	muting        repository.MutingRepository
+	blocking      repository.BlockingRepository
+	renoteMuting  repository.RenoteMutingRepository
+	channelMuting repository.ChannelMutingRepository
+}
+
+func newStreamRelationRepos(db *gorm.DB, relationCache *repository.RelationCache) streamRelationRepos {
+	primary := repository.OnPrimary(db)
+	return streamRelationRepos{
+		following:     repository.NewFollowingRepositoryWithRelationCache(primary, relationCache),
+		muting:        repository.NewMutingRepositoryWithRelationCache(primary, relationCache),
+		blocking:      repository.NewBlockingRepositoryWithRelationCache(primary, relationCache),
+		renoteMuting:  repository.NewRenoteMutingRepositoryWithRelationCache(primary, relationCache),
+		channelMuting: repository.NewChannelMutingRepositoryWithRelationCache(primary, relationCache),
+	}
 }
 
 // buildRepos constructs the repositories of one server generation.
@@ -129,7 +161,7 @@ func (s *Server) buildRepos() repos {
 	s.outboundMeta = cachedMeta
 	pollRepo := repository.NewPollRepository(s.db)
 	// 関係の repository は書き込みのたびに relationCache を捨てる (#3607)。
-	// **ここ以外で関係の repository を作らない。** キャッシュを渡さずに作った
+	// **ここと newStreamRelationRepos 以外で関係の repository を作らない。** キャッシュを渡さずに作った
 	// repository から書くと、そのプロセスのキャッシュが捨てられない。
 	followingRepo := repository.NewFollowingRepositoryWithRelationCache(s.db, s.relationCache)
 	followRequestRepo := repository.NewFollowRequestRepository(s.db)
@@ -313,6 +345,7 @@ func (s *Server) buildRepos() repos {
 		gallery:              galleryRepo,
 		accessToken:          accessTokenRepo,
 		publickeyExtra:       publickeyExtraRepo,
+		streamRelations:      newStreamRelationRepos(s.db, s.relationCache),
 		ad:                   adRepo,
 	}
 }

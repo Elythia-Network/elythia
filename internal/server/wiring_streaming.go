@@ -50,6 +50,7 @@ type streamingDeps struct {
 	noteRepo                     repository.NoteRepository
 	serverStatsPub               *stream.ServerStatsPublisher
 	followingRepo                repository.FollowingRepository
+	streamRelations              streamRelationRepos
 	piningRepo                   repository.UserNotePiningRepository
 	reactionRepo                 repository.NoteReactionRepository
 	emojiRepo                    *repository.CachedEmojiRepository
@@ -126,6 +127,7 @@ func (s *Server) wireStreaming(d streamingDeps) (*coreabuse.CreatedNotifier, *co
 	noteRepo := d.noteRepo
 	serverStatsPub := d.serverStatsPub
 	followingRepo := d.followingRepo
+	streamRelations := d.streamRelations
 	piningRepo := d.piningRepo
 	reactionRepo := d.reactionRepo
 	emojiRepo := d.emojiRepo
@@ -199,7 +201,7 @@ func (s *Server) wireStreaming(d streamingDeps) (*coreabuse.CreatedNotifier, *co
 	// に使う「followeeID -> withReplies」map を接続確立時に 1 回だけ fetch する。
 	// 失敗 / anonymous は nil 返却で degrade — channel は 3 escape hatch のみで
 	// 動く (= 旧来の "全 reply drop" よりは upstream 互換に近い)。
-	streamManager.SetFollowingSnapshotLookup(&followingSnapshotAdapter{repo: followingRepo})
+	streamManager.SetFollowingSnapshotLookup(&followingSnapshotAdapter{repo: streamRelations.following})
 	// subNote visibility gate (#1460 IDOR fix): handleSubNote が任意の noteID
 	// で noteStream を subscribe させると、followers / specified note の
 	// reacted / unreacted / pollVoted / deleted event が非対象 viewer に
