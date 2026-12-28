@@ -288,7 +288,7 @@ func (s *CreateService) Edit(in EditInput) (*model.Note, error) {
 		noteID, author := target.ID, in.User
 		safeGo(s.background, s.hookSlots, func() {
 			if s.userRepo != nil {
-				u, err := s.userRepo.FindByID(author.ID)
+				u, err := retryRead(func() (*model.User, error) { return s.userRepo.FindByID(author.ID) })
 				if err != nil {
 					slog.Warn("note edit: cannot load the author to federate the edit", "noteId", noteID, "err", err)
 					return
@@ -298,7 +298,7 @@ func (s *CreateService) Edit(in EditInput) (*model.Note, error) {
 			if author.FederationStatus == model.FederationStatusPending || author.FederationStatus == model.FederationStatusOff {
 				return
 			}
-			n, err := s.findOnPrimary(noteID)
+			n, err := retryRead(func() (*model.Note, error) { return s.findOnPrimary(noteID) })
 			if err != nil {
 				if !repository.IsNotFound(err) {
 					slog.Warn("note edit: cannot reload the note to federate the edit", "noteId", noteID, "err", err)
@@ -355,6 +355,26 @@ func (s *CreateService) reindexEditedNote(noteID string, visibility model.NoteVi
 	}
 	s.indexHook.OnNoteDeleted(n)
 	s.indexHook.OnNoteCreated(n)
+}
+
+// editReadRetryDelays are the waits before each new attempt of retryRead, the
+// same as those of the delivery itself.
+var editReadRetryDelays = []time.Duration{500 * time.Millisecond, 2 * time.Second}
+
+// retryRead runs read again after a failure other than a missing row.
+//
+// 編集を配る前の読み取りに 1 回失敗しただけで諦めると、編集がどこにも届かず、相手に
+// 古い本文が残る (#4637)。
+func retryRead[T any](read func() (T, error)) (T, error) {
+	row, err := read()
+	for _, delay := range editReadRetryDelays {
+		if err == nil || repository.IsNotFound(err) {
+			break
+		}
+		time.Sleep(delay)
+		row, err = read()
+	}
+	return row, err
 }
 
 // findOnPrimary reads a note from the primary database when the repository

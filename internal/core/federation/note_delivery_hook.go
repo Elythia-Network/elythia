@@ -3,6 +3,8 @@ package federation
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"time"
 
@@ -44,63 +46,100 @@ type NoteDeliveryHook struct {
 	quotes QuoteApprovalRequester
 	// rules はプラグインが絞った配送先 (#4199)。nil なら絞らない。
 	rules *notedelivery.Registry
-	// renderRetryDelays は renderForDelivery の待ち時間。
+	// renderRetryDelays は deliverRetrying の待ち時間。
 	renderRetryDelays []time.Duration
 }
 
-// defaultRenderRetryDelays are the waits before each new attempt to render a
-// note for delivery. hookの枠を握ったまま待つので、短い瞬断を越えられる長さに留める。
+// defaultRenderRetryDelays are the waits before each new attempt to deliver a
+// note. hookの枠を握ったまま待つので、短い瞬断を越えられる長さに留める。
+// 応答しないプラグインがあると、待ち時間に加えて、試みごとにその期限の分も握る。
 var defaultRenderRetryDelays = []time.Duration{500 * time.Millisecond, 2 * time.Second}
 
-// renderForDelivery renders an activity of a local note (or reads what one
-// needs), trying again after a failed read. It reports false when there is
-// nothing to deliver.
+// errNoteGone reports that a note was deleted while its delivery waited.
+var errNoteGone = errors.New("the note was deleted")
+
+// deliverRetrying runs attempt, which renders an activity of a local note and
+// hands it to its recipients, again after a failed read. attempt gets the note
+// to deliver (the given one, or the row read again when the note was edited
+// while waiting) and whether this is the last try. It renders a Create or an
+// Update on every try, since a quote approval may change without touching the
+// row. It keeps what it already did, and returns an error only when trying
+// again may help. deliverRetrying returns the last one, or errNoteGone when the
+// note was deleted meanwhile.
 //
 // **描画に失敗したら、欠けたまま配らずにやり直す。** 添付や返信先の抜けたノートを
-// 配ると、相手はそれを正しい中身として保存する。このhookには再試行の仕組みが無い
-// ので、ここで少し待ってやり直し、それでも読めなければ配らない (本家もrenderNoteの
-// 例外で配送をやめる)。
-//
-// It also returns the note it rendered: the given one, or the row read again when
-// the note was edited while waiting.
-func renderForDelivery[T any](h *NoteDeliveryHook, note *model.Note, render func(*model.Note) (T, error)) (T, *model.Note, bool) {
-	var zero T
-	activity, err := render(note)
-	if err == nil {
-		return activity, note, true
-	}
-	for _, delay := range h.renderRetryDelays {
-		slog.Warn("note delivery: preparing the activity failed; retrying", "noteId", note.ID, "delay", delay, "err", err)
+// 配ると、相手はそれを正しい中身として保存する。宛先を読めないときも、このhookには
+// 再試行の仕組みが無いので、ここで諦めるとその相手に届かないままになる (#4637)。
+// 少し待ってやり直し、それでも読めなければ配らない (本家もrenderNoteの例外で
+// 配送をやめる)。
+func (h *NoteDeliveryHook) deliverRetrying(note *model.Note, attempt func(n *model.Note, last bool) error) error {
+	err := attempt(note, len(h.renderRetryDelays) == 0)
+	for i, delay := range h.renderRetryDelays {
+		if err == nil {
+			return nil
+		}
+		slog.Warn("note delivery: a read failed; retrying", "noteId", note.ID, "delay", delay, "err", err)
 		time.Sleep(delay)
 		// **待つ間に消されたか編集されたかを、主DBで見直す。** 消されていたら配らない。
 		// Deleteを先に受け取った相手に、消したノートが後から届いて残ってしまう。編集されて
 		// いたら新しい行で描画する。手元の行のままだと、編集のUpdateの後に古い本文が出る。
 		current, ferr := currentNote(h.noteRepo, note.ID)
 		if repository.IsNotFound(ferr) {
-			return zero, nil, false
+			return errNoteGone
 		}
 		if ferr != nil {
+			// 残っているか分からないうちは、最後の回でも配らない。
 			err = ferr
 			continue
 		}
 		if !sameTime(current.UpdatedAt, note.UpdatedAt) {
 			note = current
 		}
-		if activity, err = render(note); err == nil {
-			return activity, note, true
-		}
+		err = attempt(note, i == len(h.renderRetryDelays)-1)
 	}
-	slog.Error("note delivery: preparing the activity failed; giving up", "noteId", note.ID, "err", err)
-	return zero, nil, false
+	if err != nil {
+		slog.Error("note delivery: a read failed; giving up", "noteId", note.ID, "err", err)
+	}
+	return err
 }
 
-// foundOrNil turns the error of a missing row into a nil row, so that
-// renderForDelivery only tries again after a failed read.
+// foundOrNil turns the error of a missing row into a nil row, so that only a
+// failed read is tried again.
 func foundOrNil[T any](row *T, err error) (*T, error) {
 	if repository.IsNotFound(err) {
 		return nil, nil
 	}
 	return row, err
+}
+
+// readFailed reports whether err, returned by DeliverService, is a failed read
+// before anything was enqueued.
+//
+// 積むのに失敗したときは、一部をもう積んでいることがある。やり直すと同じ相手へ
+// 2回届くので、含めない。
+func readFailed(err error) bool {
+	var enqueue *enqueueError
+	return err != nil && !errors.As(err, &enqueue) && !repository.IsNotFound(err) &&
+		!errors.Is(err, ErrSignerKeyMissing) && !errors.Is(err, ErrFederationDisabled) && !errors.Is(err, ErrNoLocalSigner)
+}
+
+// noteFanout is the delivery of one activity of a note, kept across the
+// attempts of deliverRetrying so that no recipient gets it twice.
+type noteFanout struct {
+	author *model.User
+	// alsoTo は、いまのメンションに加えて直接配る利用者 (編集で外した相手)。
+	alsoTo []string
+	// wasPublic は、編集前が公開だったか。relayへ流すかの判定に使う。
+	wasPublic bool
+
+	followersDone, relayDone bool
+	// followerInboxes はフォロワーへ積んだinbox。1:1の配送で、ここに含まれる相手を
+	// 省く (#4223)。
+	followerInboxes map[string]bool
+	// handled は、直接の配送を終えた利用者 (積んだか、やり直しても変わらない)。
+	handled map[string]bool
+	// rule は、呼び出し側が読んだばかりの配送条件。最初の試みだけがこれを使う。
+	rule *notedelivery.Rule
 }
 
 // currentNote reads a note with its relations, on the primary when the
@@ -120,7 +159,8 @@ func sameTime(a, b *time.Time) bool {
 	return a.Equal(*b)
 }
 
-// ruleFor returns the delivery rule of a local note.
+// ruleFor returns the delivery rule of a local note, which denies everyone when
+// it cannot be read.
 func (h *NoteDeliveryHook) ruleFor(note *model.Note) notedelivery.Rule {
 	return liveNoteRule(h.rules, h.noteRepo, note.ID)
 }
@@ -130,8 +170,20 @@ type existingNoteChecker interface {
 	ExistingNoteIDsOnPrimary(ids []string) ([]string, error)
 }
 
-// liveNoteRule returns the delivery rule of a local note, or
-// [notedelivery.DenyAll] once the note is gone.
+// liveNoteRule is readLiveNoteRule for a caller that does not try again: it
+// denies everyone when the rule cannot be read.
+func liveNoteRule(rules *notedelivery.Registry, notes existingNoteChecker, noteID string) notedelivery.Rule {
+	rule, err := readLiveNoteRule(rules, notes, noteID)
+	if err != nil {
+		slog.Warn("note delivery: reading the delivery rule failed; not federating the note",
+			"noteId", noteID, "err", err)
+	}
+	return rule
+}
+
+// readLiveNoteRule returns the delivery rule of a local note, or
+// [notedelivery.DenyAll] once the note is gone. With an error, which means that
+// a plugin or the note could not be read, the rule denies everyone.
 //
 // **条件を読んだ後に、ノートがまだあるかをprimaryで確かめる (#4202)。** ノートの
 // 削除は、ノートの行を消した後に、プラグインが書いた条件の行を裏で片付ける
@@ -146,22 +198,26 @@ type existingNoteChecker interface {
 // 確かめないのは、全部を拒む条件のとき (読んだ条件で誰にも配らない) と、
 // プラグインの無いサーバー (片付ける行がそもそも無い) だけ。確かめられなければ
 // 配らない。
-func liveNoteRule(rules *notedelivery.Registry, notes existingNoteChecker, noteID string) notedelivery.Rule {
+func readLiveNoteRule(rules *notedelivery.Registry, notes existingNoteChecker, noteID string) (notedelivery.Rule, error) {
 	rule := rules.Rule(context.Background(), noteID)
+	if rule.Unavailable() {
+		return rule, errRuleUnavailable
+	}
 	if rule.DeniesAll() || rules.Empty() {
-		return rule
+		return rule, nil
 	}
 	found, err := notes.ExistingNoteIDsOnPrimary([]string{noteID})
 	if err != nil {
-		slog.Warn("note delivery: checking that the note still exists failed; not federating it",
-			"noteId", noteID, "err", err)
-		return notedelivery.DenyAll
+		return notedelivery.DenyAll, fmt.Errorf("check that the note still exists: %w", err)
 	}
 	if len(found) == 0 {
-		return notedelivery.DenyAll
+		return notedelivery.DenyAll, nil
 	}
-	return rule
+	return rule, nil
 }
+
+// errRuleUnavailable reports that a plugin could not tell where a note goes.
+var errRuleUnavailable = errors.New("a plugin failed to report the delivery targets")
 
 // hostOf returns a remote user's host, or "" for a local user.
 func hostOf(u *model.User) string {
@@ -239,13 +295,9 @@ func (h *NoteDeliveryHook) OnNoteCreated(note *model.Note, author *model.User) {
 		return
 	}
 
-	// **配送先の絞り込みを先に読む (#4199)。** 読めなければ
-	// DenyAll になり、リモートのどこにも配らない。
-	rule := h.ruleFor(note)
-
 	// 純粋なリノートは Create ではなく Announce として配信する。
 	if corenote.IsPureRenote(note) {
-		h.deliverAnnounce(note, author, rule)
+		h.deliverAnnounce(note, author)
 		return
 	}
 
@@ -257,57 +309,125 @@ func (h *NoteDeliveryHook) OnNoteCreated(note *model.Note, author *model.User) {
 		}
 	}
 
-	create, note, ok := renderForDelivery(h, note, func(n *model.Note) (*activitypub.Create, error) {
-		return h.renderer.RenderCreate(n, h.idGen)
-	})
-	if !ok {
-		return
-	}
-	// renderer 由来の Create は string/[]string/Note (string fields のみ) で
-	// 構成されるため json.Marshal が失敗するケースは存在しない。
-	body, _ := json.Marshal(create)
-
-	// フォロワーへ積んだ inbox。1:1 の配送で、ここに含まれる相手を省く (#4223)。
-	var followerInboxes map[string]bool
-	switch note.Visibility {
-	case model.NoteVisibilityPublic, model.NoteVisibilityHome, model.NoteVisibilityFollowers:
-		sent, err := deliverToFollowersByRule(h.deliver, author.ID, body, rule)
+	f := &noteFanout{author: author}
+	var rendered *model.Note
+	err := h.deliverRetrying(note, func(n *model.Note, last bool) error {
+		create, err := h.renderer.RenderCreate(n, h.idGen)
 		if err != nil {
-			slog.Warn("note delivery: deliver to followers failed",
-				"noteId", note.ID, "err", err)
+			return err
 		}
-		followerInboxes = sent
-	case model.NoteVisibilitySpecified:
-		h.deliverToSpecified(author, note, body, rule)
-	}
+		rendered = n
+		return h.fanOut(f, n, create, last)
+	})
 
-	// 以下の remote user にも直接配信する。フォロワー配信だけでは相手に
-	// 届かず、リプライ / 引用リノート / メンション通知が発生しない。
-	//   - メンションされたリモートユーザー (note.Mentions の解決済み ID。本文・CW・
-	//     投票の選択肢から作成時に解決したもの。#3330)
-	//   - リプライ対象 (ReplyID) の作者がリモートの場合
-	//   - 引用リノート (Renote + text/cw/files/poll) の renote 元作者がリモートの場合
-	// 同じ利用者へ重ねて送らないよう、user ID の seen map を共有する (#369)。
-	// フォロワーへ送った inbox で届く相手には送らない (#4223)。
-	h.deliverToDirectRecipients(author, note, body, rule, followerInboxes)
-
-	// リモートの投稿の引用は、Create の後に作者へ承認を求める。
-	if h.quotes != nil {
-		if err := h.quotes.RequestApproval(note, author); err != nil {
+	// リモートの投稿の引用は、Create の後に作者へ承認を求める。描画できなかった (Create を
+	// どこにも配っていない) ときと、待つ間に消されたときは求めない。
+	if h.quotes != nil && rendered != nil && !errors.Is(err, errNoteGone) {
+		if err := h.quotes.RequestApproval(rendered, author); err != nil {
 			slog.Warn("note delivery: request quote approval failed", "noteId", note.ID, "err", err)
 		}
 	}
+}
 
+// takeRule returns the rule the caller has just read, once, and otherwise
+// reads it.
+func (f *noteFanout) takeRule(h *NoteDeliveryHook, noteID string) (notedelivery.Rule, error) {
+	if rule := f.rule; rule != nil {
+		f.rule = nil
+		return *rule, nil
+	}
+	return readLiveNoteRule(h.rules, h.noteRepo, noteID)
+}
+
+// fanOut hands an activity of note to the recipients f has not handled yet:
+// the followers or the specified recipients, the users it concerns directly,
+// and the relays. It returns the failed reads.
+//
+// メンション・返信先・引用元のリモートの利用者にも直接配る。フォロワーへの配送だけでは
+// 相手に届かず、返信や引用の通知が出ない。
+func (h *NoteDeliveryHook) fanOut(f *noteFanout, note *model.Note, activity any, last bool) error {
+	// renderer 由来の activity は文字列と Note だけでできているので、失敗しない。
+	body, _ := json.Marshal(activity)
+	// **配送先の絞り込みは、配る直前に毎回読む (#4199)。** 待つ間に投稿が消えて、
+	// プラグインが条件の行を片付けていることがある。読めなければどこにも配らない。
+	rule, err := f.takeRule(h, note.ID)
+	if err != nil {
+		return err
+	}
+	var failed []error
+	switch note.Visibility {
+	case model.NoteVisibilityPublic, model.NoteVisibilityHome, model.NoteVisibilityFollowers:
+		if err := h.fanOutToFollowers(f, note, body, rule); err != nil {
+			failed = append(failed, err)
+		}
+	case model.NoteVisibilitySpecified:
+		if err := h.deliverToSpecified(f, note, body, rule); err != nil {
+			failed = append(failed, err)
+		}
+	}
+	// フォロワーへ積めていないうちは、直接の相手を後に回す。先に積むと、やり直した
+	// フォロワーへの配送が同じ inbox へもう 1 通積む。最後の試みでは、積めなくても配る。
+	if f.followersDone || note.Visibility == model.NoteVisibilitySpecified || last {
+		if err := h.deliverToDirectRecipients(f, note, body, rule); err != nil {
+			failed = append(failed, err)
+		}
+	}
 	// public な note のみ relay に fanout する。relay は AS Public addressed
 	// activity しか受け付けないため、home/followers/specified はスキップ。
 	// 配送先を絞ったノートも流さない。relay は受け取ったものを加盟する全サーバーへ
 	// 配り直すので、ホストで絞れない (#4199)。
-	if note.Visibility == model.NoteVisibilityPublic && h.relay != nil && !rule.Restricted() {
-		if err := h.relay.DeliverToAccepted(context.Background(), author.ID, create); err != nil {
-			slog.Warn("note delivery: relay fanout failed",
-				"noteId", note.ID, "err", err)
+	if h.relay != nil && !f.relayDone && (note.Visibility == model.NoteVisibilityPublic || f.wasPublic) && !rule.Restricted() {
+		err := h.relay.DeliverToAccepted(context.Background(), f.author.ID, activity)
+		if readFailed(err) {
+			failed = append(failed, fmt.Errorf("relay fanout: %w", err))
+		} else {
+			f.relayDone = true
+			if err != nil {
+				slog.Warn("note delivery: relay fanout failed", "noteId", note.ID, "err", err)
+			}
 		}
 	}
+	return errors.Join(failed...)
+}
+
+// fanOutToFollowers delivers body to the author's followers once and returns a
+// failed read.
+func (h *NoteDeliveryHook) fanOutToFollowers(f *noteFanout, note *model.Note, body []byte, rule notedelivery.Rule) error {
+	if f.followersDone {
+		return nil
+	}
+	inboxes, err := deliverToFollowersByRule(h.deliver, f.author.ID, body, rule)
+	if readFailed(err) {
+		return fmt.Errorf("deliver to followers: %w", err)
+	}
+	f.followersDone, f.followerInboxes = true, inboxes
+	if err != nil {
+		slog.Warn("note delivery: deliver to followers failed", "noteId", note.ID, "err", err)
+	}
+	return nil
+}
+
+// deliverToUser delivers body to a user once and returns a failed read.
+func (h *NoteDeliveryHook) deliverToUser(f *noteFanout, note *model.Note, u *model.User, body []byte) error {
+	if f.handled[u.ID] {
+		return nil
+	}
+	err := h.deliver.DeliverToUser(f.author.ID, u, body)
+	if readFailed(err) {
+		return fmt.Errorf("deliver to user %s: %w", u.ID, err)
+	}
+	if err != nil {
+		slog.Warn("note delivery: deliver to user failed", "noteId", note.ID, "userId", u.ID, "err", err)
+	}
+	f.setHandled(u.ID)
+	return nil
+}
+
+func (f *noteFanout) setHandled(userID string) {
+	if f.handled == nil {
+		f.handled = make(map[string]bool)
+	}
+	f.handled[userID] = true
 }
 
 // deliverToDirectRecipients は mention / reply target / quote renote target の
@@ -327,10 +447,10 @@ func (h *NoteDeliveryHook) OnNoteCreated(note *model.Note, author *model.User) {
 // activity は、受け取ったサーバーがメンションや返信の相手にも届けるので、
 // 1:1 でもう 1 通送ると、署名と HTTP の往復と相手の受信処理が無駄になる。
 // DM (specified) はフォロワーへ配らないので、followerInboxes は空で省かない。
-func (h *NoteDeliveryHook) deliverToDirectRecipients(author *model.User, note *model.Note, body []byte, rule notedelivery.Rule, followerInboxes map[string]bool) {
-	if note == nil {
-		return
-	}
+//
+// 一部の利用者を読めなくても、読めた利用者には配り、読めなかった分を error で返す。
+func (h *NoteDeliveryHook) deliverToDirectRecipients(f *noteFanout, note *model.Note, body []byte, rule notedelivery.Rule) error {
+	var failed []error
 	seen := make(map[string]struct{})
 	// specified の宛先は deliverToSpecified が配り終えている。返信先の作者は
 	// 作成時に宛先へ足されるので、ここで除かないと同じ相手へ 2 回配る (#3330)。
@@ -343,7 +463,7 @@ func (h *NoteDeliveryHook) deliverToDirectRecipients(author *model.User, note *m
 	recipients := make([]*model.User, 0, 3)
 
 	add := func(u *model.User) {
-		if u == nil || u.ID == author.ID || u.IsLocal() || !rule.Allows(hostOf(u)) {
+		if u == nil || u.ID == f.author.ID || u.IsLocal() || !rule.Allows(hostOf(u)) {
 			return
 		}
 		if _, dup := seen[u.ID]; dup {
@@ -358,10 +478,10 @@ func (h *NoteDeliveryHook) deliverToDirectRecipients(author *model.User, note *m
 	//    解決済みの ID なので、ここで本文を読み直さない (読み直すと CW と選択肢の
 	//    メンション、`@user@<自ホスト>`、noExtractMentions の扱いが note.Mentions と
 	//    食い違う。#3330)。specified の宛先は deliverToSpecified が配るので除く。
-	if len(note.Mentions) > 0 {
-		ids := make([]string, 0, len(note.Mentions))
-		for _, id := range note.Mentions {
-			if _, dup := seen[id]; dup {
+	if mentions := mergeUnique(note.Mentions, f.alsoTo); len(mentions) > 0 {
+		ids := make([]string, 0, len(mentions))
+		for _, id := range mentions {
+			if _, dup := seen[id]; dup || f.handled[id] {
 				continue
 			}
 			ids = append(ids, id)
@@ -369,8 +489,7 @@ func (h *NoteDeliveryHook) deliverToDirectRecipients(author *model.User, note *m
 		if len(ids) > 0 {
 			users, err := h.userRepo.FindManyByIDs(ids)
 			if err != nil {
-				slog.Warn("direct delivery: mentioned users lookup failed",
-					"noteId", note.ID, "err", err)
+				failed = append(failed, fmt.Errorf("look up mentioned users: %w", err))
 			}
 			byID := make(map[string]*model.User, len(users))
 			for _, u := range users {
@@ -385,28 +504,32 @@ func (h *NoteDeliveryHook) deliverToDirectRecipients(author *model.User, note *m
 
 	// 2. reply target の作者
 	if note.ReplyID != nil && *note.ReplyID != "" {
-		if u := h.findNoteAuthor(*note.ReplyID, note, "reply"); u != nil {
-			add(u)
+		u, err := h.findNoteAuthor(*note.ReplyID, note, "reply")
+		if err != nil {
+			failed = append(failed, err)
 		}
+		add(u)
 	}
 
 	// 3. quote renote target の作者 (pure renote は deliverAnnounce が Announce を
 	//    配るので、ここには来ない)。
 	if note.RenoteID != nil && *note.RenoteID != "" && !corenote.IsPureRenote(note) {
-		if u := h.findNoteAuthor(*note.RenoteID, note, "renote"); u != nil {
-			add(u)
+		u, err := h.findNoteAuthor(*note.RenoteID, note, "renote")
+		if err != nil {
+			failed = append(failed, err)
 		}
+		add(u)
 	}
 
 	for _, u := range recipients {
-		if coveredByInboxes(u, followerInboxes) {
+		if coveredByInboxes(u, f.followerInboxes) {
 			continue
 		}
-		if err := h.deliver.DeliverToUser(author.ID, u, body); err != nil {
-			slog.Warn("direct delivery: deliver to user failed",
-				"noteId", note.ID, "userId", u.ID, "err", err)
+		if err := h.deliverToUser(f, note, u, body); err != nil {
+			failed = append(failed, err)
 		}
 	}
+	return errors.Join(failed...)
 }
 
 // coveredByInboxes reports whether a delivery to one of inboxes already
@@ -422,33 +545,31 @@ func coveredByInboxes(u *model.User, inboxes map[string]bool) bool {
 	return inbox != "" && inboxes[inbox]
 }
 
-// findNoteAuthor は noteID の note を引いて作者 user を返す。失敗は warn log
-// して nil を返す。kind はログ用のラベル ("reply" / "renote" 等)。
-//
-// **ここは障害でも ack する** (#3116)。この hook は note 作成後に `safeGo` で
-// 投げっぱなしに呼ばれ、戻り値も retry の仕組みも無い。error を返しても
-// 行き先が無いので、**DB 障害のあいだに作られたノートの直接配送は落ちたまま
-// 戻らない** (warn log にだけ残る)。直すには配送そのものを job にして queue へ
-// 逃がす必要があり、それは hook の設計を変える話になる。
-func (h *NoteDeliveryHook) findNoteAuthor(noteID string, origin *model.Note, kind string) *model.User {
-	target, err := h.noteRepo.FindByID(noteID)
+// findNoteAuthor returns the author of the note noteID, or nil when the note or
+// its author is gone. kind はログ用のラベル ("reply" / "renote")。
+func (h *NoteDeliveryHook) findNoteAuthor(noteID string, origin *model.Note, kind string) (*model.User, error) {
+	target, err := foundOrNil(h.noteRepo.FindByID(noteID))
 	if err != nil {
-		slog.Warn("direct delivery: "+kind+" target note not found",
-			"noteId", origin.ID, "targetId", noteID, "err", err)
-		return nil
+		return nil, fmt.Errorf("look up the %s target: %w", kind, err)
 	}
-	user, err := h.userRepo.FindByID(target.UserID)
+	if target == nil {
+		slog.Warn("direct delivery: "+kind+" target note not found", "noteId", origin.ID, "targetId", noteID)
+		return nil, nil
+	}
+	user, err := foundOrNil(h.userRepo.FindByID(target.UserID))
 	if err != nil {
+		return nil, fmt.Errorf("look up the %s target author: %w", kind, err)
+	}
+	if user == nil {
 		slog.Warn("direct delivery: "+kind+" target author not found",
-			"noteId", origin.ID, "targetId", noteID, "authorId", target.UserID, "err", err)
-		return nil
+			"noteId", origin.ID, "targetId", noteID, "authorId", target.UserID)
 	}
-	return user
+	return user, nil
 }
 
 // deliverAnnounce renders an Announce activity for a pure renote and ships it
 // to the renoter's followers and to the remote author of the renoted note.
-func (h *NoteDeliveryHook) deliverAnnounce(note *model.Note, author *model.User, rule notedelivery.Rule) {
+func (h *NoteDeliveryHook) deliverAnnounce(note *model.Note, author *model.User) {
 	// upstream renderAnnounce は specified visibility で throw し、federation 自体が
 	// 中止される (= specified pure renote は連合しない)。mk-go も specified renote を
 	// public-addressed Announce で follower へ漏らさないよう、ここで連合を skip する
@@ -457,80 +578,95 @@ func (h *NoteDeliveryHook) deliverAnnounce(note *model.Note, author *model.User,
 	if note.Visibility == model.NoteVisibilitySpecified {
 		return
 	}
-	// 読めないだけなら、Create と同じくやり直す。hook に再試行の仕組みが無いので、ここで
-	// 諦めるとリノートがどこにも届かない (#4623)。
-	// note.Renote は使わない。枠を待つ間に元のノートが消えていたら配らない。
-	target, _, ok := renderForDelivery(h, note, func(*model.Note) (*model.Note, error) {
-		target, err := h.noteRepo.FindByID(*note.RenoteID)
-		if repository.IsNotFound(err) {
-			// 取り込んだばかりのノートは、レプリカにまだ無いことがある。
-			return foundOrNil(currentNote(h.noteRepo, *note.RenoteID))
+	f := &noteFanout{author: author}
+	// note.Renote は使わない。枠を待つ間に元のノートが消えていたら配らない。読めた後の
+	// やり直しでは見直さない (消えたノートのAnnounceは、相手が引けずに捨てる)。
+	var target *model.Note
+	var body []byte
+	_ = h.deliverRetrying(note, func(_ *model.Note, last bool) error {
+		if target == nil {
+			found, err := foundOrNil(h.noteRepo.FindByID(*note.RenoteID))
+			if err == nil && found == nil {
+				// 取り込んだばかりのノートは、レプリカにまだ無いことがある。
+				found, err = foundOrNil(currentNote(h.noteRepo, *note.RenoteID))
+			}
+			if err != nil {
+				return fmt.Errorf("look up the renote target: %w", err)
+			}
+			if found == nil {
+				slog.Warn("note delivery: renote target not found", "noteId", note.ID, "renoteId", *note.RenoteID)
+				return nil
+			}
+			target = found
+			targetURI := h.urls.NoteURI(target.ID)
+			if target.URI != nil && *target.URI != "" {
+				targetURI = *target.URI
+			}
+			body, _ = json.Marshal(h.renderer.RenderAnnounce(author, note.ID, targetURI, note.Visibility, h.idGen))
 		}
-		return target, err
+		rule, err := readLiveNoteRule(h.rules, h.noteRepo, note.ID)
+		if err != nil {
+			return err
+		}
+		followersErr := h.fanOutToFollowers(f, note, body, rule)
+		if followersErr != nil && !last {
+			return followersErr
+		}
+		return errors.Join(followersErr, h.announceToAuthor(f, note, target, body, rule))
 	})
-	if !ok {
-		return
-	}
-	if target == nil {
-		slog.Warn("note delivery: renote target not found", "noteId", note.ID, "renoteId", *note.RenoteID)
-		return
-	}
-	targetURI := h.urls.NoteURI(target.ID)
-	if target.URI != nil && *target.URI != "" {
-		targetURI = *target.URI
-	}
-	announce := h.renderer.RenderAnnounce(author, note.ID, targetURI, note.Visibility, h.idGen)
-	body, _ := json.Marshal(announce)
-	followerInboxes, err := deliverToFollowersByRule(h.deliver, author.ID, body, rule)
-	if err != nil {
-		slog.Warn("note delivery: announce failed",
-			"noteId", note.ID, "err", err)
-	}
-	// リノート元の作者がリモートなら、フォロワーでなくても直接配る。本家の
-	// NoteCreateService も、本文の有無を問わず renote 元の作者を direct recipe に足す。
-	// 配らないと、相手のサーバーにリノートの通知が出ず、リノート数も増えない。
-	// フォロワーへは先に配ったので、作者を読めなくてもリノートは届いている。
+}
+
+// announceToAuthor delivers an Announce to the remote author of the renoted
+// note and returns a failed read.
+//
+// リノート元の作者がリモートなら、フォロワーでなくても直接配る。本家の
+// NoteCreateService も、本文の有無を問わず renote 元の作者を direct recipe に足す。
+// 配らないと、相手のサーバーにリノートの通知が出ず、リノート数も増えない。
+func (h *NoteDeliveryHook) announceToAuthor(f *noteFanout, note, target *model.Note, body []byte, rule notedelivery.Rule) error {
 	if target.UserHost == nil || !rule.Allows(*target.UserHost) {
-		return
+		return nil
 	}
-	renoted, _, ok := renderForDelivery(h, note, func(*model.Note) (*model.User, error) {
-		return foundOrNil(h.userRepo.FindByID(target.UserID))
-	})
-	if !ok {
-		return
+	renoted, err := foundOrNil(h.userRepo.FindByID(target.UserID))
+	if err != nil {
+		return fmt.Errorf("look up the renoted author: %w", err)
 	}
 	if renoted == nil {
 		slog.Warn("note delivery: renoted author not found",
 			"noteId", note.ID, "renoteId", target.ID, "authorId", target.UserID)
-		return
+		return nil
 	}
-	if renoted.IsLocal() || coveredByInboxes(renoted, followerInboxes) {
-		return
+	if renoted.IsLocal() || coveredByInboxes(renoted, f.followerInboxes) {
+		return nil
 	}
-	if err := h.deliver.DeliverToUser(author.ID, renoted, body); err != nil {
-		slog.Warn("note delivery: announce to renoted author failed",
-			"noteId", note.ID, "userId", renoted.ID, "err", err)
-	}
+	return h.deliverToUser(f, note, renoted, body)
 }
 
 // deliverToSpecified looks up each visibleUserId and routes to the recipient
-// if remote.
-func (h *NoteDeliveryHook) deliverToSpecified(author *model.User, note *model.Note, body []byte, rule notedelivery.Rule) {
+// if remote. It returns the failed reads.
+func (h *NoteDeliveryHook) deliverToSpecified(f *noteFanout, note *model.Note, body []byte, rule notedelivery.Rule) error {
+	var failed []error
 	for _, uid := range note.VisibleUserIDs {
-		recipient, err := h.userRepo.FindByID(uid)
+		if f.handled[uid] {
+			continue
+		}
+		recipient, err := foundOrNil(h.userRepo.FindByID(uid))
 		if err != nil {
-			slog.Warn("note delivery: visible user not found",
-				"noteId", note.ID, "userId", uid, "err", err)
+			failed = append(failed, fmt.Errorf("look up the visible user %s: %w", uid, err))
+			continue
+		}
+		if recipient == nil {
+			slog.Warn("note delivery: visible user not found", "noteId", note.ID, "userId", uid)
+			f.setHandled(uid)
 			continue
 		}
 		if !recipient.IsLocal() && !rule.Allows(hostOf(recipient)) {
 			continue
 		}
-		if err := h.deliver.DeliverToUser(author.ID, recipient, body); err != nil {
-			slog.Warn("note delivery: deliver to user failed",
-				"noteId", note.ID, "userId", uid, "err", err)
+		if err := h.deliverToUser(f, note, recipient, body); err != nil {
+			failed = append(failed, err)
 		}
 	}
+	return errors.Join(failed...)
 }
 
 // QuoteRequestAllowed implements QuoteOutboxDelivery (#4199).
@@ -577,45 +713,27 @@ func (h *NoteDeliveryHook) OnNoteEdited(note *model.Note, author *model.User, be
 	if note == nil || author == nil || !author.IsLocal() || note.LocalOnly || corenote.IsPureRenote(note) {
 		return
 	}
-	// 承認を引けなければ作らない (承認の抜けた Update は、相手側で承認済みの引用を
-	// 未承認に戻す)。
-	update, note, ok := renderForDelivery(h, note, func(n *model.Note) (*activitypub.Update, error) {
-		return h.renderer.RenderNoteUpdate(n, h.idGen)
-	})
-	if !ok {
-		return
+	f := &noteFanout{
+		author: author,
+		// 編集でメンションから外した相手にも届ける。外された相手はフォロワーの宛先に
+		// 入らないことがあり、届けないと Create で受け取った古い本文を持ち続ける
+		// (本文を伏せるための編集が、配った先に残る)。宛先 (to / cc) は編集後のまま。
+		// 待つ間に次の編集が入ると、外した相手にも読み直した行の本文が届きうる。
+		// 配送をやめると、その相手に外す前の古い本文が残るので、このまま届ける。
+		alsoTo: before.Mentions,
+		// relay は編集前の公開範囲でも判定する。public から home に下げた編集は、relay
+		// 経由で Create を受け取ったサーバーにも届けないと、古い版が残る。
+		wasPublic: before.Visibility == model.NoteVisibilityPublic,
 	}
-	body, err := json.Marshal(update)
-	if err != nil {
-		return
-	}
-	rule := h.ruleFor(note)
-	var followerInboxes map[string]bool
-	switch note.Visibility {
-	case model.NoteVisibilityPublic, model.NoteVisibilityHome, model.NoteVisibilityFollowers:
-		sent, err := deliverToFollowersByRule(h.deliver, author.ID, body, rule)
+	_ = h.deliverRetrying(note, func(n *model.Note, last bool) error {
+		// 承認を引けなければ作らない (承認の抜けた Update は、相手側で承認済みの引用を
+		// 未承認に戻す)。
+		update, err := h.renderer.RenderNoteUpdate(n, h.idGen)
 		if err != nil {
-			slog.Warn("note delivery: deliver edit to followers failed", "noteId", note.ID, "err", err)
+			return err
 		}
-		followerInboxes = sent
-	case model.NoteVisibilitySpecified:
-		h.deliverToSpecified(author, note, body, rule)
-	}
-	// 編集でメンションから外した相手にも届ける。外された相手はフォロワーの宛先に
-	// 入らないことがあり、届けないと Create で受け取った古い本文を持ち続ける
-	// (本文を伏せるための編集が、配った先に残る)。宛先 (to / cc) は編集後のまま。
-	// 描画を待つ間に次の編集が入ると、外した相手にも読み直した行の本文が届きうる。
-	// 配送をやめると、その相手に外す前の古い本文が残るので、このまま届ける。
-	recipients := *note
-	recipients.Mentions = model.StringArray(mergeUnique(note.Mentions, before.Mentions))
-	h.deliverToDirectRecipients(author, &recipients, body, rule, followerInboxes)
-	// relay は編集前の公開範囲でも判定する。public から home に下げた編集は、relay
-	// 経由で Create を受け取ったサーバーにも届けないと、古い版が残る。
-	if (note.Visibility == model.NoteVisibilityPublic || before.Visibility == model.NoteVisibilityPublic) && h.relay != nil && !rule.Restricted() {
-		if err := h.relay.DeliverToAccepted(context.Background(), author.ID, update); err != nil {
-			slog.Warn("note delivery: relay fanout of edit failed", "noteId", note.ID, "err", err)
-		}
-	}
+		return h.fanOut(f, n, update, last)
+	})
 }
 
 // SendNoteUpdate implements QuoteOutboxDelivery (#3234): it re-delivers the
@@ -643,18 +761,28 @@ func (h *NoteDeliveryHook) SendNoteUpdate(note *model.Note, author *model.User) 
 		return err
 	}
 	// Create と同じ相手にだけ配る (#4199)。
-	rule := h.ruleFor(note)
+	rule, err := readLiveNoteRule(h.rules, h.noteRepo, note.ID)
+	if err != nil {
+		return err
+	}
 	followerInboxes, err := deliverToFollowersByRule(h.deliver, author.ID, body, rule)
 	if err != nil {
 		return err
 	}
-	h.deliverToDirectRecipients(author, note, body, rule, followerInboxes)
-	// Create を relay 経由で受け取ったサーバーにも届ける (OnNoteCreated と同じ条件)。
-	if note.Visibility == model.NoteVisibilityPublic && h.relay != nil && !rule.Restricted() {
-		if err := h.relay.DeliverToAccepted(context.Background(), author.ID, update); err != nil {
-			slog.Warn("note delivery: relay fanout of update failed", "noteId", note.ID, "err", err)
+	// ここから先の失敗は error で返さず、この中でやり直す。返すと、呼び出し側のやり直しで
+	// フォロワーへもう 1 通積む。
+	f := &noteFanout{author: author, followersDone: true, followerInboxes: followerInboxes, rule: &rule}
+	_ = h.deliverRetrying(note, func(n *model.Note, last bool) error {
+		if update == nil {
+			var err error
+			if update, err = h.renderer.RenderNoteUpdate(n, h.idGen); err != nil {
+				return err
+			}
 		}
-	}
+		activity := update
+		update = nil
+		return h.fanOut(f, n, activity, last)
+	})
 	return nil
 }
 

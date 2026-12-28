@@ -141,8 +141,8 @@ func (h *NoteDeleteDeliveryHook) WithRelay(relay RelayBroadcaster, rules *notede
 // ExtractRemoteFields exposes the unexported extractRemoteFields for external tests.
 var ExtractRemoteFields = extractRemoteFields
 
-// SetRenderRetryDelays replaces the waits between the attempts to render a
-// note for delivery.
+// SetRenderRetryDelays replaces the waits between the attempts to deliver a
+// note.
 func (h *NoteDeliveryHook) SetRenderRetryDelays(delays ...time.Duration) {
 	h.renderRetryDelays = delays
 }

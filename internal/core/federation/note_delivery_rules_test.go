@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -78,6 +79,7 @@ func newRuledNoteDeliveryHook(t *testing.T) (
 	renderer := activitypub.NewRenderer(urls)
 	idGen, _ := id.NewGenerator("aidx")
 	hook := federation.NewNoteDeliveryHook(deliver, renderer, urls, idGen, userRepo, noteRepo, src.registry(t))
+	hook.SetRenderRetryDelays(time.Millisecond, time.Millisecond)
 	return hook, enq, userRepo, followingRepo, keypairRepo, noteRepo, src
 }
 

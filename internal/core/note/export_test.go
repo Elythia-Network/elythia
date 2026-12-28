@@ -52,3 +52,11 @@ func (s *CreateService) SetSilencingProviderForTest(p SilencingProvider) { s.sil
 func (s *CreateService) SetDriveFileRepoForTest(r repository.DriveFileRepository) {
 	s.driveFileRepo = r
 }
+
+// SetEditReadRetryDelays replaces the waits of retryRead and returns a
+// function that restores them.
+func SetEditReadRetryDelays(delays ...time.Duration) (restore func()) {
+	old := editReadRetryDelays
+	editReadRetryDelays = delays
+	return func() { editReadRetryDelays = old }
+}

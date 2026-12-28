@@ -350,17 +350,23 @@ func (s *DeliverService) deliverUsable(signerUserID string, body []byte, inboxes
 			inline.KeyPEM = keyPEM
 			inline.Ed25519PrivPEM = edPrivPEM
 			if err := s.syncDeliverHook(inline); err != nil {
-				return nil, fmt.Errorf("sync deliver to %s: %w", inbox, err)
+				return nil, &enqueueError{fmt.Errorf("sync deliver to %s: %w", inbox, err)}
 			}
 			continue
 		}
 		payloads = append(payloads, payload)
 	}
 	if err := s.enqueueDelivers(payloads, opts); err != nil {
-		return nil, err
+		return nil, &enqueueError{err}
 	}
 	return inboxes, nil
 }
+
+// enqueueError is a failure to enqueue deliveries, some of which may have been
+// enqueued already.
+type enqueueError struct{ error }
+
+func (e *enqueueError) Unwrap() error { return e.error }
 
 // bulkDeliverEnqueuer is the part of *queue.Client that enqueues many
 // deliveries in a few round trips (#4585).
