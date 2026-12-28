@@ -858,7 +858,7 @@ func (r *driveFileRepository) DeleteByUser(userID string) (int64, error) {
 }
 
 func (r *driveFileRepository) DeleteByHost(host string) (int64, error) {
-	if host == "" {
+	if host == "" || !storable(host) {
 		return 0, nil
 	}
 	// userHost が remote のリモートユーザーアップロード分のみ削除。
@@ -868,7 +868,7 @@ func (r *driveFileRepository) DeleteByHost(host string) (int64, error) {
 }
 
 func (r *driveFileRepository) ListByHost(host, afterID string, limit int) ([]*model.DriveFile, error) {
-	if host == "" {
+	if host == "" || !storable(host) {
 		return nil, nil
 	}
 	var rows []*model.DriveFile
