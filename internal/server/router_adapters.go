@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -12,9 +13,11 @@ import (
 	"github.com/elythia-network/elythia/internal/bgwork"
 	"github.com/elythia-network/elythia/internal/core/event"
 	corefederation "github.com/elythia-network/elythia/internal/core/federation"
+	corenote "github.com/elythia-network/elythia/internal/core/note"
 	corenotification "github.com/elythia-network/elythia/internal/core/notification"
 	corereaction "github.com/elythia-network/elythia/internal/core/reaction"
 	"github.com/elythia-network/elythia/internal/core/selfcheck"
+	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/elythia-network/elythia/internal/stream"
 )
@@ -146,6 +149,41 @@ func (a *followingSnapshotAdapter) FollowingSnapshotForUser(userID string) map[s
 		return map[string]bool{}
 	}
 	return snap
+}
+
+// streamNoteVisibility implements stream.NoteVisibilityChecker (#4648).
+//
+// 購読 (subNote) は表示する投稿ごとに来るので、まず普段の読み取り (レプリカ) で確かめ、
+// 見つからないか見られないときだけ主の DB で確かめ直す。投稿は流れてきた直後に購読される
+// ので、レプリカにはまだ届いていないことがある。DB に行の無いリレーの投稿 (#2332) は、
+// 毎回主の DB まで確かめて断る (主キーで 1 回引くだけ)。
+type streamNoteVisibility struct {
+	read    *corenote.QueryService
+	primary *corenote.QueryService
+	// replicated が偽なら read も主の DB を読んでいるので、確かめ直さない。
+	replicated bool
+}
+
+func newStreamNoteVisibility(read *corenote.QueryService, repos streamSubscriptionRepos, replicated bool) *streamNoteVisibility {
+	return &streamNoteVisibility{
+		read:       read,
+		primary:    corenote.NewQueryService(repos.notes, repos.following),
+		replicated: replicated,
+	}
+}
+
+func (v *streamNoteVisibility) RequireVisible(viewer *model.User, noteID string) (*model.Note, error) {
+	n, err := v.read.RequireVisible(viewer, noteID)
+	if v.replicated && errors.Is(err, corenote.ErrNoteNotFound) {
+		return v.primary.RequireVisible(viewer, noteID)
+	}
+	return n, err
+}
+
+// RecheckVisible reads the primary only.
+func (v *streamNoteVisibility) RecheckVisible(viewer *model.User, noteID string) error {
+	_, err := v.primary.RequireVisible(viewer, noteID)
+	return err
 }
 
 // muteBlockSnapshotAdapter bridges the muting / blocking / renote-muting /

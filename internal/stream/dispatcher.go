@@ -45,15 +45,19 @@ type NotificationReader interface {
 // でき、followers / specified note の reacted / unreacted / pollVoted /
 // deleted event が漏れていた (i/notifications の #1444 IDOR の WS 版)。
 //
-// *core/note.QueryService が既存 RequireVisible(viewer, noteID) method で
-// 本 interface を自動 satisfy する (戻り値の (*model.Note, error) と
-// ErrNoteNotFound セマンティクスは存在隠蔽用)。dispatcher は note 本体は
-// 使わず err だけで gate するので、interface に追加メソッドは不要。
+// 本番の実装は internal/server の streamNoteVisibility (*core/note.QueryService
+// の RequireVisible を包む)。
 //
-// ErrNoteNotFound means the viewer cannot see the note. Any other error means
-// that it could not be determined.
+// For both methods, ErrNoteNotFound means the viewer cannot see the note. Any
+// other error means that it could not be determined.
 type NoteVisibilityChecker interface {
+	// RequireVisible is asked when the client subscribes. It must not refuse a
+	// note only because a read replica has not received it yet: the client is
+	// not told about the refusal and does not ask again (#4648).
 	RequireVisible(viewer *model.User, noteID string) (*model.Note, error)
+	// RecheckVisible is asked before an event of an existing subscription is
+	// forwarded. It must reflect the current state, not a lagging replica.
+	RecheckVisible(viewer *model.User, noteID string) error
 }
 
 // Dispatcher is the per-Connection state holding registered channels and the
@@ -983,7 +987,7 @@ func (d *Dispatcher) noteStillVisible(noteID string) bool {
 			return false
 		}
 		if d.noteVisibility != nil {
-			_, err := d.noteVisibility.RequireVisible(viewer, noteID)
+			err := d.noteVisibility.RecheckVisible(viewer, noteID)
 			if err == nil {
 				return true
 			}

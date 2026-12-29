@@ -14,6 +14,8 @@ import (
 // the subscription is registered.
 type closingVisibility struct{ onCheck func() }
 
+func (c closingVisibility) RecheckVisible(*model.User, string) error { return nil }
+
 func (c closingVisibility) RequireVisible(_ *model.User, id string) (*model.Note, error) {
 	c.onCheck()
 	return &model.Note{ID: id, UserID: "bob", Visibility: model.NoteVisibilityFollowers}, nil

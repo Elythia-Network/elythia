@@ -22,6 +22,22 @@ type switchableNoteVisibility struct {
 	// err を入れると、見えるかどうかを判定できなかったことにする。
 	err   error
 	calls int
+	// rechecks は calls のうち RecheckVisible の回数。
+	rechecks int
+}
+
+func (s *switchableNoteVisibility) RecheckVisible(viewer *model.User, noteID string) error {
+	s.mu.Lock()
+	s.rechecks++
+	s.mu.Unlock()
+	_, err := s.RequireVisible(viewer, noteID)
+	return err
+}
+
+func (s *switchableNoteVisibility) recheckCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.rechecks
 }
 
 func (s *switchableNoteVisibility) RequireVisible(_ *model.User, noteID string) (*model.Note, error) {
@@ -132,6 +148,7 @@ func TestDispatcher_FollowersNote_NotInSnapshotFallsBackToDB(t *testing.T) {
 	bus.deliver("noteStream:n1", []byte(reactedEvent))
 	require.Eventually(t, func() bool { return fc.writeCount() == 1 }, time.Second, 5*time.Millisecond)
 	assert.Equal(t, 2, vis.callCount())
+	assert.Equal(t, 1, vis.recheckCount(), "subscribing asks RequireVisible, an event asks RecheckVisible")
 	assert.True(t, noteSubscribed(d, bus, "n1"))
 }
 

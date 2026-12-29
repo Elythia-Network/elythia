@@ -872,6 +872,11 @@ func (s *stubNoteVisibility) RequireVisible(viewer *model.User, noteID string) (
 	return nil, errors.New("not visible")
 }
 
+func (s *stubNoteVisibility) RecheckVisible(viewer *model.User, noteID string) error {
+	_, err := s.RequireVisible(viewer, noteID)
+	return err
+}
+
 func TestDispatcher_ReadNotification(t *testing.T) {
 	conn := NewConnection("test", &model.User{ID: "alice"}, newFakeConn())
 	bus := newStubBus()

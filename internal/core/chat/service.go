@@ -209,6 +209,8 @@ type Service struct {
 	// moderatorChecker: chat/rooms/show 等の権限 gate で「moderator は閲覧可」
 	// を判定するために使う (upstream 2026.5.4 互換)。nil 安全。
 	moderatorChecker ModeratorChecker
+	// roomAccessRepo は CanViewRoomTimeline だけが読む repository。nil なら repo。
+	roomAccessRepo repository.ChatRepository
 	// blockingRepo: 1-on-1 DM 送信時に recipient が sender を block して
 	// いないか判定する (upstream ChatService の YOU_HAVE_BEEN_BLOCKED gate)。
 	// nil なら block check は skip。
@@ -435,6 +437,16 @@ func (s *Service) SetAPDelivery(userRepo repository.UserRepository, renderer *ac
 // nil なら moderator bypass は無効化 (= owner / member / 招待のみ true)。
 func (s *Service) SetModeratorChecker(m ModeratorChecker) {
 	s.moderatorChecker = m
+}
+
+// SetRoomAccessRepo wires the repository CanViewRoomTimeline reads. It should
+// read the primary (repository.OnPrimary). Without it the service's own
+// repository is used.
+//
+// レプリカから読むと、入った直後のメンバーの購読を断ってしまう。クライアントは断られた
+// ことを知らないので、開き直すまでメッセージが届かない (#4648)。
+func (s *Service) SetRoomAccessRepo(r repository.ChatRepository) {
+	s.roomAccessRepo = r
 }
 
 // HasPermissionToViewRoomInfo は room のメタ情報を閲覧できる権限を持つか判定する
@@ -2241,7 +2253,11 @@ func (s *Service) ReadRoomChat(_ context.Context, readerID, roomID string) error
 // IsRoomMember reports whether userID is a member of roomID. The room owner
 // is implicitly a member even if no explicit chat_room_membership row exists.
 func (s *Service) IsRoomMember(userID, roomID string) (bool, error) {
-	room, err := s.repo.FindRoomByID(roomID)
+	return isRoomMember(s.repo, userID, roomID)
+}
+
+func isRoomMember(repo repository.ChatRepository, userID, roomID string) (bool, error) {
+	room, err := repo.FindRoomByID(roomID)
 	if err == nil && room.OwnerID == userID {
 		return true, nil
 	}
@@ -2251,7 +2267,7 @@ func (s *Service) IsRoomMember(userID, roomID string) (bool, error) {
 	if err != nil && !repository.IsNotFound(err) {
 		return false, err
 	}
-	if _, err := s.repo.FindMembership(userID, roomID); err != nil {
+	if _, err := repo.FindMembership(userID, roomID); err != nil {
 		if !repository.IsNotFound(err) {
 			return false, err
 		}
@@ -2262,9 +2278,14 @@ func (s *Service) IsRoomMember(userID, roomID string) (bool, error) {
 
 // CanViewRoomTimeline reports whether userID may subscribe to the room's timeline
 // stream: a room member (owner/member) or a moderator (#2106 L57, mirrors upstream
-// hasPermissionToViewRoomTimeline = isRoomMember || isModerator)。
+// hasPermissionToViewRoomTimeline = isRoomMember || isModerator)。It reads the
+// repository given to SetRoomAccessRepo.
 func (s *Service) CanViewRoomTimeline(userID, roomID string) (bool, error) {
-	member, err := s.IsRoomMember(userID, roomID)
+	repo := s.repo
+	if s.roomAccessRepo != nil {
+		repo = s.roomAccessRepo
+	}
+	member, err := isRoomMember(repo, userID, roomID)
 	if err != nil {
 		return false, err
 	}

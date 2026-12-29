@@ -108,6 +108,8 @@ type repos struct {
 	publickeyExtra       repository.UserPublickeyExtraRepository
 	// streamRelations はストリーミングの接続が持つ関係の一覧を読む (#4644)。
 	streamRelations streamRelationRepos
+	// streamSubscriptions はストリーミングの購読を受け付けるかの確認に使う (#4648)。
+	streamSubscriptions streamSubscriptionRepos
 	// ad は有効な広告をプロセスに持つ (#4276)。無効化の hook と購読はこの値に繋ぐ。
 	ad *repository.CachedAdRepository
 }
@@ -135,6 +137,35 @@ func newStreamRelationRepos(db *gorm.DB, relationCache *repository.RelationCache
 		blocking:      repository.NewBlockingRepositoryWithRelationCache(primary, relationCache),
 		renoteMuting:  repository.NewRenoteMutingRepositoryWithRelationCache(primary, relationCache),
 		channelMuting: repository.NewChannelMutingRepositoryWithRelationCache(primary, relationCache),
+	}
+}
+
+// streamSubscriptionRepos are the repositories the streaming channels and
+// subNote read to decide whether to accept a subscription (#4648). They read
+// the primary.
+//
+// 購読を断ってもクライアントには伝わらず、クライアントも試し直さない。遅れたレプリカを
+// 読んで、作ったばかりの行を「無い」と判断すると、レプリカが追いついた後も、画面を開き
+// 直すか接続し直すまで何も届かない。userLists は、購読の間ずっと持つメンバーごとの
+// withReplies もここから読む。
+type streamSubscriptionRepos struct {
+	antennas  repository.AntennaRepository
+	clips     repository.ClipRepository
+	userLists repository.UserListRepository
+	chat      repository.ChatRepository
+	notes     repository.NoteRepository
+	following repository.FollowingRepository
+}
+
+func newStreamSubscriptionRepos(db *gorm.DB) streamSubscriptionRepos {
+	primary := repository.OnPrimary(db)
+	return streamSubscriptionRepos{
+		antennas:  repository.NewAntennaRepository(primary),
+		clips:     repository.NewClipRepository(primary),
+		userLists: repository.NewUserListRepository(primary),
+		chat:      repository.NewChatRepository(primary),
+		notes:     repository.NewNoteRepository(primary),
+		following: repository.NewFollowingRepository(primary),
 	}
 }
 
@@ -346,6 +377,7 @@ func (s *Server) buildRepos() repos {
 		accessToken:          accessTokenRepo,
 		publickeyExtra:       publickeyExtraRepo,
 		streamRelations:      newStreamRelationRepos(s.db, s.relationCache),
+		streamSubscriptions:  newStreamSubscriptionRepos(s.db),
 		ad:                   adRepo,
 	}
 }
