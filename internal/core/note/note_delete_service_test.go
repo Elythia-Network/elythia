@@ -242,13 +242,13 @@ func TestDeleteService_TimelineHookInvoked(t *testing.T) {
 // recordingDeleteNoteStreamHook captures noteStream publish hook calls (#700)。
 type recordingDeleteNoteStreamHook struct {
 	called    bool
-	noteID    string
+	note      *model.Note
 	deletedAt time.Time
 }
 
-func (h *recordingDeleteNoteStreamHook) OnNoteDeleted(noteID string, deletedAt time.Time) {
+func (h *recordingDeleteNoteStreamHook) OnNoteDeleted(n *model.Note, deletedAt time.Time) {
 	h.called = true
-	h.noteID = noteID
+	h.note = n
 	h.deletedAt = deletedAt
 }
 
@@ -256,7 +256,8 @@ func (h *recordingDeleteNoteStreamHook) OnNoteDeleted(noteID string, deletedAt t
 // 1 度だけ受け取ることを確認する。
 func TestDeleteService_NoteStreamHookInvoked(t *testing.T) {
 	noteRepo := testutil.NewMockNoteRepository()
-	noteRepo.Notes["n1"] = &model.Note{ID: "n1", UserID: "user1"}
+	deleted := &model.Note{ID: "n1", UserID: "user1", Visibility: model.NoteVisibilityFollowers, Mentions: model.StringArray{"user2"}}
+	noteRepo.Notes["n1"] = deleted
 	svc := note.NewDeleteService(noteRepo)
 	hook := &recordingDeleteNoteStreamHook{}
 	svc.SetNoteStreamHook(hook)
@@ -265,7 +266,7 @@ func TestDeleteService_NoteStreamHookInvoked(t *testing.T) {
 	require.NoError(t, svc.Delete(&model.User{ID: "user1"}, "n1"))
 	after := time.Now()
 	assert.True(t, hook.called)
-	assert.Equal(t, "n1", hook.noteID)
+	assert.Equal(t, deleted, hook.note, "the hook decides who may be told, so it needs the whole note")
 	// deletedAt は呼び出し前後の time.Now() の間に収まる。
 	assert.False(t, hook.deletedAt.Before(before))
 	assert.False(t, hook.deletedAt.After(after))

@@ -135,7 +135,8 @@ func TestDispatcher_SubscribeCancelRunsOnNormalClose(t *testing.T) {
 
 type allowAllNoteVisibility struct{}
 
-func (allowAllNoteVisibility) RecheckVisible(*model.User, string) error { return nil }
+func (allowAllNoteVisibility) RecheckVisible(*model.User, string) error      { return nil }
+func (allowAllNoteVisibility) RecheckDeleted(*model.User, *model.Note) error { return nil }
 
 func (allowAllNoteVisibility) RequireVisible(_ *model.User, id string) (*model.Note, error) {
 	return &model.Note{ID: id}, nil

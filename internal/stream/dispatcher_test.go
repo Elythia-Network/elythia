@@ -877,6 +877,10 @@ func (s *stubNoteVisibility) RecheckVisible(viewer *model.User, noteID string) e
 	return err
 }
 
+func (s *stubNoteVisibility) RecheckDeleted(viewer *model.User, n *model.Note) error {
+	return s.RecheckVisible(viewer, n.ID)
+}
+
 func TestDispatcher_ReadNotification(t *testing.T) {
 	conn := NewConnection("test", &model.User{ID: "alice"}, newFakeConn())
 	bus := newStubBus()

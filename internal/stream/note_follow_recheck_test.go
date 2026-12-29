@@ -1,8 +1,10 @@
 package stream
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -20,8 +22,10 @@ type switchableNoteVisibility struct {
 	note    model.Note
 	visible bool
 	// err を入れると、見えるかどうかを判定できなかったことにする。
-	err   error
-	calls int
+	err error
+	// follows は RecheckDeleted でだけ見る、主の DB のフォロー。
+	follows bool
+	calls   int
 	// rechecks は calls のうち RecheckVisible の回数。
 	rechecks int
 }
@@ -32,6 +36,19 @@ func (s *switchableNoteVisibility) RecheckVisible(viewer *model.User, noteID str
 	s.mu.Unlock()
 	_, err := s.RequireVisible(viewer, noteID)
 	return err
+}
+
+// RecheckDeleted judges by the given note, as if the row were already gone.
+func (s *switchableNoteVisibility) RecheckDeleted(viewer *model.User, n *model.Note) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if corenote.CanSeeNoteFunc(viewer, n, func(string, string) bool { return s.follows }) {
+		return nil
+	}
+	if s.err != nil {
+		return s.err
+	}
+	return corenote.ErrNoteNotFound
 }
 
 func (s *switchableNoteVisibility) recheckCount() int {
@@ -284,4 +301,115 @@ func TestDispatcher_DropNoteSub_Unknown(t *testing.T) {
 func TestNeedsFollowRecheck_NilInputs(t *testing.T) {
 	assert.False(t, needsFollowRecheck(nil, &model.Note{Visibility: model.NoteVisibilityFollowers}))
 	assert.False(t, needsFollowRecheck(&model.User{ID: "v"}, nil))
+}
+
+// deletedEvent is what NoteEventPublisher.PublishNoteDeleted publishes.
+func deletedEvent(t *testing.T, n *model.Note) []byte {
+	t.Helper()
+	pub := &recordingPubSub{}
+	NewNoteEventPublisher(pub).PublishNoteDeleted(n, time.Unix(0, 0))
+	require.Equal(t, []string{"noteStream:" + n.ID}, pub.topics)
+	return pub.payloads[0]
+}
+
+type recordingPubSub struct {
+	topics   []string
+	payloads [][]byte
+}
+
+func (p *recordingPubSub) Publish(_ context.Context, topic string, payload any) error {
+	raw, err := json.Marshal(payload)
+	p.topics, p.payloads = append(p.topics, topic), append(p.payloads, raw)
+	return err
+}
+
+// 行が消えた後の deleted は、載っているノートで判定する (#4653)。
+func TestDispatcher_FollowersNote_Deleted(t *testing.T) {
+	viewer := "viewer"
+	base := model.Note{ID: "n1", UserID: "author", Visibility: model.NoteVisibilityFollowers}
+	mention, reply := base, base
+	mention.Mentions = model.StringArray{"other", viewer}
+	reply.ReplyUserID = &viewer
+	down := errors.New("connection refused")
+	cases := []struct {
+		name    string
+		payload []byte
+		follows bool
+		err     error
+		want    int
+		subbed  bool
+	}{
+		{name: "mentioned", payload: deletedEvent(t, &mention), want: 1, subbed: true},
+		{name: "reply target", payload: deletedEvent(t, &reply), want: 1, subbed: true},
+		{name: "mentioned while the DB is down", payload: deletedEvent(t, &mention), err: down, want: 1, subbed: true},
+		{name: "follower missing from the snapshot", payload: deletedEvent(t, &base), follows: true, want: 1, subbed: true},
+		{name: "no longer a follower", payload: deletedEvent(t, &base)},
+		{name: "follow unknown", payload: deletedEvent(t, &base), err: down, subbed: true},
+		{name: "event of an older process", payload: []byte(`{"type":"deleted","body":{"deletedAt":"1970-01-01T00:00:00Z"}}`), follows: true},
+		{name: "other events ignore the note", payload: []byte(`{"type":"reacted","body":{},"note":{"userId":"author","visibility":"public"}}`)},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			vis := &switchableNoteVisibility{note: base, visible: true}
+			d, bus, fc, conn := newRecheckDispatcher(t, &model.User{ID: viewer}, vis)
+			conn.SetFollowingSnapshot(map[string]bool{})
+			d.HandleClientMessage("s", json.RawMessage(`{"id":"n1"}`))
+			vis.set(false)
+			vis.setErr(tc.err)
+			vis.follows = tc.follows
+
+			bus.deliver("noteStream:n1", tc.payload)
+			require.NoError(t, conn.Send("end"))
+			// 送信は順に行われるので、目印が書かれた時点で、その前の分は出揃っている。
+			var frames []string
+			require.Eventually(t, func() bool {
+				frames = frames[:0]
+				fc.mu.Lock()
+				defer fc.mu.Unlock()
+				for _, w := range fc.writes {
+					frames = append(frames, string(w))
+				}
+				return slices.Contains(frames, `"end"`)
+			}, time.Second, 5*time.Millisecond)
+			assert.Len(t, frames, tc.want+1)
+			assert.Equal(t, tc.subbed, noteSubscribed(d, bus, "n1"))
+		})
+	}
+}
+
+// 直前の判定の失敗で待っている間でも、1 度しか来ない deleted は判定する。
+func TestDispatcher_FollowersNote_DeletedIgnoresBackoff(t *testing.T) {
+	n := &model.Note{ID: "n1", UserID: "author", Visibility: model.NoteVisibilityFollowers}
+	vis := &switchableNoteVisibility{note: *n, visible: true}
+	d, bus, fc, conn := newRecheckDispatcher(t, &model.User{ID: "viewer"}, vis)
+	conn.SetFollowingSnapshot(map[string]bool{})
+	now := time.Now()
+	d.now = func() time.Time { return now }
+	d.HandleClientMessage("s", json.RawMessage(`{"id":"n1"}`))
+	vis.setErr(errors.New("connection refused"))
+	bus.deliver("noteStream:n1", []byte(reactedEvent))
+	require.Zero(t, fc.writeCount())
+
+	vis.setErr(nil)
+	vis.follows = true
+	bus.deliver("noteStream:n1", deletedEvent(t, n))
+	require.Eventually(t, func() bool { return fc.writeCount() == 1 }, time.Second, 5*time.Millisecond)
+}
+
+func TestNoteEventPublisher_PublishNoteDeleted(t *testing.T) {
+	reply := "r"
+	assert.JSONEq(t, `{
+		"type": "deleted",
+		"body": {"deletedAt": "1970-01-01T00:00:00Z"},
+		"note": {"userId": "a", "visibility": "followers", "replyUserId": "r", "mentions": ["m"]}
+	}`, string(deletedEvent(t, &model.Note{ID: "n1", UserID: "a", Visibility: model.NoteVisibilityFollowers,
+		ReplyUserID: &reply, Mentions: model.StringArray{"m"}})))
+
+	pub := &recordingPubSub{}
+	p := NewNoteEventPublisher(pub)
+	p.PublishNoteDeleted(nil, time.Now())
+	p.PublishToNoteStream("n1", "", nil)
+	p.PublishToNoteStream("", "reacted", nil)
+	NewNoteEventPublisher(nil).PublishNoteDeleted(&model.Note{ID: "n1"}, time.Now())
+	assert.Empty(t, pub.topics)
 }

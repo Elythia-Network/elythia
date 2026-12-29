@@ -186,6 +186,11 @@ func (v *streamNoteVisibility) RecheckVisible(viewer *model.User, noteID string)
 	return err
 }
 
+// RecheckDeleted reads only the follow, from the primary.
+func (v *streamNoteVisibility) RecheckDeleted(viewer *model.User, n *model.Note) error {
+	return v.primary.RequireVisibleLoaded(viewer, n)
+}
+
 // muteBlockSnapshotAdapter bridges the muting / blocking / renote-muting /
 // channel-muting repositories + user profile to stream.MuteBlockSnapshotLookup
 // so the streaming Manager can snapshot the viewer's mute/block relationships
@@ -347,10 +352,8 @@ type noteDeleteStreamAdapter struct {
 	pub *stream.NoteEventPublisher
 }
 
-func (a *noteDeleteStreamAdapter) OnNoteDeleted(noteID string, deletedAt time.Time) {
-	a.pub.PublishToNoteStream(noteID, "deleted", map[string]any{
-		"deletedAt": deletedAt.UTC().Format(time.RFC3339Nano),
-	})
+func (a *noteDeleteStreamAdapter) OnNoteDeleted(note *model.Note, deletedAt time.Time) {
+	a.pub.PublishNoteDeleted(note, deletedAt)
 }
 
 // remoteStatsFetcherAdapter は corefederation.RemoteStatsFetcher を

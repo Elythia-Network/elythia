@@ -49,9 +49,10 @@ type DeleteTimelineHook interface {
 // DeleteNoteStreamHook is invoked after a note is deleted so the stream
 // layer can publish a `deleted` event to `noteStream:<noteID>` for any
 // WebSocket clients that have called subNote on this note (#700)。
+// The row is already gone, so note is the last state of it (#4653).
 // 失敗はベストエフォート扱いなので戻り値を持たない。
 type DeleteNoteStreamHook interface {
-	OnNoteDeleted(noteID string, deletedAt time.Time)
+	OnNoteDeleted(note *model.Note, deletedAt time.Time)
 }
 
 // DeleteNotificationHook is invoked after a note is deleted so notifications
@@ -227,7 +228,7 @@ func (s *DeleteService) DeleteAs(actor *model.User, isModerator bool, noteID str
 	// noteStream に deleted を publish して subNote 購読中の WebSocket
 	// クライアントへ即時反映する (#700)。失敗はベストエフォート。
 	if s.noteStreamHook != nil {
-		s.noteStreamHook.OnNoteDeleted(note.ID, deletedAt)
+		s.noteStreamHook.OnNoteDeleted(note, deletedAt)
 	}
 	// 取り消したリノート / 削除した引用の通知を消す (#3201)。local の
 	// notes/unrenote と連合の Delete(Note) はここを通る。**連合の Undo(Announce) は
