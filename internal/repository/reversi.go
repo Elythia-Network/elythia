@@ -76,9 +76,13 @@ type reversiRepository struct {
 	db *gorm.DB
 }
 
-// NewReversiRepository creates a new ReversiRepository.
+// NewReversiRepository creates a new ReversiRepository. Its reads go to the
+// primary even when read replicas are configured.
+//
+// 対局の処理は、行を読んで判定し、行ごと書き戻す。遅れたレプリカから読むと、手番や
+// 時間切れを古い盤面で判定し、直前の手や投了を古い内容で上書きする (#4650)。
 func NewReversiRepository(db *gorm.DB) ReversiRepository {
-	return &reversiRepository{db: db}
+	return &reversiRepository{db: OnPrimary(db)}
 }
 
 func (r *reversiRepository) Create(game *model.ReversiGame) error {
