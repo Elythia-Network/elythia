@@ -188,6 +188,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	channelFavoriteRepo := w.repos.channelFavorite
 	channelMutingRepo := w.repos.channelMuting
 	streamRelations := w.repos.streamRelations
+	streamSubscriptions := w.repos.streamSubscriptions
 	clipFavoriteRepo := w.repos.clipFavorite
 	userListFavoriteRepo := w.repos.userListFavorite
 	retentionRepo := w.repos.retention
@@ -2394,16 +2395,14 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 		serverStatsPub:               serverStatsPub,
 		followingRepo:                followingRepo,
 		streamRelations:              streamRelations,
+		streamSubscriptions:          streamSubscriptions,
 		piningRepo:                   piningRepo,
 		reactionRepo:                 reactionRepo,
 		emojiRepo:                    emojiRepo,
 		blockingRepo:                 blockingRepo,
 		keypairExtraRepo:             keypairExtraRepo,
 		instanceRepo:                 instanceRepo,
-		antennaRepo:                  antennaRepo,
 		pollVoteRepo:                 pollVoteRepo,
-		clipRepo:                     clipRepo,
-		userListRepo:                 userListRepo,
 		reversiRepo:                  reversiRepo,
 		chatRepo:                     chatRepo,
 		bubbleVersusRecordRepo:       bubbleVersusRecordRepo,

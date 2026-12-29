@@ -58,3 +58,23 @@ func TestStreamRelationListsReadThePrimary(t *testing.T) {
 	assertWired(t, serverPkg, "streamRelations: newStreamRelationRepos(s.db, s.relationCache)",
 		"接続が持つ関係の一覧を、主のDBから読むrepositoryで作っていない")
 }
+
+// The lookups that decide whether a streaming subscription is accepted read the
+// primary (#4648). The replica test builds the channels itself, so this pins
+// that the server hands those repositories to them.
+func TestStreamSubscriptionChecksReadThePrimary(t *testing.T) {
+	const refused = "作った直後の行をレプリカで探して購読を断り、開き直すまで更新が届かなくなる"
+	for _, wiring := range []string{
+		"streamSubscriptions: newStreamSubscriptionRepos(s.db)",
+		"streamManager.SetNoteVisibilityChecker(newStreamNoteVisibility(noteQueryService, streamSubscriptions, s.config.DBReplications && len(s.config.DBSlaves) > 0))",
+		"chatService.SetRoomAccessRepo(streamSubscriptions.chat)",
+		"streamAntennas := streamSubscriptions.antennas",
+		"streamUserLists := streamSubscriptions.userLists",
+		"streamClips := streamSubscriptions.clips",
+		"antennas: streamAntennas",
+		"userLists: streamUserLists",
+		"clips: streamClips",
+	} {
+		assertWired(t, serverPkg, wiring, refused)
+	}
+}

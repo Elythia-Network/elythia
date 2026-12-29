@@ -1033,6 +1033,27 @@ func TestCanViewRoomTimeline_ModeratorBypass(t *testing.T) {
 	assert.True(t, ok3, "owner は moderator でなくても購読可")
 }
 
+// Only the subscription check reads the repository given to SetRoomAccessRepo
+// (#4648); IsRoomMember keeps reading the service's own.
+func TestCanViewRoomTimeline_ReadsTheRoomAccessRepo(t *testing.T) {
+	svc, repo, _ := newSvc(t)
+	access := newFakeRepo()
+	seedRoom(t, access, "joined", "alice", "bob")
+	seedRoom(t, repo, "left", "alice", "bob")
+	svc.SetRoomAccessRepo(access)
+
+	ok, err := svc.CanViewRoomTimeline("bob", "joined")
+	require.NoError(t, err)
+	assert.True(t, ok, "a member the service's own repository does not know yet")
+	ok, err = svc.CanViewRoomTimeline("bob", "left")
+	require.NoError(t, err)
+	assert.False(t, ok, "a member the service's own repository still lists")
+
+	ok, err = svc.IsRoomMember("bob", "left")
+	require.NoError(t, err)
+	assert.True(t, ok)
+}
+
 // --- newChatMessage の Web Push (#2840) ---
 
 // stubChatPusher captures PushNewChatMessage calls.

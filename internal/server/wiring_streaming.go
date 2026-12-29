@@ -51,16 +51,14 @@ type streamingDeps struct {
 	serverStatsPub               *stream.ServerStatsPublisher
 	followingRepo                repository.FollowingRepository
 	streamRelations              streamRelationRepos
+	streamSubscriptions          streamSubscriptionRepos
 	piningRepo                   repository.UserNotePiningRepository
 	reactionRepo                 repository.NoteReactionRepository
 	emojiRepo                    *repository.CachedEmojiRepository
 	blockingRepo                 repository.BlockingRepository
 	keypairExtraRepo             repository.UserKeypairExtraRepository
 	instanceRepo                 repository.InstanceRepository
-	antennaRepo                  repository.AntennaRepository
 	pollVoteRepo                 repository.PollVoteRepository
-	clipRepo                     repository.ClipRepository
-	userListRepo                 repository.UserListRepository
 	reversiRepo                  repository.ReversiRepository
 	chatRepo                     repository.ChatRepository
 	bubbleVersusRecordRepo       repository.BubbleVersusRepository
@@ -128,16 +126,14 @@ func (s *Server) wireStreaming(d streamingDeps) (*coreabuse.CreatedNotifier, *co
 	serverStatsPub := d.serverStatsPub
 	followingRepo := d.followingRepo
 	streamRelations := d.streamRelations
+	streamSubscriptions := d.streamSubscriptions
 	piningRepo := d.piningRepo
 	reactionRepo := d.reactionRepo
 	emojiRepo := d.emojiRepo
 	blockingRepo := d.blockingRepo
 	keypairExtraRepo := d.keypairExtraRepo
 	instanceRepo := d.instanceRepo
-	antennaRepo := d.antennaRepo
 	pollVoteRepo := d.pollVoteRepo
-	clipRepo := d.clipRepo
-	userListRepo := d.userListRepo
 	reversiRepo := d.reversiRepo
 	chatRepo := d.chatRepo
 	bubbleVersusRecordRepo := d.bubbleVersusRecordRepo
@@ -205,9 +201,9 @@ func (s *Server) wireStreaming(d streamingDeps) (*coreabuse.CreatedNotifier, *co
 	// subNote visibility gate (#1460 IDOR fix): handleSubNote が任意の noteID
 	// で noteStream を subscribe させると、followers / specified note の
 	// reacted / unreacted / pollVoted / deleted event が非対象 viewer に
-	// 漏れる (HTTP 側 #1444 i/notifications IDOR の WS 版)。noteQueryService
-	// の RequireVisible が NoteVisibilityChecker interface を自動 satisfy する。
-	streamManager.SetNoteVisibilityChecker(noteQueryService)
+	// 漏れる (HTTP 側 #1444 i/notifications IDOR の WS 版)。
+	streamManager.SetNoteVisibilityChecker(newStreamNoteVisibility(noteQueryService, streamSubscriptions,
+		s.config.DBReplications && len(s.config.DBSlaves) > 0))
 	// onlineStatus の source。upstream と同じく WebSocket 接続中だけ
 	// lastActiveDate を更新する (REST では更新しない、#2350)。
 	streamManager.SetLastActiveRecorder(&lastActiveRecorderAdapter{userRepo: userRepo, background: s.background})
@@ -374,7 +370,12 @@ func (s *Server) wireStreaming(d streamingDeps) (*coreabuse.CreatedNotifier, *co
 	chatService.SetEmojiRepo(emojiRepo)
 	// 1-on-1 DM の chatApproval bypass + 送信後 approval 挿入に使う (#1748)。
 	chatService.SetApprovalRepo(repository.NewChatApprovalRepository(s.db))
+	// chatRoom の購読を受け付けるかは、主の DB で確かめる (#4648)。
+	chatService.SetRoomAccessRepo(streamSubscriptions.chat)
 	chatRoomFactory := channels.NewChatRoomFactory(chatService)
+	streamAntennas := streamSubscriptions.antennas
+	streamUserLists := streamSubscriptions.userLists
+	streamClips := streamSubscriptions.clips
 	// WebSocket のチャンネルの登録 (#3692)。チャンネル名と factory の対応は
 	// builtinStreamChannels の一覧にだけ書く。registry は factory を map に入れる
 	// だけで、引くのは接続を受けたとき (dispatcher の Lookup)。登録の位置は、前に
@@ -382,10 +383,10 @@ func (s *Server) wireStreaming(d streamingDeps) (*coreabuse.CreatedNotifier, *co
 	// 生やすより前。factory が依存する service と publisher (reversi・バブルゲームの
 	// 対戦・chat、stats) は、setter を呼んだのと同じ名前から渡す。
 	registerStreamChannels(streamRegistry, builtinStreamChannels(streamChannelDeps{
-		antennas:     antennaRepo,
+		antennas:     streamAntennas,
 		pollVotes:    pollVoteRepo,
-		userLists:    userListRepo,
-		clips:        clipRepo,
+		userLists:    streamUserLists,
+		clips:        streamClips,
 		roles:        roleService,
 		serverStats:  serverStatsPub,
 		queueStats:   queueStatsPub,
