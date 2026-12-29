@@ -22,7 +22,7 @@
 # ので動的リンクになり、Go のリンカは builder の libc の動的リンカ (alpine なら musl)
 # を埋め込む。実行用の distroless/base は glibc なので、alpine で作ると起動できない。
 # git (go mod download 時の private module fetch に使う) は golang の trixie image に入っている。
-FROM golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c AS builder
+FROM golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS builder
 
 WORKDIR /app
 
@@ -156,7 +156,7 @@ CMD ["list", "-config", ".config/default.yml"]
 # (/usr/lib/<multiarch>/) にするので、動的リンカの既定の探索先に入る。BSD のライセンスの
 # 表示 (/usr/share/doc/<パッケージ>/copyright) も一緒に入れる。
 # エンコードにしか使わない (デコードは WASM と pure Go のまま。internal/misc/webpenc)。
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS webp-libs
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS webp-libs
 RUN apt-get update && \
     apt-get install -y --no-install-recommends libwebp7 libsharpyuv0 && \
     mkdir -p /out && \
