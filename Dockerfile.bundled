@@ -30,7 +30,7 @@
 # **glibc の trixie で作る (`Dockerfile` と同じ、#4468)。** バイナリは libwebp を
 # dlopen するので動的リンクになり、builder の libc の動的リンカが埋め込まれる。
 # git (private module の fetch に使う) は golang の trixie image に入っている。
-FROM golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c AS plugingen
+FROM golang:1.27.5-trixie@sha256:9e90ede802d84ae4c908cea5ebd9751386bd5c925d94e51c45b38844341e4e50 AS plugingen
 
 WORKDIR /app
 COPY go.mod go.sum ./
@@ -120,7 +120,7 @@ RUN --mount=type=cache,target=/pnpm-store \
     pnpm build-assets
 
 # Stage: webp-libs (`Dockerfile` と同じ、#4468)
-FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0 AS webp-libs
+FROM debian:trixie-slim@sha256:faa19aad47c2bab02ff384beff2e98af8a452d6a089015a639b502e123d48979 AS webp-libs
 RUN apt-get update && \
     apt-get install -y --no-install-recommends libwebp7 libsharpyuv0 && \
     mkdir -p /out && \
