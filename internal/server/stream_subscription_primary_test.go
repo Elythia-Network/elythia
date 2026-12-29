@@ -165,6 +165,11 @@ func TestStreamNoteVisibility(t *testing.T) {
 	_, err = v.RequireVisible(me, "snv_note")
 	assert.NoError(t, err, "a note the replica shows does not cost a read of the primary")
 	assert.ErrorIs(t, v.RecheckVisible(me, "snv_note"), corenote.ErrNoteNotFound)
+
+	// 消えた投稿は渡された内容で判定し、フォローは主の DB で見る (#4653)。
+	deleted := &model.Note{ID: "snv_note", UserID: author, Visibility: model.NoteVisibilityFollowers}
+	assert.NoError(t, v.RecheckDeleted(me, deleted), "the replica has not received the follow")
+	assert.ErrorIs(t, v.RecheckDeleted(them, deleted), corenote.ErrNoteNotFound)
 }
 
 // Without replicas the refusal is final: the same database would answer the

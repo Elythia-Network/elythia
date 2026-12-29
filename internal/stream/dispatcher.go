@@ -48,7 +48,7 @@ type NotificationReader interface {
 // 本番の実装は internal/server の streamNoteVisibility (*core/note.QueryService
 // の RequireVisible を包む)。
 //
-// For both methods, ErrNoteNotFound means the viewer cannot see the note. Any
+// For every method, ErrNoteNotFound means the viewer cannot see the note. Any
 // other error means that it could not be determined.
 type NoteVisibilityChecker interface {
 	// RequireVisible is asked when the client subscribes. It must not refuse a
@@ -58,6 +58,10 @@ type NoteVisibilityChecker interface {
 	// RecheckVisible is asked before an event of an existing subscription is
 	// forwarded. It must reflect the current state, not a lagging replica.
 	RecheckVisible(viewer *model.User, noteID string) error
+	// RecheckDeleted is RecheckVisible for a note whose row is already gone:
+	// it judges by n, which has only the author, visibility, reply target and
+	// mentions (#4653).
+	RecheckDeleted(viewer *model.User, n *model.Note) error
 }
 
 // Dispatcher is the per-Connection state holding registered channels and the
@@ -881,7 +885,8 @@ func (d *Dispatcher) handleUnsubNote(body json.RawMessage) {
 
 // forwardNoteEvent sends a noteStream event directly to the connection
 // (not wrapped in a channel envelope). TS互換のトップレベル noteUpdated 形式。
-// Redis payload は {type, body} envelope で届く (reacted, deleted, pollVoted 等)。
+// Redis payload は {type, body} envelope で届く (reacted, pollVoted 等)。deleted には
+// 判定用の note も付く (deletedNote)。
 func (d *Dispatcher) forwardNoteEvent(noteID string, payload []byte) {
 	if d.conn == nil {
 		return
@@ -889,11 +894,25 @@ func (d *Dispatcher) forwardNoteEvent(noteID string, payload []byte) {
 	var env struct {
 		Type string          `json:"type"`
 		Body json.RawMessage `json:"body"`
+		// Note は deleted のときだけある。クライアントへは送らない。
+		Note *deletedNote `json:"note"`
 	}
 	if err := json.Unmarshal(payload, &env); err != nil || env.Type == "" {
 		return
 	}
-	if !d.noteStillVisible(noteID) {
+	// 古い版のプロセスが流した deleted には Note が無い。そのときは他のイベントと
+	// 同じに扱う。
+	var deleted *model.Note
+	if env.Type == noteEventDeleted && env.Note != nil {
+		deleted = &model.Note{
+			ID:          noteID,
+			UserID:      env.Note.UserID,
+			Visibility:  env.Note.Visibility,
+			ReplyUserID: env.Note.ReplyUserID,
+			Mentions:    env.Note.Mentions,
+		}
+	}
+	if !d.noteStillVisible(noteID, deleted) {
 		return
 	}
 	// upstream Connection.onNoteStreamMessage と同じく、未ログインの接続には
@@ -971,7 +990,11 @@ func needsFollowRecheck(viewer *model.User, n *model.Note) bool {
 // 購読は残す。外すと、クライアントは外れたことを知らないので、DBが戻っても
 // 開き直すまでリアクションなどが届かなくなる。続けて失敗する間は、
 // noteRecheckBackoffごとにしかDBを引かない。
-func (d *Dispatcher) noteStillVisible(noteID string) bool {
+//
+// deletedは、行を消した後に流れたdeletedイベントに載っていたノートで、ほかの
+// イベントではnil。行を引き直すと必ず「無い」になるので、載っていた内容で判定する
+// (#4653)。1つのノートに1度しか来ないので、失敗した後の待ち時間も掛けない。
+func (d *Dispatcher) noteStillVisible(noteID string, deleted *model.Note) bool {
 	d.noteSubMu.Lock()
 	gate, gated := d.noteFollowGates[noteID]
 	d.noteSubMu.Unlock()
@@ -983,11 +1006,16 @@ func (d *Dispatcher) noteStillVisible(noteID string) bool {
 		if _, ok := d.conn.FollowingSnapshot()[gate.authorID]; ok {
 			return true
 		}
-		if d.now().Before(gate.retryAt) {
+		if deleted == nil && d.now().Before(gate.retryAt) {
 			return false
 		}
 		if d.noteVisibility != nil {
-			err := d.noteVisibility.RecheckVisible(viewer, noteID)
+			var err error
+			if deleted != nil {
+				err = d.noteVisibility.RecheckDeleted(viewer, deleted)
+			} else {
+				err = d.noteVisibility.RecheckVisible(viewer, noteID)
+			}
 			if err == nil {
 				return true
 			}

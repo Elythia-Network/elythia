@@ -217,6 +217,18 @@ func (s *QueryService) requireVisible(viewer *model.User, noteID string) (*model
 		}
 		return nil, ErrNoteNotFound
 	}
+	if err := s.RequireVisibleLoaded(viewer, n); err != nil {
+		return nil, err
+	}
+	return n, nil
+}
+
+// RequireVisibleLoaded verifies that the viewer can see the already-loaded
+// note n, without reading the note again. It returns ErrNoteNotFound when the
+// viewer cannot see it, and any other error when that could not be determined.
+// Unlike RequireVisible it does not look at whether the author deleted their
+// account.
+func (s *QueryService) RequireVisibleLoaded(viewer *model.User, n *model.Note) error {
 	// **フォローを引けなかったことを「見えない」に丸めない** (#4580)。CanSeeNote は
 	// 判定できないとfalseを返すので、理由を受け取って分ける。
 	var followErr error
@@ -230,11 +242,11 @@ func (s *QueryService) requireVisible(viewer *model.User, noteID string) (*model
 	}
 	if !CanSeeNoteFunc(viewer, n, follows) {
 		if followErr != nil {
-			return nil, followErr
+			return followErr
 		}
-		return nil, ErrNoteNotFound
+		return ErrNoteNotFound
 	}
-	return n, nil
+	return nil
 }
 
 // CanSee reports whether viewer may see the already-loaded note n, using the
