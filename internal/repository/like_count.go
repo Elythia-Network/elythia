@@ -7,7 +7,7 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-// likedParent is the `page` or `flash` row a like points at.
+// likedParent is the `page`, `flash` or `gallery_post` row a like points at.
 type likedParent struct {
 	table string
 	id    string
@@ -59,15 +59,16 @@ func createLike(db *gorm.DB, parent likedParent, like any) error {
 }
 
 // deleteLike deletes the like row and subtracts 1 from the parent's likedCount
-// in one transaction. It returns the number of deleted rows; when it is 0 the
-// count is left alone.
-func deleteLike(db *gorm.DB, parent likedParent, like any) (int64, error) {
+// in one transaction. The row is the one with like's primary key, or the one
+// matching conds when given. It returns the number of deleted rows; when it is
+// 0 the count is left alone.
+func deleteLike(db *gorm.DB, parent likedParent, like any, conds ...any) (int64, error) {
 	var deleted int64
 	err := db.Transaction(func(tx *gorm.DB) error {
 		if _, err := parent.lock(tx); err != nil {
 			return err
 		}
-		res := tx.Delete(like)
+		res := tx.Delete(like, conds...)
 		if res.Error != nil {
 			return res.Error
 		}

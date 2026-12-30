@@ -1,9 +1,7 @@
 package gallery_test
 
 import (
-	"bytes"
 	"errors"
-	"log/slog"
 	"net/http"
 	"testing"
 	"time"
@@ -119,30 +117,4 @@ func TestGallery_DBFailureIs500(t *testing.T) {
 			})
 		}
 	}
-}
-
-// The like and unlike are already stored when likedCount is updated, so a
-// failed counter update stays a success (#4577).
-func TestGallery_LikedCountFailureKeepsSuccess(t *testing.T) {
-	cleanup()
-	defer cleanup()
-	seedPost(t, &model.GalleryPost{ID: "gp_cnt", UpdatedAt: time.Now(), Title: "T", UserID: "gal_u1", FileIDs: []string{}, Tags: []string{}})
-	h := gallery.NewHandler(failingGalleryDB(t, "update", "gallery_post"), testIDGen, nil)
-	logs := captureSlog(t)
-	me := &model.User{ID: "gal_u2"}
-	assert.Equal(t, http.StatusNoContent, doPost(h.PostsLike, `{"postId":"gp_cnt"}`, me).Code)
-	assert.Contains(t, logs.String(), "failed to update likedCount")
-	logs.Reset()
-	assert.Equal(t, http.StatusNoContent, doPost(h.PostsUnlike, `{"postId":"gp_cnt"}`, me).Code)
-	assert.Contains(t, logs.String(), "failed to update likedCount")
-}
-
-// captureSlog redirects the default logger to a buffer for the test.
-func captureSlog(t *testing.T) *bytes.Buffer {
-	t.Helper()
-	var buf bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
-	t.Cleanup(func() { slog.SetDefault(prev) })
-	return &buf
 }
