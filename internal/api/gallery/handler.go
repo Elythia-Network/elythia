@@ -51,6 +51,7 @@ type ModLogger interface {
 // Handler handles gallery-related API endpoints.
 type Handler struct {
 	db      *gorm.DB
+	likes   repository.GalleryLikeRepository
 	idGen   id.Generator
 	ranking GalleryRanking
 	roles   RoleChecker
@@ -63,7 +64,7 @@ type Handler struct {
 // NewHandler creates a new gallery Handler.
 // entityPacker is the Packer this Handler packs entities with (#3794).
 func NewHandler(db *gorm.DB, idGen id.Generator, entityPacker *entity.Packer) *Handler {
-	return &Handler{db: db, idGen: idGen, entityPacker: entityPacker}
+	return &Handler{db: db, likes: repository.NewGalleryLikeRepository(db), idGen: idGen, entityPacker: entityPacker}
 }
 
 // SetRanking wires the featured gallery-posts ranking used by like / unlike /
@@ -305,13 +306,15 @@ func postLookupError(c *echo.Context, err error, notFoundID string) error {
 	return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_POST", "No such post.", notFoundID))
 }
 
-// addLikedCount applies expr to the post's likedCount.
+// updateRanking adds score to the post in the featured ranking.
 //
-// likeの行は書き終えているので、失敗しても応答は成功のままにする。黙って捨てると
-// 数がずれた理由が分からないので、ログに残す (#4577)。
-func (h *Handler) addLikedCount(postID, expr string) {
-	if err := h.db.Model(&model.GalleryPost{}).Where("id = ?", postID).UpdateColumn("\"likedCount\"", gorm.Expr(expr)).Error; err != nil {
-		slog.Warn("gallery: failed to update likedCount", "postId", postID, "err", err)
+// ランキング更新は post 作成から RANKING_WINDOW 内のみ (#1548)。
+func (h *Handler) updateRanking(ctx context.Context, postID string, score float64) {
+	if h.ranking == nil {
+		return
+	}
+	if t, err := h.idGen.ParseTime(postID); err == nil && time.Since(t) < galleryPostsRankingWindow {
+		_ = h.ranking.UpdateGalleryPostsRanking(ctx, postID, score)
 	}
 }
 
@@ -460,6 +463,15 @@ func (h *Handler) PostsUpdate(c *echo.Context) error {
 	return c.JSON(http.StatusOK, h.packOne(&post, user))
 }
 
+// alreadyLiked answers ALREADY_LIKED.
+//
+// upstream gallery/posts/like.ts の alreadyLiked は httpStatusCode 未指定で、
+// ApiError は kind:'client' 既定の 400 を返す。flash/like も同 ALREADY_LIKED を
+// 400 で返しており、409 だと upstream とも mk-go 内とも不一致になる (#1773)。
+func alreadyLiked(c *echo.Context) error {
+	return c.JSON(http.StatusBadRequest, apierr.Error("ALREADY_LIKED", "Already liked.", "40e9ed56-a59c-473a-bf3f-f289c54fb5a7"))
+}
+
 // PostsLike handles POST /api/gallery/posts/like.
 func (h *Handler) PostsLike(c *echo.Context) error {
 	user := middleware.GetUser(c)
@@ -479,35 +491,32 @@ func (h *Handler) PostsLike(c *echo.Context) error {
 	if post.UserID == user.ID {
 		return c.JSON(http.StatusBadRequest, apierr.Error("YOUR_POST", "You cannot like your post.", "f78f1511-5ebc-4478-a888-1198d752da68"))
 	}
-	// 既 like は ALREADY_LIKED。upstream は insert 前に exists チェックするので、
-	// insert 自体の失敗 (= 想定外の DB error) は ALREADY_LIKED でなく 500 に倒す。
 	var existing int64
 	if err := h.db.Model(&model.GalleryLike{}).Where("\"userId\" = ? AND \"postId\" = ?", user.ID, req.PostID).Count(&existing).Error; err != nil {
 		return apierr.JSONInternalError(c)
 	}
 	if existing > 0 {
-		// upstream gallery/posts/like.ts の alreadyLiked は httpStatusCode 未指定で、
-		// ApiError は kind:'client' 既定の 400 を返す。flash/like も同 ALREADY_LIKED を
-		// 400 で返しており、409 だと upstream とも mk-go 内とも不一致になる (#1773)。
-		return c.JSON(http.StatusBadRequest, apierr.Error("ALREADY_LIKED", "Already liked.", "40e9ed56-a59c-473a-bf3f-f289c54fb5a7"))
+		return alreadyLiked(c)
 	}
 	like := &model.GalleryLike{
 		ID:     h.idGen.Generate(time.Now()),
 		UserID: user.ID,
 		PostID: req.PostID,
 	}
-	if err := h.db.Create(like).Error; err != nil {
-		// exists チェックを通った後の insert 失敗は競合 like の unique 違反含め
-		// 想定外。ALREADY_LIKED に丸めず INTERNAL_ERROR を返す。
-		return c.JSON(http.StatusInternalServerError, apierr.Error("INTERNAL_ERROR", "Internal error.", "5d37dbcb-891e-41ca-a3d6-e690c97775ac"))
-	}
-	// ランキング更新は post 作成から RANKING_WINDOW 内のみ (#1548)。
-	if h.ranking != nil {
-		if t, err := h.idGen.ParseTime(post.ID); err == nil && time.Since(t) < galleryPostsRankingWindow {
-			_ = h.ranking.UpdateGalleryPostsRanking(c.Request().Context(), post.ID, 1)
+	if err := h.likes.Create(like); err != nil {
+		// 同じいいねが同時に2つ来ると、どちらも「まだ無い」と判断してから作るので、
+		// 後の方が一意制約に当たる。利用者から見れば既にいいね済みなだけ (#4659)。
+		if repository.IsUniqueViolation(err) {
+			return alreadyLiked(c)
 		}
+		// 確かめた後に消されていた。
+		if repository.IsNotFound(err) {
+			return postLookupError(c, err, "56c06af3-1287-442f-9701-c93f7c4a62ff")
+		}
+		slog.Error("gallery: cannot store the like", "err", err)
+		return apierr.JSONInternalError(c)
 	}
-	h.addLikedCount(req.PostID, "\"likedCount\" + 1")
+	h.updateRanking(c.Request().Context(), post.ID, 1)
 	return c.NoContent(http.StatusNoContent)
 }
 
@@ -525,21 +534,16 @@ func (h *Handler) PostsUnlike(c *echo.Context) error {
 	if err := findPost(h.db, req.PostID, &post); err != nil {
 		return postLookupError(c, err, "c32e6dd0-b555-4413-925e-b3757d19ed84")
 	}
-	result := h.db.Where("\"userId\" = ? AND \"postId\" = ?", user.ID, req.PostID).Delete(&model.GalleryLike{})
-	if result.Error != nil {
+	deleted, err := h.likes.Delete(user.ID, req.PostID)
+	if err != nil {
 		// **DBの障害を「likeしていない」にしない** (#4577)。
+		slog.Error("gallery: cannot delete the like", "err", err)
 		return apierr.JSONInternalError(c)
 	}
-	if result.RowsAffected == 0 {
+	if deleted == 0 {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NOT_LIKED", "You have not liked that post.", "e3e8e06e-be37-41f7-a5b4-87a8250288f0"))
 	}
-	// ランキング更新は post 作成から RANKING_WINDOW 内のみ (#1548)。
-	if h.ranking != nil {
-		if t, err := h.idGen.ParseTime(post.ID); err == nil && time.Since(t) < galleryPostsRankingWindow {
-			_ = h.ranking.UpdateGalleryPostsRanking(c.Request().Context(), post.ID, -1)
-		}
-	}
-	h.addLikedCount(req.PostID, "GREATEST(\"likedCount\" - 1, 0)")
+	h.updateRanking(c.Request().Context(), post.ID, -1)
 	return c.NoContent(http.StatusNoContent)
 }
 
