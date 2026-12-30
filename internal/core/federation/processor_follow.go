@@ -367,14 +367,20 @@ func (p *Processor) handleUndoAnnounce(act genericActivity, inner genericActivit
 	if renote == nil {
 		return nil
 	}
-	if err := p.noteRepo.Delete(renote); err != nil {
+	// 本家 (ApInboxService.undoAnnounce) と同じく、削除の共通処理を通す。
+	// 投稿数の統計の減算・通知の削除・deleted の配信はその中で行う (#4655)。
+	var deleted bool
+	if p.noteDeleteSvc != nil {
+		deleted, err = p.noteDeleteSvc.DeleteLoaded(announcer, renote)
+	} else {
+		deleted, err = p.noteRepo.DeleteIfExists(renote)
+	}
+	if err != nil {
 		return err
 	}
-	// 取り消されたブーストの通知を消す (#3201)。**この経路は DeleteService を
-	// 通らない** (noteRepo.Delete を直接呼ぶ) ので、DeleteService 側の hook
-	// だけではリモートからのリノート取り消しが丸ごと漏れる。
-	if p.notificationHook != nil {
-		p.notificationHook.OnNoteDeleted(renote)
+	if !deleted {
+		// 同じ取り消しが同時に届いて先に消された。数を二重に引かない。
+		return nil
 	}
 	// handleAnnounce の increment と同条件でのみ減算する。条件がずれると
 	// 加算しなかった boost の undo で count が負に振れる (#2283)。

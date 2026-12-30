@@ -403,9 +403,6 @@ type AntennaHook interface {
 // 上部の "Hook mutation contract"。
 type NotificationHook interface {
 	OnNoteCreated(note *model.Note, author *model.User, replyTarget, renoteTarget *model.Note)
-	// OnNoteDeleted removes the renote notification a withdrawn boost left
-	// (#3201)。Undo(Announce) は DeleteService を通らないので、ここから呼ぶ。
-	OnNoteDeleted(note *model.Note)
 }
 
 // NoteChartHook is invoked after a freshly persisted note (the resolver's new

@@ -69,6 +69,9 @@ type NoteRepository interface {
 	FindByIDWithRelations(id string) (*model.Note, error)
 	FindByURI(uri string) (*model.Note, error)
 	Delete(note *model.Note) error
+	// DeleteIfExists removes the note and reports whether this call removed the
+	// row, so a caller racing another delete can tell which one did (#4655).
+	DeleteIfExists(note *model.Note) (bool, error)
 	Update(note *model.Note, column string, value any) error
 	UpdateFields(noteID string, fields map[string]any) error
 	// UpdateFieldsUnlessEditedAfter applies fields only while the note's stored
@@ -398,6 +401,13 @@ func (r *noteRepository) FindByURI(uri string) (*model.Note, error) {
 
 func (r *noteRepository) Delete(note *model.Note) error {
 	return r.db.Delete(note).Error
+}
+
+// DeleteIfExists removes the note and reports whether this call removed the
+// row (#4655).
+func (r *noteRepository) DeleteIfExists(note *model.Note) (bool, error) {
+	res := r.db.Delete(note)
+	return res.RowsAffected > 0, res.Error
 }
 
 func (r *noteRepository) Update(note *model.Note, column string, value any) error {

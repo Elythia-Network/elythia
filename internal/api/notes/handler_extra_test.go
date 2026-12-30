@@ -1376,7 +1376,9 @@ func TestFeatured_Error(t *testing.T) {
 
 type failingDeleteNoteRepo struct{ *testutil.MockNoteRepository }
 
-func (f *failingDeleteNoteRepo) Delete(_ *model.Note) error { return testutil.ErrNotFound }
+func (f *failingDeleteNoteRepo) DeleteIfExists(_ *model.Note) (bool, error) {
+	return false, testutil.ErrNotFound
+}
 
 type failingListRenotesRepo struct{ *testutil.MockNoteRepository }
 
