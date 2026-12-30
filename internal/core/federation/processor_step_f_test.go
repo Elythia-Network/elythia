@@ -1134,7 +1134,7 @@ func TestProcess_UndoAnnounceFindsOldRenoteAmongMany(t *testing.T) {
 	}{
 		{"by announce id", "https://remote.example/announces/a1", []string{"0000000002"}},
 		{"without an id", "", []string{"0000000001"}},
-		{"with an unknown id", "https://remote.example/announces/unknown", []string{"0000000001"}},
+		{"with an unknown id", "https://remote.example/announces/unknown", []string{"0000000001", "0000000002"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			env := newFullProcessor(t, aliceActor)
@@ -1161,21 +1161,25 @@ func TestProcess_UndoAnnounceFindsOldRenoteAmongMany(t *testing.T) {
 					left = append(left, n.ID)
 				}
 			}
-			assert.Equal(t, tc.want, left)
-			assert.Len(t, env.noteRepo.Notes, 62, "only one renote is removed")
+			assert.ElementsMatch(t, tc.want, left)
+			assert.Len(t, env.noteRepo.Notes, 61+len(tc.want), "someone else's renote is removed")
 		})
 	}
 }
 
-// Announce の id が他人のリノートを指していても、本人の行だけを消す。
+// Announce の id が他人のリノートを指していたら、その行も本人のリノートも消さない。
 func TestProcess_UndoAnnounceIgnoresForeignAnnounceID(t *testing.T) {
 	env := newFullProcessor(t, aliceActor)
 	target, uri := "n1", "https://other.example/announces/1"
 	env.noteRepo.Notes[target] = &model.Note{ID: target, UserID: "bob", Visibility: model.NoteVisibilityPublic}
 	env.noteRepo.Notes["r-other"] = &model.Note{ID: "r-other", UserID: "other", URI: &uri, RenoteID: &target, Visibility: model.NoteVisibilityPublic}
+	aliceURI := "https://remote.example/users/alice"
+	env.userRepo.Users["alice-id"] = &model.User{ID: "alice-id", Username: "alice", URI: &aliceURI}
+	env.noteRepo.Notes["r-own"] = &model.Note{ID: "r-own", UserID: "alice-id", RenoteID: &target, Visibility: model.NoteVisibilityPublic}
 	undo := `{"type":"Undo","actor":"https://remote.example/users/alice","object":{"type":"Announce","id":"` + uri + `","object":"https://example.com/notes/n1"}}`
 	require.NoError(t, env.processor.Process([]byte(undo)))
 	assert.Contains(t, env.noteRepo.Notes, "r-other")
+	assert.Contains(t, env.noteRepo.Notes, "r-own")
 }
 
 func TestProcess_UndoAnnounceNoMatch(t *testing.T) {
@@ -1774,12 +1778,18 @@ func TestProcess_UndoLikeDeleteError(t *testing.T) {
 
 // handleUndoAnnounce: a failed renote lookup is retried, not acked.
 func TestProcess_UndoAnnounceListError(t *testing.T) {
-	for name, failURI := range map[string]bool{"by uri": true, "by announcer": false} {
-		t.Run(name, func(t *testing.T) { testUndoAnnounceLookupError(t, failURI) })
+	for _, tc := range []struct {
+		name, id string
+		failURI  bool
+	}{
+		{"by uri", "https://remote.example/announces/a1", true},
+		{"by announcer", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) { testUndoAnnounceLookupError(t, tc.id, tc.failURI) })
 	}
 }
 
-func testUndoAnnounceLookupError(t *testing.T, failURI bool) {
+func testUndoAnnounceLookupError(t *testing.T, announceID string, failURI bool) {
 	t.Helper()
 	userRepo := testutil.NewMockUserRepository()
 	mockNoteRepo := testutil.NewMockNoteRepository()
@@ -1794,7 +1804,7 @@ func testUndoAnnounceLookupError(t *testing.T, failURI bool) {
 	undo := []byte(`{
 		"type": "Undo",
 		"actor": "https://remote.example/users/alice",
-		"object": {"type":"Announce","id":"https://remote.example/announces/a1","object":"https://example.com/notes/n1"}
+		"object": {"type":"Announce","id":"` + announceID + `","object":"https://example.com/notes/n1"}
 	}`)
 	err := p.Process(undo)
 	assert.Error(t, err)
