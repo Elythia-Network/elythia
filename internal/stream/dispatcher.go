@@ -293,7 +293,16 @@ func (d *Dispatcher) handleConnect(body json.RawMessage) {
 		return
 	}
 
+	// ここまでの間に接続が閉じると、CloseAll は中身の無い entry を外すだけで Dispose を
+	// 呼べない。外された後に Init すると、チャンネルが裏で続ける処理 (リストの読み直し
+	// など) を止める人がいなくなるので、始めない (#4660)。
+	d.mu.Lock()
+	if d.channels[req.ID] != entry {
+		d.mu.Unlock()
+		return
+	}
 	entry.channel = ch
+	d.mu.Unlock()
 	if err := ch.Init(req.Params); err != nil {
 		// TS Misskey の init() が false を返したときと同じ挙動: ロールバックし
 		// pong ack も送らず、クライアントには通知しない (silent drop)。

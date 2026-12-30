@@ -519,7 +519,7 @@ func TestUserList_Lifecycle(t *testing.T) {
 	ch := newUserListCh(ctx, "alice")
 	require.NoError(t, ch.Init(json.RawMessage(`{"listId":"l1"}`)), "所有 list の Init は成功する")
 	// note 配信 topic と membership event topic の両方を subscribe する (#1549)。
-	assert.Equal(t, []string{"userListTimeline:l1", "userListStream:l1"}, ctx.subs)
+	assert.Equal(t, []string{"userListStream:l1", "userListTimeline:l1"}, ctx.subs)
 
 	ch.OnRedisEvent([]byte(`{"id":"n1"}`))
 	require.Len(t, ctx.sentType, 1)
@@ -567,7 +567,7 @@ func TestUserList_WithReplies(t *testing.T) {
 	ctx := newCtx(&model.User{ID: "alice"})
 	ch := newUserListCh(ctx, "alice")
 	require.NoError(t, ch.Init(json.RawMessage(`{"listId":"l1","withReplies":true}`)), "所有 list の Init は成功する")
-	assert.Equal(t, []string{"userListTimeline:l1", "userListStream:l1"}, ctx.subs)
+	assert.Equal(t, []string{"userListStream:l1", "userListTimeline:l1"}, ctx.subs)
 
 	// リプライが通過する
 	ch.OnRedisEvent([]byte(`{"text":"reply","replyId":"p1"}`))

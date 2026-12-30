@@ -2,8 +2,11 @@ package channels
 
 import (
 	"encoding/json"
+	"log/slog"
+	"math/rand/v2"
 	"slices"
 	"sync"
+	"time"
 
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/stream"
@@ -34,7 +37,7 @@ type UserListLookup interface {
 // upstream `user-list.ts` は Init で `membershipsMap[userId] = {withReplies}` を
 // snapshot し、reply を per-member の withReplies で gate する。mk-go も
 // membershipLookup が配線されていれば同じく Init snapshot を取って per-member
-// gate する (#2020)。lookup 未配線時は従来どおり reply gate を skip する
+// gate する (#2020)。読めなければ、読めるまで裏で読み直す (#4660)。lookup 未配線時は従来どおり reply gate を skip する
 // (後方互換、test 経路)。
 type UserListChannel struct {
 	ctx         stream.ChannelContext
@@ -49,6 +52,36 @@ type UserListChannel struct {
 	// (userListStream:) は別 topic で並行 fanout されうるため mu で保護する。
 	mu                sync.RWMutex
 	withRepliesByUser map[string]bool
+	// eventsWhileLoading は、memberships を読んでいる間に届いた membership event。
+	// 読んでいない間は nil。mu で保護する (以下も同じ)。
+	eventsWhileLoading []listMembershipChange
+	// reloadDelay は、次に読み取りが失敗したときに待つ時間。0 はまだ失敗していない印。
+	reloadDelay time.Duration
+	reloadTimer *time.Timer
+	disposed    bool
+}
+
+// membershipReloadMin and membershipReloadMax bound the wait before the
+// memberships of a list are read again after a failure. The wait doubles with
+// every failure.
+const (
+	membershipReloadMin = 3 * time.Second
+	membershipReloadMax = time.Minute
+)
+
+// listMembershipChange is one membership event as applied to the snapshot.
+type listMembershipChange struct {
+	userID      string
+	removed     bool
+	withReplies bool
+}
+
+func (m listMembershipChange) applyTo(snapshot map[string]bool) {
+	if m.removed {
+		delete(snapshot, m.userID)
+		return
+	}
+	snapshot[m.userID] = m.withReplies
 }
 
 // UserListFactory carries the owner lookup used by the Init ownership gate and
@@ -105,23 +138,70 @@ func (c *UserListChannel) Init(params json.RawMessage) error {
 	if p.WithReplies != nil && *p.WithReplies {
 		c.filter.WithReplies = true
 	}
-	// per-member withReplies を Init で snapshot する (upstream membershipsMap、#2020)。
-	// lookup 未配線時は nil のまま = reply gate skip (後方互換)。
-	if c.memberships != nil {
-		c.withRepliesByUser = map[string]bool{}
-		if members, err := c.memberships.ListMembers(p.ListID); err == nil {
-			for _, m := range members {
-				c.withRepliesByUser[m.UserID] = m.WithReplies
-			}
-		}
-	}
 	c.topic = "userListTimeline:" + p.ListID
-	c.ctx.Subscribe(c.topic)
 	// membership event (userAdded/userRemoved) は別 topic で届く (#1549, upstream
 	// userListStream:${listId})。note 配信 (userListTimeline:) とは分離されている。
 	c.streamTopic = "userListStream:" + p.ListID
+	// per-member withReplies を Init で snapshot する (upstream membershipsMap、#2020)。
+	// lookup 未配線時は nil のまま = reply gate skip (後方互換)。
+	//
+	// **membership event を購読してから読む。** 逆にすると、読んでから購読するまでの
+	// 間の変更を取りこぼし、購読し直すまで古い設定のままになる (#4660)。
+	if c.memberships != nil {
+		c.withRepliesByUser = map[string]bool{}
+	}
 	c.ctx.Subscribe(c.streamTopic)
+	if c.memberships != nil {
+		c.loadMemberships(p.ListID)
+	}
+	c.ctx.Subscribe(c.topic)
 	return nil
+}
+
+// loadMemberships reads the withReplies of every member into the snapshot. On
+// failure it schedules itself again until a read succeeds or the channel is
+// disposed.
+//
+// 失敗しても購読は断らない。断ってもクライアントには伝わらず、返信以外のノートも
+// 届かなくなる。読めるまでの間は、全員の withReplies を無効として扱う (#4660)。
+func (c *UserListChannel) loadMemberships(listID string) {
+	c.mu.Lock()
+	if c.disposed {
+		c.mu.Unlock()
+		return
+	}
+	c.eventsWhileLoading = []listMembershipChange{}
+	c.mu.Unlock()
+
+	members, err := c.memberships.ListMembers(listID)
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	events := c.eventsWhileLoading
+	c.eventsWhileLoading = nil
+	if c.disposed {
+		return
+	}
+	if err != nil {
+		// 記録は購読ごとに1回にする。DBが止まっている間、読み直すたびに出さない。
+		if c.reloadDelay == 0 {
+			c.reloadDelay = membershipReloadMin
+			slog.Warn("user list channel: cannot read the memberships; retrying", "listId", listID, "err", err)
+		}
+		// 同時に失敗した購読が、同時に読み直さないようにずらす。
+		wait := c.reloadDelay + rand.N(c.reloadDelay/2)
+		c.reloadDelay = min(c.reloadDelay*2, membershipReloadMax)
+		c.reloadTimer = time.AfterFunc(wait, func() { c.loadMemberships(listID) })
+		return
+	}
+	clear(c.withRepliesByUser)
+	for _, m := range members {
+		c.withRepliesByUser[m.UserID] = m.WithReplies
+	}
+	// 読んでいる間に届いた変更は、読んだ結果に入っていないことがあるので、上から当てる。
+	for _, ev := range events {
+		ev.applyTo(c.withRepliesByUser)
+	}
 }
 
 func (c *UserListChannel) OnRedisEvent(payload []byte) {
@@ -188,8 +268,8 @@ func (c *UserListChannel) OnRedisEvent(payload []byte) {
 //   - userUpdated: update-membership による withReplies 変更を body の値で反映。
 //   - userRemoved: snapshot から除去。
 //
-// これにより upstream user-list.ts の 5s poll refresh と等価な add/remove/toggle 反映を
-// event 駆動で実現する。
+// upstream user-list.ts は変更の event のたびに一覧を読み直すが、mk-go は event の
+// 中身を当てるだけで済ませる。
 func (c *UserListChannel) applyMembershipEvent(eventType string, body json.RawMessage) {
 	if c.withRepliesByUser == nil {
 		return // gate 未配線時は snapshot を保持しない
@@ -201,21 +281,34 @@ func (c *UserListChannel) applyMembershipEvent(eventType string, body json.RawMe
 	if json.Unmarshal(body, &u) != nil || u.ID == "" {
 		return
 	}
-	c.mu.Lock()
+	change := listMembershipChange{userID: u.ID}
 	switch eventType {
 	case "userAdded":
-		c.withRepliesByUser[u.ID] = false // UserLite body は withReplies を持たない (新規 default false)
+		// UserLite body は withReplies を持たない (新規 default false)
 	case "userUpdated":
-		c.withRepliesByUser[u.ID] = u.WithReplies // body の withReplies を反映 (#2051)
+		change.withReplies = u.WithReplies // body の withReplies を反映 (#2051)
 	case "userRemoved":
-		delete(c.withRepliesByUser, u.ID)
+		change.removed = true
+	default:
+		return
 	}
-	c.mu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	change.applyTo(c.withRepliesByUser)
+	if c.eventsWhileLoading != nil {
+		c.eventsWhileLoading = append(c.eventsWhileLoading, change)
+	}
 }
 
 func (c *UserListChannel) OnClientMessage(string, json.RawMessage) {}
 
 func (c *UserListChannel) Dispose() {
+	c.mu.Lock()
+	c.disposed = true
+	if c.reloadTimer != nil {
+		c.reloadTimer.Stop()
+	}
+	c.mu.Unlock()
 	if c.topic != "" {
 		c.ctx.Unsubscribe(c.topic)
 	}

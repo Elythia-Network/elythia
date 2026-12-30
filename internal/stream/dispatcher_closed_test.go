@@ -53,13 +53,15 @@ func TestDispatcher_ConnectAfterCloseLeavesNothing(t *testing.T) {
 	close(bus.release)
 	var d *Dispatcher
 	created, closeInFactory := 0, false
+	var last *fakeChannel
 	registry := NewRegistry()
 	registry.Register("test", func(ctx ChannelContext) Channel {
 		created++
 		if closeInFactory {
 			d.CloseAll()
 		}
-		return &fakeChannel{ctx: ctx}
+		last = &fakeChannel{ctx: ctx}
+		return last
 	})
 	connect := json.RawMessage(`{"id":"abc","channel":"test"}`)
 	newDispatcher := func() *Dispatcher {
@@ -69,7 +71,9 @@ func TestDispatcher_ConnectAfterCloseLeavesNothing(t *testing.T) {
 	d = newDispatcher()
 	d.HandleClientMessage("connect", connect)
 	require.Equal(t, 1, bus.liveHandlers())
+	require.Len(t, last.subscribed, 1)
 	d.CloseAll()
+	assert.Equal(t, 1, last.disposeCount)
 	d.HandleClientMessage("connect", connect)
 	assert.Equal(t, 1, created, "a channel was created after the close")
 	assert.Equal(t, 0, bus.liveHandlers())
@@ -79,6 +83,8 @@ func TestDispatcher_ConnectAfterCloseLeavesNothing(t *testing.T) {
 	d = newDispatcher()
 	d.HandleClientMessage("connect", connect)
 	assert.Equal(t, 2, created)
+	// Dispose されないチャンネルは、始めてもいけない。
+	assert.Empty(t, last.subscribed, "the channel was started after the close")
 	assert.Equal(t, 0, bus.liveHandlers())
 	assert.Empty(t, d.channels)
 }
