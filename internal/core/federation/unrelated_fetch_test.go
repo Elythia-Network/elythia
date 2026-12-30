@@ -242,7 +242,7 @@ func TestProcess_UndoAnnounceThroughAliasURI(t *testing.T) {
 		t.Run(map[bool]string{true: "followed", false: "not followed"}[followed], func(t *testing.T) {
 			env, targetURI, aliasURI := newAnnounceTargetEnv(t)
 			env.processor.SetUnrelatedNotePolicy(unrelatedPolicy(false), nil)
-			require.NoError(t, env.processor.Process(announceBody("https://remote.example/announces/1", targetURI)))
+			require.NoError(t, env.processor.Process(announceBody("https://remote.example/inner/1", targetURI)))
 			renotes := func() int {
 				n := 0
 				for _, note := range env.noteRepo.Notes {

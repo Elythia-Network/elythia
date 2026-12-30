@@ -399,25 +399,29 @@ func (p *Processor) handleUndoAnnounce(act genericActivity, inner genericActivit
 // Undo(Announce) takes back, or nil when there is none. announceID is the id
 // of the undone Announce, which the renote row keeps in its uri.
 //
-// 本家 (ApInboxService.undoAnnounce) と同じく、Announce の id と本人で引く。
-// id の無い Undo と、id が保存した行と合わない Undo では、本人の最新の純粋な
-// リノートを取り消す。どちらも本人の行だけを引くので、対象のリノートが何件
-// あっても見失わない。
+// 本家 (ApInboxService.undoAnnounce) と同じく、Announce の id と本人で引き、無ければ
+// 何もしない。再送された Undo や、届いていないリノートの Undo で、本人の別の
+// リノートまで消さないため (#4657)。id の無い Undo だけは、どのリノートかを
+// 選べないので、本人の最新の純粋なリノートを取り消す。
 func (p *Processor) renoteToUndo(announceID string, announcer *model.User, target *model.Note) (*model.Note, error) {
-	if announceID != "" {
-		n, err := p.noteRepo.FindByURI(announceID)
-		if err != nil && !repository.IsNotFound(err) {
-			return nil, err
+	if announceID == "" {
+		n, err := p.noteRepo.FindPureRenoteOf(announcer.ID, target.ID)
+		if repository.IsNotFound(err) {
+			return nil, nil
 		}
-		if err == nil && n.UserID == announcer.ID && corenote.IsPureRenote(n) && *n.RenoteID == target.ID {
-			return n, nil
-		}
+		return n, err
 	}
-	n, err := p.noteRepo.FindPureRenoteOf(announcer.ID, target.ID)
+	n, err := p.noteRepo.FindByURI(announceID)
 	if repository.IsNotFound(err) {
 		return nil, nil
 	}
-	return n, err
+	if err != nil {
+		return nil, err
+	}
+	if n.UserID != announcer.ID || !corenote.IsPureRenote(n) || *n.RenoteID != target.ID {
+		return nil, nil
+	}
+	return n, nil
 }
 
 // lookup の失敗を ack するか伝播させるかの規則 (#3115 / #3116 / #3121)。

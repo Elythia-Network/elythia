@@ -19,7 +19,7 @@ import (
 // `note.uri` は varchar(512)。Announce の id は renote の身元で、**同じ activity の
 // 重複検出 (`FindByURI`) の鍵**でもあるので切らずに拒否する。切ると別の行と衝突する。
 //
-// Undo(Announce) も、まずこの URI で取り消すリノートを引く (renoteToUndo)。
+// id のある Undo(Announce) も、この URI で取り消すリノートを引く (renoteToUndo)。
 func TestProcess_Announce_RejectsOversizedURI(t *testing.T) {
 	env := newFullProcessor(t, aliceActor)
 	env.noteRepo.Notes["n1"] = &model.Note{
