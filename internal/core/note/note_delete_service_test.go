@@ -80,13 +80,13 @@ func TestDeleteService_NilUser(t *testing.T) {
 	require.Error(t, err)
 }
 
-// failingDeleteRepo wraps MockNoteRepository to fail on Delete only.
+// failingDeleteRepo wraps MockNoteRepository to fail on DeleteIfExists only.
 type failingDeleteRepo struct {
 	*testutil.MockNoteRepository
 }
 
-func (r *failingDeleteRepo) Delete(_ *model.Note) error {
-	return errors.New("delete failed")
+func (r *failingDeleteRepo) DeleteIfExists(_ *model.Note) (bool, error) {
+	return false, errors.New("delete failed")
 }
 
 func TestDeleteService_RepoDeleteError(t *testing.T) {
@@ -401,4 +401,69 @@ func TestDeleteService_ForgetsNoteDelivery(t *testing.T) {
 	require.ErrorIs(t, svc.Delete(&model.User{ID: "user1"}, "missing"), note.ErrNoteNotFound)
 	assert.Equal(t, []string{"local"}, forgetter.got, "a remote note and a note that was not deleted are not forgotten")
 	assert.Equal(t, []*bgwork.Group{g}, forgetter.groups)
+}
+
+// unreadableNoteRepo cannot read a note back by id, like a replica that has not
+// received the row yet.
+type unreadableNoteRepo struct{ *testutil.MockNoteRepository }
+
+func (unreadableNoteRepo) FindByID(string) (*model.Note, error) { return nil, testutil.ErrNotFound }
+
+// DeleteLoaded は渡されたノートをそのまま消す。読み直すと、遅れたレプリカで
+// 見失った取り消しが失われる (#4655)。
+func TestDeleteService_DeleteLoaded(t *testing.T) {
+	noteRepo := testutil.NewMockNoteRepository()
+	n := &model.Note{ID: "rn", UserID: "user1"}
+	noteRepo.Notes["rn"] = n
+	svc := note.NewDeleteService(unreadableNoteRepo{noteRepo})
+	hook := &recordingDeleteNotificationHook{}
+	svc.SetNotificationHook(hook)
+
+	deleted, err := svc.DeleteLoaded(&model.User{ID: "user2"}, n)
+	require.ErrorIs(t, err, note.ErrNoteAccessDenied)
+	assert.False(t, deleted)
+	assert.Contains(t, noteRepo.Notes, "rn")
+
+	_, err = svc.DeleteLoaded(nil, n)
+	require.Error(t, err)
+	_, err = svc.DeleteLoaded(&model.User{ID: "user1"}, nil)
+	require.Error(t, err)
+	assert.Empty(t, hook.notes)
+
+	deleted, err = svc.DeleteLoaded(&model.User{ID: "user1"}, n)
+	require.NoError(t, err)
+	assert.True(t, deleted)
+	assert.NotContains(t, noteRepo.Notes, "rn")
+	assert.Equal(t, []*model.Note{n}, hook.notes)
+
+	// もう行が無いので、後処理は走らない。
+	deleted, err = svc.DeleteLoaded(&model.User{ID: "user1"}, n)
+	require.NoError(t, err)
+	assert.False(t, deleted)
+	assert.Len(t, hook.notes, 1)
+}
+
+// staleNoteRepo still reads a note another delete has already removed.
+type staleNoteRepo struct {
+	*testutil.MockNoteRepository
+	stale *model.Note
+}
+
+func (r staleNoteRepo) FindByID(string) (*model.Note, error) { return r.stale, nil }
+
+// 読んだ後に別の削除が先に消したら、後処理もモデレーションログも重ねない (#4655)。
+func TestDeleteService_DeleteAsSkipsHooksWhenTheRowIsGone(t *testing.T) {
+	parent := "parent"
+	noteRepo := testutil.NewMockNoteRepository()
+	noteRepo.Notes[parent] = &model.Note{ID: parent, UserID: "other", RepliesCount: 3}
+	svc := note.NewDeleteService(staleNoteRepo{noteRepo, &model.Note{ID: "gone", UserID: "user1", ReplyID: &parent}})
+	chart := &recordingDeleteChartHook{}
+	svc.SetChartHook(chart)
+	modlog := &recordingModeratorDeleteHook{}
+	svc.SetModeratorDeleteHook(modlog)
+
+	require.NoError(t, svc.DeleteAs(&model.User{ID: "mod"}, true, "gone"))
+	assert.Nil(t, chart.deleted)
+	assert.Nil(t, modlog.note)
+	assert.EqualValues(t, 3, noteRepo.Notes[parent].RepliesCount)
 }

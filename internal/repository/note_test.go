@@ -628,6 +628,32 @@ func TestNoteRepository_Delete(t *testing.T) {
 	assert.Error(t, err)
 }
 
+// 2 回目は行が無いので、消したとは答えない (#4655)。
+func TestNoteRepository_DeleteIfExists(t *testing.T) {
+	repo := NewNoteRepository(testDB)
+	user := insertTestUser(t, "u_nde_1", "noteuser_nde")
+	defer cleanupUser(t, user.ID)
+
+	note := &model.Note{
+		ID:         "n_nde_1",
+		UserID:     user.ID,
+		Visibility: model.NoteVisibilityPublic,
+		Reactions:  datatypes.JSON([]byte("{}")),
+	}
+	require.NoError(t, repo.Create(note))
+	defer cleanupNote(t, note.ID)
+
+	deleted, err := repo.DeleteIfExists(note)
+	require.NoError(t, err)
+	assert.True(t, deleted)
+	_, err = repo.FindByID(note.ID)
+	require.ErrorIs(t, err, ErrNotFound)
+
+	deleted, err = repo.DeleteIfExists(note)
+	require.NoError(t, err)
+	assert.False(t, deleted)
+}
+
 func TestNoteRepository_Update(t *testing.T) {
 	repo := NewNoteRepository(testDB)
 	user := insertTestUser(t, "u_nu_1", "noteuser4")

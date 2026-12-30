@@ -200,9 +200,50 @@ func (s *DeleteService) DeleteAs(actor *model.User, isModerator bool, noteID str
 	// deletedAt と federation activity の timestamp に不要な差が出るため。
 	deletedAt := time.Now()
 
-	if err := s.noteRepo.Delete(note); err != nil {
+	deleted, err := s.noteRepo.DeleteIfExists(note)
+	if err != nil {
 		return err
 	}
+	if !deleted {
+		// 読んだ後に、同じノートの別の削除 (連合の Undo(Announce) など) が先に
+		// 消した。後処理はそちらが済ませるので、数を二重に引かない (#4655)。
+		return nil
+	}
+	s.afterDelete(author, note, deletedAt)
+	// moderator が他人の note を削除したときは moderation log に deleteNote を
+	// 残す (upstream NoteDeleteService の deleter && note.userId !== deleter.id、
+	// #1765)。自分の note 削除・federation 経路 (isModerator=false) では発火しない。
+	if isModerator && note.UserID != actor.ID && s.moderatorDeleteHook != nil {
+		s.moderatorDeleteHook.OnModeratorNoteDeleted(actor.ID, note, author)
+	}
+	return nil
+}
+
+// DeleteLoaded removes a note its author has already been matched against, and
+// reports whether this call removed the row (#4655). When the row was already
+// gone nothing else happens, so the counters are not lowered twice.
+//
+// 連合の Undo(Announce) が使う。ノートを読み直さないのは、レプリカ構成で、
+// 呼び出し元が読めた行を遅れたレプリカで見失うと、取り消しがそのまま失われるため。
+func (s *DeleteService) DeleteLoaded(author *model.User, note *model.Note) (bool, error) {
+	if author == nil || note == nil {
+		return false, errors.New("author and note are required")
+	}
+	if note.UserID != author.ID {
+		return false, ErrNoteAccessDenied
+	}
+	deletedAt := time.Now()
+	deleted, err := s.noteRepo.DeleteIfExists(note)
+	if err != nil || !deleted {
+		return false, err
+	}
+	s.afterDelete(author, note, deletedAt)
+	return true, nil
+}
+
+// afterDelete updates the counters and runs the hooks for a note whose row has
+// just been removed.
+func (s *DeleteService) afterDelete(author *model.User, note *model.Note, deletedAt time.Time) {
 	// 返信を削除するときは親ノートの repliesCount を減算する。本家 Misskey の
 	// NoteDeleteService と同じく親の local/remote を問わず一律に減算する。
 	// DeleteService は local/remote どちらの削除経路でも共通で呼ばれるため、
@@ -231,8 +272,7 @@ func (s *DeleteService) DeleteAs(actor *model.User, isModerator bool, noteID str
 		s.noteStreamHook.OnNoteDeleted(note, deletedAt)
 	}
 	// 取り消したリノート / 削除した引用の通知を消す (#3201)。local の
-	// notes/unrenote と連合の Delete(Note) はここを通る。**連合の Undo(Announce) は
-	// 通らない** (noteRepo.Delete を直接呼ぶ) ので processor 側で同じ hook を呼ぶ。
+	// notes/unrenote と、連合の Delete(Note)・Undo(Announce) がここを通る。
 	// ベストエフォート。
 	if s.notificationHook != nil {
 		s.notificationHook.OnNoteDeleted(note)
@@ -245,13 +285,6 @@ func (s *DeleteService) DeleteAs(actor *model.User, isModerator bool, noteID str
 	if s.noteDelivery != nil && note.UserHost == nil {
 		s.noteDelivery.ForgetNotesInBackground(s.background, []string{note.ID})
 	}
-	// moderator が他人の note を削除したときは moderation log に deleteNote を
-	// 残す (upstream NoteDeleteService の deleter && note.userId !== deleter.id、
-	// #1765)。自分の note 削除・federation 経路 (isModerator=false) では発火しない。
-	if isModerator && note.UserID != actor.ID && s.moderatorDeleteHook != nil {
-		s.moderatorDeleteHook.OnModeratorNoteDeleted(actor.ID, note, author)
-	}
-	return nil
 }
 
 // resolveAuthor returns the note's author for the delete hooks. When the actor

@@ -177,6 +177,13 @@ func (m *MockNoteRepository) Delete(note *model.Note) error {
 	return nil
 }
 
+// DeleteIfExists removes the note and reports whether it was stored.
+func (m *MockNoteRepository) DeleteIfExists(note *model.Note) (bool, error) {
+	_, ok := m.Notes[note.ID]
+	delete(m.Notes, note.ID)
+	return ok, nil
+}
+
 func (m *MockNoteRepository) Update(note *model.Note, column string, value any) error {
 	return nil
 }

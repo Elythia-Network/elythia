@@ -862,6 +862,7 @@ func (f *failingNoteRepo) UpdateFieldsIfExists(_ string, _ map[string]any) (bool
 	return false, nil
 }
 func (f *failingNoteRepo) Delete(_ *model.Note) error                        { return nil }
+func (f *failingNoteRepo) DeleteIfExists(_ *model.Note) (bool, error)        { return false, nil }
 func (f *failingNoteRepo) Update(_ *model.Note, _ string, _ any) error       { return nil }
 func (f *failingNoteRepo) UpdateFields(_ string, _ map[string]any) error     { return nil }
 func (f *failingNoteRepo) IncrementCount(_ string, _ string, _ int) error    { return nil }
@@ -971,13 +972,15 @@ func (f *findFailNoteRepo) FindByIDWithRelations(_ string) (*model.Note, error) 
 	return nil, testutil.ErrNotFound
 }
 
-// deleteFailNoteRepo finds a note successfully but fails on Delete, used to
+// deleteFailNoteRepo finds a note successfully but fails to delete it, used to
 // trigger the handler's default error path.
 type deleteFailNoteRepo struct {
 	*testutil.MockNoteRepository
 }
 
-func (f *deleteFailNoteRepo) Delete(_ *model.Note) error { return testutil.ErrNotFound }
+func (f *deleteFailNoteRepo) DeleteIfExists(_ *model.Note) (bool, error) {
+	return false, testutil.ErrNotFound
+}
 
 func TestDelete_RepoError(t *testing.T) {
 	mockRepo := testutil.NewMockNoteRepository()
