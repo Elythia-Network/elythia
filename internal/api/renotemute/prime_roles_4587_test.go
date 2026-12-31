@@ -31,7 +31,9 @@ func TestList_PrimesRolesInOneBatch(t *testing.T) {
 		userRepo.Users["b"].Host = &host
 		roles := &primingRoles{}
 		h.entityPacker = entity.NewPacker(nil, entity.PackerDeps{UserRoles: roles})
-		require.Len(t, h.fetchMuteeMap(context.Background(), &model.User{ID: "me"}, rows), n)
+		packed, err := h.fetchMuteeMap(context.Background(), &model.User{ID: "me"}, rows)
+		require.NoError(t, err)
+		require.Len(t, packed, n)
 		require.Len(t, roles.batches, 1)
 		assert.ElementsMatch(t, ids, roles.batches[0])
 	}

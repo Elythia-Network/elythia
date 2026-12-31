@@ -1027,7 +1027,7 @@ func TestSearchByTag_RepoError(t *testing.T) {
 	idGen, _ := id.NewGenerator("aidx")
 	h := newHandlerNilDeps(&failingSearchByTagRepo{testutil.NewMockNoteRepository()}, nil, nil, nil, nil, nil, nil, nil, idGen)
 	rec := postExtra(h.SearchByTag, `{"tag":"x"}`, nil)
-	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 }
 
 // --- Clips ---
@@ -1292,7 +1292,7 @@ func TestShowPartialBulk_Error(t *testing.T) {
 	idGen, _ := id.NewGenerator("aidx")
 	h := newHandlerNilDeps(&failingFindManyRepo{testutil.NewMockNoteRepository()}, nil, nil, nil, nil, nil, nil, nil, idGen)
 	rec := postExtra(h.ShowPartialBulk, `{"noteIds":["n1"]}`, nil)
-	assert.Equal(t, http.StatusOK, rec.Code)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
 }
 
 func TestShowPartialBulk_InvalidParam(t *testing.T) {

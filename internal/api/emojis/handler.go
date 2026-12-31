@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"compress/gzip"
 	"encoding/json"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"sync/atomic"
@@ -41,10 +42,10 @@ func NewHandler(emojiRepo repository.EmojiRepository) *Handler {
 func (h *Handler) Emojis(c *echo.Context) error {
 	emojis, err := h.emojiRepo.ListLocal()
 	if err != nil {
-		// エラー時は空配列で返却 (best-effort)。本家はエラーになりキャッシュされない
-		// ので、空の一覧を public にしない (#3593)。
-		middleware.SkipPublicCache(c)
-		return c.JSON(http.StatusOK, map[string]any{"emojis": []any{}})
+		// **DB の障害を空の一覧にしない** (#4666)。クライアントは 200 の空の一覧で手元の
+		// 絵文字を上書きし、1 時間は取り直さない。
+		slog.Error("emojis: list failed", "err", err)
+		return apierr.JSONInternalError(c)
 	}
 	body := h.emojisBody(emojis)
 	res := c.Response()

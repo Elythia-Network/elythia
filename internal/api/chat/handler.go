@@ -900,7 +900,12 @@ func (h *Handler) RoomsOwned(c *echo.Context) error {
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}
-	rooms, _ := h.repo.ListRoomsByOwner(user.ID, sinceID, untilID, req.limitOr(30))
+	rooms, err := h.repo.ListRoomsByOwner(user.ID, sinceID, untilID, req.limitOr(30))
+	if err != nil {
+		// **DB の障害を空の一覧にしない** (#4666)。
+		slog.Error("chat/rooms/owned: list failed", "userId", user.ID, "err", err)
+		return apierr.JSONInternalError(c)
+	}
 	result := make([]map[string]any, len(rooms))
 	for i, r := range rooms {
 		// 全 room の owner = user.ID (= 一覧の filter 条件)。packRoomDetailed は
@@ -924,7 +929,12 @@ func (h *Handler) RoomsJoined(c *echo.Context) error {
 	if !cursorOK {
 		return apierr.JSONInvalidParam(c)
 	}
-	rooms, _ := h.repo.ListJoinedRooms(user.ID, sinceID, untilID, req.limitOr(30))
+	rooms, err := h.repo.ListJoinedRooms(user.ID, sinceID, untilID, req.limitOr(30))
+	if err != nil {
+		// **DB の障害を空の一覧にしない** (#4666)。
+		slog.Error("chat/rooms/joined: list failed", "userId", user.ID, "err", err)
+		return apierr.JSONInternalError(c)
+	}
 	result := make([]map[string]any, len(rooms))
 	for i, r := range rooms {
 		// joined 一覧は本人が member の room なので room ごとに membership
@@ -1496,9 +1506,20 @@ func (h *Handler) Messages(c *echo.Context) error {
 		if !member && !h.isModerator(user.ID) {
 			return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_ROOM", "No such room.", "c4d9f88c-9270-4632-b032-6ed8cee36f7f"))
 		}
-		msgs, _ = h.repo.ListMessagesByRoom(req.RoomID, "", "", limit)
+		msgs, err = h.repo.ListMessagesByRoom(req.RoomID, "", "", limit)
+		if err != nil {
+			// **DB の障害を空の一覧にしない** (#4666)。
+			slog.Error("chat/messages: list by room failed", "userId", user.ID, "roomId", req.RoomID, "err", err)
+			return apierr.JSONInternalError(c)
+		}
 	} else if req.UserID != "" {
-		msgs, _ = h.repo.ListMessagesByUser(user.ID, req.UserID, "", "", limit)
+		var err error
+		msgs, err = h.repo.ListMessagesByUser(user.ID, req.UserID, "", "", limit)
+		if err != nil {
+			// **DB の障害を空の一覧にしない** (#4666)。
+			slog.Error("chat/messages: list by user failed", "userId", user.ID, "otherId", req.UserID, "err", err)
+			return apierr.JSONInternalError(c)
+		}
 	}
 	return h.jsonOK(c, h.packMessagesDetailed(msgs, user.ID))
 }
@@ -1539,7 +1560,12 @@ func (h *Handler) MessagesSearch(c *echo.Context) error {
 			return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_ROOM", "No such room.", "460b3669-81b0-4dc9-a997-44442141bf83"))
 		}
 	}
-	msgs, _ := h.repo.SearchMessages(user.ID, req.Query, limit, req.UserID, req.RoomID)
+	msgs, err := h.repo.SearchMessages(user.ID, req.Query, limit, req.UserID, req.RoomID)
+	if err != nil {
+		// **DB の障害を空の一覧にしない** (#4666)。
+		slog.Error("chat/messages/search: search failed", "userId", user.ID, "err", err)
+		return apierr.JSONInternalError(c)
+	}
 	return h.jsonOK(c, h.packMessagesDetailed(msgs, user.ID))
 }
 
@@ -2422,7 +2448,12 @@ func (h *Handler) historyIsRead(meID string, msgs []*model.ChatMessage, room boo
 // UnreadCount handles POST /api/chat/unread-count.
 func (h *Handler) UnreadCount(c *echo.Context) error {
 	user := middleware.GetUser(c)
-	count, _ := h.repo.CountUnread(user.ID)
+	count, err := h.repo.CountUnread(user.ID)
+	if err != nil {
+		// **DB の障害を0 件にしない** (#4666)。
+		slog.Error("chat/unread-count: count failed", "userId", user.ID, "err", err)
+		return apierr.JSONInternalError(c)
+	}
 	return c.JSON(http.StatusOK, map[string]any{"count": count})
 }
 

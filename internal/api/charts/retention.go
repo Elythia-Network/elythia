@@ -1,12 +1,13 @@
 package charts
 
 import (
+	"log/slog"
 	"net/http"
 
 	"github.com/labstack/echo/v5"
 
+	"github.com/elythia-network/elythia/internal/api/apierr"
 	"github.com/elythia-network/elythia/internal/repository"
-	"github.com/elythia-network/elythia/internal/server/middleware"
 )
 
 // SetRetentionRepo wires the repository backing POST /api/retention.
@@ -21,19 +22,16 @@ func (h *Handler) SetRetentionRepo(r repository.RetentionAggregationRepository) 
 //
 // POST /api/retention
 //
-// **読めなくても 200 で空配列を返す。** upstream `retention.ts` は
-// `retentionAggregationsRepository.find()` の結果をそのまま返すだけで、
-// frontend 側は配列前提で `.map()` する。ここで 500 にすると管理画面の
-// チャートページ全体が開かなくなるので、空で描かせるほうが害が小さい。
+// 読めないときは upstream と同じく 500 にする (#4666)。
 func (h *Handler) Retention(c *echo.Context) error {
 	if h.retentionRepo == nil {
 		return c.JSON(http.StatusOK, []any{})
 	}
 	records, err := h.retentionRepo.ListRecent(retentionLimit)
 	if err != nil {
-		// 本家はエラーになりキャッシュされない。空の一覧を public にしない (#3593)。
-		middleware.SkipPublicCache(c)
-		return c.JSON(http.StatusOK, []any{})
+		// **DB の障害を空の一覧にしない** (#4666)。
+		slog.Error("retention: list failed", "err", err)
+		return apierr.JSONInternalError(c)
 	}
 	out := make([]map[string]any, 0, len(records))
 	for _, r := range records {

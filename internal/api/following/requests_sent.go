@@ -1,6 +1,7 @@
 package following
 
 import (
+	"log/slog"
 	"net/http"
 
 	"github.com/elythia-network/elythia/internal/api/apierr"
@@ -40,5 +41,10 @@ func (h *Handler) RequestsSent(c *echo.Context) error {
 	if err != nil {
 		return apierr.JSONInternalError(c)
 	}
-	return c.JSON(http.StatusOK, h.packRequests(rows))
+	items, err := h.packRequests(rows)
+	if err != nil {
+		slog.Error("following/requests/sent: load users failed", "userId", me.ID, "err", err)
+		return apierr.JSONInternalError(c)
+	}
+	return c.JSON(http.StatusOK, items)
 }

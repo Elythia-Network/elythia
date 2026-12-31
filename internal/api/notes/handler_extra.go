@@ -614,32 +614,16 @@ func (h *Handler) SearchByTag(c *echo.Context) error {
 	packed, err := h.searchVisiblePage(c.Request().Context(), viewer, limit,
 		searchPage{sinceID: sinceID, untilID: untilID},
 		func(p searchPage) ([]*model.Note, error) {
-			notes, err := h.noteRepo.SearchByTag(tagGroups, viewerID, limit, p.sinceID, p.untilID, filter)
-			if err != nil {
-				return nil, errSearchByTagFetch{err}
-			}
-			return notes, nil
+			return h.noteRepo.SearchByTag(tagGroups, viewerID, limit, p.sinceID, p.untilID, filter)
 		})
 	if err != nil {
-		var fetchErr errSearchByTagFetch
-		if errors.As(err, &fetchErr) {
-			// tag 検索失敗は従来どおり空配列で返す (TS 互換) が、visibility
-			// push-down 追加で SQL エラーも黙殺されうるため診断用に 1 行残す。
-			// ユーザー挙動 (200 + 空配列) は不変で operator-actionable でもないため
-			// Warn ではなく Debug に留める (#1446 review)。
-			slog.Debug("notes/search-by-tag: SearchByTag failed", "tag", req.Tag, "err", fetchErr.err)
-			return c.JSON(http.StatusOK, []entity.NoteEntity{})
-		}
-		return c.JSON(http.StatusInternalServerError, apierr.Error("INTERNAL_ERROR", "Internal error.", "5d37dbcb-891e-41ca-a3d6-e690c97775ac"))
+		// **DB の障害を空の一覧にしない** (#4666)。upstream も、catch するのは
+		// タグの検査だけで、問い合わせの失敗は 500 になる。
+		slog.Error("notes/search-by-tag: search failed", "err", err)
+		return apierr.JSONInternalError(c)
 	}
 	return c.JSON(http.StatusOK, packed)
 }
-
-// errSearchByTagFetch marks an error returned by the repository search in
-// notes/search-by-tag, as opposed to one from the mute / block filter.
-type errSearchByTagFetch struct{ err error }
-
-func (e errSearchByTagFetch) Error() string { return e.err.Error() }
 
 // SetClipRepos wires the clip repos used by notes/clips (#1554)。未配線時は
 // 旧 stub 同様に空配列を返す。
@@ -941,7 +925,9 @@ func (h *Handler) ShowPartialBulk(c *echo.Context) error {
 	}
 	notes, err := h.noteRepo.FindManyByIDsWithUser(req.NoteIDs)
 	if err != nil {
-		return c.JSON(http.StatusOK, []any{})
+		// **DB の障害を空の一覧にしない** (#4666)。
+		slog.Error("notes/show-partial-bulk: load failed", "err", err)
+		return apierr.JSONInternalError(c)
 	}
 	// ShowPartialBulk は anonymous でも叩ける endpoint (router で RequireAuth()
 	// 無し) のため、followers / specified visibility のノートが任意の閲覧者に

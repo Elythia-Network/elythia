@@ -183,7 +183,12 @@ func (h *Handler) List(c *echo.Context) error {
 	// MkUserCardMini を描画する。userRepo が wire されていない場合は
 	// muteeId だけ返してフォールバック (legacy test)。本番ルートでは
 	// 必ず wire されるので batch fetch で N+1 を回避する。
-	muteeMap := h.fetchMuteeMap(c.Request().Context(), user, rows)
+	muteeMap, err := h.fetchMuteeMap(c.Request().Context(), user, rows)
+	if err != nil {
+		// **DB の障害で、相手の情報が欠けた行を返さない** (#4666)。
+		slog.Error("mute/list: load users failed", "userId", user.ID, "err", err)
+		return apierr.JSONInternalError(c)
+	}
 	const tsFormat = "2006-01-02T15:04:05.000Z"
 	out := make([]map[string]any, 0, len(rows))
 	for _, m := range rows {
@@ -213,9 +218,9 @@ func (h *Handler) List(c *echo.Context) error {
 
 // fetchMuteeMap batches user + profile lookups for the muteeIds in rows so
 // the response build loop performs zero per-row DB queries.
-func (h *Handler) fetchMuteeMap(ctx context.Context, viewer *model.User, rows []*model.Muting) map[string]entity.UserDetailed {
+func (h *Handler) fetchMuteeMap(ctx context.Context, viewer *model.User, rows []*model.Muting) (map[string]entity.UserDetailed, error) {
 	if h.userRepo == nil || len(rows) == 0 || viewer == nil {
-		return nil
+		return nil, nil
 	}
 	viewerID := viewer.ID
 	ids := make([]string, 0, len(rows))
@@ -229,7 +234,7 @@ func (h *Handler) fetchMuteeMap(ctx context.Context, viewer *model.User, rows []
 	}
 	users, err := h.userRepo.FindManyByIDs(ids)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	profiles, profErr := h.userRepo.FindProfilesByUserIDs(ids)
 	if profErr != nil {
@@ -264,5 +269,5 @@ func (h *Handler) fetchMuteeMap(ctx context.Context, viewer *model.User, rows []
 	for i, u := range users {
 		out[u.ID] = packed[i]
 	}
-	return out
+	return out, nil
 }

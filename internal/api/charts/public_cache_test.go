@@ -13,19 +13,18 @@ import (
 	"github.com/elythia-network/elythia/internal/server/middleware"
 )
 
-// 取得に失敗して返す空の一覧は、匿名の GET でも public にしない (本家は
-// エラーになりキャッシュされない、#3593)。
-func TestRetention_FallbackIsNotPublic(t *testing.T) {
-	get := func(repo *stubRetentionRepo) string {
+// 読めなかったときの 500 は、匿名の GET でも public にしない (#3593、#4666)。
+func TestRetention_FailureIsNotPublic(t *testing.T) {
+	get := func(repo *stubRetentionRepo, wantStatus int) string {
 		h := NewHandler(Charts{})
 		h.SetRetentionRepo(repo)
 		e := echo.New()
 		e.GET("/api/retention", h.Retention, middleware.APICacheControl())
 		rec := httptest.NewRecorder()
 		e.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/retention", nil))
-		assert.Equal(t, http.StatusOK, rec.Code)
+		assert.Equal(t, wantStatus, rec.Code)
 		return rec.Header().Get(echo.HeaderCacheControl)
 	}
-	assert.Equal(t, "public, max-age=3600", get(&stubRetentionRepo{rows: []*model.RetentionAggregation{}}))
-	assert.Empty(t, get(&stubRetentionRepo{err: errors.New("boom")}))
+	assert.Equal(t, "public, max-age=3600", get(&stubRetentionRepo{rows: []*model.RetentionAggregation{}}, http.StatusOK))
+	assert.Empty(t, get(&stubRetentionRepo{err: errors.New("boom")}, http.StatusInternalServerError))
 }

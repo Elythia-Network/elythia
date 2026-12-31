@@ -7,6 +7,7 @@ package invite
 import (
 	cryptorand "crypto/rand"
 	"io"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -152,11 +153,9 @@ func (h *Handler) List(c *echo.Context) error {
 	}
 	tickets, err := h.repo.ListByCreator(user.ID, sinceID, untilID, limit)
 	if err != nil {
-		// upstream は handler 内で DB error を listing 404 相当ではなく empty
-		// array で返している。caller (frontend invite 管理画面) は array length
-		// で空チェックするので 500 を返すと UI が壊れる、空 array で graceful
-		// degrade する方が drop-in 互換性が高い。
-		return c.JSON(http.StatusOK, []any{})
+		// **DB の障害を空の一覧にしない** (#4666)。
+		slog.Error("invite/list: list failed", "userId", user.ID, "err", err)
+		return apierr.JSONInternalError(c)
 	}
 	// upstream invite/list は createdBy / usedBy を UserLite で埋める
 	// (InviteCodeEntityService.pack)。list は createdById=me で絞っているので
@@ -179,10 +178,14 @@ func (h *Handler) List(c *echo.Context) error {
 			ids = append(ids, *t.UsedByID)
 		}
 		if len(ids) > 0 {
-			if users, err := h.userRepo.FindManyByIDs(ids); err == nil {
-				for _, u := range users {
-					usedByMap[u.ID] = h.entityPacker.PackUserLite(u)
-				}
+			users, err := h.userRepo.FindManyByIDs(ids)
+			if err != nil {
+				// 使用済みの招待を、使った人の居ない招待にしない (#4666)。
+				slog.Error("invite/list: load users failed", "userId", user.ID, "err", err)
+				return apierr.JSONInternalError(c)
+			}
+			for _, u := range users {
+				usedByMap[u.ID] = h.entityPacker.PackUserLite(u)
 			}
 		}
 	}

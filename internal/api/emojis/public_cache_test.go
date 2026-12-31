@@ -14,8 +14,8 @@ import (
 	"github.com/elythia-network/elythia/internal/testutil"
 )
 
-// 一覧を読めなかったときの空の一覧は、匿名の GET でも public にしない (#3593)。
-func TestEmojis_FallbackIsNotPublic(t *testing.T) {
+// 一覧を読めなかったときの 500 は、匿名の GET でも public にしない (#3593、#4666)。
+func TestEmojis_FailureIsNotPublic(t *testing.T) {
 	get := func(repo repository.EmojiRepository) *httptest.ResponseRecorder {
 		h := emojis.NewHandler(repo)
 		e := echo.New()
@@ -27,7 +27,6 @@ func TestEmojis_FallbackIsNotPublic(t *testing.T) {
 	ok := get(testutil.NewMockEmojiRepository())
 	assert.Equal(t, "public, max-age=3600", ok.Header().Get(echo.HeaderCacheControl))
 	failed := get(&failingEmojiRepo{MockEmojiRepository: testutil.NewMockEmojiRepository()})
-	assert.Equal(t, http.StatusOK, failed.Code)
-	assert.JSONEq(t, `{"emojis":[]}`, failed.Body.String())
+	assert.Equal(t, http.StatusInternalServerError, failed.Code)
 	assert.Empty(t, failed.Header().Get(echo.HeaderCacheControl))
 }

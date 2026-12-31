@@ -157,11 +157,9 @@ func (h *Handler) List(c *echo.Context) error {
 	}
 	membersByList, err := h.repo.ListMembersByListIDs(listIDs)
 	if err != nil {
-		// repo error は best-effort で空 map にフォールバックして shape を保つ
-		// (= memberIDs helper と同 pattern、entity.PackUserList が [] で
-		// serialize する)。観測のため slog.Warn は残す。
-		slog.Warn("users/lists/list: failed to batch fetch members", "error", err)
-		membersByList = map[string][]string{}
+		// **DB の障害を、メンバーの居ないリストにしない** (#4666)。
+		slog.Error("users/lists/list: failed to batch fetch members", "error", err)
+		return apierr.JSONInternalError(c)
 	}
 	out := make([]entity.UserList, 0, len(lists))
 	for _, l := range lists {
@@ -246,7 +244,12 @@ func (h *Handler) Show(c *echo.Context) error {
 	if !visible {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_LIST", "No such list.", "7bc05c21-1d7a-41ae-88f1-66820f4dc686"))
 	}
-	packed := entity.PackUserList(list, h.memberIDs(list.ID), h.idGen)
+	memberIDs, err := h.memberIDs(list.ID)
+	if err != nil {
+		slog.Error("users/lists/show: failed to fetch members", "listId", list.ID, "error", err)
+		return apierr.JSONInternalError(c)
+	}
+	packed := entity.PackUserList(list, memberIDs, h.idGen)
 	// upstream show.ts: forPublic && public のとき likedCount/isLiked を付与する。
 	// それ以外は通常の UserList shape のまま返す。
 	if !(req.ForPublic && list.IsPublic && h.favoriteRepo != nil) {
@@ -256,7 +259,11 @@ func (h *Handler) Show(c *echo.Context) error {
 	b, _ := json.Marshal(packed)
 	resp := map[string]any{}
 	_ = json.Unmarshal(b, &resp)
-	likedCount, _ := h.favoriteRepo.CountByList(req.ListID)
+	likedCount, err := h.favoriteRepo.CountByList(req.ListID)
+	if err != nil {
+		slog.Error("users/lists/show: count favorites failed", "listId", req.ListID, "error", err)
+		return apierr.JSONInternalError(c)
+	}
 	resp["likedCount"] = likedCount
 	isLiked := false
 	if viewer != nil {
@@ -267,28 +274,25 @@ func (h *Handler) Show(c *echo.Context) error {
 }
 
 // memberIDs returns the userId list of members of the given list.
-// repo error は best-effort で nil を返し、entity.PackUserList 側で空配列
-// として serialize される (= 部分結果でも shape は保つ、production では
-// router で必ず repo wire 済)。transient error は運用で観測したいので
-// slog.Warn で記録する (= blocking handler の fetchBlockeeMap と同 pattern)。
+// 読めないときはエラーを返す。空の一覧にすると、メンバーの居ないリストと区別
+// できない (#4666)。
 //
 // 本 helper は `Show` (`/api/users/lists/show`) からのみ呼ばれる単発 1 query
 // 経路。list endpoint (= `/api/users/lists/list`) は line 57 で
 // `ListMembersByListIDs` 経由の 1 batch query を使うので N+1 にならない。
-func (h *Handler) memberIDs(listID string) []string {
+func (h *Handler) memberIDs(listID string) ([]string, error) {
 	members, err := h.repo.ListMembers(listID)
 	if err != nil {
-		slog.Warn("users/lists: failed to fetch members", "listId", listID, "error", err)
-		return nil
+		return nil, err
 	}
 	if len(members) == 0 {
-		return nil
+		return nil, nil
 	}
 	ids := make([]string, 0, len(members))
 	for _, m := range members {
 		ids = append(ids, m.UserID)
 	}
-	return ids
+	return ids, nil
 }
 
 // Push handles POST /api/users/lists/push (add member).

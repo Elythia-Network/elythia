@@ -1,12 +1,15 @@
 package users
 
 import (
+	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/elythia-network/elythia/internal/api/apierr"
 	"github.com/elythia-network/elythia/internal/api/clipextras"
 	"github.com/elythia-network/elythia/internal/api/jsnum"
 	"github.com/elythia-network/elythia/internal/api/pagination"
+	coreuser "github.com/elythia-network/elythia/internal/core/user"
 	"github.com/elythia-network/elythia/internal/entity"
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/model"
@@ -327,9 +330,14 @@ func (h *Handler) Pages(c *echo.Context) error {
 		return apierr.JSONInternalError(c)
 	}
 	// owner は req.UserID で全 row 同一なので 1 度だけ fetch して全 row に attach。
-	// ShowByID 失敗時は empty list を返す (= upstream は user lookup 失敗時に
-	// 該当 row を skip するため、最終結果は同等)。
+	// 利用者が居なければ empty list を返す (= upstream は user が居ない row を
+	// skip するため、最終結果は同等)。
 	owner, oerr := h.userService.ShowByID(req.UserID)
+	if oerr != nil && !errors.Is(oerr, coreuser.ErrUserNotFound) {
+		// **DB の障害を空の一覧にしない** (#4666)。
+		slog.Error("users/pages: load owner failed", "userId", req.UserID, "err", oerr)
+		return apierr.JSONInternalError(c)
+	}
 	if oerr != nil || owner == nil || owner.User == nil {
 		return c.JSON(http.StatusOK, []any{})
 	}

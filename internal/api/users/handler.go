@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 	"sync"
@@ -891,8 +892,13 @@ func (h *Handler) Notes(c *echo.Context) error {
 	// #2106 L9: upstream notes.ts は user 存在確認をせず単に note を query するため、存在しない
 	// userId では [] を返す (noSuchUser は meta の vestigial error)。404 でなく空配列に揃える。
 	target, err := h.userService.ShowByID(req.UserID)
-	if err != nil {
+	if errors.Is(err, user.ErrUserNotFound) {
 		return c.JSON(http.StatusOK, []any{})
+	}
+	if err != nil {
+		// **DB の障害を空の一覧にしない** (#4666)。
+		slog.Error("users/notes: load user failed", "userId", req.UserID, "err", err)
+		return apierr.JSONInternalError(c)
 	}
 	viewer := middleware.GetUser(c)
 	// 退会したローカルの利用者のノート (#3207 で行もノートも残る) は、モデレーター

@@ -214,7 +214,12 @@ func (h *Handler) List(c *echo.Context) error {
 	}
 	// upstream frontend が item.blockee で MkUserCardMini を描画するので
 	// batch fetch で N+1 を回避しつつ user object を embed する。
-	blockeeMap := h.fetchBlockeeMap(c.Request().Context(), user, rows)
+	blockeeMap, err := h.fetchBlockeeMap(c.Request().Context(), user, rows)
+	if err != nil {
+		// **DB の障害で、相手の情報が欠けた行を返さない** (#4666)。
+		slog.Error("blocking/list: load users failed", "userId", user.ID, "err", err)
+		return apierr.JSONInternalError(c)
+	}
 	const tsFormat = "2006-01-02T15:04:05.000Z"
 	out := make([]map[string]any, 0, len(rows))
 	for _, b := range rows {
@@ -243,9 +248,9 @@ func (h *Handler) List(c *echo.Context) error {
 // (isBlocking=true 等) を付与するために使う。mute/list / renote-mute/list と
 // 揃える (upstream BlockingEntityService.packMany が UserDetailedNotMe + me で
 // pack するため、#1957-a)。
-func (h *Handler) fetchBlockeeMap(ctx context.Context, viewer *model.User, rows []*model.Blocking) map[string]entity.UserDetailed {
+func (h *Handler) fetchBlockeeMap(ctx context.Context, viewer *model.User, rows []*model.Blocking) (map[string]entity.UserDetailed, error) {
 	if h.userRepo == nil || len(rows) == 0 || viewer == nil {
-		return nil
+		return nil, nil
 	}
 	viewerID := viewer.ID
 	ids := make([]string, 0, len(rows))
@@ -259,7 +264,7 @@ func (h *Handler) fetchBlockeeMap(ctx context.Context, viewer *model.User, rows 
 	}
 	users, err := h.userRepo.FindManyByIDs(ids)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	profiles, profErr := h.userRepo.FindProfilesByUserIDs(ids)
 	if profErr != nil {
@@ -296,5 +301,5 @@ func (h *Handler) fetchBlockeeMap(ctx context.Context, viewer *model.User, rows 
 	for i, u := range users {
 		out[u.ID] = packed[i]
 	}
-	return out
+	return out, nil
 }

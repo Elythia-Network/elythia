@@ -16,6 +16,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/crypto/bcrypt"
+	"gorm.io/gorm"
 
 	"github.com/elythia-network/elythia/internal/config"
 	"github.com/elythia-network/elythia/internal/core/cache"
@@ -33,6 +34,12 @@ func newServerWithConfig(t *testing.T, mutate func(*config.Config)) *Server {
 	if serverIntegrationDB == nil {
 		t.Skip("PostgreSQL unavailable")
 	}
+	return newServerWithDB(t, serverIntegrationDB, mutate)
+}
+
+// newServerWithDB is newServerWithConfig on a connection of the caller's.
+func newServerWithDB(t *testing.T, db *gorm.DB, mutate func(*config.Config)) *Server {
+	t.Helper()
 	t.Setenv(config.EnvOnlyServer, "1")
 	t.Setenv(config.EnvOnlyQueue, "")
 	// ドライブのファイルは作業ディレクトリ相対の./drive-filesに置かれるので、
@@ -57,7 +64,7 @@ func newServerWithConfig(t *testing.T, mutate func(*config.Config)) *Server {
 		RedisForTimelines: redisOptions, RedisForReactions: redisOptions,
 	}
 	mutate(cfg)
-	srv, err := New(cfg, serverIntegrationDB, redisClients)
+	srv, err := New(cfg, db, redisClients)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = srv.Shutdown(context.Background()) })
 	return srv
