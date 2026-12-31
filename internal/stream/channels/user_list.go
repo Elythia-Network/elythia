@@ -265,7 +265,8 @@ func (c *UserListChannel) OnRedisEvent(payload []byte) {
 // events (#2051):
 //   - userAdded: body は UserLite (id のみ、withReplies を持たない) なので新規 member は
 //     withReplies=false default で追加 (upstream の membership 作成時 default と一致)。
-//   - userUpdated: update-membership による withReplies 変更を body の値で反映。
+//   - userUpdated: update-membership による withReplies 変更と、インポートで足した member の
+//     withReplies (#4664) を body の値で反映。
 //   - userRemoved: snapshot から除去。
 //
 // upstream user-list.ts は変更の event のたびに一覧を読み直すが、mk-go は event の

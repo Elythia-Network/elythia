@@ -16,6 +16,7 @@ import (
 	corefollowing "github.com/elythia-network/elythia/internal/core/following"
 	coremuting "github.com/elythia-network/elythia/internal/core/muting"
 	"github.com/elythia-network/elythia/internal/core/role"
+	"github.com/elythia-network/elythia/internal/entity"
 	"github.com/elythia-network/elythia/internal/misc/idnhost"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/repository"
@@ -38,6 +39,40 @@ type ResolveEnqueuer interface {
 // list, so their notes reach this instance (#1704).
 type ListProxyFollower interface {
 	EnqueueProxyFollow(remoteUserIDs []string)
+}
+
+// ListEventPublisher publishes an event to a list's stream. Implemented by
+// stream.UserListStreamPublisher.
+type ListEventPublisher interface {
+	PublishUserListEvent(listID, eventType string, body any)
+}
+
+// ListMemberEvents reports a user added to a list.
+type ListMemberEvents interface {
+	ListMemberAdded(listID string, member *model.User, withReplies bool)
+}
+
+// NewListMemberEvents returns the ListMemberEvents that publishes the same
+// events as users/lists/push and users/lists/update-membership.
+func NewListMemberEvents(pub ListEventPublisher, packer *entity.Packer) ListMemberEvents {
+	return &listMemberEvents{pub: pub, packer: packer}
+}
+
+type listMemberEvents struct {
+	pub    ListEventPublisher
+	packer *entity.Packer
+}
+
+func (e *listMemberEvents) ListMemberAdded(listID string, member *model.User, withReplies bool) {
+	e.pub.PublishUserListEvent(listID, "userAdded", e.packer.PackUserLite(member))
+	// userAdded の body は UserLite で「返信を含める」を持たず、受け手は無効として足す。
+	// 有効なら、設定の変更として続けて知らせる。順を逆にすると userAdded が無効へ戻す。
+	if withReplies {
+		e.pub.PublishUserListEvent(listID, "userUpdated", map[string]any{
+			"id":          member.ID,
+			"withReplies": true,
+		})
+	}
 }
 
 // PolicyReader reads a user's effective role policies.
@@ -365,8 +400,8 @@ func (i *Importer) apply(user *model.User, importType, listID string, target *mo
 
 // addListMember adds target to the list, as upstream
 // UserListService.addMember does from the import: the owner is recorded on
-// the membership, withReplies is kept, and a remote member is followed by the
-// proxy account.
+// the membership, withReplies is kept, the open list timelines are told,
+// and a remote member is followed by the proxy account.
 func (i *Importer) addListMember(owner *model.User, listID string, target *model.User, withReplies bool) error {
 	if listID == "" {
 		return errors.New("list id is required")
@@ -396,6 +431,12 @@ func (i *Importer) addListMember(owner *model.User, listID string, target *model
 			return fmt.Errorf("%w: %w", errAlreadyApplied, err)
 		}
 		return err
+	}
+	// 開いているリストのタイムラインに反映する。インポートは裏のジョブで進むので、
+	// その間にリストを開いていることがある (#4664)。書いてから知らせるまでに
+	// 設定を変えられると古い値で上書きするので、間に他の処理を挟まない。
+	if i.deps.ListEvents != nil {
+		i.deps.ListEvents.ListMemberAdded(listID, target, withReplies)
 	}
 	if !target.IsLocal() && i.deps.ListProxyFollow != nil {
 		i.deps.ListProxyFollow.EnqueueProxyFollow([]string{target.ID})
