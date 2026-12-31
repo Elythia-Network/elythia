@@ -68,6 +68,9 @@ type ImporterDeps struct {
 	ResolveQueue ResolveEnqueuer
 	// ListProxyFollow follows remote list members with the proxy account.
 	ListProxyFollow ListProxyFollower
+	// ListEvents tells the open list timelines about imported members (#4664).
+	// nil publishes nothing.
+	ListEvents ListMemberEvents
 	// Policies reads the list owner's userEachUserListsLimit. nil skips the
 	// check.
 	Policies PolicyReader
@@ -95,6 +98,11 @@ func (i *Importer) SetRemoteResolution(resolver RemoteUserResolver, queue Resolv
 // SetListProxyFollow wires the proxy follow for remote list members.
 func (i *Importer) SetListProxyFollow(p ListProxyFollower) {
 	i.deps.ListProxyFollow = p
+}
+
+// SetListMemberEvents wires the events for members added to a list.
+func (i *Importer) SetListMemberEvents(e ListMemberEvents) {
+	i.deps.ListEvents = e
 }
 
 // ImportResult captures per-item counters returned to the caller. 本家と同じく

@@ -1083,7 +1083,7 @@ registry は `buildStream()` で作り、登録は `setupRoutes()` の別名に�
 
 | 理由 | 例 |
 |---|---|
-| stream の節より前にある受け手へ渡す | `noteEventPub`・`drivePublisher`・`reversiPublisher`・`mainStreamPublisher` (#3676 で先頭に置いたもの。受け手は core の service・連合の processor・handler。`reversiPublisher` は #3827 から `entityPacker` の直後で作る)、`userListStreamPublisher` (上でまとめたもの。stream の節より前の受け手は `usersHandler`) |
+| stream の節より前にある受け手へ渡す | `noteEventPub`・`drivePublisher`・`reversiPublisher`・`mainStreamPublisher` (#3676 で先頭に置いたもの。受け手は core の service・連合の processor・handler。`reversiPublisher` は #3827 から `entityPacker` の直後で作る)、`userListStreamPublisher` (上でまとめたもの。stream の節より前の受け手は `usersHandler` と、#4664 からのリストのインポート) |
 | `Start` と shutdown hook を対で持つ | `serverStatsPub`、`queueStatsPub` (queueInspector の分岐の中) |
 | 別の部品の構築の引数の中で作る | `NewAdminStreamPublisher` (`coreabuse.NewCreatedNotifier` の引数。ゲートが式ごと照合する)、`NewBubbleVersusPublisher` (`corebubbleversus.NewService` の引数) |
 

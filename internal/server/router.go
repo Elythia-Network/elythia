@@ -129,8 +129,8 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	drivePublisher := stream.NewDrivePublisher(streamPubSub)
 	mainStreamPublisher := stream.NewMainStreamPublisher(streamPubSub)
 	// users/lists/update-membership の withReplies 変更 (#2051) と、users/lists/push /
-	// pull の userAdded / userRemoved (#1549) を流す publisher。前は 2 つの handler の
-	// setter の引数でそれぞれ作っていた。持つのは pubsub だけで書き換える口も無いので、
+	// pull の userAdded / userRemoved (#1549)、リストのインポートで足したメンバー (#4664)
+	// を流す publisher。前は 2 つの handler の setter の引数でそれぞれ作っていた。持つのは pubsub だけで書き換える口も無いので、
 	// 1 つを共有しても動きは同じ (#3692)。
 	userListStreamPublisher := stream.NewUserListStreamPublisher(streamPubSub)
 
@@ -1135,6 +1135,9 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	if s.queueClient != nil {
 		coreSvcs.importer.SetRemoteResolution(remoteUserResolver, importResolveQueue{client: s.queueClient})
 	}
+
+	// リストのインポートで足したメンバーを、開いているタイムラインに知らせる (#4664)。
+	coreSvcs.importer.SetListMemberEvents(coretransfer.NewListMemberEvents(userListStreamPublisher, entityPacker))
 
 	// Instance management (Phase 3 Step H)。instanceService は先頭近くで作る (#3676)。
 	// goneSuspended になった時刻を残す (#3067)。消えたインスタンスとのフォロー関係を
