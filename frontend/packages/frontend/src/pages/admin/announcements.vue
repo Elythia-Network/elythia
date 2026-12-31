@@ -16,6 +16,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 			<MkLoading v-if="loading"/>
 
+			<MkError v-else-if="error" @retry="refresh()"/>
+
 			<template v-else>
 				<MkFolder v-for="announcement in announcements" :key="announcement.id ?? announcement._id" :defaultOpen="announcement.id == null">
 					<template #label>{{ announcement.title }}</template>
@@ -91,7 +93,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 					</div>
 				</MkFolder>
 				<MkLoading v-if="loadingMore"/>
-				<MkButton @click="more()">
+				<MkError v-if="moreError" @retry="more()"/>
+				<MkButton v-else @click="more()">
 					<i class="ti ti-reload"></i>{{ i18n.ts.more }}
 				</MkButton>
 			</template>
@@ -133,6 +136,8 @@ const {
 
 const loading = ref(true);
 const loadingMore = ref(false);
+const error = ref(false);
+const moreError = ref(false);
 
 const createAnnouncementErrors: ApiWithDialogCustomErrors = {
 	'2a892bd5-487d-46a2-a5fe-3d85ad51defe': {
@@ -151,6 +156,7 @@ type EditableAnnouncement = Omit<Misskey.entities.AdminAnnouncementsListResponse
 };
 
 const announcements = ref<EditableAnnouncement[]>([]);
+let listRequestId = 0;
 
 function toEditableAnnouncement(announcement: Misskey.entities.AdminAnnouncementsListResponse[number]): EditableAnnouncement {
 	return {
@@ -168,14 +174,8 @@ function toAutoArchiveAt(value: string, originalValue: Misskey.entities.AdminAnn
 	return value === '' ? null : new Date(value).getTime();
 }
 
-watch(announcementsStatus, (to) => {
-	loading.value = true;
-	misskeyApi('admin/announcements/list', {
-		status: to,
-	}).then(announcementResponse => {
-		announcements.value = announcementResponse.map(toEditableAnnouncement);
-		loading.value = false;
-	});
+watch(announcementsStatus, () => {
+	refresh();
 }, { immediate: true });
 
 function add() {
@@ -272,22 +272,42 @@ async function save(announcement: (typeof announcements)['value'][number]) {
 }
 
 function more() {
+	if (loadingMore.value) return;
+	const requestId = listRequestId;
 	loadingMore.value = true;
+	moreError.value = false;
 	misskeyApi('admin/announcements/list', {
 		status: announcementsStatus.value,
-		untilId: announcements.value.reduce((acc, announcement) => announcement.id != null ? announcement : acc).id!,
+		// 保存済みのお知らせが無ければ、最初から読む
+		untilId: announcements.value.reduce<string | undefined>((acc, announcement) => announcement.id ?? acc, undefined),
 	}).then(announcementResponse => {
+		// 一覧を読み直した後なら、前の一覧の続きは使わない
+		if (requestId !== listRequestId) return;
 		announcements.value = announcements.value.concat(announcementResponse.map(toEditableAnnouncement));
-		loadingMore.value = false;
+	}).catch(() => {
+		if (requestId !== listRequestId) return;
+		moreError.value = true;
+	}).finally(() => {
+		if (requestId === listRequestId) loadingMore.value = false;
 	});
 }
 
 function refresh() {
+	const requestId = ++listRequestId;
 	loading.value = true;
+	loadingMore.value = false;
+	error.value = false;
+	moreError.value = false;
 	misskeyApi('admin/announcements/list', {
 		status: announcementsStatus.value,
 	}).then(announcementResponse => {
+		// 絞り込みを続けて変えると要求が重なる。最後の要求の結果だけを使う
+		if (requestId !== listRequestId) return;
 		announcements.value = announcementResponse.map(toEditableAnnouncement);
+		loading.value = false;
+	}).catch(() => {
+		if (requestId !== listRequestId) return;
+		error.value = true;
 		loading.value = false;
 	});
 }
@@ -297,7 +317,7 @@ const headerActions = computed(() => [{
 	icon: 'ti ti-plus',
 	text: i18n.ts.add,
 	handler: add,
-	disabled: announcementsStatus.value === 'archived',
+	disabled: announcementsStatus.value === 'archived' || loading.value || error.value,
 }]);
 
 const headerTabs = computed(() => []);

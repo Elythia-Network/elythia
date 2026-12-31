@@ -6,7 +6,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 <template>
 <SearchMarker path="/settings/avatar-decoration" :label="i18n.ts.avatarDecorations" :keywords="['avatar', 'icon', 'decoration', 'emoji', '絵文字']" icon="ti ti-sparkles">
 	<div>
-		<div v-if="!loading" class="_gaps">
+		<MkError v-if="error" @retry="fetchAvatarDecorations()"/>
+		<div v-else-if="!loading" class="_gaps">
 			<MkInfo>{{ i18n.tsx._profile.avatarDecorationMax({ max: $i.policies.avatarDecorationLimit }) }} ({{ i18n.tsx.remainingN({ n: $i.policies.avatarDecorationLimit - $i.avatarDecorations.length }) }})</MkInfo>
 
 			<MkAvatar :class="$style.avatar" :user="$i" forceShowDecoration/>
@@ -158,13 +159,23 @@ function decorationForEntry(entry: { id: string; url: string }): DecorationLike 
 }
 
 const loading = ref(true);
+const error = ref(false);
 const avatarDecorations = ref<Misskey.entities.GetAvatarDecorationsResponse>([]);
 const groupedDecorations = computed(() => groupAvatarDecorations(avatarDecorations.value));
 
-misskeyApi('get-avatar-decorations').then(_avatarDecorations => {
-	avatarDecorations.value = _avatarDecorations;
-	loading.value = false;
-});
+async function fetchAvatarDecorations() {
+	loading.value = true;
+	error.value = false;
+	try {
+		avatarDecorations.value = await misskeyApi('get-avatar-decorations');
+	} catch {
+		error.value = true;
+	} finally {
+		loading.value = false;
+	}
+}
+
+fetchAvatarDecorations();
 
 function openAttachedDecoration(index: number) {
 	const entry = $i.avatarDecorations[index];
