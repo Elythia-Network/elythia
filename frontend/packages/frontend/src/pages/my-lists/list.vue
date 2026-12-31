@@ -6,7 +6,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 <template>
 <PageWithHeader :actions="headerActions" :tabs="headerTabs">
 	<div class="_spacer" style="--MI_SPACER-w: 700px;">
-		<div v-if="list" class="_gaps">
+		<MkError v-if="error" @retry="fetchList()"/>
+		<div v-else-if="list" class="_gaps">
 			<MkFolder>
 				<template #label>{{ i18n.ts.settings }}</template>
 
@@ -47,6 +48,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 				</div>
 			</MkFolder>
 		</div>
+		<MkLoading v-else/>
 	</div>
 </PageWithHeader>
 </template>
@@ -79,6 +81,7 @@ const props = defineProps<{
 }>();
 
 const list = ref<Misskey.entities.UserList | null>(null);
+const error = ref(false);
 const isPublic = ref(false);
 const name = ref('');
 const membershipsPaginator = markRaw(new Paginator('users/lists/get-memberships', {
@@ -89,12 +92,21 @@ const membershipsPaginator = markRaw(new Paginator('users/lists/get-memberships'
 }));
 
 function fetchList() {
+	const listId = props.listId;
+	error.value = false;
 	misskeyApi('users/lists/show', {
-		listId: props.listId,
+		listId,
 	}).then(_list => {
+		// 別のリストへ移った後に届いた応答は使わない
+		if (listId !== props.listId) return;
 		list.value = _list;
 		name.value = list.value.name;
 		isPublic.value = list.value.isPublic;
+	}).catch(() => {
+		if (listId !== props.listId) return;
+		// 前のリストの名前とボタンをヘッダーに残さない
+		list.value = null;
+		error.value = true;
 	});
 }
 

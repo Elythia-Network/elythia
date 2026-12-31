@@ -6,7 +6,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 <template>
 <PageWithHeader>
 	<div class="_spacer" style="--MI_SPACER-w: 700px;">
-		<div v-if="initializing || message == null">
+		<MkError v-if="error" @retry="initialize()"/>
+		<div v-else-if="initializing || message == null">
 			<MkLoading/>
 		</div>
 		<div v-else>
@@ -29,16 +30,22 @@ const props = defineProps<{
 }>();
 
 const initializing = ref(true);
+const error = ref(false);
 const message = ref<Misskey.entities.ChatMessage | null>();
 
 async function initialize() {
 	initializing.value = true;
+	error.value = false;
 
-	message.value = await misskeyApi('chat/messages/show', {
-		messageId: props.messageId,
-	});
-
-	initializing.value = false;
+	try {
+		message.value = await misskeyApi('chat/messages/show', {
+			messageId: props.messageId,
+		});
+	} catch {
+		error.value = true;
+	} finally {
+		initializing.value = false;
+	}
 }
 
 onMounted(() => {

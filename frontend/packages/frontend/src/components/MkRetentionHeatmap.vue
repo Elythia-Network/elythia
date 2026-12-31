@@ -6,6 +6,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 <template>
 <div ref="rootEl">
 	<MkLoading v-if="fetching"/>
+	<MkError v-else-if="error" @retry="renderChart()"/>
 	<div v-else>
 		<canvas ref="chartEl"></canvas>
 	</div>
@@ -15,6 +16,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 <script lang="ts" setup>
 import { onMounted, onUnmounted, nextTick, useTemplateRef, ref } from 'vue';
 import { Chart } from 'chart.js';
+import type * as Misskey from 'misskey-js';
 import { misskeyApi } from '@/utility/misskey-api.js';
 import { store } from '@/store.js';
 import { useChartTooltip } from '@/composables/use-chart-tooltip.js';
@@ -27,6 +29,7 @@ const rootEl = useTemplateRef('rootEl');
 const chartEl = useTemplateRef('chartEl');
 let chartInstance: Chart | null = null;
 const fetching = ref(true);
+const error = ref(false);
 
 const { handler: externalTooltipHandler } = useChartTooltip({
 	position: 'middle',
@@ -43,7 +46,17 @@ async function renderChart() {
 
 	const maxDays = wide ? 10 : narrow ? 5 : 7;
 
-	let raw = await misskeyApi('retention', { });
+	fetching.value = true;
+	error.value = false;
+
+	let raw: Misskey.entities.RetentionResponse;
+	try {
+		raw = await misskeyApi('retention', { });
+	} catch {
+		error.value = true;
+		fetching.value = false;
+		return;
+	}
 
 	raw = raw.slice(0, maxDays + 1);
 

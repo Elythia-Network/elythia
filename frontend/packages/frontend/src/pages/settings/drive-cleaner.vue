@@ -8,7 +8,8 @@ SPDX-License-Identifier: AGPL-3.0-only
 	<MkSelect v-model="sortModeSelect" :items="sortModeSelectDef">
 		<template #label>{{ i18n.ts.sort }}</template>
 	</MkSelect>
-	<div v-if="!fetching">
+	<MkError v-if="error" @retry="fetchDriveInfo()"/>
+	<div v-else-if="!fetching">
 		<MkPagination v-slot="{items}" :paginator="paginator">
 			<div class="_gaps">
 				<div
@@ -73,6 +74,8 @@ const paginator = markRaw(new Paginator('drive/files', {
 const capacity = ref<number>(0);
 const usage = ref<number>(0);
 const fetching = ref(true);
+const error = ref(false);
+let requestId = 0;
 const {
 	model: sortModeSelect,
 	def: sortModeSelectDef,
@@ -101,10 +104,18 @@ watch(sortModeSelect, () => {
 });
 
 function fetchDriveInfo(): void {
+	// 並び順を続けて変えると要求が重なる。最後の要求の結果だけを使う
+	const id = ++requestId;
 	fetching.value = true;
+	error.value = false;
 	misskeyApi('drive').then(info => {
+		if (id !== requestId) return;
 		capacity.value = info.capacity;
 		usage.value = info.usage;
+		fetching.value = false;
+	}).catch(() => {
+		if (id !== requestId) return;
+		error.value = true;
 		fetching.value = false;
 	});
 }

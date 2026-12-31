@@ -12,7 +12,9 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 		<FormSection first>
 			<template #label>{{ i18n.ts.notificationRecieveConfig }}</template>
-			<div class="_gaps_s">
+			<MkError v-if="userListsError" @retry="fetchUserLists()"/>
+			<MkLoading v-else-if="userLists == null"/>
+			<div v-else class="_gaps_s">
 				<MkFolder v-for="type in configurableNotificationTypes" :key="type">
 					<template #label>{{ i18n.ts._notification._types[type] }}</template>
 					<template #suffix>
@@ -141,7 +143,20 @@ const onlyOnOrOffNotificationTypes = ['app', 'achievementEarned', 'login', 'crea
 const allowButton = useTemplateRef('allowButton');
 const pushRegistrationInServer = computed(() => allowButton.value?.pushRegistrationInServer);
 const sendReadMessage = computed(() => pushRegistrationInServer.value?.sendReadMessage || false);
-const userLists = await misskeyApi('users/lists/list');
+const userLists = ref<Misskey.entities.UserList[] | null>(null);
+const userListsError = ref(false);
+
+async function fetchUserLists() {
+	userListsError.value = false;
+	try {
+		userLists.value = await misskeyApi('users/lists/list');
+	} catch {
+		userListsError.value = true;
+	}
+}
+
+// Elythia (#4668): ここで例外を投げると、リストを使わない設定も含めてページ全体が描かれない
+await fetchUserLists();
 
 async function readAllNotifications() {
 	await os.apiWithDialog('notifications/mark-all-as-read', {});
