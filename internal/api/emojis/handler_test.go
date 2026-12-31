@@ -162,16 +162,13 @@ func (f *failingEmojiRepo) ListLocal() ([]*model.Emoji, error) {
 	return nil, assert.AnError
 }
 
-func TestEmojis_RepoError_ReturnsEmptyArray(t *testing.T) {
+// クライアントは 200 の空の一覧で手元の絵文字を上書きするので、障害は 500 で返す (#4666)。
+func TestEmojis_RepoErrorIs500(t *testing.T) {
 	repo := &failingEmojiRepo{MockEmojiRepository: testutil.NewMockEmojiRepository()}
 	h := emojis.NewHandler(repo)
 	rec := doPost(h)
-	assert.Equal(t, http.StatusOK, rec.Code)
-
-	var body map[string]any
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &body))
-	arr := body["emojis"].([]any)
-	assert.Empty(t, arr)
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Contains(t, rec.Body.String(), "INTERNAL_ERROR")
 }
 
 func TestEmojis_ExcludesRemote(t *testing.T) {

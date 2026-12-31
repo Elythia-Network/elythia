@@ -395,21 +395,14 @@ func TestShow_PopulatedUserIdsAreReturnedFromMembers(t *testing.T) {
 	assert.Equal(t, "member1", userIDs[0])
 }
 
-// Show endpoint も同 helper を経由するので、ListMembers error 時の shape
-// 保持を独立 test で守る (= 内部 helper 共有でも response 外形が崩れない
-// regression guard、PR #875 review feedback)。
-func TestShow_MembersErrorFallsBackToEmptyUserIds(t *testing.T) {
+// メンバーを読めないリストを、メンバーの居ないリストとして返さない (#4666)。
+func TestShow_MembersErrorIs500(t *testing.T) {
 	repo := &failingMembersRepo{testutil.NewMockUserListRepository()}
 	repo.Lists["l2"] = &model.UserList{ID: "l2", UserID: "u1", Name: "show-broken"}
 	idGen, _ := id.NewGenerator("aidx")
 	h := userlists.NewHandler(repo, idGen, nil, nil)
 	rec := doPost(h.Show, `{"listId":"l2"}`, &model.User{ID: "u1"})
-	require.Equal(t, http.StatusOK, rec.Code)
-
-	var out map[string]any
-	require.NoError(t, json.Unmarshal(rec.Body.Bytes(), &out))
-	assert.Equal(t, "l2", out["id"])
-	assert.Equal(t, []any{}, out["userIds"])
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
 }
 
 type failingCreateRepo struct {

@@ -65,15 +65,12 @@ func TestRetention(t *testing.T) {
 		assert.Equal(t, 30, repo.limit)
 	})
 
-	t.Run("read failure still returns an empty array", func(t *testing.T) {
-		// **500 にしない。** frontend は配列前提で `.map()` するので、
-		// ここで落とすと管理画面のチャートページ全体が開かなくなる。
+	t.Run("read failure is 500", func(t *testing.T) {
 		h := NewHandler(Charts{})
 		h.SetRetentionRepo(&stubRetentionRepo{err: errors.New("boom")})
 
 		rec := callRetention(t, h)
-		assert.Equal(t, http.StatusOK, rec.Code)
-		assert.JSONEq(t, `[]`, rec.Body.String())
+		assert.Equal(t, http.StatusInternalServerError, rec.Code)
 	})
 
 	t.Run("unwired repo still returns an empty array", func(t *testing.T) {

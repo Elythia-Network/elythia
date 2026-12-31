@@ -92,8 +92,7 @@ func (h *Handler) GetUserIPs(c *echo.Context) error {
 	}
 	// **NUL を含む id は引く前に落とす** (#3025)。`ListByUser` は一覧系なので
 	// repository 側の guard の射程外で、そのまま渡すと PostgreSQL がクエリごと
-	// 落とす。下の握り潰しで 200 になるが、**監査には NUL 入りの値が渡り、
-	// そちらの INSERT だけが 22021 で失敗する**。
+	// 落とす。素通しすると、利用者の居ない照会が 500 になる。
 	if !colfit.Storable(req.UserID) {
 		noStoreIPLookup(c)
 		return c.JSON(http.StatusOK, []any{})
@@ -104,7 +103,8 @@ func (h *Handler) GetUserIPs(c *echo.Context) error {
 		// 書くと、本当に 0 件だった照会と見分けが付かなくなる。
 		slog.Error("admin/get-user-ips: list failed", "error", err)
 		noStoreIPLookup(c)
-		return c.JSON(http.StatusOK, []any{})
+		// **DB の障害を「記録が無い」にしない** (#4666)。
+		return apierr.JSONInternalError(c)
 	}
 	result := make([]map[string]any, 0, len(ips))
 	for _, ip := range ips {

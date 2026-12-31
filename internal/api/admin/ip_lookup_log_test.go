@@ -181,7 +181,7 @@ func TestGetUserIPs_RecordsAudit(t *testing.T) {
 }
 
 // 引けなかった照会は監査に残さない。**`resultCount: 0` を書くと、本当に 0 件
-// だった照会と見分けが付かなくなる** (この口は DB 障害でも 200 + 空を返す)。
+// だった照会と見分けが付かなくなる** (DB の障害は 500 を返す、#4666)。
 func TestGetUserIPs_FailedLookupIsNotRecorded(t *testing.T) {
 	h, _, _, _ := newTestHandler(t)
 	h.SetUserIPRepo(&failingIPRepo{})
@@ -191,14 +191,13 @@ func TestGetUserIPs_FailedLookupIsNotRecorded(t *testing.T) {
 	h.SetIPLookupAuditForTest(iplookuplog.NewService(audit, gen))
 
 	rec := doPost(h.GetUserIPs, `{"userId":"u1"}`, adminUser)
-	require.Equal(t, http.StatusOK, rec.Code)
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
 	assert.Empty(t, audit.written, "引けていないのに監査に残している")
 	assert.Contains(t, rec.Header().Get("Cache-Control"), "no-store")
 }
 
 // **NUL 入りの id は引く前に落とす** (#3025)。そのまま渡すと PostgreSQL が
-// クエリごと落とし、しかも握り潰しで 200 になる一方、**監査の INSERT だけが
-// 22021 で失敗する**。
+// クエリごと落とし、利用者の居ない照会が 500 になる。
 func TestGetUserIPs_NulIDIsRejectedBeforeQuery(t *testing.T) {
 	h, _, _, _ := newTestHandler(t)
 	repo := &failingIPRepo{}

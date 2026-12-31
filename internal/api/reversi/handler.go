@@ -301,10 +301,16 @@ func (h *Handler) Games(c *echo.Context) error {
 	}
 	viewer := middleware.GetUser(c)
 	var games []*model.ReversiGame
+	var err error
 	if req.My && viewer != nil {
-		games, _ = h.repo.ListByUserCursor(viewer.ID, sinceID, untilID, limit)
+		games, err = h.repo.ListByUserCursor(viewer.ID, sinceID, untilID, limit)
 	} else {
-		games, _ = h.repo.ListStartedCursor(sinceID, untilID, limit)
+		games, err = h.repo.ListStartedCursor(sinceID, untilID, limit)
+	}
+	if err != nil {
+		// **DB の障害を空の一覧にしない** (#4666)。
+		slog.Error("reversi/games: list failed", "my", req.My, "err", err)
+		return apierr.JSONInternalError(c)
 	}
 	// #2106 L15 (cherrypick-lineage divergence): vanilla の reversi/games は ReversiGameLite
 	// (form1/form2/logs/map を含まない) を返すが、mk-go は cherrypick 系統 + 連合対戦拡張

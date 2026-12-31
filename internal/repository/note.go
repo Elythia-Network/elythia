@@ -3,6 +3,7 @@ package repository
 import (
 	"encoding/json"
 	"gorm.io/plugin/dbresolver"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -1507,6 +1508,11 @@ func (r *noteRepository) SearchByTag(tagGroups [][]string, viewerID string, limi
 	var conds []string
 	var args []any
 	for _, g := range tagGroups {
+		// 列に入らないタグを含む group は、どのノートとも一致しない (#3025)。そのタグ
+		// だけを除くと、AND の条件が緩んで指定と違うノートが返る。
+		if slices.ContainsFunc(g, func(t string) bool { return !storable(t) }) {
+			continue
+		}
 		clean := make([]string, 0, len(g))
 		for _, t := range g {
 			// upstream search-by-tag.ts:106,113 は query tag を normalizeForSearch

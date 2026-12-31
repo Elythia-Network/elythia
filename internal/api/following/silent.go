@@ -1,6 +1,7 @@
 package following
 
 import (
+	"log/slog"
 	"net/http"
 
 	"github.com/labstack/echo/v5"
@@ -56,17 +57,26 @@ func (h *Handler) ListSilent(c *echo.Context) error {
 	if err != nil {
 		return apierr.JSONInternalError(c)
 	}
-	return c.JSON(http.StatusOK, h.packSilent(rows))
+	items, err := h.packSilent(rows)
+	if err != nil {
+		// **DB の障害を空の一覧にしない** (#4666)。
+		slog.Error("following/silent/list: load followers failed", "userId", me.ID, "err", err)
+		return apierr.JSONInternalError(c)
+	}
+	return c.JSON(http.StatusOK, items)
 }
 
 // packSilent packs silent follows with the followers as UserLite in one
 // batch, like packRequests. Rows whose follower no longer exists are dropped.
-func (h *Handler) packSilent(rows []*model.SilentFollow) []SilentFollowItem {
+func (h *Handler) packSilent(rows []*model.SilentFollow) ([]SilentFollowItem, error) {
 	ids := make([]string, 0, len(rows))
 	for _, r := range rows {
 		ids = append(ids, r.FollowerID)
 	}
-	bundles, _ := h.userService.ShowManyByIDs(ids)
+	bundles, err := h.userService.ShowManyByIDs(ids)
+	if err != nil {
+		return nil, err
+	}
 	users := make([]*model.User, 0, len(bundles))
 	for _, b := range bundles {
 		if b != nil && b.User != nil {
@@ -102,5 +112,5 @@ func (h *Handler) packSilent(rows []*model.SilentFollow) []SilentFollowItem {
 		}
 		out = append(out, item)
 	}
-	return out
+	return out, nil
 }

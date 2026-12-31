@@ -3,6 +3,7 @@ package following
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 
 	"github.com/elythia-network/elythia/internal/activitypub"
@@ -307,7 +308,12 @@ func (h *Handler) List(c *echo.Context) error {
 	for _, r := range rows {
 		followeeIDs = append(followeeIDs, r.FolloweeID)
 	}
-	bundles, _ := h.userService.ShowManyByIDs(followeeIDs)
+	bundles, err := h.userService.ShowManyByIDs(followeeIDs)
+	if err != nil {
+		// **DB の障害で、相手の情報が欠けた行を返さない** (#4666)。
+		slog.Error("following/list: load followees failed", "userId", me.ID, "err", err)
+		return apierr.JSONInternalError(c)
+	}
 	users := make([]*model.User, 0, len(bundles))
 	profiles := make(map[string]*model.UserProfile, len(bundles))
 	for _, b := range bundles {
@@ -354,7 +360,10 @@ func (h *Handler) packDetailed(c *echo.Context, viewer *model.User, users []*mod
 // packMany: follower / followee are UserLite packed in one batch.
 //
 // 旧実装は行ごとに ShowByID を 2 回呼び、instance と絵文字も埋めていなかった (#3330)。
-func (h *Handler) packRequests(rows []*model.FollowRequest) []ListRequestsResponseItem {
+//
+// 相手を引けないときはエラーを返す。空の UserLite を埋めて返すと、クライアントには
+// id も username も無い申請が並ぶ (#4666)。
+func (h *Handler) packRequests(rows []*model.FollowRequest) ([]ListRequestsResponseItem, error) {
 	ids := make([]string, 0, len(rows)*2)
 	seen := make(map[string]struct{}, len(rows)*2)
 	for _, r := range rows {
@@ -366,7 +375,10 @@ func (h *Handler) packRequests(rows []*model.FollowRequest) []ListRequestsRespon
 			ids = append(ids, uid)
 		}
 	}
-	bundles, _ := h.userService.ShowManyByIDs(ids)
+	bundles, err := h.userService.ShowManyByIDs(ids)
+	if err != nil {
+		return nil, err
+	}
 	lites := make([]entity.UserLite, 0, len(bundles))
 	users := make([]*model.User, 0, len(bundles))
 	for _, b := range bundles {
@@ -393,7 +405,7 @@ func (h *Handler) packRequests(rows []*model.FollowRequest) []ListRequestsRespon
 	for _, r := range rows {
 		out = append(out, ListRequestsResponseItem{ID: r.ID, Follower: byID[r.FollowerID], Followee: byID[r.FolloweeID]})
 	}
-	return out
+	return out, nil
 }
 
 // ListRequests handles POST /api/following/requests/list.
@@ -424,5 +436,10 @@ func (h *Handler) ListRequests(c *echo.Context) error {
 		return apierr.JSONInternalError(c)
 	}
 
-	return c.JSON(http.StatusOK, h.packRequests(requests))
+	items, err := h.packRequests(requests)
+	if err != nil {
+		slog.Error("following/requests/list: load users failed", "userId", me.ID, "err", err)
+		return apierr.JSONInternalError(c)
+	}
+	return c.JSON(http.StatusOK, items)
 }

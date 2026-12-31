@@ -1,6 +1,7 @@
 package users
 
 import (
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -9,6 +10,7 @@ import (
 	"github.com/elythia-network/elythia/internal/api/apierr"
 	"github.com/elythia-network/elythia/internal/api/jsnum"
 	"github.com/elythia-network/elythia/internal/model"
+	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/elythia-network/elythia/internal/server/middleware"
 )
 
@@ -23,8 +25,6 @@ func (h *Handler) SetLocalHost(host string) { h.localHost = host }
 //
 // POST /api/users
 //
-// **DB から読めなくても 200 で空配列を返す。** upstream の explore ページは
-// 配列前提で `.map()` するので、ここで 500 にするとページ全体が開かなくなる。
 // 引数の不正は本家と同じく 400 INVALID_PARAM にする (#3330)。
 func (h *Handler) List(c *echo.Context) error {
 	var req struct {
@@ -71,7 +71,9 @@ func (h *Handler) List(c *echo.Context) error {
 		UpdatedAtSortNonNull: true, // #1975: public /users は updatedAt sort で NULL updatedAt を除外
 	})
 	if err != nil {
-		return c.JSON(http.StatusOK, []any{})
+		// **DB の障害を空の一覧にしない** (#4666)。
+		slog.Error("users: list failed", "err", err)
+		return apierr.JSONInternalError(c)
 	}
 	// 本家 users.ts は packMany(users, me, {schema: 'UserDetailed'})。モデレーター
 	// 向けの項目・関係・カウントのゲート・ピン留め・移行先を DetailedMany で
@@ -108,13 +110,18 @@ func (h *Handler) profilesByUserIDs(users []*model.User) map[string]*model.UserP
 //
 // 引けない acct は**黙って飛ばす**。`meta.pinnedUsers` は管理者が手で書く
 // 文字列で、typo や退会済みの指定が混ざりうる。1 件のせいで全体が空になる
-// ほうが困る。
+// ほうが困る。飛ばすのは行が無いときだけで、DB の障害は 500 にする (#4666)。
 func (h *Handler) PinnedUsers(c *echo.Context) error {
 	if h.metaRepo == nil || h.userRepo == nil {
 		return c.JSON(http.StatusOK, []any{})
 	}
 	m, err := h.metaRepo.Fetch()
-	if err != nil || m == nil || len(m.PinnedUsers) == 0 {
+	if err != nil && !repository.IsNotFound(err) {
+		// **DB の障害を空の一覧にしない** (#4666)。
+		slog.Error("pinned-users: load meta failed", "err", err)
+		return apierr.JSONInternalError(c)
+	}
+	if m == nil || len(m.PinnedUsers) == 0 {
 		return c.JSON(http.StatusOK, []any{})
 	}
 	users := make([]*model.User, 0, len(m.PinnedUsers))
@@ -124,8 +131,13 @@ func (h *Handler) PinnedUsers(c *echo.Context) error {
 			continue
 		}
 		u, err := h.userRepo.FindByUsernameLower(strings.ToLower(username), host)
-		if err != nil {
+		if repository.IsNotFound(err) {
 			continue
+		}
+		if err != nil {
+			// **DB の障害を空の一覧にしない** (#4666)。
+			slog.Error("pinned-users: load user failed", "acct", acct, "err", err)
+			return apierr.JSONInternalError(c)
 		}
 		users = append(users, u)
 	}

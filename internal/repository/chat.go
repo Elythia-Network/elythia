@@ -448,6 +448,10 @@ func (r *chatRepository) ListMessagesByFileID(fileID, untilID, sinceID string, l
 }
 
 func (r *chatRepository) ListMessagesByUser(userID, otherUserID, sinceID, untilID string, limit int) ([]*model.ChatMessage, error) {
+	// 列に入らない ID は、保存された行と一致しえない。引くとクエリごと落ちる (#3025)。
+	if !storable(userID) || !storable(otherUserID) {
+		return nil, nil
+	}
 	var msgs []*model.ChatMessage
 	q := r.db.Preload("FromUser").Preload("File").
 		Where(`("fromUserId" = ? AND "toUserId" = ?) OR ("fromUserId" = ? AND "toUserId" = ?)`,

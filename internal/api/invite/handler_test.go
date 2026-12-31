@@ -293,12 +293,11 @@ func (r *listErrRepo) ListByCreator(_, _, _ string, _ int) ([]*model.Registratio
 	return nil, errStub
 }
 
-func TestList_RepoErrorReturnsEmptyArray(t *testing.T) {
+func TestList_RepoErrorIs500(t *testing.T) {
 	idGen, _ := id.NewGenerator("aidx")
 	h := NewHandler(&listErrRepo{testutil.NewMockRegistrationTicketRepository()}, idGen, nil, nil, nil)
 	rec := post(h.List, `{}`, &model.User{ID: "u1"})
-	require.Equal(t, http.StatusOK, rec.Code, "DB error 時も 200 + 空 array で graceful degrade する")
-	assert.Equal(t, "[]", strings.TrimSpace(rec.Body.String()))
+	require.Equal(t, http.StatusInternalServerError, rec.Code)
 }
 
 // --- Delete -----------------------------------------------------------------

@@ -1527,7 +1527,12 @@ func (h *Handler) BulkShow(c *echo.Context) error {
 			req.NoteIDs = req.NoteIDs[:100]
 		}
 		notes, err := h.noteRepo.FindManyByIDsWithUser(req.NoteIDs)
-		if err != nil || h.queryService == nil {
+		if err != nil {
+			// **DB の障害を空の一覧にしない** (#4666)。
+			slog.Error("notes: load by ids failed", "err", err)
+			return apierr.JSONInternalError(c)
+		}
+		if h.queryService == nil {
 			return c.JSON(http.StatusOK, []any{})
 		}
 		notes = h.queryService.FilterVisible(viewer, notes)
@@ -1578,7 +1583,9 @@ func (h *Handler) BulkShow(c *echo.Context) error {
 		Poll:      req.Poll,
 	}, blocked, limit, sinceID, untilID)
 	if err != nil {
-		return c.JSON(http.StatusOK, []any{})
+		// **DB の障害を空の一覧にしない** (#4666)。
+		slog.Error("notes: list failed", "err", err)
+		return apierr.JSONInternalError(c)
 	}
 	return c.JSON(http.StatusOK, h.packMany(c.Request().Context(), notes, viewer))
 }

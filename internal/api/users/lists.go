@@ -2,6 +2,7 @@ package users
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 	"unicode/utf8"
@@ -82,6 +83,12 @@ func (h *Handler) ListsCreateFromPublic(c *echo.Context) error {
 			}
 		}
 	}
+	// 新しいリストを作る前に読む。作ってから読めないと、空のリストだけが残る (#4666)。
+	members, err := h.userListRepo.ListMembers(req.ListID)
+	if err != nil {
+		slog.Error("users/lists/create-from-public: load members failed", "listId", req.ListID, "err", err)
+		return apierr.JSONInternalError(c)
+	}
 	now := time.Now()
 	newList := &model.UserList{
 		ID:       h.idGen.Generate(now),
@@ -91,11 +98,6 @@ func (h *Handler) ListsCreateFromPublic(c *echo.Context) error {
 	}
 	if err := h.userListRepo.Create(newList); err != nil {
 		return apierr.JSONInternalError(c)
-	}
-	members, err := h.userListRepo.ListMembers(req.ListID)
-	if err != nil {
-		// list 自体は既に作成済みなので、メンバーコピー失敗時も新 list を返す。
-		return c.JSON(http.StatusOK, entity.PackUserList(newList, nil, h.idGen))
 	}
 	// member 上限 (userEachUserListsLimit)。ポリシーが無いときだけ上限なし。
 	// 負の値は upstream (addMember の `count >= limit`) と同じく 1 人も足せない。
@@ -122,7 +124,12 @@ func (h *Handler) ListsCreateFromPublic(c *echo.Context) error {
 		// YOU_HAVE_BEEN_BLOCKED: 対象が viewer を block していれば中断 (自分自身は除外)。
 		if h.blockingRepo != nil && m.UserID != viewer.ID {
 			blocked, berr := h.blockingRepo.Exists(m.UserID, viewer.ID)
-			if berr != nil || blocked {
+			if berr != nil {
+				// **DB の障害を「ブロックされている」に丸めない** (#4666)。
+				slog.Error("users/lists/create-from-public: check blocking failed", "userId", viewer.ID, "err", berr)
+				return apierr.JSONInternalError(c)
+			}
+			if blocked {
 				return c.JSON(http.StatusBadRequest, apierr.Error("YOU_HAVE_BEEN_BLOCKED", "You cannot push this user because you have been blocked by this user.", "a2497f2a-2389-439c-8626-5298540530f4"))
 			}
 		}
@@ -285,6 +292,12 @@ func (h *Handler) ListsUpdate(c *echo.Context) error {
 	if list.UserID != user.ID {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_LIST", "No such list.", "796666fe-3dff-4d39-becb-8a5932c1d5b7"))
 	}
+	// 書き込む前に読む。変えた後に読めないと、変わったのに失敗を返すことになる (#4666)。
+	memberIDs, err := h.listMemberIDs(req.ListID)
+	if err != nil {
+		slog.Error("users/lists/update: load members failed", "listId", req.ListID, "err", err)
+		return apierr.JSONInternalError(c)
+	}
 	fields := map[string]any{}
 	if req.Name != nil {
 		fields["name"] = *req.Name
@@ -300,21 +313,20 @@ func (h *Handler) ListsUpdate(c *echo.Context) error {
 		}
 	}
 	// upstream update.ts は res:ref'UserList' を userListEntityService.pack で返す (#1550)。
-	return c.JSON(http.StatusOK, entity.PackUserList(list, h.listMemberIDs(req.ListID), h.idGen))
+	return c.JSON(http.StatusOK, entity.PackUserList(list, memberIDs, h.idGen))
 }
 
 // listMemberIDs returns the member user IDs of a list for UserList packing.
-// 取得失敗時は nil (PackUserList が空配列に正規化する)。
-func (h *Handler) listMemberIDs(listID string) []string {
+func (h *Handler) listMemberIDs(listID string) ([]string, error) {
 	members, err := h.userListRepo.ListMembers(listID)
 	if err != nil {
-		return nil
+		return nil, err
 	}
 	ids := make([]string, 0, len(members))
 	for _, m := range members {
 		ids = append(ids, m.UserID)
 	}
-	return ids
+	return ids, nil
 }
 
 // ListsUpdateMembership handles POST /api/users/lists/update-membership.

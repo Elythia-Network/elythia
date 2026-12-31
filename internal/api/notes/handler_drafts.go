@@ -64,7 +64,9 @@ func (h *Handler) DraftsList(c *echo.Context) error {
 	}
 	drafts, err := h.draftRepo.ListByUser(user.ID, sinceID, untilID, req.Scheduled, limit)
 	if err != nil {
-		return c.JSON(http.StatusOK, []any{})
+		// **DB の障害を空の一覧にしない** (#4666)。
+		slog.Error("notes/drafts/list: list failed", "userId", user.ID, "err", err)
+		return apierr.JSONInternalError(c)
 	}
 	// 全 draft の fileIds をまとめて 1 query で解決し N+1 を回避する。
 	allFileIDs := []string{}
@@ -758,7 +760,12 @@ func (h *Handler) DraftsCount(c *echo.Context) error {
 	if h.draftRepo == nil {
 		return c.JSON(http.StatusOK, 0)
 	}
-	count, _ := h.draftRepo.CountByUser(user.ID)
+	count, err := h.draftRepo.CountByUser(user.ID)
+	if err != nil {
+		// **DB の障害を0 件にしない** (#4666)。
+		slog.Error("notes/drafts/count: count failed", "userId", user.ID, "err", err)
+		return apierr.JSONInternalError(c)
+	}
 	return c.JSON(http.StatusOK, count)
 }
 

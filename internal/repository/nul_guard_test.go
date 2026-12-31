@@ -563,3 +563,41 @@ func TestLookupsStillMatchValidNonASCII(t *testing.T) {
 	require.NotNil(t, got.Name)
 	assert.Equal(t, "絵文字\U0001F600", *got.Name)
 }
+
+// An ID that cannot be stored matches no message; it must not fail the query
+// (#4666: chat/messages answers a failed query with 500).
+func TestChatRepository_ListMessagesByUser_UnstorableID(t *testing.T) {
+	if testDB == nil {
+		t.Skip("PostgreSQL unavailable")
+	}
+	repo := NewChatRepository(testDB)
+	for _, ids := range [][2]string{{"a\x00b", "u"}, {"u", "a\x00b"}} {
+		msgs, err := repo.ListMessagesByUser(ids[0], ids[1], "", "", 10)
+		require.NoError(t, err)
+		assert.Empty(t, msgs)
+	}
+}
+
+// A tag that cannot be stored matches no note: its AND group is dropped as a
+// whole, and the other OR groups still match (#4666).
+func TestNoteRepository_SearchByTag_UnstorableTag(t *testing.T) {
+	if testDB == nil {
+		t.Skip("PostgreSQL unavailable")
+	}
+	repo := NewNoteRepository(testDB)
+	user := insertTestUser(t, "tagnul_u", "tagnuluser")
+	defer cleanupUser(t, user.ID)
+	for id, tag := range map[string]string{"tagnul_a": "tagnulone", "tagnul_b": "tagnultwo"} {
+		require.NoError(t, testDB.Create(&model.Note{ID: id, UserID: user.ID, Visibility: "public", Tags: []string{tag}}).Error)
+		defer testDB.Exec(`DELETE FROM "note" WHERE id = ?`, id)
+	}
+
+	notes, err := repo.SearchByTag([][]string{{"a\x00b"}}, "", 10, "", "", model.NoteSearchTagFilter{})
+	require.NoError(t, err)
+	assert.Empty(t, notes)
+
+	notes, err = repo.SearchByTag([][]string{{"tagnulone", "a\x00b"}, {"tagnultwo"}}, "", 10, "", "", model.NoteSearchTagFilter{})
+	require.NoError(t, err)
+	require.Len(t, notes, 1)
+	assert.Equal(t, "tagnul_b", notes[0].ID)
+}

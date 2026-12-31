@@ -51,8 +51,7 @@ func TestList(t *testing.T) {
 	})
 
 	t.Run("mistyped param returns 400 INVALID_PARAM", func(t *testing.T) {
-		// 本家は paramDef の ajv 検査で 400 にする (#3330)。読めない場合に
-		// 空配列で返すのは DB の失敗だけ。
+		// 本家は paramDef の ajv 検査で 400 にする (#3330)。
 		h, repo := newTestHandler(t)
 		h.SetUserRepo(repo)
 
@@ -118,14 +117,24 @@ func TestPinnedUsers(t *testing.T) {
 		assert.JSONEq(t, `[]`, rec.Body.String())
 	})
 
-	t.Run("meta fetch failure returns an empty array", func(t *testing.T) {
-		// meta を引けなくても about ページを開けるようにする。
+	t.Run("missing meta row returns an empty array", func(t *testing.T) {
+		// meta の行が無くても about ページを開けるようにする。
 		h, repo := newTestHandler(t)
 		h.SetUserRepo(repo)
 		h.metaRepo = testutil.NewMockMetaRepository() // Meta が nil = ErrNotFound
 
 		rec := postStub(h.PinnedUsers, `{}`, nil)
 		assert.JSONEq(t, `[]`, rec.Body.String())
+	})
+
+	// DB の障害は、指名した利用者が居ないこととは違う (#4666)。
+	t.Run("meta read failure is 500", func(t *testing.T) {
+		h, repo := newTestHandler(t)
+		h.SetUserRepo(repo)
+		h.metaRepo = failingMetaRepo{testutil.NewMockMetaRepository()}
+
+		rec := postStub(h.PinnedUsers, `{}`, nil)
+		assert.Equal(t, http.StatusInternalServerError, rec.Code)
 	})
 
 	t.Run("unwired meta returns an empty array", func(t *testing.T) {
@@ -247,3 +256,7 @@ func TestOnlineCount(t *testing.T) {
 		assert.JSONEq(t, `{"count":0}`, rec.Body.String())
 	})
 }
+
+type failingMetaRepo struct{ *testutil.MockMetaRepository }
+
+func (failingMetaRepo) Fetch() (*model.Meta, error) { return nil, assert.AnError }

@@ -253,8 +253,7 @@ func TestSearch_RefillAdvancesOffset(t *testing.T) {
 	assert.NotContains(t, f.meili.requests[1].Filter, "createdAt <")
 }
 
-// 追加で取った検索が失敗したら、notes/search は 500、notes/search-by-tag は
-// 従来どおり空の配列を返す。
+// 追加で取った検索の失敗は、集まった分だけの一覧にせずエラーで返す。
 func TestSearchVisiblePage_FetchError(t *testing.T) {
 	f := newRefillFixture(t, false, hiddenFlags(2, 2))
 	calls := 0
@@ -267,5 +266,4 @@ func TestSearchVisiblePage_FetchError(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.Equal(t, 2, calls)
-	assert.Equal(t, "boom", errSearchByTagFetch{errors.New("boom")}.Error())
 }

@@ -36,11 +36,14 @@ func TestPackRows_PrimeRolesInOneBatch(t *testing.T) {
 		roles := &primingRoles{}
 		h.entityPacker = entity.NewPacker(nil, entity.PackerDeps{UserRoles: roles})
 
-		items := h.packRequests(requests)
+		items, err := h.packRequests(requests)
+		require.NoError(t, err)
 		require.Len(t, items, n)
 		assert.Equal(t, "a", items[0].Follower.ID)
 		assert.Equal(t, "me", items[0].Followee.ID)
-		require.Len(t, h.packSilent(silent), n)
+		silentItems, err := h.packSilent(silent)
+		require.NoError(t, err)
+		require.Len(t, silentItems, n)
 		require.Len(t, roles.batches, 2)
 		assert.ElementsMatch(t, append([]string{"me"}, followers...), roles.batches[0])
 		assert.ElementsMatch(t, followers, roles.batches[1])

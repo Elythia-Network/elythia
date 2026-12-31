@@ -3,11 +3,13 @@
 package avatardecorations
 
 import (
+	"log/slog"
 	"net/http"
 
 	"github.com/labstack/echo/v5"
 	"gorm.io/gorm"
 
+	"github.com/elythia-network/elythia/internal/api/apierr"
 	corerole "github.com/elythia-network/elythia/internal/core/role"
 	"github.com/elythia-network/elythia/internal/model"
 	"github.com/elythia-network/elythia/internal/server/middleware"
@@ -60,7 +62,9 @@ func (h *Handler) Get(c *echo.Context) error {
 	}
 	var decorations []model.AvatarDecoration
 	if err := h.db.Find(&decorations).Error; err != nil {
-		return c.JSON(http.StatusOK, []any{})
+		// **DB の障害を空の一覧にしない** (#4666)。
+		slog.Error("get-avatar-decorations: list failed", "err", err)
+		return apierr.JSONInternalError(c)
 	}
 
 	var allowedRoles map[string]bool
