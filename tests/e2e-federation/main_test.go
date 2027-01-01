@@ -77,13 +77,21 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	os.Exit(runTests(m))
+}
+
+// runTests starts the containers and servers, runs the tests and returns the exit code.
+//
+// os.Exit は defer を実行しないので、TestMain と分けておく。ここで直接呼ぶと、
+// 下の Teardown が動かず、コンテナが残る (#4674)。
+func runTests(m *testing.M) int {
 	ctx := context.Background()
 
 	// PostgreSQLコンテナ起動 (misskey_test = サーバーA用)
 	testDB, err := testutil.SetupPostgres(ctx)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "e2e_federation: postgres setup failed: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
 	defer testDB.Teardown(ctx)
 
@@ -91,14 +99,14 @@ func TestMain(m *testing.M) {
 	dbB, err := createSecondDB(testDB.DB)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "e2e_federation: second db setup failed: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
 
 	// Redisコンテナ起動
 	testRedis, err := testutil.SetupRedis(ctx)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "e2e_federation: redis setup failed: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
 	defer testRedis.Teardown(ctx)
 
@@ -106,7 +114,7 @@ func TestMain(m *testing.M) {
 	lnA, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "e2e_federation: listen A failed: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
 	addrA := lnA.Addr().String()
 	serverA = &testServer{
@@ -118,7 +126,7 @@ func TestMain(m *testing.M) {
 	lnB, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "e2e_federation: listen B failed: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
 	addrB := lnB.Addr().String()
 	serverB = &testServer{
@@ -172,7 +180,7 @@ func TestMain(m *testing.M) {
 	srvA, err := server.New(cfgA, testDB.DB, redisClientsA)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "server.New A: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
 	tsA := &httptest.Server{
 		Listener: lnA,
@@ -185,7 +193,7 @@ func TestMain(m *testing.M) {
 	// e2e は test 側で listener を握る都合上 background 部分だけ起動する。
 	if err := srvA.StartBackgroundForTest(); err != nil {
 		fmt.Fprintf(os.Stderr, "e2e_federation: queue worker A start: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
 	// queue 経由の deliver が test 環境で動かないので sync deliver hook で
 	// bypass する (#780)。inbox 受信側 (= 相手 server) は sign POST を 200/202
@@ -229,7 +237,7 @@ func TestMain(m *testing.M) {
 	srvB, err := server.New(cfgB, dbB, redisClientsB)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "server.New B: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
 	tsB := &httptest.Server{
 		Listener: lnB,
@@ -239,11 +247,11 @@ func TestMain(m *testing.M) {
 	defer tsB.Close()
 	if err := srvB.StartBackgroundForTest(); err != nil {
 		fmt.Fprintf(os.Stderr, "e2e_federation: queue worker B start: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
 	srvB.SetSyncDeliverHookForTest(makeSyncDeliverHook())
 
-	os.Exit(m.Run())
+	return m.Run()
 }
 
 // createSecondDB は同一PostgreSQLコンテナ内に misskey_b データベースを作成し、

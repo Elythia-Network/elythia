@@ -27,7 +27,7 @@ type TestDB struct {
 
 // SetupPostgres starts a PostgreSQL container and returns a GORM connection.
 // The migration SQL is automatically applied.
-func SetupPostgres(ctx context.Context) (*TestDB, error) {
+func SetupPostgres(ctx context.Context) (_ *TestDB, err error) {
 	container, err := tcpostgres.Run(ctx,
 		"postgres:18-alpine",
 		tcpostgres.WithDatabase("misskey_test"),
@@ -39,6 +39,13 @@ func SetupPostgres(ctx context.Context) (*TestDB, error) {
 				WithStartupTimeout(30*time.Second),
 		),
 	)
+	// Run は起動待ちに失敗しても、作ったコンテナを止めずに返す。呼び出し元には
+	// 渡らないので、ここで止める。nil なら何もしない。
+	defer func() {
+		if err != nil {
+			_ = testcontainers.TerminateContainer(container)
+		}
+	}()
 	if err != nil {
 		return nil, fmt.Errorf("failed to start postgres container: %w", err)
 	}
@@ -90,13 +97,20 @@ type TestRedis struct {
 }
 
 // SetupRedis starts a Redis container and returns a client.
-func SetupRedis(ctx context.Context) (*TestRedis, error) {
+func SetupRedis(ctx context.Context) (_ *TestRedis, err error) {
 	container, err := tcredis.Run(ctx,
 		"redis:7-alpine",
 		testcontainers.WithWaitStrategy(
 			wait.ForListeningPort("6379/tcp").WithStartupTimeout(30*time.Second),
 		),
 	)
+	// Run は起動待ちに失敗しても、作ったコンテナを止めずに返す。呼び出し元には
+	// 渡らないので、ここで止める。nil なら何もしない。
+	defer func() {
+		if err != nil {
+			_ = testcontainers.TerminateContainer(container)
+		}
+	}()
 	if err != nil {
 		return nil, fmt.Errorf("failed to start redis container: %w", err)
 	}

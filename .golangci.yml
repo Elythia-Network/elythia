@@ -12,8 +12,18 @@ version: "2"
 
 linters:
   default: standard
+  enable:
+    - gocritic
 
   settings:
+    gocritic:
+      # **`exitAfterDefer` だけを使う。** `defer` の後に `os.Exit` を呼ぶと、`defer` は
+      # 実行されない。`TestMain` がこの形で、テスト用のコンテナを止めずに終わっていた
+      # (#4674)。ほかの検査は好みの書き換えの提案が多いので、`disable-all` で切る。
+      disable-all: true
+      enabled-checks:
+        - exitAfterDefer
+
     staticcheck:
       # **`checks` は golangci-lint の既定を置き換える。** 既定は
       # `[all, -ST1000, -ST1003, -ST1016, -ST1020, -ST1021, -ST1022]` なので、

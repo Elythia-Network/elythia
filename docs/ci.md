@@ -613,7 +613,7 @@ checkout / setup-go を除くと step は実行順に 3 つ。**required job な
 - `gofmt -s -d .` で差分がないことを確認。差分があれば失敗。
 - **`Check duplicate test fixture IDs` step** — テストフィクスチャの ID 重複を検出する。
 - **`Golangci-lint` step** (`make golangci-lint`) — `errcheck` / `govet` / `ineffassign` /
-  `staticcheck`。`go vet` だけでは見えない層を埋める。設定は `.golangci.yml`。
+  `staticcheck` と、`gocritic` の `exitAfterDefer` (`defer` の後の `os.Exit`)。`go vet` だけでは見えない層を埋める。設定は `.golangci.yml`。
   **既定の打ち切りを外してある** (同一メッセージ 3 件 / linter 50 件)。切り詰めるだけなので
   赤が緑になることはないが、直すたびに隠れていた分が出てきて「全部直してから有効化する」が
   成立しない。**`checks` は既定を置き換える**ので、既定の無効化も明示的に書き出してある

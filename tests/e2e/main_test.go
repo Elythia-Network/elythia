@@ -30,13 +30,21 @@ var (
 )
 
 func TestMain(m *testing.M) {
+	os.Exit(runTests(m))
+}
+
+// runTests starts the containers and servers, runs the tests and returns the exit code.
+//
+// os.Exit は defer を実行しないので、TestMain と分けておく。ここで直接呼ぶと、
+// 下の Teardown が動かず、コンテナが残る (#4674)。
+func runTests(m *testing.M) int {
 	ctx := context.Background()
 
 	// PostgreSQL コンテナ起動 + マイグレーション
 	testDB, err := testutil.SetupPostgres(ctx)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "e2e: postgres setup failed: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
 	defer testDB.Teardown(ctx)
 
@@ -44,7 +52,7 @@ func TestMain(m *testing.M) {
 	testRedis, err := testutil.SetupRedis(ctx)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "e2e: redis setup failed: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
 	defer testRedis.Teardown(ctx)
 
@@ -53,7 +61,7 @@ func TestMain(m *testing.M) {
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "e2e: failed to allocate port: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
 	addr := ln.Addr().String()
 	host = addr
@@ -99,7 +107,7 @@ func TestMain(m *testing.M) {
 	srv, err := server.New(cfg, testDB.DB, redisClients)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "server.New: %v\n", err)
-		os.Exit(1)
+		return 1
 	}
 
 	// 事前確保したlistenerでhttptestサーバー起動
@@ -110,5 +118,5 @@ func TestMain(m *testing.M) {
 	ts.Start()
 	defer ts.Close()
 
-	os.Exit(m.Run())
+	return m.Run()
 }
