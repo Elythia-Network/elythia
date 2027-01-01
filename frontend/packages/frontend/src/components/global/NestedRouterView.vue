@@ -4,19 +4,14 @@ SPDX-License-Identifier: AGPL-3.0-only
 -->
 
 <template>
-<Suspense :timeout="0">
-	<component :is="currentPageComponent" :key="key" v-bind="Object.fromEntries(currentPageProps)"/>
-
-	<template #fallback>
-		<MkLoading/>
-	</template>
-</Suspense>
+<MkPageBoundary :pageKey="key" :component="currentPageComponent" :componentProps="Object.fromEntries(currentPageProps)"/>
 </template>
 
 <script lang="ts" setup>
 import { inject, provide, ref, shallowRef } from 'vue';
 import type { Router } from '@/router.js';
 import type { PathResolvedResult } from '@/lib/nirax.js';
+import MkPageBoundary from '@/components/global/MkPageBoundary.vue';
 import MkLoadingPage from '@/pages/_loading_.vue';
 import { DI } from '@/di.js';
 
