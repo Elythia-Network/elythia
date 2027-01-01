@@ -2042,7 +2042,8 @@ func TestPackMessageDetailed_FieldsPresent(t *testing.T) {
 		Reads:      model.StringArray{},
 		Reactions:  model.StringArray{},
 	}
-	out := h.packMessageDetailed(msg, "u_from")
+	out, err := h.packMessageDetailed(msg, "u_from")
+	require.NoError(t, err)
 	assert.NotEmpty(t, out["createdAt"], "createdAt が ID から派生して埋まること")
 	assert.NotNil(t, out["toUser"])
 	assert.NotNil(t, out["toRoom"])
@@ -2434,7 +2435,8 @@ func TestPackMessageDetailed_RoomReactionsIncludeUser(t *testing.T) {
 	roomID := "room1"
 	m := &model.ChatMessage{ID: "m1", FromUserID: "u2", ToRoomID: &roomID,
 		Reactions: []string{"u1/👍", "ghost/😀"}}
-	out := h.packMessageDetailed(m, "viewer")
+	out, err := h.packMessageDetailed(m, "viewer")
+	require.NoError(t, err)
 
 	reactions, ok := out["reactions"].([]map[string]any)
 	require.True(t, ok)
@@ -2456,7 +2458,8 @@ func TestPackMessageDetailed_1on1ReactionsIncludeUser(t *testing.T) {
 	toUser := "u3"
 	m := &model.ChatMessage{ID: "m1", FromUserID: "u2", ToUserID: &toUser,
 		Reactions: []string{"u1/👍"}}
-	out := h.packMessageDetailed(m, "viewer")
+	out, err := h.packMessageDetailed(m, "viewer")
+	require.NoError(t, err)
 
 	reactions, ok := out["reactions"].([]map[string]any)
 	require.True(t, ok)
@@ -2473,7 +2476,8 @@ func TestPackMessageDetailed_RoomReactionsNoUserRepoDegrades(t *testing.T) {
 	roomID := "room1"
 	m := &model.ChatMessage{ID: "m1", FromUserID: "u2", ToRoomID: &roomID,
 		Reactions: []string{"u1/👍"}}
-	out := h.packMessageDetailed(m, "viewer")
+	out, err := h.packMessageDetailed(m, "viewer")
+	require.NoError(t, err)
 	reactions := out["reactions"].([]map[string]any)
 	require.Len(t, reactions, 1)
 	assert.Equal(t, "👍", reactions[0]["reaction"])

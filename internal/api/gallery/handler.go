@@ -2,6 +2,7 @@ package gallery
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"sort"
@@ -132,7 +133,7 @@ func (h *Handler) Featured(c *echo.Context) error {
 	if err := h.db.Preload("User").Where("id IN ?", ids).Where(postAuthorNotDeletedSQL).Find(&posts).Error; err != nil {
 		return c.JSON(http.StatusInternalServerError, apierr.Error("INTERNAL_ERROR", "Internal error.", "5d37dbcb-891e-41ca-a3d6-e690c97775ac"))
 	}
-	return c.JSON(http.StatusOK, h.packMany(posts, middleware.GetUser(c)))
+	return h.jsonPosts(c, posts)
 }
 
 // postAuthorNotDeletedSQL excludes posts written by local users who deleted
@@ -158,7 +159,7 @@ func (h *Handler) Popular(c *echo.Context) error {
 	if err := h.db.Preload("User").Where("\"likedCount\" > 0").Where(postAuthorNotDeletedSQL).Order("\"likedCount\" DESC").Limit(10).Find(&posts).Error; err != nil {
 		return c.JSON(http.StatusInternalServerError, apierr.Error("INTERNAL_ERROR", "Internal error.", "5d37dbcb-891e-41ca-a3d6-e690c97775ac"))
 	}
-	return c.JSON(http.StatusOK, h.packMany(posts, middleware.GetUser(c)))
+	return h.jsonPosts(c, posts)
 }
 
 // Posts handles POST /api/gallery/posts.
@@ -204,7 +205,7 @@ func (h *Handler) Posts(c *echo.Context) error {
 	if err := q.Find(&posts).Error; err != nil {
 		return c.JSON(http.StatusInternalServerError, apierr.Error("INTERNAL_ERROR", "Internal error.", "5d37dbcb-891e-41ca-a3d6-e690c97775ac"))
 	}
-	return c.JSON(http.StatusOK, h.packMany(posts, middleware.GetUser(c)))
+	return h.jsonPosts(c, posts)
 }
 
 // PostsCreate handles POST /api/gallery/posts/create.
@@ -249,7 +250,7 @@ func (h *Handler) PostsCreate(c *echo.Context) error {
 		return c.JSON(http.StatusInternalServerError, apierr.Error("INTERNAL_ERROR", "Internal error.", "5d37dbcb-891e-41ca-a3d6-e690c97775ac"))
 	}
 	post.User = user
-	return c.JSON(http.StatusOK, h.packOne(post, user))
+	return c.JSON(http.StatusOK, h.packWritten(post, user))
 }
 
 // galleryMaxFiles mirrors upstream paramDef fileIds.maxItems.
@@ -335,7 +336,12 @@ func (h *Handler) PostsShow(c *echo.Context) error {
 	if h.hidesDeletedAuthor(viewer, post.User) {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_POST", "No such post.", "1137bf14-c5b0-4604-85bb-5b5371b1cd45"))
 	}
-	return c.JSON(http.StatusOK, h.packOne(&post, viewer))
+	packed, err := h.packOne(&post, viewer)
+	if err != nil {
+		slog.Error("gallery/posts/show: load files failed", "postId", post.ID, "err", err)
+		return apierr.JSONInternalError(c)
+	}
+	return c.JSON(http.StatusOK, packed)
 }
 
 // PostsDelete handles POST /api/gallery/posts/delete.
@@ -363,11 +369,16 @@ func (h *Handler) PostsDelete(c *echo.Context) error {
 	}
 	// 他人の post をモデレータ権限で削除した場合のみ監査ログを残す。
 	if !isOwner && h.modLog != nil {
+		files, err := h.resolveFiles(post.FileIDs)
+		if err != nil {
+			// 投稿は消えているので、画像を読めなくてもログは残す。
+			slog.Warn("gallery: logged the deletion without the files", "postId", post.ID, "err", err)
+		}
 		h.modLog.Log(c.Request().Context(), user.ID, moderationlog.LogDeleteGalleryPost, map[string]any{
 			"postId":           post.ID,
 			"postUserId":       post.UserID,
 			"postUserUsername": h.usernameOf(post.UserID),
-			"post":             h.buildPostMap(&post, h.resolveFiles(post.FileIDs), nil),
+			"post":             h.buildPostMap(&post, files, nil),
 		})
 	}
 	return c.NoContent(http.StatusNoContent)
@@ -460,7 +471,7 @@ func (h *Handler) PostsUpdate(c *echo.Context) error {
 	if err := findPost(h.db.Preload("User"), req.PostID, &post); err != nil {
 		return postLookupError(c, err, "1137bf14-c27b-46e0-86d3-0cbbf8b0aca5")
 	}
-	return c.JSON(http.StatusOK, h.packOne(&post, user))
+	return c.JSON(http.StatusOK, h.packWritten(&post, user))
 }
 
 // alreadyLiked answers ALREADY_LIKED.
@@ -549,15 +560,16 @@ func (h *Handler) PostsUnlike(c *echo.Context) error {
 
 // resolveFiles fetches the DriveFiles for fileIDs and packs them in the same
 // order as fileIDs (upstream GalleryPost.files is the resolved DriveFile[]).
-// Missing files are skipped. Returns a non-nil slice so JSON is [] not null.
-func (h *Handler) resolveFiles(fileIDs []string) []entity.DriveFileEntity {
+// Missing files are skipped. Returns a non-nil slice so JSON is [] not null,
+// also on error.
+func (h *Handler) resolveFiles(fileIDs []string) ([]entity.DriveFileEntity, error) {
 	out := make([]entity.DriveFileEntity, 0, len(fileIDs))
 	if len(fileIDs) == 0 {
-		return out
+		return out, nil
 	}
 	var rows []*model.DriveFile
 	if err := h.db.Where("id IN ?", fileIDs).Find(&rows).Error; err != nil {
-		return out
+		return out, fmt.Errorf("load gallery files: %w", err)
 	}
 	byID := make(map[string]*model.DriveFile, len(rows))
 	for _, f := range rows {
@@ -568,7 +580,7 @@ func (h *Handler) resolveFiles(fileIDs []string) []entity.DriveFileEntity {
 			out = append(out, h.entityPacker.PackDriveFile(f, h.idGen))
 		}
 	}
-	return out
+	return out, nil
 }
 
 // likedPostIDs returns the set of postIDs (from the given list) that viewerID
@@ -588,7 +600,7 @@ func (h *Handler) likedPostIDs(viewerID string, postIDs []string) map[string]boo
 	return set
 }
 
-func (h *Handler) packMany(posts []*model.GalleryPost, viewer *model.User) []map[string]any {
+func (h *Handler) packMany(posts []*model.GalleryPost, viewer *model.User) ([]map[string]any, error) {
 	// batch file resolution (N+1 回避): 全 post の fileIds をまとめて 1 query。
 	idSet := map[string]struct{}{}
 	postIDs := make([]string, 0, len(posts))
@@ -605,10 +617,11 @@ func (h *Handler) packMany(posts []*model.GalleryPost, viewer *model.User) []map
 	fileByID := map[string]entity.DriveFileEntity{}
 	if len(allFileIDs) > 0 {
 		var rows []*model.DriveFile
-		if err := h.db.Where("id IN ?", allFileIDs).Find(&rows).Error; err == nil {
-			for _, f := range rows {
-				fileByID[f.ID] = h.entityPacker.PackDriveFile(f, h.idGen)
-			}
+		if err := h.db.Where("id IN ?", allFileIDs).Find(&rows).Error; err != nil {
+			return nil, fmt.Errorf("load gallery files: %w", err)
+		}
+		for _, f := range rows {
+			fileByID[f.ID] = h.entityPacker.PackDriveFile(f, h.idGen)
 		}
 	}
 	var likedSet map[string]bool
@@ -631,20 +644,44 @@ func (h *Handler) packMany(posts []*model.GalleryPost, viewer *model.User) []map
 		}
 		result = append(result, h.buildPostMap(p, files, isLiked))
 	}
-	return result
+	return result, nil
+}
+
+// jsonPosts answers with the packed posts.
+//
+// **画像を読めなかった投稿を、画像の無い投稿として返さない** (#4676)。編集画面は
+// 返した files をそのまま保存する。
+func (h *Handler) jsonPosts(c *echo.Context, posts []*model.GalleryPost) error {
+	packed, err := h.packMany(posts, middleware.GetUser(c))
+	if err != nil {
+		slog.Error("gallery: load files failed", "path", c.Path(), "err", err)
+		return apierr.JSONInternalError(c)
+	}
+	return c.JSON(http.StatusOK, packed)
+}
+
+// packWritten packs a post that was just saved. 保存は済んでいるので、画像を
+// 読めなくても失敗にしない。500 を返すと、やり直しで同じ投稿が増える。
+func (h *Handler) packWritten(p *model.GalleryPost, viewer *model.User) map[string]any {
+	packed, err := h.packOne(p, viewer)
+	if err != nil {
+		slog.Warn("gallery: packed the saved post without its files", "postId", p.ID, "err", err)
+	}
+	return packed
 }
 
 // packOne packs a single post, resolving its files + the viewer's like state.
 // viewer may be nil (isLiked is then omitted, matching upstream optional field).
-func (h *Handler) packOne(p *model.GalleryPost, viewer *model.User) map[string]any {
-	files := h.resolveFiles(p.FileIDs)
+// On error the post is packed with empty files.
+func (h *Handler) packOne(p *model.GalleryPost, viewer *model.User) (map[string]any, error) {
+	files, err := h.resolveFiles(p.FileIDs)
 	var isLiked *bool
 	if viewer != nil {
 		liked := h.likedPostIDs(viewer.ID, []string{p.ID})
 		v := liked[p.ID]
 		isLiked = &v
 	}
-	return h.buildPostMap(p, files, isLiked)
+	return h.buildPostMap(p, files, isLiked), err
 }
 
 // buildPostMap assembles the GalleryPost response shape from precomputed files

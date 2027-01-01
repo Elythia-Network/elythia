@@ -3,6 +3,7 @@ package chat
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -487,8 +488,45 @@ func (h *Handler) packMembershipDetailed(m *model.ChatRoomMembership, meID strin
 // 上 `optional: true` だが実装側で emit していない、PR #861 で再調査済)。
 // mk-go 側で先に追加すると upstream と逆方向の shape drift を生むため
 // **意図的に未対応** とする。upstream が isRead を実装した場合に追従する。
-func (h *Handler) packMessageDetailed(m *model.ChatMessage, meID string) map[string]any {
-	return h.packMessagesDetailed([]*model.ChatMessage{m}, meID)[0]
+//
+// See packMessagesDetailed for the error.
+func (h *Handler) packMessageDetailed(m *model.ChatMessage, meID string) (map[string]any, error) {
+	packed, err := h.packMessagesDetailed([]*model.ChatMessage{m}, meID)
+	return packed[0], err
+}
+
+// packWrittenMessage packs a message that was just sent. 送信は済んでいるので、
+// 中身を読めなくても失敗にしない。500 を返すと、やり直しで二重に送られる。
+func (h *Handler) packWrittenMessage(m *model.ChatMessage, meID string) map[string]any {
+	packed, err := h.packMessageDetailed(m, meID)
+	if err != nil {
+		slog.Warn("chat: packed the sent message without its reactions", "messageId", m.ID, "err", err)
+	}
+	return packed
+}
+
+// jsonMessage answers with the packed message.
+func (h *Handler) jsonMessage(c *echo.Context, m *model.ChatMessage, meID string) error {
+	packed, err := h.packMessageDetailed(m, meID)
+	if err != nil {
+		return messagePackError(c, err)
+	}
+	return h.jsonOK(c, packed)
+}
+
+// jsonMessages answers with the packed messages.
+func (h *Handler) jsonMessages(c *echo.Context, msgs []*model.ChatMessage, meID string) error {
+	packed, err := h.packMessagesDetailed(msgs, meID)
+	if err != nil {
+		return messagePackError(c, err)
+	}
+	return h.jsonOK(c, packed)
+}
+
+// messagePackError logs a failure to pack messages and answers INTERNAL_ERROR.
+func messagePackError(c *echo.Context, err error) error {
+	slog.Error("chat: pack messages failed", "path", c.Path(), "err", err)
+	return apierr.JSONInternalError(c)
 }
 
 // packMessagesDetailed packs a list of messages like packMessageDetailed, but
@@ -497,8 +535,11 @@ func (h *Handler) packMessageDetailed(m *model.ChatMessage, meID string) map[str
 //
 // メッセージごとに packMessageDetailed を呼ぶと、reactions の利用者と、room の
 // membership・招待を引く問い合わせがメッセージの数だけ走る (#3438、#4587)。
-func (h *Handler) packMessagesDetailed(msgs []*model.ChatMessage, meID string) []map[string]any {
-	users := h.reactionUsers(msgs)
+//
+// The error reports that the reacting users could not be read; the messages are
+// then packed without reactions, for the callers that must answer anyway.
+func (h *Handler) packMessagesDetailed(msgs []*model.ChatMessage, meID string) ([]map[string]any, error) {
+	users, err := h.reactionUsers(msgs)
 	var toRooms []*model.ChatRoom
 	for _, m := range msgs {
 		if m.ToRoom != nil {
@@ -510,7 +551,7 @@ func (h *Handler) packMessagesDetailed(msgs []*model.ChatMessage, meID string) [
 	for _, m := range msgs {
 		out = append(out, h.packMessageDetailedWith(m, users, rooms))
 	}
-	return out
+	return out, err
 }
 
 // packMessageDetailedWith is packMessageDetailed with the reacting users (see
@@ -552,11 +593,11 @@ func splitReaction(r string) (userID, reaction string) {
 
 // reactionUsers resolves the users who reacted to any of msgs with one
 // FindManyByIDs. It returns nil when userRepo is not wired (packRoomReactions
-// then degrades to {reaction}); a lookup failure yields an empty map, which
-// drops every reaction like an unresolved user.
-func (h *Handler) reactionUsers(msgs []*model.ChatMessage) map[string]*model.User {
+// then degrades to {reaction}). A lookup failure yields the error and an empty
+// map, which drops every reaction like an unresolved user.
+func (h *Handler) reactionUsers(msgs []*model.ChatMessage) (map[string]*model.User, error) {
 	if h.userRepo == nil {
-		return nil
+		return nil, nil
 	}
 	idSet := make(map[string]struct{})
 	ids := make([]string, 0)
@@ -575,14 +616,16 @@ func (h *Handler) reactionUsers(msgs []*model.ChatMessage) map[string]*model.Use
 	}
 	userByID := make(map[string]*model.User, len(ids))
 	if len(ids) == 0 {
-		return userByID
+		return userByID, nil
 	}
-	if users, err := h.userRepo.FindManyByIDs(ids); err == nil {
-		for _, u := range users {
-			userByID[u.ID] = u
-		}
+	users, err := h.userRepo.FindManyByIDs(ids)
+	if err != nil {
+		return userByID, fmt.Errorf("load reacting users: %w", err)
 	}
-	return userByID
+	for _, u := range users {
+		userByID[u.ID] = u
+	}
+	return userByID, nil
 }
 
 // packRoomReactions builds room-message reactions as {user, reaction} by
@@ -738,7 +781,7 @@ func (h *Handler) AttachedChatMessages(c *echo.Context) error {
 	if err != nil {
 		return apierr.JSONInternalError(c)
 	}
-	return h.jsonOK(c, h.packMessagesDetailed(msgs, user.ID))
+	return h.jsonMessages(c, msgs, user.ID)
 }
 
 // --- Rooms ---
@@ -1296,7 +1339,7 @@ func (h *Handler) messagesCreate(c *echo.Context, dest messageDest) error {
 	if err != nil {
 		return h.mapChatErr(c, err)
 	}
-	return h.jsonOK(c, h.packMessageDetailed(withSender(h.reloadIfFilePending(msg), user), user.ID))
+	return h.jsonOK(c, h.packWrittenMessage(withSender(h.reloadIfFilePending(msg), user), user.ID))
 }
 
 // messagesCreateLegacy preserves pre-Phase-9.8 behaviour for callers that
@@ -1311,7 +1354,7 @@ func (h *Handler) messagesCreateLegacy(c *echo.Context, user *model.User, text, 
 	if err := h.repo.CreateMessage(msg); err != nil {
 		return c.JSON(http.StatusInternalServerError, apierr.Error("INTERNAL_ERROR", "Internal error.", "5d37dbcb-891e-41ca-a3d6-e690c97775ac"))
 	}
-	return h.jsonOK(c, h.packMessageDetailed(withSender(h.reloadIfFilePending(msg), user), user.ID))
+	return h.jsonOK(c, h.packWrittenMessage(withSender(h.reloadIfFilePending(msg), user), user.ID))
 }
 
 // withSender attaches the authenticated sender as FromUser when the row has
@@ -1374,7 +1417,7 @@ func (h *Handler) MessagesShow(c *echo.Context) error {
 	if msg.FromUserID != user.ID && (msg.ToUserID == nil || *msg.ToUserID != user.ID) && !h.isModerator(user.ID) {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_MESSAGE", "No such message.", "006d73c9-dada-5b5d-a0f5-00b01f70bc3c"))
 	}
-	return h.jsonOK(c, h.packMessageDetailed(msg, user.ID))
+	return h.jsonMessage(c, msg, user.ID)
 }
 
 // MessagesUpdate handles POST /api/chat/messages/update.
@@ -1521,7 +1564,7 @@ func (h *Handler) Messages(c *echo.Context) error {
 			return apierr.JSONInternalError(c)
 		}
 	}
-	return h.jsonOK(c, h.packMessagesDetailed(msgs, user.ID))
+	return h.jsonMessages(c, msgs, user.ID)
 }
 
 // MessagesSearch handles POST /api/chat/messages/search.
@@ -1566,7 +1609,7 @@ func (h *Handler) MessagesSearch(c *echo.Context) error {
 		slog.Error("chat/messages/search: search failed", "userId", user.ID, "err", err)
 		return apierr.JSONInternalError(c)
 	}
-	return h.jsonOK(c, h.packMessagesDetailed(msgs, user.ID))
+	return h.jsonMessages(c, msgs, user.ID)
 }
 
 // ReactionsCreate handles POST /api/chat/messages/reactions/create and
@@ -2031,11 +2074,16 @@ func (h *Handler) UserTimeline(c *echo.Context) error {
 	if err != nil {
 		return apierr.JSONInternalError(c)
 	}
+	// 既読にするのは、返せると決まってから。失敗した応答の分を既読にしない (#4676)。
+	out, err := h.packMessagesDetailed(msgs, user.ID)
+	if err != nil {
+		return messagePackError(c, err)
+	}
 	// 既読マーク (best effort; 失敗しても timeline 表示は継続)。
 	if err := h.repo.MarkAllReadFromUser(user.ID, req.UserID); err != nil {
 		slog.Warn("chat: MarkAllReadFromUser failed", "readerId", user.ID, "fromUserId", req.UserID, "err", err)
 	}
-	return h.jsonOK(c, h.packMessagesDetailed(msgs, user.ID))
+	return h.jsonOK(c, out)
 }
 
 // RoomTimeline handles POST /api/chat/messages/room-timeline.
@@ -2076,10 +2124,15 @@ func (h *Handler) RoomTimeline(c *echo.Context) error {
 	if err != nil {
 		return apierr.JSONInternalError(c)
 	}
+	// 既読にするのは、返せると決まってから (#4676)。
+	out, err := h.packMessagesDetailed(msgs, user.ID)
+	if err != nil {
+		return messagePackError(c, err)
+	}
 	if err := h.repo.MarkAllReadInRoom(user.ID, req.RoomID); err != nil {
 		slog.Warn("chat: MarkAllReadInRoom failed", "readerId", user.ID, "roomId", req.RoomID, "err", err)
 	}
-	return h.jsonOK(c, h.packMessagesDetailed(msgs, user.ID))
+	return h.jsonOK(c, out)
 }
 
 // ReadAll handles POST /api/chat/read-all.
@@ -2388,7 +2441,10 @@ func (h *Handler) History(c *echo.Context) error {
 	// upstream history.ts は packMessagesDetailed の後に会話ごとの read 状態を
 	// 計算して各 message に isRead を載せる (#1749)。packMessageDetailed 自体は
 	// isRead を出さない (#861) ため、history endpoint でのみ上乗せする。
-	out := h.packMessagesDetailed(msgs, user.ID)
+	out, err := h.packMessagesDetailed(msgs, user.ID)
+	if err != nil {
+		return messagePackError(c, err)
+	}
 	isRead := h.historyIsRead(user.ID, msgs, req.Room)
 	for i := range msgs {
 		out[i]["isRead"] = isRead[i]

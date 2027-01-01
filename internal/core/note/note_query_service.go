@@ -408,6 +408,12 @@ func (s *QueryService) FilterVisible(viewer *model.User, rows []*model.Note) []*
 	return s.filterVisible(viewer, rows)
 }
 
+// FilterVisibleErr is FilterVisible that also reports a failed follow lookup
+// (see FilterVisibleNotesErr).
+func (s *QueryService) FilterVisibleErr(viewer *model.User, rows []*model.Note) ([]*model.Note, error) {
+	return FilterVisibleNotesErr(viewer, rows, s.followingRepo)
+}
+
 // viewerIDOf returns the viewer's ID, or "" for an anonymous (nil) viewer.
 // repository の visibility push-down (applyViewerVisibility) は viewerID="" を
 // 匿名 (public/home のみ) として扱う (#1500)。

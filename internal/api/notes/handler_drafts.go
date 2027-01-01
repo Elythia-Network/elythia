@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"time"
@@ -73,12 +74,21 @@ func (h *Handler) DraftsList(c *echo.Context) error {
 	for _, d := range drafts {
 		allFileIDs = append(allFileIDs, []string(d.FileIDs)...)
 	}
-	fileByID := h.resolveDraftFileMap(allFileIDs)
+	fileByID, err := h.resolveDraftFileMap(allFileIDs)
+	if err != nil {
+		slog.Error("notes/drafts/list: load files failed", "userId", user.ID, "err", err)
+		return apierr.JSONInternalError(c)
+	}
 	out := make([]map[string]any, len(drafts))
 	for i, d := range drafts {
 		// drafts は viewer 自身のものなので user を埋める (repo は Preload しない)。
 		d.User = user
-		out[i] = h.packDraft(c.Request().Context(), user, d, fileByID)
+		// **読めなかった中身を欠いたまま返さない** (#4676)。投稿フォームは返した
+		// 下書きから開くので、次の保存で添付や返信先が消える。
+		if out[i], err = h.packDraft(c.Request().Context(), user, d, fileByID); err != nil {
+			slog.Error("notes/drafts/list: pack failed", "userId", user.ID, "draftId", d.ID, "err", err)
+			return apierr.JSONInternalError(c)
+		}
 	}
 	return c.JSON(http.StatusOK, out)
 }
@@ -240,7 +250,7 @@ func (h *Handler) DraftsCreate(c *echo.Context) error {
 	}
 	draft.User = user
 	// upstream res は { createdDraft: NoteDraft } で包む。
-	return c.JSON(http.StatusOK, map[string]any{"createdDraft": h.packDraft(c.Request().Context(), user, draft, nil)})
+	return c.JSON(http.StatusOK, map[string]any{"createdDraft": h.packWrittenDraft(c.Request().Context(), user, draft)})
 }
 
 // DraftsUpdate handles POST /api/notes/drafts/update.
@@ -444,7 +454,7 @@ func (h *Handler) DraftsUpdate(c *echo.Context) error {
 	}
 	draft.User = user
 	// upstream res は { updatedDraft: NoteDraft } で包む。
-	return c.JSON(http.StatusOK, map[string]any{"updatedDraft": h.packDraft(c.Request().Context(), user, draft, nil)})
+	return c.JSON(http.StatusOK, map[string]any{"updatedDraft": h.packWrittenDraft(c.Request().Context(), user, draft)})
 }
 
 // validateDraftLengths enforces the length limits of upstream
@@ -919,6 +929,16 @@ func (h *Handler) existingDraftVisibleUsers(ids []string) ([]string, error) {
 	return h.userRepo.FilterExistingIDsOnPrimary(ids)
 }
 
+// packWrittenDraft packs a draft that was just saved. 保存は済んでいるので、中身を
+// 読めなくても失敗にしない。500 を返すと、やり直しで同じ下書きが増える。
+func (h *Handler) packWrittenDraft(ctx context.Context, viewer *model.User, d *model.NoteDraft) map[string]any {
+	packed, err := h.packDraft(ctx, viewer, d, nil)
+	if err != nil {
+		slog.Warn("notes/drafts: packed the saved draft without some of its contents", "draftId", d.ID, "err", err)
+	}
+	return packed
+}
+
 // packDraft renders a NoteDraft into the upstream-compatible shape. 旧実装は
 // text/cw/visibility/localOnly/fileIds しか出さず、reactionAcceptance /
 // visibleUserIds / replyId / renoteId / channelId / hashtag / poll /
@@ -929,7 +949,11 @@ func (h *Handler) existingDraftVisibleUsers(ids []string) ([]string, error) {
 // packDraft packs a draft. fileByID, when non-nil, is a pre-resolved DriveFile
 // map (List uses it to batch all drafts' files in one query, avoiding N+1).
 // When nil, files are resolved per-draft (single create/update/show path).
-func (h *Handler) packDraft(ctx context.Context, viewer *model.User, d *model.NoteDraft, fileByID map[string]entity.DriveFileEntity) map[string]any {
+//
+// The error reports the contents that could not be read. The map is packed
+// without them even then, for the callers that must answer anyway. A file, note
+// or channel that no longer exists is not an error.
+func (h *Handler) packDraft(ctx context.Context, viewer *model.User, d *model.NoteDraft, fileByID map[string]entity.DriveFileEntity) (map[string]any, error) {
 	const tsFmt = "2006-01-02T15:04:05.000Z"
 	visibleUserIDs := []string(d.VisibleUserIDs)
 	if visibleUserIDs == nil {
@@ -939,6 +963,7 @@ func (h *Handler) packDraft(ctx context.Context, viewer *model.User, d *model.No
 	if fileIDs == nil {
 		fileIDs = []string{}
 	}
+	files, packErr := h.draftFiles(fileIDs, fileByID)
 	result := map[string]any{
 		"id":                  d.ID,
 		"userId":              d.UserID,
@@ -954,23 +979,29 @@ func (h *Handler) packDraft(ctx context.Context, viewer *model.User, d *model.No
 		"channelId":           d.ChannelID,
 		"hashtag":             d.Hashtag,
 		"isActuallyScheduled": d.IsActuallyScheduled,
-		"files":               h.draftFiles(fileIDs, fileByID),
+		"files":               files,
 	}
 	// upstream NoteDraftEntityService.pack (detail) は replyId/renoteId set 時のみ
 	// reply/renote を解決し (見つからなければ null)、未設定なら key を省略する
 	// (#1948-19)。reply は detail:false、renote は detail:true 相当。
 	if d.ReplyID != nil {
 		// reply は upstream で detail:false (clippedCount/poll/myReaction/nested embed 省略、#2016)。
-		result["reply"] = h.packDraftNote(ctx, viewer, *d.ReplyID, false)
+		reply, err := h.packDraftNote(ctx, viewer, *d.ReplyID, false)
+		packErr = errors.Join(packErr, err)
+		result["reply"] = reply
 	}
 	if d.RenoteID != nil {
 		// renote は detail:true。
-		result["renote"] = h.packDraftNote(ctx, viewer, *d.RenoteID, true)
+		renote, err := h.packDraftNote(ctx, viewer, *d.RenoteID, true)
+		packErr = errors.Join(packErr, err)
+		result["renote"] = renote
 	}
 	// channel は channelId set かつ channel が見つかったときだけ {id,name,color,
 	// isSensitive,allowRenoteToExternal,userId} を出力、それ以外は key 省略 (#1948-19)。
 	if d.ChannelID != nil {
-		if ch := h.packDraftChannel(*d.ChannelID); ch != nil {
+		ch, err := h.packDraftChannel(*d.ChannelID)
+		packErr = errors.Join(packErr, err)
+		if ch != nil {
 			result["channel"] = ch
 		}
 	}
@@ -1007,40 +1038,46 @@ func (h *Handler) packDraft(ctx context.Context, viewer *model.User, d *model.No
 	if d.User != nil {
 		result["user"] = h.entityPacker.PackUserLite(d.User)
 	}
-	return result
+	return result, packErr
 }
 
 // packDraftNote resolves a draft's reply/renote target Note and packs it for the
 // viewer, returning nil when the note no longer exists (upstream
 // nullIfEntityNotFound). noteRepo 未配線時も nil (#1948-19)。
-func (h *Handler) packDraftNote(ctx context.Context, viewer *model.User, noteID string, detail bool) any {
+func (h *Handler) packDraftNote(ctx context.Context, viewer *model.User, noteID string, detail bool) (any, error) {
 	if h.noteRepo == nil {
-		return nil
+		return nil, nil
 	}
 	n, err := h.noteRepo.FindByIDWithUser(noteID)
+	if err != nil && !repository.IsNotFound(err) {
+		return nil, fmt.Errorf("load note %s: %w", noteID, err)
+	}
 	if err != nil || n == nil {
-		return nil
+		return nil, nil
 	}
 	// 退会した作者のノートは、notes/show と同じくモデレーターにだけ見せる。
 	if notesfilter.IsDeletedLocalAuthor(n.User) && !h.viewerIsModerator(viewer) {
-		return nil
+		return nil, nil
 	}
 	// packMany は timeline 用 hard-mute drop を行い非可視 note を漏らすため使わない。
 	// packReferencedNote が hard-mute skip + visibility hide を行う (#1948-19)。
 	// reply は detail:false、renote は detail:true で pack する (#2016)。
-	return h.packReferencedNote(ctx, n, viewer, detail)
+	return h.packReferencedNote(ctx, n, viewer, detail), nil
 }
 
 // packDraftChannel resolves a draft's channel into the upstream NoteDraft.channel
 // summary {id,name,color,isSensitive,allowRenoteToExternal,userId}, or nil when
 // the channel is missing / channelRepo unwired so the caller omits the key (#1948-19).
-func (h *Handler) packDraftChannel(channelID string) map[string]any {
+func (h *Handler) packDraftChannel(channelID string) (map[string]any, error) {
 	if h.channelRepo == nil {
-		return nil
+		return nil, nil
 	}
 	ch, err := h.channelRepo.FindByID(channelID)
+	if err != nil && !repository.IsNotFound(err) {
+		return nil, fmt.Errorf("load channel %s: %w", channelID, err)
+	}
 	if err != nil || ch == nil {
-		return nil
+		return nil, nil
 	}
 	return map[string]any{
 		"id":                    ch.ID,
@@ -1049,42 +1086,46 @@ func (h *Handler) packDraftChannel(channelID string) map[string]any {
 		"isSensitive":           ch.IsSensitive,
 		"allowRenoteToExternal": ch.AllowRenoteToExternal,
 		"userId":                ch.UserID,
-	}
+	}, nil
 }
 
 // draftFiles resolves a draft's fileIds to packed DriveFiles in order. When
 // fileByID is provided (List batch path) it is used directly; otherwise a
-// per-draft FindByIDs query runs. Returns a non-nil slice ([] when empty).
-func (h *Handler) draftFiles(fileIDs []string, fileByID map[string]entity.DriveFileEntity) []entity.DriveFileEntity {
+// per-draft FindByIDs query runs. Returns a non-nil slice ([] when empty or on
+// error).
+func (h *Handler) draftFiles(fileIDs []string, fileByID map[string]entity.DriveFileEntity) ([]entity.DriveFileEntity, error) {
 	out := make([]entity.DriveFileEntity, 0, len(fileIDs))
 	if len(fileIDs) == 0 {
-		return out
+		return out, nil
 	}
 	if fileByID == nil {
-		fileByID = h.resolveDraftFileMap(fileIDs)
+		var err error
+		if fileByID, err = h.resolveDraftFileMap(fileIDs); err != nil {
+			return out, err
+		}
 	}
 	for _, fid := range fileIDs {
 		if f, ok := fileByID[fid]; ok {
 			out = append(out, f)
 		}
 	}
-	return out
+	return out, nil
 }
 
 // resolveDraftFileMap fetches+packs DriveFiles for the given ids into a map.
-func (h *Handler) resolveDraftFileMap(fileIDs []string) map[string]entity.DriveFileEntity {
+func (h *Handler) resolveDraftFileMap(fileIDs []string) (map[string]entity.DriveFileEntity, error) {
 	m := map[string]entity.DriveFileEntity{}
 	if len(fileIDs) == 0 || h.driveFileRepo == nil {
-		return m
+		return m, nil
 	}
 	rows, err := h.driveFileRepo.FindByIDs(fileIDs)
 	if err != nil {
-		return m
+		return nil, fmt.Errorf("load drive files: %w", err)
 	}
 	for _, f := range rows {
 		m[f.ID] = h.entityPacker.PackDriveFile(f, h.idGen)
 	}
-	return m
+	return m, nil
 }
 
 // hasPluginOptions reports whether options carries anything but null: an

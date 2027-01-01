@@ -5,6 +5,8 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"strings"
 
@@ -243,7 +245,7 @@ func (h *Handler) Create(c *echo.Context) error {
 		}
 		return apierr.JSONInternalError(c)
 	}
-	return c.JSON(http.StatusOK, h.clipToMap(cl, user))
+	return c.JSON(http.StatusOK, h.writtenClipToMap(cl, user))
 }
 
 // ShowRequest is the request body for clips/show.
@@ -273,7 +275,12 @@ func (h *Handler) Show(c *echo.Context) error {
 		}
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_CLIP", "No such clip.", "c3c5fe33-d62c-44d2-9ea5-d997703f5c20"))
 	}
-	return c.JSON(http.StatusOK, h.clipToMap(cl, user))
+	packed, err := h.clipToMap(cl, user)
+	if err != nil {
+		slog.Error("clips/show: pack failed", "clipId", cl.ID, "err", err)
+		return apierr.JSONInternalError(c)
+	}
+	return c.JSON(http.StatusOK, packed)
 }
 
 // ShowForVisitor returns what clips/show returns to a signed-out visitor, and
@@ -289,7 +296,8 @@ func (h *Handler) ShowForVisitor(clipID string) (map[string]any, bool) {
 	if err != nil {
 		return nil, false
 	}
-	return h.clipToMap(cl, nil), true
+	packed, err := h.clipToMap(cl, nil)
+	return packed, err == nil
 }
 
 // UpdateRequest is the request body for clips/update.
@@ -345,7 +353,7 @@ func (h *Handler) Update(c *echo.Context) error {
 		}
 		return apierr.JSONInternalError(c)
 	}
-	return c.JSON(http.StatusOK, h.clipToMap(cl, user))
+	return c.JSON(http.StatusOK, h.writtenClipToMap(cl, user))
 }
 
 // DeleteRequest is the request body for clips/delete.
@@ -402,7 +410,12 @@ func (h *Handler) List(c *echo.Context) error {
 	if err != nil {
 		return apierr.JSONInternalError(c)
 	}
-	return c.JSON(http.StatusOK, h.clipsToMaps(rows, user))
+	packed, err := h.clipsToMaps(rows, user)
+	if err != nil {
+		slog.Error("clips/list: pack failed", "userId", user.ID, "err", err)
+		return apierr.JSONInternalError(c)
+	}
+	return c.JSON(http.StatusOK, packed)
 }
 
 // AddNoteRequest is the request body for clips/add-note.
@@ -635,30 +648,47 @@ func (h *Handler) packClipNotes(ctx context.Context, viewer *model.User, notes [
 // field を埋める。misskey_dart の Clip.fromJson は createdAt / user /
 // favoritedCount を非null必須とするため、旧 ad-hoc map では落ちていた (#1245)。
 // viewer は favoritedCount / isFavorited / notesCount の出し分けに使う (#1562)。
-func (h *Handler) clipToMap(cl *model.Clip, viewer *model.User) map[string]any {
-	return h.clipsToMaps([]*model.Clip{cl}, viewer)[0]
+//
+// See clipsToMaps for the error.
+func (h *Handler) clipToMap(cl *model.Clip, viewer *model.User) (map[string]any, error) {
+	packed, err := h.clipsToMaps([]*model.Clip{cl}, viewer)
+	return packed[0], err
+}
+
+// writtenClipToMap packs a clip that was just saved. 保存は済んでいるので、所有者を
+// 読めなくても失敗にしない。500 を返すと、やり直しで同じクリップが増える。
+func (h *Handler) writtenClipToMap(cl *model.Clip, viewer *model.User) map[string]any {
+	packed, err := h.clipToMap(cl, viewer)
+	if err != nil {
+		slog.Warn("clips: packed the saved clip without its owner", "clipId", cl.ID, "err", err)
+	}
+	return packed
 }
 
 // clipsToMaps is clipToMap for a list. 所有者・件数・お気に入りを、それぞれまとめて引く。
-func (h *Handler) clipsToMaps(clips []*model.Clip, viewer *model.User) []map[string]any {
+//
+// The error reports that the owners could not be read; the clips are then
+// packed without `user`, for the callers that must answer anyway. An owner that
+// no longer exists is not an error.
+func (h *Handler) clipsToMaps(clips []*model.Clip, viewer *model.User) ([]map[string]any, error) {
 	var countNotes clipextras.CountNotes
 	if h.svc != nil {
 		countNotes = h.svc.CountNotesByClips
 	}
 	extrasOf := clipextras.Load(clips, viewer, countNotes, h.favoriteRepo)
-	owners := h.clipOwners(clips)
+	owners, err := h.clipOwners(clips)
 	out := make([]map[string]any, 0, len(clips))
 	for _, cl := range clips {
 		out = append(out, h.entityPacker.PackClip(cl, h.idGen, owners[cl.UserID], extrasOf(cl)))
 	}
-	return out
+	return out, err
 }
 
-// clipOwners returns the owners of clips by id. 引けなかった所有者は載らない。
-func (h *Handler) clipOwners(clips []*model.Clip) map[string]*model.User {
+// clipOwners returns the owners of clips by id. 行の無い所有者は載らない。
+func (h *Handler) clipOwners(clips []*model.Clip) (map[string]*model.User, error) {
 	owners := map[string]*model.User{}
 	if h.userRepo == nil {
-		return owners
+		return owners, nil
 	}
 	var ids []string
 	seen := map[string]bool{}
@@ -670,19 +700,25 @@ func (h *Handler) clipOwners(clips []*model.Clip) map[string]*model.User {
 	}
 	// 1人だけ (clips/list など) なら、キャッシュの効く1件の引きを使う。
 	if len(ids) == 1 {
-		if u, err := h.userRepo.FindByID(ids[0]); err == nil && u != nil {
+		u, err := h.userRepo.FindByID(ids[0])
+		if err != nil && !repository.IsNotFound(err) {
+			return owners, fmt.Errorf("load clip owner: %w", err)
+		}
+		if err == nil && u != nil {
 			owners[u.ID] = u
 		}
-		return owners
+		return owners, nil
 	}
 	if len(ids) > 1 {
-		if users, err := h.userRepo.FindManyByIDs(ids); err == nil {
-			for _, u := range users {
-				owners[u.ID] = u
-			}
+		users, err := h.userRepo.FindManyByIDs(ids)
+		if err != nil {
+			return owners, fmt.Errorf("load clip owners: %w", err)
+		}
+		for _, u := range users {
+			owners[u.ID] = u
 		}
 	}
-	return owners
+	return owners, nil
 }
 
 // NoteMaterializer promotes a relay-delivered note out of the ephemeral store
@@ -720,7 +756,7 @@ func (h *Handler) materializeIfMissing(noteID string, lookupErr error) bool {
 //
 // viewer は nil 固定。isFavorited のような閲覧者依存フィールドは埋め込みでは
 // 解決しない。
-func (h *Handler) PackForEmbed(cl *model.Clip) map[string]any {
+func (h *Handler) PackForEmbed(cl *model.Clip) (map[string]any, error) {
 	return h.clipToMap(cl, nil)
 }
 

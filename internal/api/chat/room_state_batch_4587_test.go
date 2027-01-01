@@ -64,7 +64,9 @@ func TestPackMessagesDetailed_RoomStateLookupsDoNotGrow(t *testing.T) {
 	}
 	check := func(h *Handler, msgs []*model.ChatMessage, meID string, want func(room string) (muted, invited bool)) {
 		t.Helper()
-		raw, err := json.Marshal(h.packMessagesDetailed(msgs, meID))
+		packed, err := h.packMessagesDetailed(msgs, meID)
+		require.NoError(t, err)
+		raw, err := json.Marshal(packed)
 		require.NoError(t, err)
 		var rows []map[string]any
 		require.NoError(t, json.Unmarshal(raw, &rows))
