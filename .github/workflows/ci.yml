@@ -158,6 +158,11 @@ jobs:
       # ゲートなど、#3890) ごと無検証で緑になる。この変数があると skip せずに
       # 落ちる (plugin-tests の MK_PLUGIN_TESTS_REQUIRE_DB と同じ形)。
       MK_SERVER_TESTS_REQUIRE_DB: "1"
+      # testcontainers の後片付け用のコンテナ (Ryuk) が、使用中の Redis や PostgreSQL まで
+      # 消すのを防ぐ (#4672)。既定の 10 秒だと、登録を断られたパッケージのコンテナが、ほかの
+      # パッケージの終わった 10 秒後に消える。下の -timeout に 1 分足した時間より短くしない。
+      # この長さと、Makefile と同じ値であることを make testflags-check が見る。
+      TESTCONTAINERS_RYUK_RECONNECTION_TIMEOUT: 11m
       SHARD_INDEX: ${{ matrix.shard }}
       SHARD_TOTAL: 4
 

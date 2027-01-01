@@ -54,7 +54,8 @@ make test
 go test ./internal/api/notes/...
 
 # レース検出 + カバレッジ (CIと同条件)
-go test -race -count=1 -shuffle=3 -timeout 10m \
+TESTCONTAINERS_RYUK_RECONNECTION_TIMEOUT=11m \
+  go test -race -count=1 -shuffle=3 -timeout 10m \
   -coverprofile=coverage.out -covermode=atomic ./...
 
 # `make test` はこのうち -race / -count=1 / -shuffle=3 の 3 つが同じ (#2841)。
@@ -165,6 +166,18 @@ testRedis.FlushAll(ctx)
 ```
 
 Docker環境がない場合は`testutil.SkipIfNoDocker(t)`でテストをスキップする。
+
+### 使用中のコンテナが途中で消えるのを防ぐ設定 (#4672)
+
+`make test` / `make test-fast` と CI の `test-shards` は、`TESTCONTAINERS_RYUK_RECONNECTION_TIMEOUT=11m` を渡す。
+
+testcontainers-go は、後片付け用のコンテナ (Ryuk) を 1 つ立て、`go test` の全パッケージで共有する。Ryuk は最後の利用者が抜けてから決まった時間 (既定 10 秒) 待ち、残ったコンテナを消して終了する。**終了していく間に始まったパッケージは登録を断られるが、testcontainers-go v0.42.0 は成功として進む。** 登録の無いコンテナは、ほかのパッケージが抜けた 10 秒後に、使用中でも消される。テストからは `dial tcp [::1]:327xx: connect: connection refused` に見える。
+
+- **待つ時間は、1 パッケージが動きうる最長の時間より短くしない。** 登録の無いパッケージがあっても、それが終わるまで片付けが始まらない。`go test` の `-timeout` (10 分) は `TestMain` の準備の時間を数えず、`go` コマンドがその 1 分後にプロセスを止めるので、最長はおよそ 11 分になる。3 か所の値が同じことと、この長さは `make testflags-check` が検査する
+- **手元でテストを流すと、Ryuk のコンテナ (`reaper_...`) がおよそ 11 分残る。** 後片付けを Ryuk に任せているテスト (`tests/e2e` / `tests/e2e-federation` / `internal/maintmode`) と、途中で止めたテストのコンテナも、その間は残る。どれも待てば消える
+- `go test` を直接実行したときは、付けなければ既定の 10 秒になる
+- `RYUK_RECONNECTION_TIMEOUT` (接頭辞なし) を export していると、そちらが優先される
+- testcontainers-go のログ (登録の失敗を含む) は、`-v` か `-test.v=true` を付けたときだけ出る
 
 ### CI環境
 
