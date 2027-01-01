@@ -52,8 +52,12 @@ SPDX-License-Identifier: AGPL-3.0-only
 	<MkInput v-else-if="v.type === 'followersLessThanOrEq' || v.type === 'followersMoreThanOrEq' || v.type === 'followingLessThanOrEq' || v.type === 'followingMoreThanOrEq' || v.type === 'notesLessThanOrEq' || v.type === 'notesMoreThanOrEq'" v-model="v.value" type="number">
 	</MkInput>
 
-	<MkSelect v-else-if="v.type === 'roleAssignedTo'" v-model="v.roleId" :items="assignedToDef">
-	</MkSelect>
+	<template v-else-if="v.type === 'roleAssignedTo'">
+		<MkSelect v-if="roles != null" v-model="v.roleId" :items="assignedToDef">
+		</MkSelect>
+		<MkError v-else-if="rolesError" @retry="fetchRoles()"/>
+		<MkLoading v-else/>
+	</template>
 </div>
 </template>
 
@@ -83,7 +87,22 @@ const props = defineProps<{
 
 const v = ref(deepClone(props.modelValue));
 
-const roles = await rolesCache.fetch();
+// ロールの一覧を使うのは「ロールが割り当てられている」の条件だけなので、その条件のときだけ読む。読めなくても、ほかの条件は編集できる
+const roles = ref<Misskey.entities.Role[] | null>(null);
+const rolesError = ref(false);
+
+async function fetchRoles() {
+	rolesError.value = false;
+	try {
+		roles.value = await rolesCache.fetch();
+	} catch {
+		rolesError.value = true;
+	}
+}
+
+watch(() => v.value.type === 'roleAssignedTo', needed => {
+	if (needed && roles.value == null) fetchRoles();
+}, { immediate: true });
 
 watch(() => props.modelValue, () => {
 	if (JSON.stringify(props.modelValue) === JSON.stringify(v.value)) return;
@@ -145,7 +164,7 @@ const typeModelForMkSelect = computed<GetMkSelectValueTypesFromDef<typeof typeDe
 	},
 });
 
-const assignedToDef = computed(() => roles.filter(r => r.target === 'manual').map(r => ({ label: r.name, value: r.id })) satisfies MkSelectItem[]);
+const assignedToDef = computed(() => (roles.value ?? []).filter(r => r.target === 'manual').map(r => ({ label: r.name, value: r.id })) satisfies MkSelectItem[]);
 
 function addChildValue() {
 	if (v.value.type !== 'and' && v.value.type !== 'or') return;

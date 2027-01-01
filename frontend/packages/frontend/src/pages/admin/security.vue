@@ -8,7 +8,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 	<div class="_spacer" style="--MI_SPACER-w: 700px; --MI_SPACER-min: 16px; --MI_SPACER-max: 32px;">
 		<SearchMarker path="/admin/security" :label="i18n.ts.security" :keywords="['security']" icon="ti ti-lock" :inlining="['botProtection']">
 			<div class="_gaps_m">
-				<XBotProtection/>
+				<MkPageBoundary :component="XBotProtection"/>
 
 				<SearchMarker v-slot="slotProps" :keywords="['sensitive', 'media', 'detection']">
 					<MkFolder :defaultOpen="slotProps.isParentOfTarget">
@@ -214,6 +214,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 <script lang="ts" setup>
 import { ref, computed } from 'vue';
 import XBotProtection from './bot-protection.vue';
+import MkPageBoundary from '@/components/global/MkPageBoundary.vue';
 import MkFolder from '@/components/MkFolder.vue';
 import MkRadios from '@/components/MkRadios.vue';
 import MkSwitch from '@/components/MkSwitch.vue';

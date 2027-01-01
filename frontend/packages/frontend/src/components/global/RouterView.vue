@@ -5,9 +5,10 @@ SPDX-License-Identifier: AGPL-3.0-only
 
 <template>
 <div class="_pageContainer" :class="$style.root">
-	<KeepAlive :max="prefer.s.numberOfPageCache">
+	<KeepAlive :max="prefer.s.numberOfPageCache" exclude="MkError">
 		<Suspense :timeout="0">
-			<component :is="currentPageComponent" :key="key" v-bind="Object.fromEntries(currentPageProps)"/>
+			<MkError v-if="failedKeys.has(key)" :key="key + '#error'" @retry="failedKeys.delete(key)"/>
+			<component :is="currentPageComponent" v-else :key="key" v-bind="Object.fromEntries(currentPageProps)"/>
 
 			<template #fallback>
 				<MkLoading/>
@@ -18,13 +19,15 @@ SPDX-License-Identifier: AGPL-3.0-only
 </template>
 
 <script lang="ts" setup>
-import { inject, nextTick, onMounted, provide, ref, shallowRef, useTemplateRef } from 'vue';
+import { inject, nextTick, onMounted, provide, reactive, ref, shallowRef, useTemplateRef } from 'vue';
+import type { VNode } from 'vue';
 import type { Router } from '@/router.js';
 import { prefer } from '@/preferences.js';
 import MkLoadingPage from '@/pages/_loading_.vue';
 import { DI } from '@/di.js';
 import { randomId } from '@/utility/random-id.js';
 import { deepEqual } from '@/utility/deep-equal.js';
+import { onSetupFailure } from '@/utility/setup-failure.js';
 
 const props = defineProps<{
 	router?: Router;
@@ -49,6 +52,12 @@ const currentPageComponent = shallowRef('component' in current.route ? current.r
 const currentPageProps = ref(current.props);
 let currentRoutePath = current.route.path;
 const key = ref(router.getCurrentFullPath());
+
+// ページの準備に失敗したら、エラーを出す。MkPageBoundary を挟むと、KeepAlive がページの最初の onActivated を呼ばなくなるので、ここで受ける。
+// エラーの表示は KeepAlive に残さない。残すと枠を1つ使い、前に見ていたページが早く捨てられる
+const failedKeys = reactive(new Set<VNode['key']>());
+
+onSetupFailure(failedKey => { failedKeys.add(failedKey); });
 
 router.useListener('change', ({ resolved }) => {
 	if (resolved == null || 'redirect' in resolved.route) return;

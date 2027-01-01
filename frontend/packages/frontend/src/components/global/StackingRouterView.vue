@@ -27,13 +27,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 			</div>
 			<div v-if="i > 0" :class="$style.tabBorder"></div>
 			<div :class="$style.tabContent" class="_pageContainer" @click.stop="">
-				<Suspense :timeout="0">
-					<component :is="tab.component" v-bind="Object.fromEntries(tab.props)"/>
-
-					<template #fallback>
-						<MkLoading/>
-					</template>
-				</Suspense>
+				<MkPageBoundary :component="tab.component" :componentProps="Object.fromEntries(tab.props)"/>
 			</div>
 		</div>
 	</div>
@@ -44,6 +38,7 @@ SPDX-License-Identifier: AGPL-3.0-only
 import { inject, provide, shallowRef } from 'vue';
 import type { Router } from '@/router.js';
 import { prefer } from '@/preferences.js';
+import MkPageBoundary from '@/components/global/MkPageBoundary.vue';
 import MkLoadingPage from '@/pages/_loading_.vue';
 import { DI } from '@/di.js';
 import { deepEqual } from '@/utility/deep-equal.js';
