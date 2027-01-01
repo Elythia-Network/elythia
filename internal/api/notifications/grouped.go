@@ -52,6 +52,7 @@ func (h *Handler) Grouped(c *echo.Context) error {
 	// 区切りとして働かず両隣が 1 グループになる。
 	all, dropped, notifierByID, noteByID, err := h.collectNotificationsWithDropped(c, user, req, true)
 	if err != nil {
+		slog.Error("notifications-grouped: collect failed", "userId", user.ID, "err", err)
 		return apierr.JSONInternalError(c)
 	}
 	filtered := survivors(all, dropped)

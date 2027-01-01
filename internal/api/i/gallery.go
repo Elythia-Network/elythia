@@ -1,6 +1,8 @@
 package i
 
 import (
+	"fmt"
+	"log/slog"
 	"net/http"
 
 	"github.com/elythia-network/elythia/internal/api/apierr"
@@ -91,7 +93,11 @@ func (h *Handler) GalleryLikes(c *echo.Context) error {
 	for _, p := range posts {
 		postByID[p.ID] = p
 	}
-	filesOf := h.galleryFileResolver(posts)
+	filesOf, err := h.galleryFileResolver(posts)
+	if err != nil {
+		slog.Error("i/gallery/likes: load files failed", "userId", u.ID, "err", err)
+		return apierr.JSONInternalError(c)
+	}
 	out := make([]map[string]any, 0, len(likes))
 	liked := true // この経路の post は viewer が like 済 (= isLiked true)。
 	for _, l := range likes {
@@ -116,9 +122,10 @@ func (h *Handler) GalleryLikes(c *echo.Context) error {
 // galleryFileResolver reads the files of posts with one query and returns a
 // function that packs fileIds into DriveFile entities in fileIds order
 // (upstream driveFileEntityService.packManyByIds)。
-// driveFileRepo 未配線 / fileIds 空 / lookup miss は空配列で degrade する。
+// driveFileRepo 未配線 / fileIds 空 / lookup miss は空配列で degrade する。読めなかった
+// ときはエラーを返す。空にすると、画像の無い投稿と区別できない (#4676)。
 // gallery post / file は公開前提なので owner-scope filter はしない (upstream 同様)。
-func (h *Handler) galleryFileResolver(posts []*model.GalleryPost) func(fileIDs []string) []any {
+func (h *Handler) galleryFileResolver(posts []*model.GalleryPost) (func(fileIDs []string) []any, error) {
 	byID := map[string]*model.DriveFile{}
 	var ids []string
 	seen := map[string]bool{}
@@ -131,11 +138,12 @@ func (h *Handler) galleryFileResolver(posts []*model.GalleryPost) func(fileIDs [
 		}
 	}
 	if h.driveFileRepo != nil && len(ids) > 0 {
-		// 引けなかったときは、投稿は返して files だけを空にする。
-		if found, err := h.driveFileRepo.FindByIDs(ids); err == nil {
-			for _, f := range found {
-				byID[f.ID] = f
-			}
+		found, err := h.driveFileRepo.FindByIDs(ids)
+		if err != nil {
+			return nil, fmt.Errorf("load gallery files: %w", err)
+		}
+		for _, f := range found {
+			byID[f.ID] = f
 		}
 	}
 	return func(fileIDs []string) []any {
@@ -146,7 +154,7 @@ func (h *Handler) galleryFileResolver(posts []*model.GalleryPost) func(fileIDs [
 			}
 		}
 		return files
-	}
+	}, nil
 }
 
 // likedGalleryPosts returns the ids among posts that userID has liked, read
@@ -232,7 +240,12 @@ func (h *Handler) GalleryPosts(c *echo.Context) error {
 	if err != nil {
 		return apierr.JSONInternalError(c)
 	}
-	filesOf, liked := h.galleryFileResolver(posts), h.likedGalleryPosts(u.ID, posts)
+	filesOf, err := h.galleryFileResolver(posts)
+	if err != nil {
+		slog.Error("i/gallery/posts: load files failed", "userId", u.ID, "err", err)
+		return apierr.JSONInternalError(c)
+	}
+	liked := h.likedGalleryPosts(u.ID, posts)
 	out := make([]map[string]any, 0, len(posts))
 	for _, p := range posts {
 		// golden GalleryPost は user (UserLite) を必須とする。i/gallery/posts は

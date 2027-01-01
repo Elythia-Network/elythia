@@ -531,6 +531,21 @@ func TestPostsDelete_ModeratorWithModLog(t *testing.T) {
 	assert.Equal(t, "galuser", ml.calls[0].info["postUserUsername"])
 }
 
+// 画像を読めなくても、削除の記録は残す (#4676)。
+func TestPostsDelete_ModLogWithoutFiles(t *testing.T) {
+	cleanup()
+	seedPost(t, &model.GalleryPost{ID: "gp_modf", UpdatedAt: time.Now(), Title: "Del", UserID: "gal_u1", FileIDs: []string{"gone"}, Tags: []string{}})
+	defer cleanup()
+	h := gallery.NewHandler(failingGalleryDB(t, "query", "drive_file"), testIDGen, nil)
+	h.SetRoleChecker(&stubRoles{moderators: map[string]bool{"gal_u2": true}})
+	ml := &stubModLog{}
+	h.SetModLog(ml)
+	rec := doPost(h.PostsDelete, `{"postId":"gp_modf"}`, &model.User{ID: "gal_u2"})
+	assert.Equal(t, http.StatusNoContent, rec.Code)
+	require.Len(t, ml.calls, 1)
+	assert.Equal(t, "gp_modf", ml.calls[0].info["postId"])
+}
+
 // 所有者自身の削除では moderationLog を残さない (#1548)。
 func TestPostsDelete_OwnerNoModLog(t *testing.T) {
 	cleanup()

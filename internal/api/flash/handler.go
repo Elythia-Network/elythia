@@ -4,6 +4,8 @@ package flash
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 
 	"github.com/elythia-network/elythia/internal/api/apierr"
@@ -127,7 +129,12 @@ func (h *Handler) Show(c *echo.Context) error {
 	if err != nil {
 		return c.JSON(http.StatusBadRequest, apierr.Error("NO_SUCH_FLASH", "No such flash.", "f0d34a1a-d29a-401d-90ba-1982122b5630"))
 	}
-	resp := h.flashesToListWithUser([]*model.Flash{f})[0]
+	packed, err := h.flashesToListWithUser([]*model.Flash{f})
+	if err != nil {
+		slog.Error("flash/show: pack failed", "flashId", f.ID, "err", err)
+		return apierr.JSONInternalError(c)
+	}
+	resp := packed[0]
 	if user != nil {
 		liked, err := h.svc.IsLikedBy(user.ID, f.ID)
 		if err == nil {
@@ -307,7 +314,7 @@ func (h *Handler) my(c *echo.Context, normalizeCursor id.CursorNormalizer) error
 	// omit する (featured/search/my-likes は me 付きで isLiked を出すのと対照的)。
 	// mk-go の /api/i/flashs も同 handler を共有するが、upstream に i/flashs は無く
 	// flash/my と同 shape に揃えるため viewer 無しで pack する (#1773)。
-	return c.JSON(http.StatusOK, h.flashesToListWithUser(rows))
+	return h.jsonFlashes(c, rows, nil)
 }
 
 // Featured handles POST /api/flash/featured.
@@ -327,7 +334,7 @@ func (h *Handler) Featured(c *echo.Context) error {
 	if err != nil {
 		return apierr.JSONInternalError(c)
 	}
-	return c.JSON(http.StatusOK, h.flashesToListForViewer(rows, middleware.GetUser(c)))
+	return h.jsonFlashes(c, rows, middleware.GetUser(c))
 }
 
 // Search handles POST /api/flash/search.
@@ -349,7 +356,7 @@ func (h *Handler) Search(c *echo.Context) error {
 	if err != nil {
 		return apierr.JSONInternalError(c)
 	}
-	return c.JSON(http.StatusOK, h.flashesToListForViewer(rows, middleware.GetUser(c)))
+	return h.jsonFlashes(c, rows, middleware.GetUser(c))
 }
 
 // LikeRequest is the request body for flash/like and flash/unlike.
@@ -439,7 +446,11 @@ func (h *Handler) myLikes(c *echo.Context, normalizeCursor id.CursorNormalizer) 
 	for _, p := range pairs {
 		flashes = append(flashes, p.Flash)
 	}
-	packed := h.flashesToListForViewer(flashes, user)
+	packed, err := h.flashesToListForViewer(flashes, user)
+	if err != nil {
+		slog.Error("flash: pack the liked flashes failed", "userId", user.ID, "err", err)
+		return apierr.JSONInternalError(c)
+	}
 	out := make([]map[string]any, 0, len(pairs))
 	for i, p := range pairs {
 		out = append(out, map[string]any{
@@ -491,8 +502,18 @@ func (h *Handler) flashWithKnownUser(f *model.Flash, owner *model.User) map[stri
 }
 
 // flashesToListWithUser packs flashes for an anonymous viewer (no isLiked).
-func (h *Handler) flashesToListWithUser(rows []*model.Flash) []map[string]any {
+func (h *Handler) flashesToListWithUser(rows []*model.Flash) ([]map[string]any, error) {
 	return h.flashesToListForViewer(rows, nil)
+}
+
+// jsonFlashes answers with the packed flashes.
+func (h *Handler) jsonFlashes(c *echo.Context, rows []*model.Flash, viewer *model.User) error {
+	packed, err := h.flashesToListForViewer(rows, viewer)
+	if err != nil {
+		slog.Error("flash: pack failed", "path", c.Path(), "err", err)
+		return apierr.JSONInternalError(c)
+	}
+	return c.JSON(http.StatusOK, packed)
 }
 
 // flashesToListForViewer packs flashes including the embedded `user`
@@ -502,8 +523,9 @@ func (h *Handler) flashesToListWithUser(rows []*model.Flash) []map[string]any {
 // causes empty card render; the like button reads `isLiked` (#1548).
 //
 // User lookups are deduped by author and fetched in a single FindManyByIDs
-// call; liked-flash ids are batch-loaded in one query, both avoiding N+1.
-func (h *Handler) flashesToListForViewer(rows []*model.Flash, viewer *model.User) []map[string]any {
+// call; liked-flash ids are batch-loaded in one query, both avoiding N+1. 作者を
+// 読めなかったときは、`user` の欠けた Play を返さずに失敗する (#4676)。
+func (h *Handler) flashesToListForViewer(rows []*model.Flash, viewer *model.User) ([]map[string]any, error) {
 	const tsFormat = "2006-01-02T15:04:05.000Z"
 	userIDs := make([]string, 0, len(rows))
 	flashIDs := make([]string, 0, len(rows))
@@ -518,10 +540,12 @@ func (h *Handler) flashesToListForViewer(rows []*model.Flash, viewer *model.User
 	}
 	userByID := make(map[string]*model.User, len(userIDs))
 	if h.userRepo != nil && len(userIDs) > 0 {
-		if users, err := h.userRepo.FindManyByIDs(userIDs); err == nil {
-			for _, u := range users {
-				userByID[u.ID] = u
-			}
+		users, err := h.userRepo.FindManyByIDs(userIDs)
+		if err != nil {
+			return nil, fmt.Errorf("load flash authors: %w", err)
+		}
+		for _, u := range users {
+			userByID[u.ID] = u
 		}
 	}
 	// 認証 viewer のときだけ isLiked を埋める (upstream optional field)。
@@ -547,5 +571,5 @@ func (h *Handler) flashesToListForViewer(rows []*model.Flash, viewer *model.User
 		}
 		out = append(out, entry)
 	}
-	return out
+	return out, nil
 }

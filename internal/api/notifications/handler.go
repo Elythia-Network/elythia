@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -357,6 +358,7 @@ func (h *Handler) Show(c *echo.Context) error {
 
 	filtered, notifierByID, noteByID, err := h.collectNotifications(c, user, req)
 	if err != nil {
+		slog.Error("notifications: collect failed", "userId", user.ID, "err", err)
 		return apierr.JSONInternalError(c)
 	}
 
@@ -674,10 +676,9 @@ func (h *Handler) collectNotificationsWithDropped(c *echo.Context, user *model.U
 	}
 
 	notifierByID := make(map[string]*model.User, len(notifierIDSet))
-	// #2106 N6: notifier fetch が成功したかを記録する。成功時のみ unresolved notifier の
-	// notifier-required 通知を drop する (transient な FindManyByIDs 失敗で全件 mass-drop
-	// しないため)。userRepo 未配線 / notifier 不要のときは false のままで drop しない。
-	notifierFetchOK := false
+	// #2106 N6: notifier を引いたかを記録する。引いたときだけ、見つからない
+	// notifier の通知を drop する (userRepo 未配線 / notifier 不要のときは drop しない)。
+	notifierFetched := false
 	// knownUsers は、この要求で読んだ利用者の行。ノートの著者を引くときに使い回す
 	// (#4273)。**閲覧者も同じ文で引く。** 自分のノートへのリアクション・返信・
 	// 引用の通知では、ノート (と返信先・引用先) の著者が閲覧者なので、送り手だけを
@@ -692,13 +693,17 @@ func (h *Handler) collectNotificationsWithDropped(c *echo.Context, user *model.U
 		if _, isNotifier := notifierIDSet[user.ID]; !isNotifier {
 			ids = append(ids, user.ID)
 		}
-		if users, err := h.userRepo.FindManyByIDs(ids); err == nil {
-			notifierFetchOK = true
-			for _, u := range users {
-				knownUsers[u.ID] = u
-				if _, isNotifier := notifierIDSet[u.ID]; isNotifier {
-					notifierByID[u.ID] = u
-				}
+		users, err := h.userRepo.FindManyByIDs(ids)
+		if err != nil {
+			// **読めなかった送り手の通知を、無いものとして落とさない** (#4676)。
+			// 一覧を返すと全件を既読にするので、見せないまま既読になる。
+			return nil, nil, nil, nil, fmt.Errorf("load notifiers: %w", err)
+		}
+		notifierFetched = true
+		for _, u := range users {
+			knownUsers[u.ID] = u
+			if _, isNotifier := notifierIDSet[u.ID]; isNotifier {
+				notifierByID[u.ID] = u
 			}
 		}
 	}
@@ -713,9 +718,8 @@ func (h *Handler) collectNotificationsWithDropped(c *echo.Context, user *model.U
 	// (upstream NotificationEntityService #packInternal の `needsUser && !userIfNeed →
 	// return null`)。misskey-js / misskey_dart は Notification.user を non-null 必須で
 	// decode するため、hard-delete された notifier の shape 不整合通知を返すと strict
-	// client が当該ページ decode で crash する。transient な fetch 失敗では mass-drop
-	// しないよう、fetch 成功時のみ適用する。
-	if notifierFetchOK {
+	// client が当該ページ decode で crash する。
+	if notifierFetched {
 		kept := make([]*notification.Notification, 0, len(filtered))
 		for _, n := range filtered {
 			if n.NotifierID != "" {
@@ -769,18 +773,25 @@ func (h *Handler) collectNotificationsWithDropped(c *echo.Context, user *model.U
 		for id := range noteIDSet {
 			ids = append(ids, id)
 		}
-		if notes, err := h.noteRepo.FindManyByIDsWithKnownUsers(ids, knownUsers); err == nil {
-			visible := h.queryService.FilterVisible(user, notes)
-			for _, nn := range visible {
-				// 退会したローカルの利用者のノートを返信先・引用元に持つノートは
-				// 出さない (#4385)。差出人の判定は送り手しか見ないので、活動中の
-				// 利用者の引用や返信の中に、残したノートの本文が埋め込まれて出る。
-				// 物理削除なら、返信と引用は FK の cascade で一緒に消えていた。
-				if notesfilter.HasDeletedLocalAuthor(nn) {
-					continue
-				}
-				noteByID[nn.ID] = nn
+		// ノートと、見てよいかの判定に使うフォローは、読めなければ送り手と同じく
+		// 失敗させる (#4676)。下で、noteByID に無いノートの通知を落とす。
+		notes, err := h.noteRepo.FindManyByIDsWithKnownUsers(ids, knownUsers)
+		if err != nil {
+			return nil, nil, nil, nil, fmt.Errorf("load notes: %w", err)
+		}
+		visible, err := h.queryService.FilterVisibleErr(user, notes)
+		if err != nil {
+			return nil, nil, nil, nil, fmt.Errorf("filter notes: %w", err)
+		}
+		for _, nn := range visible {
+			// 退会したローカルの利用者のノートを返信先・引用元に持つノートは
+			// 出さない (#4385)。差出人の判定は送り手しか見ないので、活動中の
+			// 利用者の引用や返信の中に、残したノートの本文が埋め込まれて出る。
+			// 物理削除なら、返信と引用は FK の cascade で一緒に消えていた。
+			if notesfilter.HasDeletedLocalAuthor(nn) {
+				continue
 			}
+			noteByID[nn.ID] = nn
 		}
 	}
 
@@ -872,15 +883,14 @@ func (h *Handler) mutedUserIDs(viewerID string) (ids []string, ok bool) {
 // Notifications without a notifierId (system notifications) always pass.
 //
 // **この関数は notifier を解決できなかった通知を落とさない。** 落とすのは
-// 呼び出し元で、notifier の fetch に成功したときだけ (notifierFetchOK、#2106 N6)。
+// 呼び出し元 (#2106 N6)。notifier を読めなかったときは、呼び出し元が先に失敗する (#4676)。
 //
-// **fail-open が 3 箇所ある。** notifier の FindManyByIDs (呼び出し元)、mute 一覧の
-// 読み込み (mutedUserIDs)、instance-mute の FindProfileByUserID。どれも失敗を握り潰して
-// 「その filter は無かったこと」にするので、**3 つすべてが成功したページでだけ**
-// endpoint として upstream と同じになる。upstream は該当 fetch を await して
-// そのまま throw する (= 500 で行を返さない) 側。一覧を全滅させるより残すほうが
-// 害が小さいと判断している。notifier fetch の成否を知っているのは呼び出し元だけ
-// なので、その判定だけそちらに置く。
+// **fail-open が 2 箇所ある。** mute 一覧の読み込み (mutedUserIDs) と、instance-mute の
+// FindProfileByUserID。どちらも失敗を握り潰して「その filter は無かったこと」にするので、
+// **両方が成功したページでだけ** endpoint として upstream と同じになる。upstream は
+// 該当 fetch を await してそのまま throw する (= 500 で行を返さない) 側。この 2 箇所の
+// 失敗では、出しすぎるだけで通知は落ちないので、一覧を全滅させるより残すほうが
+// 害が小さいと判断している。
 func (h *Handler) filterValidNotifiers(viewerID string, rows []*notification.Notification, notifierByID map[string]*model.User) []*notification.Notification {
 	// abuseReport はモデレーション用なので、read 時に権限を再確認する (#2868)。
 	// 対象ユーザー ID が Extra に入り通報の存在自体が機微なので、権限を失った元

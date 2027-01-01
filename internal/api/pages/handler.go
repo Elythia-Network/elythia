@@ -4,6 +4,8 @@ package pages
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"log/slog"
 	"net/http"
 	"strconv"
 
@@ -549,7 +551,12 @@ func (h *Handler) Featured(c *echo.Context) error {
 	if err != nil {
 		return apierr.JSONInternalError(c)
 	}
-	ownerLookup := h.batchOwnerLookup(rows)
+	ownerLookup, err := h.batchOwnerLookup(rows)
+	if err != nil {
+		// **作者を読めなかった行を落として、空の一覧にしない** (#4676)。
+		slog.Error("pages/featured: load owners failed", "err", err)
+		return apierr.JSONInternalError(c)
+	}
 	// upstream pages/featured.ts は packMany(pages, me) を me 付きで呼び、認証
 	// viewer には各 page の isLiked を出す (i/pages・users/pages は me 無しで omit)。
 	// mk-go も viewer を渡して isLiked を埋める (#1773)。
@@ -559,13 +566,13 @@ func (h *Handler) Featured(c *echo.Context) error {
 // batchOwnerLookup returns a closure that resolves page.userId → *model.User
 // in O(1) per call by pre-loading all unique owner IDs in one query. Caller
 // guarantees `rows` may contain duplicates; the lookup map dedupes via the
-// userId key. When userSource is unset or the batch fetch errors, the
-// closure returns nil for every ID and the caller (pagesToList) drops the
-// row — same fail-soft behavior as upstream PageEntityService.packMany
-// which skips unpackable rows rather than failing the whole list.
-func (h *Handler) batchOwnerLookup(rows []*model.Page) func(string) *model.User {
+// userId key. When userSource is unset, or for an owner that no longer exists,
+// the closure returns nil and the caller (pagesToList) drops the row — same
+// fail-soft behavior as upstream PageEntityService.packMany which skips
+// unpackable rows rather than failing the whole list.
+func (h *Handler) batchOwnerLookup(rows []*model.Page) (func(string) *model.User, error) {
 	if h.userSource == nil || len(rows) == 0 {
-		return func(string) *model.User { return nil }
+		return func(string) *model.User { return nil }, nil
 	}
 	seen := make(map[string]struct{}, len(rows))
 	ids := make([]string, 0, len(rows))
@@ -578,13 +585,13 @@ func (h *Handler) batchOwnerLookup(rows []*model.Page) func(string) *model.User 
 	}
 	users, err := h.userSource.FindManyByIDs(ids)
 	if err != nil {
-		return func(string) *model.User { return nil }
+		return nil, fmt.Errorf("load page owners: %w", err)
 	}
 	byID := make(map[string]*model.User, len(users))
 	for _, u := range users {
 		byID[u.ID] = u
 	}
-	return func(uid string) *model.User { return byID[uid] }
+	return func(uid string) *model.User { return byID[uid] }, nil
 }
 
 // LikeRequest is the request body for pages/like and pages/unlike.

@@ -672,7 +672,11 @@ func (h *Handler) Clips(c *echo.Context) error {
 		// owner は clip ごとに異なりうる (note は複数 user の clip に入りうる)。
 		var owner *model.User
 		if h.userRepo != nil {
-			owner, _ = h.userRepo.FindByID(cl.UserID)
+			if owner, err = h.userRepo.FindByID(cl.UserID); err != nil && !repository.IsNotFound(err) {
+				// 持ち主の欠けたクリップを返さない (#4676)。
+				slog.Error("notes/clips: load owner failed", "clipId", cl.ID, "err", err)
+				return apierr.JSONInternalError(c)
+			}
 		}
 		// favoritedCount は常時、isFavorited は認証 viewer のみ、notesCount は
 		// owner 閲覧時のみ (#1562、upstream ClipEntityService.pack)。

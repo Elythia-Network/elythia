@@ -2,6 +2,7 @@ package users
 
 import (
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/elythia-network/elythia/internal/entity"
 	"github.com/elythia-network/elythia/internal/misc/id"
 	"github.com/elythia-network/elythia/internal/model"
+	"github.com/elythia-network/elythia/internal/repository"
 	"github.com/elythia-network/elythia/internal/server/middleware"
 	"github.com/labstack/echo/v5"
 )
@@ -64,7 +66,11 @@ func (h *Handler) Clips(c *echo.Context) error {
 	// user を非null Map として要求するため owner なしでは落ちる (#1237)。
 	var owner *model.User
 	if h.userRepo != nil {
-		owner, _ = h.userRepo.FindByID(req.UserID)
+		if owner, err = h.userRepo.FindByID(req.UserID); err != nil && !repository.IsNotFound(err) {
+			// 持ち主の欠けたクリップを返さない (#4676)。
+			slog.Error("users/clips: load owner failed", "userId", req.UserID, "err", err)
+			return apierr.JSONInternalError(c)
+		}
 	}
 	// rows はどれも req.UserID の clip なので、notesCount は本人の閲覧時だけ出る。
 	var countNotes clipextras.CountNotes
@@ -119,7 +125,13 @@ func (h *Handler) Flashs(c *echo.Context) error {
 	// 全 row が同一 user (= req.UserID) なので fetch は 1 回で済む。
 	const tsFormat = "2006-01-02T15:04:05.000Z"
 	var packedUser any
-	if bundle, err := h.userService.ShowByID(req.UserID); err == nil && bundle != nil {
+	bundle, err := h.userService.ShowByID(req.UserID)
+	if err != nil && !errors.Is(err, coreuser.ErrUserNotFound) {
+		// 作者の欠けた Play を返さない (#4676)。
+		slog.Error("users/flashs: load author failed", "userId", req.UserID, "err", err)
+		return apierr.JSONInternalError(c)
+	}
+	if err == nil && bundle != nil {
 		packedUser = h.entityPacker.PackUserLite(bundle.User)
 	}
 	out := make([]map[string]any, 0, len(rows))
@@ -191,7 +203,11 @@ func (h *Handler) GalleryPosts(c *echo.Context) error {
 	// galleryRepo.ListByUser が Preload("User") を行うので g.User を読んで
 	// user (UserLite) を embed できる。i/gallery/posts と同 shape。
 	const tsFormat = "2006-01-02T15:04:05.000Z"
-	filesOf := h.galleryFileResolver(rows)
+	filesOf, err := h.galleryFileResolver(rows)
+	if err != nil {
+		slog.Error("users/gallery/posts: load files failed", "userId", req.UserID, "err", err)
+		return apierr.JSONInternalError(c)
+	}
 	// 認証 viewer がいれば isLiked を解決する (upstream は me==null で undefined)。
 	var liked map[string]bool
 	if viewer != nil {
@@ -236,9 +252,10 @@ func (h *Handler) GalleryPosts(c *echo.Context) error {
 // galleryFileResolver reads the files of posts with one query and returns a
 // function that packs fileIds into DriveFile entities in fileIds order
 // (upstream driveFileEntityService.packManyByIds)。
-// driveFileRepo 未配線 / fileIds 空 / lookup miss は空配列で degrade する。
+// driveFileRepo 未配線 / fileIds 空 / lookup miss は空配列で degrade する。読めなかった
+// ときはエラーを返す。空にすると、画像の無い投稿と区別できない (#4676)。
 // gallery post / file は公開前提なので owner-scope filter はしない (upstream 同様)。
-func (h *Handler) galleryFileResolver(posts []*model.GalleryPost) func(fileIDs []string) []any {
+func (h *Handler) galleryFileResolver(posts []*model.GalleryPost) (func(fileIDs []string) []any, error) {
 	byID := map[string]*model.DriveFile{}
 	var ids []string
 	seen := map[string]bool{}
@@ -251,11 +268,12 @@ func (h *Handler) galleryFileResolver(posts []*model.GalleryPost) func(fileIDs [
 		}
 	}
 	if h.driveFileRepo != nil && len(ids) > 0 {
-		// 引けなかったときは、投稿は返して files だけを空にする。
-		if found, err := h.driveFileRepo.FindByIDs(ids); err == nil {
-			for _, f := range found {
-				byID[f.ID] = f
-			}
+		found, err := h.driveFileRepo.FindByIDs(ids)
+		if err != nil {
+			return nil, fmt.Errorf("load gallery files: %w", err)
+		}
+		for _, f := range found {
+			byID[f.ID] = f
 		}
 	}
 	return func(fileIDs []string) []any {
@@ -266,7 +284,7 @@ func (h *Handler) galleryFileResolver(posts []*model.GalleryPost) func(fileIDs [
 			}
 		}
 		return files
-	}
+	}, nil
 }
 
 // likedGalleryPosts returns the ids among posts that userID has liked, read

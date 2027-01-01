@@ -317,7 +317,9 @@ func TestRoomTimeline_ReactionUsersResolvedOncePerList(t *testing.T) {
 		byID[m.ID] = m
 	}
 	for _, row := range got {
-		single, err := json.Marshal(h.packMessageDetailed(byID[row["id"].(string)], u1.ID))
+		packed, err := h.packMessageDetailed(byID[row["id"].(string)], u1.ID)
+		require.NoError(t, err)
+		single, err := json.Marshal(packed)
 		require.NoError(t, err)
 		var want map[string]any
 		require.NoError(t, json.Unmarshal(single, &want))
@@ -340,16 +342,17 @@ func (failingManyUsers) FindManyByIDs([]string) ([]*model.User, error) {
 	return nil, errors.New("db down")
 }
 
-// TestPackMessages_ReactionLookupFailureDropsReactions pins the existing
-// behaviour kept by the batched lookup: when the reacting users cannot be
-// loaded, every reaction is dropped (reactions[].user is required), instead of
-// degrading to the user-less {reaction} shape.
+// TestPackMessages_ReactionLookupFailureDropsReactions pins what goes with the
+// error when the reacting users cannot be loaded: every reaction is dropped
+// (reactions[].user is required), instead of degrading to the user-less
+// {reaction} shape.
 func TestPackMessages_ReactionLookupFailureDropsReactions(t *testing.T) {
 	h, _ := newTestHandler()
 	h.SetUserRepo(failingManyUsers{MockUserRepository: testutil.NewMockUserRepository()})
 	roomID := "r1"
 	msgs := []*model.ChatMessage{{ID: "m1", FromUserID: u2.ID, ToRoomID: &roomID, Reactions: model.StringArray{"u1/👍"}}}
-	out := h.packMessagesDetailed(msgs, u1.ID)
+	out, err := h.packMessagesDetailed(msgs, u1.ID)
+	require.Error(t, err)
 	require.Len(t, out, 1)
 	assert.Equal(t, []map[string]any{}, out[0]["reactions"])
 }

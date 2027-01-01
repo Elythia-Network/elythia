@@ -2,6 +2,7 @@ package clips
 
 import (
 	"errors"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -133,5 +134,10 @@ func (h *Handler) MyFavorites(c *echo.Context) error {
 	if err != nil {
 		return apierr.JSONInternalError(c)
 	}
-	return c.JSON(http.StatusOK, h.clipsToMaps(clips, user))
+	packed, err := h.clipsToMaps(clips, user)
+	if err != nil {
+		slog.Error("clips/my-favorites: pack failed", "userId", user.ID, "err", err)
+		return apierr.JSONInternalError(c)
+	}
+	return c.JSON(http.StatusOK, packed)
 }

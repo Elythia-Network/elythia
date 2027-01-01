@@ -175,7 +175,7 @@ func (s *Server) wireFrontendRoutes(d frontendRoutesDeps) {
 			return entityPacker.PackUserLite(u), nil
 		},
 		PackClip: func(_ *echo.Context, cl *model.Clip) (any, error) {
-			return clipsHandler.PackForEmbed(cl), nil
+			return clipsHandler.PackForEmbed(cl)
 		},
 	})
 	s.echo.GET("/embed/notes/:note", embed.Note)

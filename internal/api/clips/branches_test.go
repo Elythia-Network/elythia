@@ -17,7 +17,8 @@ import (
 // PackForEmbed packs without a viewer, so viewer-only fields stay out (#2389).
 func TestPackForEmbed_OmitsViewerFields(t *testing.T) {
 	h, _, _, _ := newHandler(t)
-	got := h.PackForEmbed(&model.Clip{ID: "c1", UserID: "alice", Name: "alpha", IsPublic: true})
+	got, err := h.PackForEmbed(&model.Clip{ID: "c1", UserID: "alice", Name: "alpha", IsPublic: true})
+	require.NoError(t, err)
 	raw, err := json.Marshal(got)
 	require.NoError(t, err)
 	var m map[string]any

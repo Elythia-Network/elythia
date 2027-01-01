@@ -1,6 +1,7 @@
 package note
 
 import (
+	"fmt"
 	"slices"
 
 	"github.com/elythia-network/elythia/internal/model"
@@ -87,8 +88,16 @@ func CanSeeNoteFunc(viewer *model.User, n *model.Note, follows func(viewerID, au
 // まとめて引いてから、聞かれたノートだけを判定し直す。フォローを引けなかったときは
 // CanSeeNoteと同じく見せない側に倒す。
 func FilterVisibleNotes(viewer *model.User, rows []*model.Note, followingRepo repository.FollowingRepository) []*model.Note {
+	visible, _ := FilterVisibleNotesErr(viewer, rows, followingRepo)
+	return visible
+}
+
+// FilterVisibleNotesErr is FilterVisibleNotes for callers that must tell a note
+// the viewer may not see from one that could not be judged: it also returns the
+// error of the follow lookup. The returned notes are the same either way.
+func FilterVisibleNotesErr(viewer *model.User, rows []*model.Note, followingRepo repository.FollowingRepository) ([]*model.Note, error) {
 	if followingRepo == nil {
-		return keepNotes(rows, func(n *model.Note) bool { return CanSeeNoteFunc(viewer, n, nil) })
+		return keepNotes(rows, func(n *model.Note) bool { return CanSeeNoteFunc(viewer, n, nil) }), nil
 	}
 	var authors []string
 	seen := map[string]struct{}{}
@@ -103,15 +112,18 @@ func FilterVisibleNotes(viewer *model.User, rows []*model.Note, followingRepo re
 		CanSeeNoteFunc(viewer, n, collect)
 	}
 	followed := map[string]bool{}
+	var lookupErr error
 	if len(authors) > 0 {
-		if ids, err := followingRepo.FilterFollowingsFromAnchor(viewer.ID, authors); err == nil {
-			for _, id := range ids {
-				followed[id] = true
-			}
+		ids, err := followingRepo.FilterFollowingsFromAnchor(viewer.ID, authors)
+		if err != nil {
+			ids, lookupErr = nil, fmt.Errorf("look up follows: %w", err)
+		}
+		for _, id := range ids {
+			followed[id] = true
 		}
 	}
 	follows := func(_, authorID string) bool { return followed[authorID] }
-	return keepNotes(rows, func(n *model.Note) bool { return CanSeeNoteFunc(viewer, n, follows) })
+	return keepNotes(rows, func(n *model.Note) bool { return CanSeeNoteFunc(viewer, n, follows) }), lookupErr
 }
 
 // keepNotes returns the notes keep accepts, in order, as a new slice.
