@@ -560,7 +560,7 @@ lint: ## go vet ./...
 	go vet ./...
 
 .PHONY: golangci-lint
-golangci-lint: ## golangci-lint (errcheck / govet / ineffassign / staticcheck)
+golangci-lint: ## golangci-lint (errcheck / govet / ineffassign / staticcheck / gocriticの1つ)
 	# `go vet` だけでは見えない層を埋める。設定は .golangci.yml。
 	#
 	# **版を固定する。** 新しいチェックが増えると、コードを触っていない PR が

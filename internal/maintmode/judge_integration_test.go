@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -38,6 +39,14 @@ var (
 	jiPG   *tcpostgres.PostgresContainer
 	jiErr  error
 )
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if jiPG != nil {
+		_ = jiPG.Terminate(context.Background())
+	}
+	os.Exit(code)
+}
 
 type jiServer struct {
 	host string

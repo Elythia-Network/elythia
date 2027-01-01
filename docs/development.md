@@ -133,7 +133,7 @@ cd mk && docker compose up -d
 |---|---|
 | `make fmt` | `gofmt -s -w .` |
 | `make lint` | `go vet ./...` |
-| `make golangci-lint` | `errcheck` / `govet` / `ineffassign` / `staticcheck`。`go vet` だけでは見えない層を埋める。設定は `.golangci.yml`。**既定の打ち切り (同一メッセージ 3 件 / linter 50 件) を外してある** — 切り詰めるだけなので赤が緑になることはないが、直すたびに隠れていた分が出てきて「全部直してから有効化する」が成立しない。`unused` / `ST1003` / `ST1012` / `SA1019` はすべて有効 (2026-09-22 に全件処理して 0 件。SA1019 は 10 件すべて移行、`unused` は 20 件を削除)。除外は `tests/e2e-federation` のパッケージ名 (`.golangci.yml` の rule) 1 つだけ。`QF*` (28) と `S1016` は恒久的に無効 |
+| `make golangci-lint` | `errcheck` / `govet` / `ineffassign` / `staticcheck` と、`gocritic` の `exitAfterDefer` だけ (`defer` の後に `os.Exit` を呼ぶと `defer` が動かない。#4674)。`go vet` だけでは見えない層を埋める。設定は `.golangci.yml`。**既定の打ち切り (同一メッセージ 3 件 / linter 50 件) を外してある** — 切り詰めるだけなので赤が緑になることはないが、直すたびに隠れていた分が出てきて「全部直してから有効化する」が成立しない。`unused` / `ST1003` / `ST1012` / `SA1019` はすべて有効 (2026-09-22 に全件処理して 0 件。SA1019 は 10 件すべて移行、`unused` は 20 件を削除)。除外は `tests/e2e-federation` のパッケージ名 (`.golangci.yml` の rule) 1 つだけ。`QF*` (28) と `S1016` は恒久的に無効 |
 | `make actionlint` | GitHub Actions の workflow を検査 (式の typo・存在しない `needs` 参照・`runs-on` の誤り・`run:` の中のシェルを shellcheck 経由で)。**CodeQL の `actions` とは別物** — あちらは script injection などのセキュリティを見るが、式が壊れているかは見ない。`lint` job から `make` 経由で呼ぶので、版の定義は Makefile に 1 つだけ置く |
 | `make vulncheck` | govulncheck で、依存と Go の標準ライブラリの**到達可能な**既知脆弱性を検査する。CI の `vulncheck` job が呼ぶので、govulncheck の版の定義は Makefile に 1 つだけ置く。脆弱性 DB に使っている版の修正が載っておらず Elythia に当たらないものだけを、理由付きで `tools/vulncheckgate/allow.tsv` に載せて通す (#4176、`docs/ci.md`)。`make check` には入れていない (脆弱性 DB を引き、新しい公開でコードを変えていなくても落ちるため) |
 | `make test` | `go test ./... -v -race -count=1 -shuffle=3` (CI と同じテスト実行条件。コンテナの後片付けを待つ時間も渡す。PostgreSQL が要る → [testing.md](testing.md)) |
@@ -339,7 +339,7 @@ CREATE INDEX CONCURRENTLY IF NOT EXISTS "IDX_xxx" ON "yyy" ("zzz");
 - **actionlint** (`make actionlint`) — workflow の式と `run:` の中のシェル (shellcheck 経由)
 - `gofmt -s -d .`で差分チェック (差分ありで失敗)
 - 重複 fixture ID の検出
-- **golangci-lint** (`make golangci-lint`) — errcheck / govet / ineffassign / staticcheck
+- **golangci-lint** (`make golangci-lint`) — errcheck / govet / ineffassign / staticcheck / gocritic (`exitAfterDefer` だけ)
 
 #### frontendジョブ (`.github/workflows/frontend.yml`)
 - `ci.yml`ではなく別のworkflowにあり、pathsで絞らずに毎回起動する。`changes`ジョブが差分からfrontendに関係する変更か (`frontend/`・`plugins/`・`plugin/`・`tools/pluginbuild/`・`tools/emojiregex/`・`tests/playwright/`・workflow自身・`Makefile`・`go.mod` / `go.sum`。リネームは移動元と移動先の両方を見る) を判定し、関係なければ`frontend-lint` / `frontend-test`をskipする
