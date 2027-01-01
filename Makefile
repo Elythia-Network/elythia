@@ -432,7 +432,9 @@ test: ## 全テストを実行 (CI と同じ -race / -count=1 / -shuffle seed)
 	# -race は cgo を要求する (CGO_ENABLED=0 の環境では make test-fast を使う)。
 	# -timeout / -coverprofile / -covermode は揃えなくてよい。前者は既定と同じ
 	# 10m で、後 2 つはカバレッジ閾値チェック用なので挙動に影響しない。
-	go test ./... -v -race -count=1 -shuffle=3
+	# TESTCONTAINERS_RYUK_RECONNECTION_TIMEOUT は、使用中のコンテナが途中で消されるのを
+	# 防ぐ (#4672、docs/testing.md の「testcontainers」)。
+	TESTCONTAINERS_RYUK_RECONNECTION_TIMEOUT=11m go test ./... -v -race -count=1 -shuffle=3
 
 .PHONY: test-fast
 test-fast: ## 全テストを -race 抜きで実行 (反復用。コミット前は make check を使う)
@@ -440,7 +442,7 @@ test-fast: ## 全テストを -race 抜きで実行 (反復用。コミット前
 	# 手元で緑になる。編集しながら回す用 (実測で make test の 1/2.5)。
 	# -count=1 は落とさない — -shuffle を外したときに (cached) で無検証の緑を
 	# 返すようになるため。
-	go test ./... -count=1 -shuffle=3
+	TESTCONTAINERS_RYUK_RECONNECTION_TIMEOUT=11m go test ./... -count=1 -shuffle=3
 
 # 出力は $GITHUB_STEP_SUMMARY にそのまま足すので、recipe にコメントを書かず、
 # コマンドも echo しない (@)。入力のうち .json は route-hits.json (ROUTE_OUT で
@@ -1948,7 +1950,7 @@ gaterun-check: ## gates の -run が名指しするテストが実在するか�
 
 .PHONY: testflags-check
 testflags-check: ## make test が CI と同じテスト条件で走るか検査
-	go test ./internal/entitycompat/... -run 'TestMakeTestMatchesCIConditions|TestDocsQuoteTheCIShuffleSeed' -count=1 -v
+	go test ./internal/entitycompat/... -run 'TestMakeTestMatchesCIConditions|TestRyukOutlivesEveryTestPackage|TestDocsQuoteTheCIShuffleSeed' -count=1 -v
 
 .PHONY: compose-check
 compose-check: ## 配布する compose のログの上限と、検証用 compose の置き場所・相対パス・name:、ベンチの postgres の設定を検査

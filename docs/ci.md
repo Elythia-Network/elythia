@@ -571,6 +571,8 @@ checkout / setup-go を除くと step は実行順に 3 つ。**required job な
   - `internal/server`: 0%（router.goのwire層中心、e2e/drop-in test経由で実挙動検証する設計のため。個別handlerは`_test.go`で個別カバー）
   - それ以外のパッケージ: 90%以上
   - shard内のいずれかのパッケージが閾値未達なら、そのshardが失敗する。
+- **`TESTCONTAINERS_RYUK_RECONNECTION_TIMEOUT` を渡す (#4672)。** testcontainers の後片付けが、
+  使用中のコンテナまで消すのを防ぐ。理由は [docs/testing.md](testing.md#使用中のコンテナが途中で消えるのを防ぐ設定-4672)
 - **`MK_SERVER_TESTS_REQUIRE_DB` を渡す (#3890)。** `internal/server` の `TestMain` は、手元で
   PostgreSQL を用意していない開発者のために接続できないと DB を使うテストを skip するが、
   skip は成功として扱われる。組み立てたサーバーのルートに `paramDef` の宣言があるかを見る
