@@ -33,9 +33,9 @@ func TestNotificationPublisher_PassesSignupApplicationLookup(t *testing.T) {
 	require.Nil(t, p.Pack("mod1", n), "lookup 未配線で登録申請の通知を返している")
 
 	var asked string
-	p.SetSignupApplicationLookup(func(applicationID string) (entity.SignupApplicationStatus, bool) {
+	p.SetSignupApplicationLookup(func(applicationID string) (entity.SignupApplicationStatus, bool, error) {
 		asked = applicationID
-		return entity.SignupApplicationStatus{Status: "pending"}, true
+		return entity.SignupApplicationStatus{Status: "pending"}, true, nil
 	})
 
 	packed, ok := p.Pack("mod1", n).(map[string]any)
@@ -52,8 +52,8 @@ func TestNotificationPublisher_DropsDeletedSignupApplication(t *testing.T) {
 	require.NoError(t, err)
 	p := &NotificationPublisher{}
 	p.SetRepos(&stubNotifUserRepo{}, nil, idGen)
-	p.SetSignupApplicationLookup(func(string) (entity.SignupApplicationStatus, bool) {
-		return entity.SignupApplicationStatus{}, false
+	p.SetSignupApplicationLookup(func(string) (entity.SignupApplicationStatus, bool, error) {
+		return entity.SignupApplicationStatus{}, false, nil
 	})
 
 	require.Nil(t, p.Pack("mod1", &corenotification.Notification{
@@ -75,8 +75,8 @@ func TestNotificationPublisher_PassesEmojiApplicationLookupForReceived(t *testin
 	}
 	require.Nil(t, p.Pack("mgr1", n), "lookup 未配線で絵文字の申請の通知を返している")
 
-	p.SetEmojiApplicationLookup(func(string) (entity.EmojiApplicationStatus, bool) {
-		return entity.EmojiApplicationStatus{Name: "sushi", Status: "pending"}, true
+	p.SetEmojiApplicationLookup(func(string) (entity.EmojiApplicationStatus, bool, error) {
+		return entity.EmojiApplicationStatus{Name: "sushi", Status: "pending"}, true, nil
 	})
 	packed, ok := p.Pack("mgr1", n).(map[string]any)
 	require.True(t, ok)

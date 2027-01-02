@@ -21,18 +21,20 @@ type stubModeratorChecker struct {
 	// policies[userID][policyKey]。絵文字の申請の通知 (#2987) は
 	// `canManageCustomEmojis` で判定されるので、モデレーターとは別に持つ。
 	policies map[string]map[string]bool
+	err      error
 }
 
-func (s stubModeratorChecker) IsModerator(userID string) bool     { return s.moderators[userID] }
-func (s stubModeratorChecker) IsAdministrator(userID string) bool { return s.admins[userID] }
+func (s stubModeratorChecker) IsModeratorChecked(userID string) (bool, error) {
+	return s.moderators[userID] || s.admins[userID], s.err
+}
 
-// HasRolePolicy mirrors core/role.Service: root / 管理者は短絡し、
+// HasRolePolicyChecked mirrors core/role.Service: root / 管理者は短絡し、
 // **モデレーターは短絡しない**。
-func (s stubModeratorChecker) HasRolePolicy(userID, policyKey string) bool {
+func (s stubModeratorChecker) HasRolePolicyChecked(userID, policyKey string) (bool, error) {
 	if s.admins[userID] {
-		return true
+		return true, s.err
 	}
-	return s.policies[userID][policyKey]
+	return s.policies[userID][policyKey], s.err
 }
 
 // wireAbuseLookup は read 時の状態引き当てを配線する (#2868)。

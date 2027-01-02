@@ -390,9 +390,9 @@ func TestNotificationPublisher_ChatInvitation_PacksInvitation(t *testing.T) {
 	np := NewNotificationPublisher(pub, nil)
 	idGen, _ := id.NewGenerator("aidx")
 	np.SetRepos(&stubNotifUserRepo{user: &model.User{ID: "inviter", Username: "inviter"}}, &stubNotifNoteRepo{}, idGen)
-	np.SetChatInvitationLookup(func(invID, viewerID string) (map[string]any, bool) {
+	np.SetChatInvitationLookup(func(invID, viewerID string) (map[string]any, bool, error) {
 		assert.Equal(t, "invitee", viewerID, "viewer は notifiee")
-		return map[string]any{"id": invID, "roomId": "room1"}, true
+		return map[string]any{"id": invID, "roomId": "room1"}, true, nil
 	})
 	n := &corenotification.Notification{
 		ID:         idGen.Generate(time.Now()),

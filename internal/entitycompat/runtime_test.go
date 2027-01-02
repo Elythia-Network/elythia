@@ -411,11 +411,11 @@ func TestNotificationShapeL2(t *testing.T) {
 	abuseLookup := entity.WithAbuseReportLookup(func(string) (entity.AbuseReportStatus, bool) {
 		return entity.AbuseReportStatus{Resolved: true, ResolvedAs: "accept", AssigneeID: "mod1"}, true
 	})
-	chatInvLookup := entity.WithChatInvitationLookup(func(invID, _ string) (map[string]any, bool) {
+	chatInvLookup := entity.WithChatInvitationLookup(func(invID, _ string) (map[string]any, bool, error) {
 		return map[string]any{
 			"id": invID, "createdAt": "2026-05-25T00:00:00.000Z",
 			"userId": "u_invitee", "roomId": "room1",
-		}, true
+		}, true, nil
 	})
 	cases := []struct {
 		typ      notification.Type

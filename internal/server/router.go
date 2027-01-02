@@ -704,36 +704,34 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	//
 	// **申請が消えていたら false を返して通知ごと落とす。** 経緯を辿れない
 	// 「処理されました」だけの通知は読んだ人に何も伝えない。
-	emojiApplicationNotifLookup := func(applicationID string) (entity.EmojiApplicationStatus, bool) {
+	emojiApplicationNotifLookup := func(applicationID string) (entity.EmojiApplicationStatus, bool, error) {
 		app, err := emojiApplicationRepoForNotif.FindByID(applicationID)
+		if repository.IsNotFound(err) {
+			return entity.EmojiApplicationStatus{}, false, nil
+		}
 		if err != nil {
-			if !repository.IsNotFound(err) {
-				// **DB 障害を「削除済み」に丸めない (#2792)。**
-				slog.Warn("notification: emoji application lookup failed",
-					"applicationId", applicationID, "err", err)
-			}
-			return entity.EmojiApplicationStatus{}, false
+			// **DB 障害を「削除済み」に丸めない (#2792 / #4681)。**
+			return entity.EmojiApplicationStatus{}, false, err
 		}
 		out := entity.EmojiApplicationStatus{Name: app.Name, Status: app.Status}
 		if app.RejectReason != nil {
 			out.RejectReason = *app.RejectReason
 		}
-		return out, true
+		return out, true, nil
 	}
 
 	// アカウントの登録申請の read 時の状態 (#2987)。**回答は載せない** —
 	// 運営者が定義した任意の項目で氏名や連絡先が入りうる。
-	signupApplicationNotifLookup := func(applicationID string) (entity.SignupApplicationStatus, bool) {
+	signupApplicationNotifLookup := func(applicationID string) (entity.SignupApplicationStatus, bool, error) {
 		app, err := signupApplicationRepoForNotif.FindByID(applicationID)
-		if err != nil {
-			if !repository.IsNotFound(err) {
-				// **DB 障害を「削除済み」に丸めない (#2792)。**
-				slog.Warn("notification: signup application lookup failed",
-					"applicationId", applicationID, "err", err)
-			}
-			return entity.SignupApplicationStatus{}, false
+		if repository.IsNotFound(err) {
+			return entity.SignupApplicationStatus{}, false, nil
 		}
-		return entity.SignupApplicationStatus{Status: app.Status}, true
+		if err != nil {
+			// **DB 障害を「削除済み」に丸めない (#2792 / #4681)。**
+			return entity.SignupApplicationStatus{}, false, err
+		}
+		return entity.SignupApplicationStatus{Status: app.Status}, true, nil
 	}
 
 	abuseNotifStates := abuseReportRepoForNotif.FindStatesByIDs
@@ -2713,7 +2711,7 @@ func (s *Server) setupRoutes(plugins []plugin.Definition, openPluginStorage plug
 	chatHandler.SetModLog(modLogService)                // #1541: moderator による chat room 削除の監査ログ
 	// chatRoomInvitationReceived 通知 (#1559): 招待作成 (local handler / AP service)
 	// で発火し、entity 側で read 時に packed invitation へ解決する。lookup は
-	// 招待削除済なら (nil,false)。chatHandler が PackInvitationByID を提供する
+	// 招待削除済なら false、読めなければエラー。chatHandler が PackInvitationByID を提供する
 	// ため、notification packer (REST handler / stream) への配線はここで行う。
 	chatHandler.SetInvitationNotifier(notificationHook)
 	chatService.SetInvitationNotifier(notificationHook)

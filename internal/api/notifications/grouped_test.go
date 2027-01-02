@@ -472,7 +472,7 @@ func TestGrouped_DroppedChatInvitationDoesNotPanic(t *testing.T) {
 	noteRepo := testutil.NewMockNoteRepository()
 	userRepo.Users["bob"] = &model.User{ID: "bob", Username: "bobuser"}
 	h.SetRepos(userRepo, noteRepo)
-	h.SetChatInvitationLookup(func(string, string) (map[string]any, bool) { return nil, false })
+	h.SetChatInvitationLookup(func(string, string) (map[string]any, bool, error) { return nil, false, nil })
 
 	ctx := context.Background()
 	_, err := svc.Create(ctx, notification.CreateInput{

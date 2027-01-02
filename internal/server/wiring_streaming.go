@@ -90,8 +90,8 @@ type streamingDeps struct {
 	pinDeliveryHook              *corefederation.PinDeliveryHook
 	reactionCountWriter          *corereaction.SwitchableWriter
 	roleNotifLookup              entity.RoleLookup
-	emojiApplicationNotifLookup  func(applicationID string) (entity.EmojiApplicationStatus, bool)
-	signupApplicationNotifLookup func(applicationID string) (entity.SignupApplicationStatus, bool)
+	emojiApplicationNotifLookup  func(applicationID string) (entity.EmojiApplicationStatus, bool, error)
+	signupApplicationNotifLookup func(applicationID string) (entity.SignupApplicationStatus, bool, error)
 	abuseNotifLookup             func(reportID string) (entity.AbuseReportStatus, bool)
 	federationResolver           *corefederation.Resolver
 	federationProcessor          *corefederation.Processor

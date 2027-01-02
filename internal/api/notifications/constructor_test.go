@@ -22,8 +22,8 @@ func TestNewHandlerKeepsDependencies(t *testing.T) {
 		return map[string]model.AbuseReportState{"r1": {Resolved: true}}, nil
 	}
 	unresolved := func() (int64, error) { return 7, nil }
-	applications := func(string) (entity.SignupApplicationStatus, bool) {
-		return entity.SignupApplicationStatus{Status: "approved"}, true
+	applications := func(string) (entity.SignupApplicationStatus, bool, error) {
+		return entity.SignupApplicationStatus{Status: "approved"}, true, nil
 	}
 
 	h := NewHandler(nil, nil, packer, hider, moderators, states, unresolved, applications)
@@ -40,7 +40,8 @@ func TestNewHandlerKeepsDependencies(t *testing.T) {
 	require.NoError(t, err)
 	assert.EqualValues(t, 7, n)
 	require.NotNil(t, h.signupApplicationLookup)
-	app, ok := h.signupApplicationLookup("a1")
+	app, ok, err := h.signupApplicationLookup("a1")
+	require.NoError(t, err)
 	assert.True(t, ok)
 	assert.Equal(t, "approved", app.Status)
 }
