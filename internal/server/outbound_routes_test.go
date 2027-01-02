@@ -136,7 +136,10 @@ func TestOutboundStatusPublisher_PublishesAndRemovesItsEntry(t *testing.T) {
 		p.run(ctx, time.Hour)
 		close(done)
 	}()
-	require.Eventually(t, func() bool { return mr.HGet("mk:outbound:routes", "host/1") != "" }, 5*time.Second, time.Millisecond)
+	// 値を書く命令と期限を付ける命令は、1回で送っても順に実行されるので、両方が揃うまで待つ。
+	require.Eventually(t, func() bool {
+		return mr.HGet("mk:outbound:routes", "host/1") != "" && mr.TTL("mk:outbound:routes") > 0
+	}, 5*time.Second, time.Millisecond)
 	var st outboundProcessState
 	require.NoError(t, json.Unmarshal([]byte(mr.HGet("mk:outbound:routes", "host/1")), &st))
 	assert.Equal(t, "both", st.Role)
@@ -145,7 +148,6 @@ func TestOutboundStatusPublisher_PublishesAndRemovesItsEntry(t *testing.T) {
 	assert.Equal(t, "proxy:p.example:3128", st.Routes[0].Name)
 	assert.True(t, st.Routes[0].Down)
 	assert.True(t, st.Routes[0].RetryAt.Equal(retry))
-	assert.Positive(t, mr.TTL("mk:outbound:routes"))
 
 	cancel()
 	<-done
