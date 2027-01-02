@@ -94,7 +94,7 @@
 		"happy-dom": "21.0.4",
 		"intersection-observer": "0.12.2",
 		"lightningcss": "1.33.0",
-		"minimatch": "11.0.13",
+		"minimatch": "11.0.27",
 		"oxc-walker": "1.1.1",
 		"playwright": "1.66.0",
 		"rolldown": "1.5.1",
