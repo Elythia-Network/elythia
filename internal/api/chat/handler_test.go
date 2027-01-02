@@ -1234,7 +1234,8 @@ func TestPackInvitationByID(t *testing.T) {
 	require.NoError(t, repo.CreateRoom(&model.ChatRoom{ID: "r1", Name: "General", OwnerID: u1.ID, Owner: u1}))
 	require.NoError(t, repo.CreateInvitation(&model.ChatRoomInvitation{ID: "inv1", UserID: "u2", RoomID: "r1"}))
 
-	packed, ok := h.PackInvitationByID("inv1", "u2")
+	packed, ok, err := h.PackInvitationByID("inv1", "u2")
+	require.NoError(t, err)
 	require.True(t, ok)
 	assert.Equal(t, "inv1", packed["id"])
 	assert.Equal(t, "r1", packed["roomId"])
@@ -1243,18 +1244,20 @@ func TestPackInvitationByID(t *testing.T) {
 	assert.Equal(t, "r1", room["id"])
 
 	// 削除済 (存在しない) invitation は (nil,false)。
-	_, ok = h.PackInvitationByID("gone", "u2")
+	_, ok, err = h.PackInvitationByID("gone", "u2")
+	require.NoError(t, err)
 	assert.False(t, ok)
 }
 
-// room load 失敗時は通知を drop する (= 不完全な invitation を embed しない)。
+// room が無ければ通知を drop する (= 不完全な invitation を embed しない)。
 func TestPackInvitationByID_NoRoom(t *testing.T) {
 	h, repo := newTestHandler()
 	userRepo := testutil.NewMockUserRepository()
 	userRepo.Users["u2"] = u2
 	h.SetUserRepo(userRepo)
 	require.NoError(t, repo.CreateInvitation(&model.ChatRoomInvitation{ID: "inv1", UserID: "u2", RoomID: "missing"}))
-	_, ok := h.PackInvitationByID("inv1", "u2")
+	_, ok, err := h.PackInvitationByID("inv1", "u2")
+	require.NoError(t, err)
 	assert.False(t, ok, "room が無ければ drop")
 }
 
@@ -1265,14 +1268,46 @@ func TestPackInvitationByID_UnresolvableUser(t *testing.T) {
 	require.NoError(t, repo.CreateInvitation(&model.ChatRoomInvitation{ID: "inv1", UserID: "ghost", RoomID: "r1"}))
 
 	// userRepo 未配線 → drop
-	_, ok := h.PackInvitationByID("inv1", "ghost")
+	_, ok, err := h.PackInvitationByID("inv1", "ghost")
+	require.NoError(t, err)
 	assert.False(t, ok, "userRepo 未配線なら drop")
 
 	// userRepo 配線済だが invitee user が存在しない → drop
 	h.SetUserRepo(testutil.NewMockUserRepository())
-	_, ok = h.PackInvitationByID("inv1", "ghost")
+	_, ok, err = h.PackInvitationByID("inv1", "ghost")
+	require.NoError(t, err)
 	assert.False(t, ok, "invitee user 解決不能なら drop")
 }
+
+// 招待・room・被招待者を読めなかったら、削除済みに丸めずエラーで返す (#4681)。
+func TestPackInvitationByID_ReadFailure(t *testing.T) {
+	boom := errors.New("connection refused")
+	for name, fail := range map[string]func(*testutil.MockChatRepository, *Handler){
+		"invitation": func(r *testutil.MockChatRepository, _ *Handler) { r.FindInvitationErr = boom },
+		"room":       func(r *testutil.MockChatRepository, _ *Handler) { r.FindRoomErr = boom },
+		"invitee": func(_ *testutil.MockChatRepository, h *Handler) {
+			h.SetUserRepo(failingInviteeRepo{testutil.NewMockUserRepository(), boom})
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, repo := newTestHandler()
+			require.NoError(t, repo.CreateRoom(&model.ChatRoom{ID: "r1", OwnerID: u1.ID}))
+			require.NoError(t, repo.CreateInvitation(&model.ChatRoomInvitation{ID: "inv1", UserID: "u2", RoomID: "r1"}))
+			fail(repo, h)
+			packed, ok, err := h.PackInvitationByID("inv1", "u2")
+			require.ErrorIs(t, err, boom)
+			assert.False(t, ok)
+			assert.Nil(t, packed)
+		})
+	}
+}
+
+type failingInviteeRepo struct {
+	*testutil.MockUserRepository
+	err error
+}
+
+func (r failingInviteeRepo) FindByID(string) (*model.User, error) { return nil, r.err }
 
 func TestInvitationsCreate_InviteeNotFound(t *testing.T) {
 	h, repo := newTestHandler()

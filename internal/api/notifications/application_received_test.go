@@ -18,14 +18,14 @@ import (
 // 絵文字は `canManageCustomEmojis`、アカウントの登録申請はモデレーター。
 
 func wireEmojiApplicationLookup(h *Handler, status string) {
-	h.SetEmojiApplicationLookup(func(string) (entity.EmojiApplicationStatus, bool) {
-		return entity.EmojiApplicationStatus{Name: "sushi", Status: status}, true
+	h.SetEmojiApplicationLookup(func(string) (entity.EmojiApplicationStatus, bool, error) {
+		return entity.EmojiApplicationStatus{Name: "sushi", Status: status}, true, nil
 	})
 }
 
 func wireSignupApplicationLookup(h *Handler, status string) {
-	h.signupApplicationLookup = func(string) (entity.SignupApplicationStatus, bool) {
-		return entity.SignupApplicationStatus{Status: status}, true
+	h.signupApplicationLookup = func(string) (entity.SignupApplicationStatus, bool, error) {
+		return entity.SignupApplicationStatus{Status: status}, true, nil
 	}
 }
 
@@ -117,8 +117,8 @@ func TestShow_EmojiApplicationReceived_HiddenWhenCheckerUnwired(t *testing.T) {
 func TestShow_EmojiApplicationReceived_DroppedWhenApplicationGone(t *testing.T) {
 	h, svc := newTestHandler(t)
 	h.moderatorChecker = stubModeratorChecker{admins: map[string]bool{"admin1": true}}
-	h.SetEmojiApplicationLookup(func(string) (entity.EmojiApplicationStatus, bool) {
-		return entity.EmojiApplicationStatus{}, false
+	h.SetEmojiApplicationLookup(func(string) (entity.EmojiApplicationStatus, bool, error) {
+		return entity.EmojiApplicationStatus{}, false, nil
 	})
 	seedEmojiApplicationReceived(t, svc, "admin1")
 
@@ -190,8 +190,8 @@ func TestShow_ApplicationReceived_DoesNotSurfaceRawApplicationID(t *testing.T) {
 func TestShow_SignupApplicationReceived_DroppedWhenApplicationGone(t *testing.T) {
 	h, svc := newTestHandler(t)
 	h.moderatorChecker = stubModeratorChecker{moderators: map[string]bool{"mod1": true}}
-	h.signupApplicationLookup = func(string) (entity.SignupApplicationStatus, bool) {
-		return entity.SignupApplicationStatus{}, false
+	h.signupApplicationLookup = func(string) (entity.SignupApplicationStatus, bool, error) {
+		return entity.SignupApplicationStatus{}, false, nil
 	}
 	seedSignupApplicationReceived(t, svc, "mod1")
 

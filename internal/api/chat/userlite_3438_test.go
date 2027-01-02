@@ -134,7 +134,8 @@ func TestPackInvitationByID_UserIsFilled(t *testing.T) {
 	require.NoError(t, repo.CreateRoom(&model.ChatRoom{ID: "r1", Name: "General", OwnerID: u1.ID, Owner: u1}))
 	require.NoError(t, repo.CreateInvitation(&model.ChatRoomInvitation{ID: "inv1", UserID: u2.ID, RoomID: "r1"}))
 
-	packed, ok := h.PackInvitationByID("inv1", u2.ID)
+	packed, ok, err := h.PackInvitationByID("inv1", u2.ID)
+	require.NoError(t, err)
 	require.True(t, ok)
 	raw, err := json.Marshal(packed)
 	require.NoError(t, err)

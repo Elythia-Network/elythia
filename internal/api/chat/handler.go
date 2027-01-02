@@ -148,21 +148,23 @@ type ModLogger interface {
 func (h *Handler) SetModLog(m ModLogger) { h.modLog = m }
 
 // PackInvitationByID loads an invitation by ID (with room + invitee user) and
-// packs it for the given viewer, returning false when it no longer exists. Used
-// as the read-time lookup for chatRoomInvitationReceived notifications (#1559)。
-func (h *Handler) PackInvitationByID(invitationID, viewerID string) (map[string]any, bool) {
+// packs it for the given viewer, returning false when it, its room or its user
+// no longer exists, and an error when one of them could not be read (#4681).
+// Used as the read-time lookup for chatRoomInvitationReceived notifications
+// (#1559)。
+func (h *Handler) PackInvitationByID(invitationID, viewerID string) (map[string]any, bool, error) {
 	if h.repo == nil {
-		return nil, false
+		return nil, false, nil
 	}
 	inv, err := h.repo.FindInvitationByID(invitationID)
 	if err != nil || inv == nil {
-		return nil, false
+		return nil, false, unlessNotFound("load invitation", err)
 	}
-	// room は schema 上必須。load 失敗時は通知を drop する (= 不完全な
+	// room は schema 上必須。無ければ通知を drop する (= 不完全な
 	// invitation を embed しない)。
 	room, err := h.repo.FindRoomByID(inv.RoomID)
 	if err != nil || room == nil {
-		return nil, false
+		return nil, false, unlessNotFound("load invitation room", err)
 	}
 	inv.Room = room
 	// user (被招待者 UserLite) も schema 上必須。upstream packRoomInvitation は
@@ -170,18 +172,27 @@ func (h *Handler) PackInvitationByID(invitationID, viewerID string) (map[string]
 	// mk-go も解決不能なら通知を drop して shape 不完全な invitation を embed
 	// しない (= 通知 packing 経路は degraded path を取らない)。
 	if h.userRepo == nil {
-		return nil, false
+		return nil, false, nil
 	}
-	u, uerr := h.userRepo.FindByID(inv.UserID)
-	if uerr != nil || u == nil {
-		return nil, false
+	u, err := h.userRepo.FindByID(inv.UserID)
+	if err != nil || u == nil {
+		return nil, false, unlessNotFound("load invitee", err)
 	}
 	inv.User = u
 	packed := h.packInvitationDetailed(inv, viewerID)
 	// 通知の一覧では通知 1 件ごとにここを通るので、FillLites も通知 1 件ごとに
 	// 1 回になる (もともと招待・room・利用者を通知 1 件ごとに引いている)。
 	h.fillUsers(packed)
-	return packed, true
+	return packed, true, nil
+}
+
+// unlessNotFound wraps err, or returns nil when it only says that the row does
+// not exist.
+func unlessNotFound(msg string, err error) error {
+	if err == nil || repository.IsNotFound(err) {
+		return nil
+	}
+	return fmt.Errorf("%s: %w", msg, err)
 }
 
 // NewHandler creates a new chat handler.

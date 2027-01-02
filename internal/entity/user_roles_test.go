@@ -290,7 +290,9 @@ func TestPackNotifications_PrimesRolesInOneBatch(t *testing.T) {
 	for _, n := range []int{1, 4} {
 		l := &primingRolesLookup{}
 		pkr := NewPacker(nil, PackerDeps{UserRoles: l})
-		require.Len(t, pkr.PackNotifications(items[:n], gen, nil, nil), n)
+		packed, err := pkr.PackNotifications(items[:n], gen, nil, nil)
+		require.NoError(t, err)
+		require.Len(t, packed, n)
 		require.Len(t, l.batches, 1)
 		assert.ElementsMatch(t, want[:2*n], l.batches[0])
 		assert.Empty(t, l.unprimed)

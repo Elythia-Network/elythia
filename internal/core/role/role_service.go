@@ -930,6 +930,13 @@ func (s *Service) evaluateConditionalRoles(userID string, assigned []*model.Role
 //
 // userRepo 未配線でも (1) のみで動作するので既存テスト互換性は保たれる。
 func (s *Service) isRootUser(userID string) bool {
+	root, _ := s.isRootUserChecked(userID)
+	return root
+}
+
+// isRootUserChecked is isRootUser with an error when the answer false only
+// means that the meta row or the user could not be read.
+func (s *Service) isRootUserChecked(userID string) (bool, error) {
 	// **`rootUserId` が設定されていれば、それが唯一の答え (#3037)。**
 	//
 	// 以前は「どちらかが一致すれば root」だったので、`user.isRoot` が立った
@@ -950,9 +957,9 @@ func (s *Service) isRootUser(userID string) bool {
 	//
 	// **未設定 (TS から引き継いだ DB) のときだけ `isRoot` に落ちる** ので、
 	// #785 の drop-in 互換はそのまま。
-	meta, err := s.metaRepo.Fetch()
-	if err == nil && meta != nil && meta.RootUserID != nil && *meta.RootUserID != "" {
-		return *meta.RootUserID == userID
+	meta, metaErr := s.metaRepo.Fetch()
+	if metaErr == nil && meta != nil && meta.RootUserID != nil && *meta.RootUserID != "" {
+		return *meta.RootUserID == userID, nil
 	}
 	// **meta を読めないときは従来どおり `isRoot` を見る。** 「設定されて
 	// いるか」が分からない状態で無視すると、DB の瞬断のあいだ本物の root が
@@ -962,7 +969,7 @@ func (s *Service) isRootUser(userID string) bool {
 		switch {
 		case err == nil:
 			if u != nil && u.IsRoot {
-				return true
+				return true, nil
 			}
 		case errors.Is(err, gorm.ErrRecordNotFound):
 			// 削除済みユーザー / 不正な userID は root ではない、ログ不要。
@@ -971,9 +978,10 @@ func (s *Service) isRootUser(userID string) bool {
 			// 頻度が低いのでログコストは無視できる)。
 			slog.Warn("role.isRootUser: userRepo.FindByID failed",
 				"userID", userID, "err", err)
+			return false, errors.Join(metaErr, err)
 		}
 	}
-	return false
+	return false, metaErr
 }
 
 // RolePrivileges reports the user's administrator / moderator status, and an
@@ -1124,6 +1132,33 @@ func (s *Service) IsModerator(userID string) bool {
 		}
 	}
 	return false
+}
+
+// IsModeratorChecked is IsModerator with an error when the privilege could not
+// be determined, so that a caller can tell "not a moderator" from a failed read
+// (#4681). It is never true together with an error.
+func (s *Service) IsModeratorChecked(userID string) (bool, error) {
+	return s.hasRoleFlagChecked(userID, func(r *model.Role) bool { return r.IsModerator || r.IsAdministrator })
+}
+
+// hasRoleFlagChecked reports whether the user is root or has a role matching
+// flag. 条件つきロールを読めなかったときは、読めた分に当たらない限りエラーにする
+// (GetUserRoles は条件つきロールの失敗を返さない)。
+func (s *Service) hasRoleFlagChecked(userID string, flag func(*model.Role) bool) (bool, error) {
+	root, rootErr := s.isRootUserChecked(userID)
+	if root {
+		return true, nil
+	}
+	snapshot, err := s.resolveUserRoleSnapshot(userID)
+	if err != nil {
+		return false, err
+	}
+	for _, r := range snapshot.roles {
+		if flag(r) {
+			return true, nil
+		}
+	}
+	return false, errors.Join(rootErr, snapshot.conditionalErr)
 }
 
 // GetModerators returns the users that are moderators or administrators
@@ -1278,6 +1313,25 @@ func (s *Service) HasRolePolicy(userID, policyKey string) bool {
 	}
 	b, ok := v.(bool)
 	return ok && b
+}
+
+// HasRolePolicyChecked is HasRolePolicy with an error when the roles or the base
+// policies could not be read (#4681). It is never true together with an error.
+//
+// プラグインの提供元の失敗と競合はエラーにしない。本体の結果に戻した値で答えるのは
+// HasRolePolicy と同じで、エラーにすると、壊れたプラグインが直るまで呼び出し元が
+// 失敗し続ける。
+func (s *Service) HasRolePolicyChecked(userID, policyKey string) (bool, error) {
+	admin, err := s.hasRoleFlagChecked(userID, func(r *model.Role) bool { return r.IsAdministrator })
+	if admin || err != nil {
+		return admin, err
+	}
+	policies, err := s.GetUserPoliciesCheckedForKeys(userID, policyKey)
+	if err != nil && !errors.Is(err, ErrEffectivePolicyProvider) && !errors.Is(err, ErrEffectivePolicyReplacementConflict) {
+		return false, err
+	}
+	b, ok := policies[policyKey].(bool)
+	return ok && b, nil
 }
 
 // rolePolicyOverride mirrors the on-disk shape of one entry in

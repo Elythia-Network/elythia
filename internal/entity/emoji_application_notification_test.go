@@ -23,7 +23,9 @@ func packEmojiApplicationNotification(t *testing.T, applicationID string, opts .
 	for _, o := range opts {
 		o(po)
 	}
-	return currentPacker().packNotificationCore(n, nil, nil, nil, nil, nil, po)
+	out, err := currentPacker().packNotificationCore(n, nil, nil, nil, nil, nil, po)
+	require.NoError(t, err)
+	return out
 }
 
 // TestEmojiApplicationNotificationPacksCurrentState asserts that the result and
@@ -34,9 +36,9 @@ func packEmojiApplicationNotification(t *testing.T, applicationID string, opts .
 func TestEmojiApplicationNotificationPacksCurrentState(t *testing.T) {
 	t.Run("approved", func(t *testing.T) {
 		out := packEmojiApplicationNotification(t, "a1", WithEmojiApplicationLookup(
-			func(id string) (EmojiApplicationStatus, bool) {
+			func(id string) (EmojiApplicationStatus, bool, error) {
 				require.Equal(t, "a1", id)
-				return EmojiApplicationStatus{Name: "sushi", Status: "approved"}, true
+				return EmojiApplicationStatus{Name: "sushi", Status: "approved"}, true, nil
 			}))
 		require.NotNil(t, out)
 		app, ok := out["emojiApplication"].(map[string]any)
@@ -50,10 +52,10 @@ func TestEmojiApplicationNotificationPacksCurrentState(t *testing.T) {
 
 	t.Run("rejected は理由も出す", func(t *testing.T) {
 		out := packEmojiApplicationNotification(t, "a2", WithEmojiApplicationLookup(
-			func(string) (EmojiApplicationStatus, bool) {
+			func(string) (EmojiApplicationStatus, bool, error) {
 				return EmojiApplicationStatus{
 					Name: "kusa", Status: "rejected", RejectReason: "本文サイズだと潰れます",
-				}, true
+				}, true, nil
 			}))
 		require.NotNil(t, out)
 		app := out["emojiApplication"].(map[string]any)
@@ -65,7 +67,7 @@ func TestEmojiApplicationNotificationPacksCurrentState(t *testing.T) {
 	// だけの通知は読んだ人に何も伝えない (roleAssigned と同じ形)。
 	t.Run("申請が消えていたら通知ごと落とす", func(t *testing.T) {
 		out := packEmojiApplicationNotification(t, "gone", WithEmojiApplicationLookup(
-			func(string) (EmojiApplicationStatus, bool) { return EmojiApplicationStatus{}, false }))
+			func(string) (EmojiApplicationStatus, bool, error) { return EmojiApplicationStatus{}, false, nil }))
 		require.Nil(t, out)
 	})
 

@@ -28,13 +28,15 @@ import (
 // ModeratorChecker reports whether a user has moderation privileges.
 // 実装は core/role.Service。
 type ModeratorChecker interface {
-	IsModerator(userID string) bool
-	IsAdministrator(userID string) bool
-	// HasRolePolicy は運営向け通知のうち、モデレーター権限ではなく**ロール
+	// IsModeratorChecked は administrator と root にも true を返す。
+	IsModeratorChecked(userID string) (bool, error)
+	// HasRolePolicyChecked は運営向け通知のうち、モデレーター権限ではなく**ロール
 	// ポリシーで gate されているもの**の再確認に使う (#2987)。絵文字の申請は
-	// `canManageCustomEmojis` で審査でき、`HasRolePolicy` が短絡するのは root と
-	// 管理者だけ (モデレーターは短絡しない) ので、IsModerator では判定できない。
-	HasRolePolicy(userID, policyKey string) bool
+	// `canManageCustomEmojis` で審査でき、短絡するのは root と管理者だけ
+	// (モデレーターは短絡しない) ので、IsModeratorChecked では判定できない。
+	//
+	// どちらも、判定できなかったことをエラーで返す (#4681)。
+	HasRolePolicyChecked(userID, policyKey string) (bool, error)
 }
 
 // Handler handles notifications-related API endpoints.
@@ -375,7 +377,11 @@ func (h *Handler) Show(c *echo.Context) error {
 		slog.Error("notifications: resolve abuse report states failed", "err", err)
 		return c.JSON(http.StatusInternalServerError, apierr.InternalError())
 	}
-	out := h.entityPacker.PackNotifications(items, h.idGen, h.instanceLookup(), h.emojiLookup(), opts...)
+	out, err := h.entityPacker.PackNotifications(items, h.idGen, h.instanceLookup(), h.emojiLookup(), opts...)
+	if err != nil {
+		slog.Error("notifications: pack failed", "userId", user.ID, "err", err)
+		return apierr.JSONInternalError(c)
+	}
 	// depth-2 embed hide (#1570): collectNotifications の #1444 CanSeeNote gate は
 	// 見えない note を丸ごと落とすが embed (renote/reply) には再帰しない。通知 note の
 	// embed と著者設定ゲートを viewer 可視性で適用する。これを欠くと #1570 で塞いだ
@@ -712,7 +718,11 @@ func (h *Handler) collectNotificationsWithDropped(c *echo.Context, user *model.U
 	// も notifier が (a) いま viewer に mute されている / (b) viewer の mutedInstances
 	// host / (c) suspended のいずれかなら通知を落とす (upstream
 	// NotificationEntityService #filterValidNotifier)。
-	filtered = markDropped(dropped, filtered, h.filterValidNotifiers(user.ID, filtered, notifierByID))
+	valid, err := h.filterValidNotifiers(user.ID, filtered, notifierByID)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	filtered = markDropped(dropped, filtered, valid)
 
 	// #2106 N6: notifier user が解決できなかった notifier-required 通知を drop する
 	// (upstream NotificationEntityService #packInternal の `needsUser && !userIfNeed →
@@ -891,12 +901,17 @@ func (h *Handler) mutedUserIDs(viewerID string) (ids []string, ok bool) {
 // 該当 fetch を await してそのまま throw する (= 500 で行を返さない) 側。この 2 箇所の
 // 失敗では、出しすぎるだけで通知は落ちないので、一覧を全滅させるより残すほうが
 // 害が小さいと判断している。
-func (h *Handler) filterValidNotifiers(viewerID string, rows []*notification.Notification, notifierByID map[string]*model.User) []*notification.Notification {
+//
+// It fails only when filterModerationNotifications does.
+func (h *Handler) filterValidNotifiers(viewerID string, rows []*notification.Notification, notifierByID map[string]*model.User) ([]*notification.Notification, error) {
 	// abuseReport はモデレーション用なので、read 時に権限を再確認する (#2868)。
 	// 対象ユーザー ID が Extra に入り通報の存在自体が機微なので、権限を失った元
 	// モデレーターが admin/abuse-user-reports の 403 を迂回して読み続けられない
 	// ようにする。
-	rows = h.filterModerationNotifications(viewerID, rows)
+	rows, err := h.filterModerationNotifications(viewerID, rows)
+	if err != nil {
+		return nil, err
+	}
 
 	muted := map[string]bool{}
 	if ids, ok := h.mutedUserIDs(viewerID); ok {
@@ -916,7 +931,7 @@ func (h *Handler) filterValidNotifiers(viewerID string, rows []*notification.Not
 		}
 	}
 	if len(muted) == 0 && len(mutedInstances) == 0 && !h.anyNotifierSuspended(rows, notifierByID) {
-		return rows
+		return rows, nil
 	}
 	out := make([]*notification.Notification, 0, len(rows))
 	for _, n := range rows {
@@ -944,7 +959,7 @@ func (h *Handler) filterValidNotifiers(viewerID string, rows []*notification.Not
 		}
 		out = append(out, n)
 	}
-	return out
+	return out, nil
 }
 
 // anyNotifierSuspended reports whether at least one resolved notifier is
@@ -1113,9 +1128,12 @@ func (h *Handler) TestNotification(c *echo.Context) error {
 // Extra に入り、通報の存在自体が機微なので、判定できないまま出すより出さない
 // ほうが安全側。administrator も通す (upstream の iAmModerator と同じ扱い)。
 //
+// **権限を読めなかったときは、落とさずに失敗する (#4681)。** 落として一覧を返すと、
+// 権限のある人の通知まで、見せないまま既読になる。
+//
 // **該当する通知が無ければ何もしない。** 権限判定は role 解決を伴うので、
 // 通知一覧の大半を占める通常の通知のために毎回引かない。
-func (h *Handler) filterModerationNotifications(viewerID string, rows []*notification.Notification) []*notification.Notification {
+func (h *Handler) filterModerationNotifications(viewerID string, rows []*notification.Notification) ([]*notification.Notification, error) {
 	hasModerationRow := false
 	for _, n := range rows {
 		if isStaffNotification(n.Type) {
@@ -1124,50 +1142,60 @@ func (h *Handler) filterModerationNotifications(viewerID string, rows []*notific
 		}
 	}
 	if !hasModerationRow {
-		return rows
+		return rows, nil
 	}
 	// **型ごとに判定が違う (#2987)。** 通報とアカウントの登録申請は
 	// `RequireModerator` で審査するが、絵文字の申請は
-	// `RequireRolePolicy(canManageCustomEmojis)` で、`HasRolePolicy` が短絡
+	// `RequireRolePolicy(canManageCustomEmojis)` で、その判定が短絡
 	// するのは root と管理者だけ。モデレーターかどうかでは判定できない。
 	//
 	// 1 度ずつしか引かないよう、型ごとの結果を memo する。
 	allowed := make(map[notification.Type]bool, 2)
-	permitted := func(t notification.Type) bool {
+	permitted := func(t notification.Type) (bool, error) {
 		if v, ok := allowed[t]; ok {
-			return v
+			return v, nil
 		}
-		v := h.staffNotificationVisible(viewerID, t)
+		v, err := h.staffNotificationVisible(viewerID, t)
+		if err != nil {
+			return false, fmt.Errorf("check permission for %s notifications: %w", t, err)
+		}
 		allowed[t] = v
-		return v
+		return v, nil
 	}
 	out := make([]*notification.Notification, 0, len(rows))
 	for _, n := range rows {
-		if isStaffNotification(n.Type) && !permitted(n.Type) {
-			continue
+		if isStaffNotification(n.Type) {
+			ok, err := permitted(n.Type)
+			if err != nil {
+				return nil, err
+			}
+			if !ok {
+				continue
+			}
 		}
 		out = append(out, n)
 	}
-	return out
+	return out, nil
 }
 
 // staffNotificationVisible reports whether viewerID may still see a staff
-// notification of type t (#2868 / #2987).
+// notification of type t (#2868 / #2987), or an error when the privilege could
+// not be read.
 //
 // **未配線 / 未ログインでは見せない (fail-closed)。** 判定できないまま出すより
 // 出さないほうが安全側 — 申請や通報の存在自体が機微で、Extra には対象の id が
 // 入る。
-func (h *Handler) staffNotificationVisible(viewerID string, t notification.Type) bool {
+func (h *Handler) staffNotificationVisible(viewerID string, t notification.Type) (bool, error) {
 	if h.moderatorChecker == nil || viewerID == "" {
-		return false
+		return false, nil
 	}
 	if t == notification.TypeEmojiApplicationReceived {
-		// `HasRolePolicy` は root / 管理者を短絡し、そうでなければ policy を見る。
-		return h.moderatorChecker.HasRolePolicy(viewerID, role.PolicyCanManageCustomEmojis)
+		// root / 管理者は短絡し、そうでなければ policy を見る。
+		return h.moderatorChecker.HasRolePolicyChecked(viewerID, role.PolicyCanManageCustomEmojis)
 	}
 	// abuseReport / signupApplicationReceived。administrator も通す
 	// (upstream の iAmModerator と同じ扱い)。
-	return h.moderatorChecker.IsModerator(viewerID) || h.moderatorChecker.IsAdministrator(viewerID)
+	return h.moderatorChecker.IsModeratorChecked(viewerID)
 }
 
 // isStaffNotification reports whether the type is delivered to the moderation

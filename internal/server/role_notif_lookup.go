@@ -1,8 +1,6 @@
 package server
 
 import (
-	"errors"
-
 	corerole "github.com/elythia-network/elythia/internal/core/role"
 	"github.com/elythia-network/elythia/internal/entity"
 	"github.com/elythia-network/elythia/internal/misc/id"
@@ -16,13 +14,12 @@ import (
 func newRoleNotifLookup(roleRepo repository.RoleRepository, roleService *corerole.Service, idGen id.Generator) entity.RoleLookup {
 	return func(roleID string) (map[string]any, bool, error) {
 		r, err := roleRepo.FindByID(roleID)
-		if errors.Is(err, repository.ErrNotFound) {
+		if repository.IsNotFound(err) {
 			return nil, false, nil
 		}
 		if err != nil {
-			// 通知を落とすのはこれまでどおり。エラーを返すのは、ページの中で
-			// 「削除済み」として覚えさせないため (#4263)。記録は entity の側で、
-			// ロールごとに 1 回だけ行う (entity.RoleLookup の約束)。
+			// 「削除済み」に丸めない (#4681)。一覧を失敗させるか、記録して落とすかは
+			// 呼び出し元が決める。
 			return nil, false, err
 		}
 		if r == nil {

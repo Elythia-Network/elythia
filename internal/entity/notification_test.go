@@ -190,7 +190,8 @@ func TestPackNotifications_BatchesResolvers(t *testing.T) {
 		mkItem("n3", &hostB),
 	}
 
-	out := currentPacker().PackNotifications(items, idGen, instLookup, emojiLookup)
+	out, err := currentPacker().PackNotifications(items, idGen, instLookup, emojiLookup)
+	require.NoError(t, err)
 	require.Len(t, out, 3)
 
 	assert.Len(t, instLookup.calls, 1, "InstanceResolver は 1 batch fetch のみ")
@@ -214,7 +215,8 @@ func TestPackNotifications_SkipsNilNotifications(t *testing.T) {
 		{N: nil},
 		{N: &notification.Notification{ID: "x2", CreatedAt: time.Now(), Type: notification.TypeFollow}},
 	}
-	out := currentPacker().PackNotifications(items, idGen, nil, nil)
+	out, err := currentPacker().PackNotifications(items, idGen, nil, nil)
+	require.NoError(t, err)
 	require.Len(t, out, 2)
 	assert.Equal(t, "x1", out[0]["id"])
 	assert.Equal(t, "x2", out[1]["id"])
@@ -239,7 +241,8 @@ func TestPackNotifications_NoteAndUserShareInstanceFetch(t *testing.T) {
 		NotifierID: "u_a", NoteID: "n_1",
 	}
 
-	out := currentPacker().PackNotifications([]NotificationItem{{N: n, User: notifier, Note: note}}, idGen, instLookup, nil)
+	out, err := currentPacker().PackNotifications([]NotificationItem{{N: n, User: notifier, Note: note}}, idGen, instLookup, nil)
+	require.NoError(t, err)
 	require.Len(t, out, 1)
 	assert.Len(t, instLookup.calls, 1, "host 重複は uniq 化されて 1 回の fetch")
 	assert.ElementsMatch(t, []string{host}, instLookup.calls[0])
@@ -284,12 +287,11 @@ func TestPackNotification_RoleAssigned_DroppedWhenRoleDeleted(t *testing.T) {
 // #4263: 1 ページの中では、同じロールの lookup を 1 回にまとめる。lookup はロールの
 // 取得と人数を数える文を流すので、通知ごとに呼ぶと同じ問い合わせが件数分走る。
 // 削除済み (false、エラーなし) は覚えて、そのロールの通知はどれも落とす。
-// 失敗 (エラーあり) は覚えず、次の通知で引き直す。取得の失敗はその通知だけを
-// 落とし、人数の失敗 (ok で 0 人) はその通知を出す。
+// 人数の失敗 (ok で 0 人) は覚えず、次の通知で引き直し、その通知は出す。
 func TestPackNotifications_RoleAssigned_LooksUpEachRoleOnce(t *testing.T) {
 	idGen, _ := id.NewGenerator("aidx")
 	var items []NotificationItem
-	for _, roleID := range []string{"r1", "gone", "r1", "fetchfail", "r2", "gone", "fetchfail", "countfail", "r1", "countfail"} {
+	for _, roleID := range []string{"r1", "gone", "r1", "r2", "gone", "countfail", "r1", "countfail"} {
 		items = append(items, NotificationItem{N: &notification.Notification{
 			ID:        idGen.Generate(time.Now()),
 			CreatedAt: time.Now(),
@@ -303,30 +305,31 @@ func TestPackNotifications_RoleAssigned_LooksUpEachRoleOnce(t *testing.T) {
 		switch roleID {
 		case "gone":
 			return nil, false, nil
-		case "fetchfail":
-			return nil, false, errors.New("role fetch failed")
 		case "countfail":
 			return map[string]any{"id": roleID, "usersCount": 0}, true, errors.New("count failed")
 		}
 		return map[string]any{"id": roleID}, true, nil
 	}
-	out := currentPacker().PackNotifications(items, idGen, nil, nil, WithRoleLookup(lookup))
+	out, err := currentPacker().PackNotifications(items, idGen, nil, nil, WithRoleLookup(lookup))
+	require.NoError(t, err)
 	got := make([]any, 0, len(out))
 	for _, o := range out {
 		got = append(got, o["role"].(map[string]any)["id"])
 	}
 	assert.Equal(t, []any{"r1", "r1", "r2", "countfail", "r1", "countfail"}, got,
-		"削除済みと取得に失敗したロールの通知だけを落とし、順序を保つ")
-	assert.Equal(t, map[string]int{"r1": 1, "gone": 1, "r2": 1, "fetchfail": 2, "countfail": 2}, calls,
+		"削除済みのロールの通知だけを落とし、順序を保つ")
+	assert.Equal(t, map[string]int{"r1": 1, "gone": 1, "r2": 1, "countfail": 2}, calls,
 		"成功と削除済みは 1 回、失敗は通知ごとに引き直す")
 
 	// 別のページ (別の呼び出し) では引き直す。覚えるのは 1 回の呼び出しの中だけ。
-	currentPacker().PackNotifications(items[:1], idGen, nil, nil, WithRoleLookup(lookup))
+	_, err = currentPacker().PackNotifications(items[:1], idGen, nil, nil, WithRoleLookup(lookup))
+	require.NoError(t, err)
 	assert.Equal(t, 2, calls["r1"])
 }
 
 // #4263: 失敗は引き直すが、記録はロールごとに 1 回だけにする。引き直すたびに記録すると、
-// 1 ページ (最大 100 件) の同じロールの通知の数だけログが出る。
+// 1 ページ (最大 100 件) の同じロールの通知の数だけログが出る。取得の失敗は
+// PackNotifications がエラーで返すので、ここでは記録しない (#4681)。
 func TestMemoizeRoleLookup_WarnsOncePerRole(t *testing.T) {
 	calls := map[string]int{}
 	lookup := func(roleID string) (map[string]any, bool, error) {
@@ -337,7 +340,7 @@ func TestMemoizeRoleLookup_WarnsOncePerRole(t *testing.T) {
 		return nil, false, errors.New("role fetch failed")
 	}
 	warned := map[string]int{}
-	memo := memoizeRoleLookup(lookup, func(roleID string, _ bool, err error) {
+	memo := memoizeRoleLookup(lookup, func(roleID string, err error) {
 		require.Error(t, err)
 		warned[roleID]++
 	})
@@ -346,12 +349,11 @@ func TestMemoizeRoleLookup_WarnsOncePerRole(t *testing.T) {
 		assert.Error(t, err, "失敗は呼び出し元にも返す")
 	}
 	assert.Equal(t, map[string]int{"fetchfail": 3, "countfail": 3}, calls, "失敗は覚えずに引き直す")
-	assert.Equal(t, map[string]int{"fetchfail": 1, "countfail": 1}, warned, "記録はロールごとに 1 回")
+	assert.Equal(t, map[string]int{"countfail": 1}, warned, "記録はロールごとに 1 回")
 }
 
-// #4263: 本番の経路 (PackNotifications が渡す warnRoleLookupFailure) で、失敗が
-// ロールごとに 1 行だけ記録され、落としたのか (取得の失敗) 0 人で出したのか (人数の
-// 失敗) が属性で分かる。slog の既定はプロセス全体の状態なので、張り替えて
+// #4263: 本番の経路 (PackNotifications が渡す warnRolePartial) で、人数の失敗が
+// ロールごとに 1 行だけ記録される。slog の既定はプロセス全体の状態なので、張り替えて
 // t.Cleanup で戻す (t.Parallel は使わない)。
 func TestPackNotifications_RoleAssigned_WarnsOncePerFailingRole(t *testing.T) {
 	var logs lockedLogBuffer
@@ -361,7 +363,7 @@ func TestPackNotifications_RoleAssigned_WarnsOncePerFailingRole(t *testing.T) {
 
 	idGen, _ := id.NewGenerator("aidx")
 	var items []NotificationItem
-	for _, roleID := range []string{"fetchfail", "r1", "countfail", "fetchfail", "countfail", "r1"} {
+	for _, roleID := range []string{"r1", "countfail", "countfail", "r1"} {
 		items = append(items, NotificationItem{N: &notification.Notification{
 			ID:        idGen.Generate(time.Now()),
 			CreatedAt: time.Now(),
@@ -370,21 +372,54 @@ func TestPackNotifications_RoleAssigned_WarnsOncePerFailingRole(t *testing.T) {
 		}})
 	}
 	lookup := func(roleID string) (map[string]any, bool, error) {
-		switch roleID {
-		case "fetchfail":
-			return nil, false, errors.New("role fetch failed")
-		case "countfail":
+		if roleID == "countfail" {
 			return map[string]any{"id": roleID, "usersCount": 0}, true, errors.New("count failed")
 		}
 		return map[string]any{"id": roleID}, true, nil
 	}
-	out := currentPacker().PackNotifications(items, idGen, nil, nil, WithRoleLookup(lookup))
-	assert.Len(t, out, 4, "取得の失敗の 2 件だけを落とす")
+	out, err := currentPacker().PackNotifications(items, idGen, nil, nil, WithRoleLookup(lookup))
+	require.NoError(t, err)
+	assert.Len(t, out, 4)
 
 	output := logs.String()
-	assert.Equalf(t, 2, strings.Count(output, "roleAssigned role lookup failed"), "logs:\n%s", output)
-	assert.Equalf(t, 1, strings.Count(output, "roleId=fetchfail dropped=true"), "logs:\n%s", output)
-	assert.Equalf(t, 1, strings.Count(output, "roleId=countfail dropped=false"), "logs:\n%s", output)
+	assert.Equalf(t, 1, strings.Count(output, "level=WARN"), "logs:\n%s", output)
+	assert.Containsf(t, output, "roleId=countfail", "logs:\n%s", output)
+}
+
+// #4681: 埋め込む中身を読めなかったら、その通知を落とさずに全体を失敗させる。落として
+// 返すと、一覧を返した後の既読化で、見せていない通知まで既読になる。1 件だけを包む
+// PackNotification は、エラーを返す先が無いので、記録して落とす。
+func TestPackNotifications_FailsWhenContentsCannotBeRead(t *testing.T) {
+	boom := errors.New("connection refused")
+	idGen, _ := id.NewGenerator("aidx")
+	for _, tt := range []struct {
+		typ notification.Type
+		opt NotificationOption
+	}{
+		{notification.TypeRoleAssigned, WithRoleLookup(func(string) (map[string]any, bool, error) { return nil, false, boom })},
+		{notification.TypeChatRoomInvitationReceived, WithChatInvitationLookup(func(string, string) (map[string]any, bool, error) { return nil, false, boom })},
+		{notification.TypeEmojiApplicationProcessed, WithEmojiApplicationLookup(func(string) (EmojiApplicationStatus, bool, error) { return EmojiApplicationStatus{}, false, boom })},
+		{notification.TypeEmojiApplicationReceived, WithEmojiApplicationLookup(func(string) (EmojiApplicationStatus, bool, error) { return EmojiApplicationStatus{}, false, boom })},
+		{notification.TypeSignupApplicationReceived, WithSignupApplicationLookup(func(string) (SignupApplicationStatus, bool, error) { return SignupApplicationStatus{}, false, boom })},
+	} {
+		t.Run(string(tt.typ), func(t *testing.T) {
+			var logs lockedLogBuffer
+			previous := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+			t.Cleanup(func() { slog.SetDefault(previous) })
+
+			n := &notification.Notification{ID: "n1", CreatedAt: time.Now(), Type: tt.typ}
+			items := []NotificationItem{{N: &notification.Notification{ID: "n0", Type: notification.TypeTest}}, {N: n}}
+			out, err := currentPacker().PackNotifications(items, idGen, nil, nil, tt.opt)
+			require.ErrorIs(t, err, boom)
+			assert.ErrorContains(t, err, string(tt.typ))
+			assert.Nil(t, out)
+
+			assert.Empty(t, logs.String(), "返したエラーは呼び出し元が記録する")
+			assert.Nil(t, currentPacker().PackNotification(n, nil, nil, idGen, nil, nil, tt.opt))
+			assert.Contains(t, logs.String(), "notificationId=n1")
+		})
+	}
 }
 
 // lockedLogBuffer is a bytes.Buffer safe to share with a slog handler.
@@ -429,10 +464,10 @@ func TestPackNotification_ChatRoomInvitation_PacksInvitation(t *testing.T) {
 		Extra:      map[string]any{"invitationId": "inv1"},
 	}
 	inviter := &model.User{ID: "u_inviter", Username: "inviter"}
-	lookup := func(invID, viewerID string) (map[string]any, bool) {
+	lookup := func(invID, viewerID string) (map[string]any, bool, error) {
 		assert.Equal(t, "inv1", invID)
 		assert.Equal(t, "u_me", viewerID)
-		return map[string]any{"id": invID, "roomId": "room1"}, true
+		return map[string]any{"id": invID, "roomId": "room1"}, true, nil
 	}
 	out := currentPacker().PackNotification(n, inviter, nil, idGen, nil, nil, WithChatInvitationLookup(lookup), WithViewer("u_me"))
 	require.NotNil(t, out)
@@ -454,7 +489,7 @@ func TestPackNotification_ChatRoomInvitation_DroppedWhenDeleted(t *testing.T) {
 		Type:      notification.TypeChatRoomInvitationReceived,
 		Extra:     map[string]any{"invitationId": "gone"},
 	}
-	lookup := func(string, string) (map[string]any, bool) { return nil, false }
+	lookup := func(string, string) (map[string]any, bool, error) { return nil, false, nil }
 	assert.Nil(t, currentPacker().PackNotification(n, nil, nil, idGen, nil, nil, WithChatInvitationLookup(lookup)))
 }
 
@@ -530,7 +565,8 @@ func TestPackNotifications_BatchesNoteFileLookup(t *testing.T) {
 		})
 	}
 
-	out := currentPacker().PackNotifications(items, idGen, nil, nil, WithNoteFieldResolver(r))
+	out, err := currentPacker().PackNotifications(items, idGen, nil, nil, WithNoteFieldResolver(r))
+	require.NoError(t, err)
 	require.Len(t, out, 2)
 	// **どの通知行にどの note が戻ったか**まで見る。resolveNoteFields は値型 slice に
 	// 抜き出して書き戻すので、対応付けを取り違えると通知 A の行に通知 B の note が
@@ -572,7 +608,8 @@ func TestPackNotifications_MixedNoteAndNoteLessRows(t *testing.T) {
 		},
 	}
 
-	out := currentPacker().PackNotifications(items, idGen, nil, nil, WithNoteFieldResolver(r))
+	out, err := currentPacker().PackNotifications(items, idGen, nil, nil, WithNoteFieldResolver(r))
+	require.NoError(t, err)
 	require.Len(t, out, 2)
 	_, hasNote := out[0]["note"]
 	assert.False(t, hasNote, "note を持たない通知の行に note が生えないこと")
@@ -589,12 +626,13 @@ func TestPackNotifications_NoNoteSkipsFileLookup(t *testing.T) {
 	files := &stubDriveFileLookup{files: map[string]*model.DriveFile{}}
 	r := NewNoteFieldResolver(currentPacker(), files, nil, nil, idGen)
 
-	out := currentPacker().PackNotifications([]NotificationItem{{
+	out, err := currentPacker().PackNotifications([]NotificationItem{{
 		N: &notification.Notification{
 			ID: idGen.Generate(time.Now()), CreatedAt: time.Now(),
 			Type: notification.TypeFollow, NotifierID: "u_bob",
 		},
 	}}, idGen, nil, nil, WithNoteFieldResolver(r))
+	require.NoError(t, err)
 	require.Len(t, out, 1)
 	assert.Equal(t, 0, files.calls)
 }
